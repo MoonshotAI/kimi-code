@@ -4,6 +4,7 @@
   },
   "expectResumeBreak": {
     "packages/agent-core-v2/test/agent/contextMemory/context.test.ts": 1,
+    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 1,
     "packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts": 1
   },
   "skipResumeCheck": {
