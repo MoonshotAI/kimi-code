@@ -15,6 +15,11 @@ import {
   DefaultCompactionStrategy,
 } from '#/agent/fullCompaction/strategy';
 import {
+  fullCompactionAutoCompactionDisabledKey,
+  fullCompactionIneffectiveAutoCompactionsKey,
+} from '#/agent/fullCompaction/fullCompactionService';
+import { IAgentStateService } from '#/agent/state/agentState';
+import {
   buildCompactionContinuationText,
   COMPACTION_SUMMARY_PREFIX,
 } from '#/agent/contextMemory/compactionHandoff';
@@ -44,18 +49,20 @@ import {
   type TestkitAgentFixtures,
   type MockProviderResponse,
 } from '../../harness';
-import { batch, call, held, say, think, withUsage } from '@moonshot-ai/testkit/model';
+import { batch, call, held, httpError, say, think, withUsage } from '@moonshot-ai/testkit/model';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
 import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 import {
   IAgentFullCompactionService,
   IModelOAuthTokens,
   ITelemetryService,
   IAgentToolRegistryService,
+  DEFAULT_AGENT_PROFILE_NAME,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   normalizeAgentProfile,
   type ExecutableTool,
@@ -4975,6 +4982,452 @@ describe('FullCompaction request window', () => {
       }),
     );
   });
+
+  const circuitBreakerTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+  const modelSwitchCircuitBreakerTest = base.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures({
+      autoConfigure: false,
+      initialConfig: {
+        defaultModel: 'small-model',
+        providers: {
+          test: {
+            type: 'kimi',
+            apiKey: 'test-key',
+            baseUrl: 'https://api.example/v1',
+          },
+        },
+        models: {
+          'small-model': {
+            provider: 'test',
+            model: 'small-id',
+            maxContextSize: 2_000,
+          },
+          'large-model': {
+            provider: 'test',
+            model: 'large-id',
+            maxContextSize: 200_000,
+          },
+        },
+      },
+    }),
+  );
+
+  function bumpUsage(ctx: TestAgentContext, tokenTotal: number): void {
+    ctx.tokenCounting.measured(ctx.context.history(), [], {
+      inputOther: tokenTotal - 1,
+      output: 1,
+      inputCacheRead: 0,
+      inputCacheCreation: 0,
+    });
+  }
+
+  circuitBreakerTest(
+    'disables auto compaction after two ineffective compactions instead of looping',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 2_000,
+        },
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 1_800);
+      model
+        .lane('compaction')
+        .script(say('Ineffective compacted summary one.'), say('Ineffective compacted summary two.'));
+      model.script(say('Answer one.'), say('Answer two.'), say('Answer three.'));
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'loop prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'loop prompt two' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'loop prompt three' }] });
+      await ctx.untilTurnEnd();
+
+      expect(model.requests('compaction')).toHaveLength(2);
+      expect(model.requests('main')).toHaveLength(3);
+      const warnings = ctx.allEvents.filter((entry) => entry.event === 'warning');
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.args).toEqual(
+        expect.objectContaining({
+          code: 'auto-compaction-ineffective',
+          message: expect.stringContaining('Auto-compaction disabled'),
+        }),
+      );
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(true);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  circuitBreakerTest(
+    'resets the ineffective streak after an effective compaction',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 100_000,
+        },
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 90_000);
+      model.lane('compaction').script(
+        say('Compacted summary one.'),
+        say('Compacted summary two.'),
+        say('Compacted summary three.'),
+        say('Compacted summary four.'),
+      );
+      model.script(
+        say('Answer one.'),
+        say('Answer two.'),
+        say('Answer three.'),
+        say('Answer four.'),
+        say('Answer five.'),
+        say('Answer six.'),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 90_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await ctx.untilTurnEnd();
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.allEvents.filter((entry) => entry.event === 'warning')).toHaveLength(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+
+      bumpUsage(ctx, 90_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt four' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 90_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt five' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 90_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt six' }] });
+      await ctx.untilTurnEnd();
+
+      expect(model.requests('compaction')).toHaveLength(4);
+      expect(model.requests('main')).toHaveLength(6);
+      expect(ctx.allEvents.filter((entry) => entry.event === 'warning')).toHaveLength(1);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(true);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  circuitBreakerTest(
+    'treats dropping below the compaction trigger threshold as effective even when reduction is under 20%',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 32_000,
+        },
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 28_000);
+      model.lane('compaction').script(
+        say('Ineffective summary.'),
+        say('Sub-threshold summary.'),
+        say('Sub-threshold summary again.'),
+      );
+      model.script(
+        say('Answer one.'),
+        say('Answer two.'),
+        say('Answer three.'),
+        say('Answer four.'),
+        say('Answer five.'),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 28_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(1);
+
+      bumpUsage(ctx, 26_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+
+      bumpUsage(ctx, 28_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt four' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 26_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt five' }] });
+      await ctx.untilTurnEnd();
+
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(ctx.allEvents.filter((entry) => entry.event === 'warning')).toHaveLength(0);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  modelSwitchCircuitBreakerTest(
+    'resets the auto-compaction circuit breaker when the active model changes',
+    async ({ agent: ctx, model }) => {
+      await ctx.rpc.setModel({ model: 'small-model' });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 1_800);
+      model.lane('compaction').script(
+        say('Ineffective summary one.'),
+        say('Ineffective summary two.'),
+        say('Compacted on large model.'),
+      );
+      model.script(
+        say('Answer one.'),
+        say('Answer two.'),
+        say('Answer three.'),
+        say('Answer four.'),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(true);
+
+      await ctx.rpc.setModel({ model: 'large-model' });
+
+      bumpUsage(ctx, 180_000);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt four' }] });
+      await ctx.untilTurnEnd();
+
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(model.requests('compaction')).toHaveLength(3);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  circuitBreakerTest(
+    'does not count cancelled or failed auto-compactions toward the ineffective streak',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 2_000,
+        },
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 1_800);
+      model.lane('compaction').script(
+        httpError(400, { message: 'Bad compaction request' }),
+        held('cancel-compaction', say('Cancelled summary.')),
+        say('Completed summary after transient failures.'),
+      );
+      model.script(say('Normal turn answer.'));
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      const firstTurnEvents = await ctx.untilTurnEnd();
+      expect(firstTurnEvents).toContainEqual(
+        expect.objectContaining({
+          event: 'turn.ended',
+          args: expect.objectContaining({ reason: 'failed' }),
+        }),
+      );
+
+      bumpUsage(ctx, 1_800);
+      const secondTurnEnded = ctx.untilTurnEnd();
+      const submitted = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await model.hold('cancel-compaction').reached();
+      ctx.get(IAgentLoopService).cancel({ turnId: submitted?.turn_id });
+      model.hold('cancel-compaction').release();
+      await secondTurnEnded;
+
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(ctx.allEvents.filter((entry) => entry.event === 'warning')).toHaveLength(0);
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      const thirdTurnEvents = await ctx.untilTurnEnd();
+      expect(thirdTurnEvents).toContainEqual(
+        expect.objectContaining({
+          event: 'compaction.completed',
+          args: expect.objectContaining({
+            result: expect.objectContaining({
+              summary: expect.stringContaining('Completed summary after transient failures.'),
+            }),
+          }),
+        }),
+      );
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  modelSwitchCircuitBreakerTest(
+    'resets the auto-compaction circuit breaker when session disabled tools change',
+    async ({ agent: ctx, model }) => {
+      await ctx.get(IAgentLoopService).bindProfile({
+        profile: DEFAULT_AGENT_PROFILE_NAME,
+        model: 'small-model',
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 1_800);
+      model.lane('compaction').script(
+        say('Ineffective summary one.'),
+        say('Ineffective summary two.'),
+        say('Compacted after disabling tools.'),
+      );
+      model.script(
+        say('Answer one.'),
+        say('Answer two.'),
+        say('Answer three.'),
+        say('Answer four.'),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await ctx.untilTurnEnd();
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(true);
+      expect(model.requests('compaction')).toHaveLength(2);
+
+      await ctx.get(IAgentToolPolicyService).setSessionDisabledTools(['Bash']);
+
+      bumpUsage(ctx, 1_800);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt four' }] });
+      await ctx.untilTurnEnd();
+
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(model.requests('compaction')).toHaveLength(3);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  circuitBreakerTest(
+    'clears the auto-compaction circuit breaker after observing a measured sub-threshold request',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 32_000,
+        },
+      });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 29_000);
+      model.lane('compaction').script(
+        say('Ineffective summary one.'),
+        say('Ineffective summary two.'),
+        say('Compacted after context grew again.'),
+      );
+      model.script(
+        withUsage({ input: 29_000, output: 50 }, say('Answer one.')),
+        withUsage({ input: 29_000, output: 50 }, say('Answer two.')),
+        withUsage({ input: 15_000, output: 50 }, say('Answer three after overhead dropped.')),
+        withUsage({ input: 29_500, output: 50 }, say('Answer four as context grew back.')),
+        withUsage({ input: 15_000, output: 50 }, say('Answer five.')),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt one' }] });
+      await ctx.untilTurnEnd();
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt two' }] });
+      await ctx.untilTurnEnd();
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt three' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(true);
+      expect(model.requests('compaction')).toHaveLength(2);
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt four' }] });
+      await ctx.untilTurnEnd();
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(model.requests('compaction')).toHaveLength(2);
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'prompt five' }] });
+      await ctx.untilTurnEnd();
+
+      expect(model.requests('compaction')).toHaveLength(3);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  const lowReservedCircuitBreakerTest = base.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures({ initialConfig: { loopControl: { reservedContextSize: 15_000 } } }),
+  );
+
+  lowReservedCircuitBreakerTest(
+    'excludes post-compaction tool output growth when evaluating compaction effectiveness',
+    async ({ agent: ctx, model }) => {
+      const largeToolOutput = 'ä'.repeat(18_000);
+      ctx.get(IAgentToolRegistryService).register({
+        name: 'ReadChunk',
+        description: 'Read a large chunk of data.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        resolveExecution: () => ({
+          approvalRule: 'ReadChunk',
+          execute: async () => ({ output: largeToolOutput }),
+        }),
+      } satisfies ExecutableTool);
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        tools: [...SNAPSHOT_VISIBLE_TOOLS, 'ReadChunk'],
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: 100_000,
+        },
+      });
+      await ctx.rpc.setPermission({ mode: 'yolo' });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 100_000);
+      model.lane('compaction').script(
+        say('Compacted summary one.'),
+        say('Compacted summary two.'),
+        say('Compacted summary three.'),
+      );
+      model.script(
+        withUsage(
+          { input: 50_000, output: 100 },
+          batch(
+            call('ReadChunk', {}, { id: 'chunk_1' }),
+            call('ReadChunk', {}, { id: 'chunk_2' }),
+          ),
+        ),
+        withUsage(
+          { input: 50_000, output: 100 },
+          batch(
+            call('ReadChunk', {}, { id: 'chunk_3' }),
+            call('ReadChunk', {}, { id: 'chunk_4' }),
+          ),
+        ),
+        withUsage({ input: 50_000, output: 100 }, say('Finished after repeated large tool outputs.')),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'inspect chunks' }] });
+      await ctx.untilTurnEnd();
+
+      expect(model.requests('compaction')).toHaveLength(3);
+      expect(model.requests('main')).toHaveLength(3);
+      expect(ctx.get(IAgentStateService).get(fullCompactionIneffectiveAutoCompactionsKey)).toBe(0);
+      expect(ctx.get(IAgentStateService).get(fullCompactionAutoCompactionDisabledKey)).toBe(false);
+      expect(ctx.allEvents.filter((entry) => entry.event === 'warning')).toHaveLength(0);
+      await ctx.expectResumeMatches();
+    },
+  );
 });
 
 describe('FullCompaction prompt-cache prefix', () => {
