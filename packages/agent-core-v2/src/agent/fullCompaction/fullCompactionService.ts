@@ -157,6 +157,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private heldCompactionGates = 0;
   private lastAutoCompactionCompletedAt = 0;
   private readonly settledWaiters = new Set<() => void>();
+  private deferSoftAutoCompaction = false;
 
   constructor(
     @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
@@ -204,7 +205,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
     this._register(
       this.loopService.hooks.onDidFinishStep.register('full-compaction', async (ctx, next) => {
-        if (!ctx.signal.aborted) await this.afterStep();
+        if (!ctx.signal.aborted) {
+          await this.afterStep(!ctx.stopTurn && (ctx.tools.length > 0 || ctx.finishReason === 'tool_calls'));
+        }
         await next();
       }),
     );
@@ -718,6 +721,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.compactionCountInTurn = 0;
     this.lastCompactedTokenCount = null;
     this.consecutiveOverflowCompactions = 0;
+    this.deferSoftAutoCompaction = false;
   }
 
   private async recoverFromContextOverflow(
@@ -751,12 +755,22 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
     this.activeTurnId = turnId;
+    const shouldBlock = this.strategy.shouldBlock(latestAssistantUsageTotal(this.loopService.rawHistory()) ?? 0);
+    if (this.deferSoftAutoCompaction && !shouldBlock && this._compacting === null) {
+      this.deferSoftAutoCompaction = false;
+      return;
+    }
+    this.deferSoftAutoCompaction = false;
     this.checkAutoCompaction();
-    await this.block(signal, turnId);
+    await this.block(signal, turnId, shouldBlock);
   }
 
-  private async afterStep(): Promise<void> {
+  private async afterStep(hasToolContinuation: boolean): Promise<void> {
     this.consecutiveOverflowCompactions = 0;
+    if (hasToolContinuation) {
+      this.deferSoftAutoCompaction = true;
+      return;
+    }
     if (this.strategy.checkAfterStep) {
       this.checkAutoCompaction(false);
     }
@@ -787,20 +801,21 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     return this.begin({ source: 'auto' });
   }
 
-  private async block(signal?: AbortSignal, turnId?: number): Promise<void> {
-    const discarded = await this.waitForActiveCompaction(signal, turnId);
-    if (discarded && this.beginAutoCompaction()) {
-      await this.waitForActiveCompaction(signal, turnId);
+  private async block(signal?: AbortSignal, turnId?: number, hard = true): Promise<void> {
+    const discarded = await this.waitForActiveCompaction(signal, turnId, hard);
+    if (discarded && this.beginAutoCompaction(hard)) {
+      await this.waitForActiveCompaction(signal, turnId, hard);
     }
   }
 
   private async waitForActiveCompaction(
     signal: AbortSignal | undefined,
     turnId: number | undefined,
+    hard: boolean,
   ): Promise<boolean> {
     const active = this._compacting;
     if (active === null) return false;
-    active.blockedByTurn = true;
+    active.blockedByTurn = hard;
     this.propagateBlockingAbort(active, signal);
     void this.dispatcher.dispatch(
       new CompactionBlocked({ agentId: this.agent.agentId, turnId }),
@@ -811,6 +826,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     } catch (error) {
       if (this.wasBlockingWaitAborted(active, signal, error)) return false;
       if (active.historyChanged) return true;
+      if (!hard && active.trigger === 'auto') return false;
       throw error;
     }
   }

@@ -409,7 +409,7 @@ describe('FullCompaction', () => {
 
       model().script(
         withUsage(
-          { input: 84_800, output: 200 },
+          { input: 174_800, output: 200 },
           batch(
             call('Lookup', { query: 'one' }, { id: 'call_one' }),
             call('Lookup', { query: 'two' }, { id: 'call_two' }),
@@ -455,7 +455,7 @@ describe('FullCompaction', () => {
         expect.objectContaining({
           event: 'compaction.completed',
           args: expect.objectContaining({
-            result: expect.objectContaining({ compactedCount: 6, tokensBefore: 85_000 }),
+            result: expect.objectContaining({ compactedCount: 6, tokensBefore: 175_000 }),
           }),
         }),
       );
@@ -2676,6 +2676,109 @@ describe('FullCompaction', () => {
     },
   );
 
+  const earlyToolCompactionTest = base.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures(
+      { initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.5, reservedContextSize: 0 } } },
+      permissionModeServices('yolo'),
+    ),
+  );
+
+  earlyToolCompactionTest(
+    'lets Responses tool continuations consume fresh results before soft auto compaction',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 20_000 },
+        tools: ['mcp__srv__large_result'],
+      });
+      const models = (ctx as unknown as MutableKimiConfig).kimiConfig.models;
+      models![CATALOGUED_PROVIDER.model] = {
+        ...models![CATALOGUED_PROVIDER.model]!,
+        protocol: 'openai_responses',
+      };
+      ctx.notifyModelConfigChanged();
+      const largeResult = 'important-tool-result';
+      ctx.get(IAgentToolRegistryService).register(mcpTool('mcp__srv__large_result', {}, largeResult), { source: 'mcp' });
+      const stepOutcomes: Array<{ finishReason: string; toolCount: number }> = [];
+      ctx.get(IAgentLoopService).hooks.onDidFinishStep.register('test-observe-step', async (step, next) => {
+        stepOutcomes.push({ finishReason: step.finishReason, toolCount: step.tools.length });
+        await next();
+      });
+      model.script(
+        withUsage({ input: 13_000, output: 1 }, call('mcp__srv__large_result', {}, { id: 'call_large_result' })),
+        held('continuation', withUsage({ input: 13_500, output: 1 }, say('Consumed the fresh tool result.'))),
+      );
+      model.lane('compaction').script(say('Compacted after consuming the tool result.'));
+      const compacted = ctx.once('compaction.completed');
+      const turnEnded = ctx.untilTurnEnd();
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Inspect the large result' }] });
+      await model.hold('continuation').reached();
+
+      expect(stepOutcomes).toEqual([{ finishReason: 'completed', toolCount: 1 }]);
+      expect(model.requests('compaction')).toHaveLength(0);
+      const continuationTexts = model.requests('main')[1]!.view.messages.map((message) => message.text);
+      expect(continuationTexts.some((text) => text.includes(largeResult))).toBe(true);
+
+      model.hold('continuation').release();
+      await turnEnded;
+      await compacted;
+
+      expect(stepOutcomes).toEqual([
+        { finishReason: 'completed', toolCount: 1 },
+        { finishReason: 'completed', toolCount: 0 },
+      ]);
+      expect(model.requests('compaction')).toHaveLength(1);
+      const compactionTexts = model.requests('compaction')[0]!.view.messages.map((message) => message.text);
+      expect(compactionTexts.some((text) => text.includes('Consumed the fresh tool result.'))).toBe(true);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  earlyCompactionTest(
+    'keeps soft auto compaction failures non-blocking below the block ratio',
+    async ({ agent: ctx, model }) => {
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 600_000);
+      model.lane('compaction').script(held('failing-summary', httpError(400, { message: 'soft compaction failed' })));
+      model.script(say('Answer despite failed soft compaction.'));
+      const cancelled = ctx.once('compaction.cancelled');
+      const blocked = ctx.once('compaction.blocked');
+      const turnEnded = ctx.untilTurnEnd();
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Answer after failed soft compaction' }] });
+      await model.hold('failing-summary').reached();
+      await blocked;
+      expect(model.requests('main')).toHaveLength(0);
+
+      model.hold('failing-summary').release();
+      await cancelled;
+      const events = await turnEnded;
+
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: 'turn.ended',
+          args: expect.objectContaining({ turnId: 0, reason: 'completed' }),
+        }),
+      );
+      expect(model.requests('main')).toHaveLength(1);
+
+      ctx.appendExchange(2, 'old user two', 'old assistant two', 900_000);
+      model.lane('compaction').script(httpError(400, { message: 'hard compaction failed' }));
+      const hardTurnEnded = ctx.untilTurnEnd();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Blocked by hard compaction failure' }] });
+      const hardEvents = await hardTurnEnded;
+
+      expect(hardEvents).toContainEqual(
+        expect.objectContaining({
+          event: 'turn.ended',
+          args: expect.objectContaining({ turnId: 1, reason: 'failed' }),
+        }),
+      );
+      expect(model.requests('main')).toHaveLength(1);
+      await ctx.expectResumeMatches();
+    },
+  );
+
   earlyCompactionTest(
     'compacts again instead of cancelling the turn when the compaction it waits for is discarded',
     async ({ agent: ctx, model }) => {
@@ -4363,7 +4466,7 @@ function oauthTestAgentOptions(
 
 type MutableKimiConfig = {
   kimiConfig: {
-    models?: Record<string, { maxOutputSize?: number }>;
+    models?: Record<string, { maxOutputSize?: number; protocol?: 'openai_responses' }>;
   };
 };
 
@@ -4376,6 +4479,7 @@ function textMessage(role: 'user' | 'assistant', text: string): Message {
 function mcpTool(
   name: string,
   parameters: Record<string, unknown>,
+  output: string = 'mcp ok',
 ): ExecutableTool<Record<string, unknown>> {
   return {
     name,
@@ -4384,7 +4488,7 @@ function mcpTool(
     resolveExecution(): ToolExecution {
       return {
         approvalRule: name,
-        execute: async () => ({ output: 'mcp ok' }),
+        execute: async () => ({ output }),
       };
     },
   };
