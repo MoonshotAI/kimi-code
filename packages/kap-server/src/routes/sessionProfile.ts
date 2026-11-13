@@ -71,6 +71,7 @@ export async function updateSessionProfile(
     root: metadata.effectiveCwd,
     title: meta.title,
     lastPrompt: meta.lastPrompt,
+    forkedFrom: meta.forkedFrom,
     createdAt: meta.createdAt,
     updatedAt: meta.updatedAt,
     archived: meta.archived,

@@ -1347,6 +1347,7 @@ export function toWireSession(
     last_turn_outcome: lastTurnOutcome,
     archived: fields.archived,
     last_prompt: fields.lastPrompt,
+    forked_from: fields.forkedFrom,
     metadata: buildWireMetadata(fields.custom),
     git,
     worktree: sessionWorktreeWire(fields.custom),

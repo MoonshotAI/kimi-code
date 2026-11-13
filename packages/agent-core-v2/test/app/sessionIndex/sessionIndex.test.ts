@@ -2251,12 +2251,13 @@ describe('FileSessionIndex (read model)', () => {
     expect(docs.gets).toBe(0);
   });
 
-  it('re-projects summaries indexed before environment bindings were recorded', async () => {
+  it('re-projects summaries from an older index schema', async () => {
     await seedSession('remote', {
       createdAt: 1,
       updatedAt: 2,
       environmentId: 'dev-box',
       environmentCwd: '/remote/project',
+      forkedFrom: 'source-session',
     });
 
     const first = build();
@@ -2290,7 +2291,12 @@ describe('FileSessionIndex (read model)', () => {
     await second.prepare();
     const page = await second.listRecent({ projectIds: [projectId] });
     expect(page.items).toMatchObject([
-      { id: 'remote', environmentId: 'dev-box', environmentCwd: '/remote/project' },
+      {
+        id: 'remote',
+        environmentId: 'dev-box',
+        environmentCwd: '/remote/project',
+        forkedFrom: 'source-session',
+      },
     ]);
   });
 
