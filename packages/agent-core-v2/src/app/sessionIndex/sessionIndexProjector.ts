@@ -289,7 +289,7 @@ export class SessionIndexProjector {
       await yieldToEventLoop();
     }
     const manifest = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
-    if (manifest?.seq === generation) {
+    if (manifest?.seq === generation && manifest.schemaVersion === SESSION_INDEX_SCHEMA_VERSION) {
       await queryStore.setCheckpoint(
         SESSION_INDEX_MANIFEST,
         {

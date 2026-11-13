@@ -2513,50 +2513,12 @@ describe('FileSessionIndex (read model)', () => {
     expect(fileStorage.listCalls).toBe(2);
   });
 
-  it('serves files without re-projecting when the published schema version differs', async () => {
+  it('re-projects when the published checkpoint predates the current schema version', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
-    const newerVersion = SESSION_INDEX_SCHEMA_VERSION + 1;
-    const store = build();
-    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
-      seq: 4,
-      schemaVersion: newerVersion,
-      sourceSessionCount: 2,
-    });
-    const projector = (
-      store as unknown as { projector: { project: (generation: number) => Promise<unknown> } }
-    ).projector;
-    let projections = 0;
-    const project = projector.project.bind(projector);
-    projector.project = (generation: number) => {
-      projections += 1;
-      return project(generation);
-    };
-
-    const status = await store.prepare();
-    expect(status).toEqual({
-      state: 'degraded',
-      reason: 'schema mismatch',
-      degradedCount: 1,
-    });
-    expect(projections).toBe(0);
-    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
-      seq: 4,
-      schemaVersion: newerVersion,
-    });
-
-    const first = await store.listRecent({ projectIds: [projectId] });
-    expect(first.items.map((s) => s.id)).toEqual(['b', 'a']);
-    const second = await store.listRecent({ projectIds: [projectId] });
-    expect(second.items.map((s) => s.id)).toEqual(['b', 'a']);
-    expect(projections).toBe(0);
-    expect(store.status()).toEqual(status);
-    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
-      seq: 4,
-      schemaVersion: newerVersion,
-    });
-
+    const first = build();
+    await first.prepare();
     await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
@@ -2574,6 +2536,58 @@ describe('FileSessionIndex (read model)', () => {
       seq: 5,
       schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
     });
+  });
+
+  it('retries full projection after a failed schema upgrade before incremental reconciliation', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2, forkedFrom: 'source-a' });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+
+    const first = build();
+    await first.prepare();
+    const staleSummary = { ...(await first.get('a'))! };
+    delete (staleSummary as Record<string, unknown>)['forkedFrom'];
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    const previousSchema = SESSION_INDEX_SCHEMA_VERSION - 1;
+    const db = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE));
+    db
+      .prepare("UPDATE query_documents SET value = ? WHERE collection = '__checkpoint__' AND key = 'sessionIndex'")
+      .run(JSON.stringify({ seq: 1, schemaVersion: previousSchema, sourceSessionCount: 2 }));
+    db
+      .prepare("UPDATE query_documents SET value = ? WHERE collection = 'session' AND key = 'a'")
+      .run(JSON.stringify(staleSummary));
+    db.close();
+
+    class FlakyQueryStore extends SqliteQueryStore {
+      failNextBatch = false;
+      override async batch(ops: readonly WriteOp[]): Promise<void> {
+        if (this.failNextBatch) {
+          this.failNextBatch = false;
+          throw new Error('injected projection crash');
+        }
+        return super.batch(ops);
+      }
+    }
+    queryStoreCtor = FlakyQueryStore;
+    const second = build();
+    (queryStore as FlakyQueryStore).failNextBatch = true;
+
+    const failed = await second.prepare();
+    expect(failed.state).toBe('degraded');
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1, schemaVersion: previousSchema });
+
+    const projector = (second as unknown as { projector: { reconcile(g: number, t: 'manual'): Promise<unknown> } }).projector;
+    await projector.reconcile(1, 'manual');
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1, schemaVersion: previousSchema });
+
+    await second.reconcileNow();
+    expect(second.status()).toEqual({ state: 'ready', generation: 2, reason: undefined, degradedCount: 1 });
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 2, schemaVersion: SESSION_INDEX_SCHEMA_VERSION });
+    expect((await second.get('a'))?.forkedFrom).toBe('source-a');
+  });
   });
 
   it('reconciliation reads only the journaled sessions and refreshes the checkpoint', async () => {
