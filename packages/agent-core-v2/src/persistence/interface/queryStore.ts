@@ -79,6 +79,13 @@ export class QueryStoreRebuiltError extends Error {
   }
 }
 
+export class QueryStoreVersionMismatchError extends Error {
+  constructor(readonly version: number) {
+    super(`query-store schema version ${version} does not match the supported version`);
+    this.name = 'QueryStoreVersionMismatchError';
+  }
+}
+
 export interface ColumnBounds {
   readonly gt?: number;
   readonly gte?: number;
@@ -109,6 +116,7 @@ export interface IQueryStore {
   getMany<T>(collection: string, keys: readonly string[]): Promise<Map<string, T>>;
   query<T>(collection: string): IQuery<T>;
   pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>>;
+  count(collection: string, filter?: QueryFilter): Promise<number>;
   ensureIndex(collection: string, def: IndexDef): Promise<void>;
   listKeys(collection: string): Promise<readonly string[]>;
   dropCollection(collection: string): Promise<void>;

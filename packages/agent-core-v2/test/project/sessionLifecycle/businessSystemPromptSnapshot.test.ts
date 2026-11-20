@@ -13,7 +13,7 @@ import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorSe
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
-import { drainQueryStoreDisposals } from '#/persistence/backends/minidb/miniDbQueryStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';

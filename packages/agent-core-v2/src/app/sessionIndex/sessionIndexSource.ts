@@ -321,3 +321,93 @@ export async function mapBounded<T, R>(
   await Promise.all(workers);
   return out;
 }
+
+export class SessionScanCache {
+  private readonly entries = new Map<string, SessionScanCacheEntry>();
+  private readonly inflight = new Map<string, Promise<SessionSummary | undefined>>();
+  private warmPromise: Promise<void> | undefined;
+
+  constructor(
+    private readonly storage: IFileSystemStorageService,
+    private readonly docs: IAtomicDocumentStore,
+    private readonly sessionsScope: string,
+  ) {}
+
+  invalidate(sessionId?: string): void {
+    if (sessionId === undefined) {
+      this.entries.clear();
+      this.inflight.clear();
+      return;
+    }
+    this.entries.delete(sessionId);
+    this.inflight.delete(sessionId);
+  }
+
+  async resolve(
+    workspaceId: string,
+    sessionId: string,
+    primaryDir: string | undefined,
+  ): Promise<SessionSummary | undefined> {
+    this.warmPromise ??= readSessionScanCache(this.storage, this.sessionsScope).then((persisted) => {
+      for (const [id, entry] of persisted) {
+        if (!this.entries.has(id)) this.entries.set(id, entry);
+      }
+    });
+    await this.warmPromise;
+    const stat = await statSessionStateFile(this.storage, this.sessionsScope, workspaceId, sessionId);
+    if (stat === undefined) {
+      this.entries.delete(sessionId);
+      return undefined;
+    }
+    const cached = this.entries.get(sessionId);
+    if (
+      cached !== undefined &&
+      cached.ws === workspaceId &&
+      cached.meta === stat.meta &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.primaryDir === primaryDir
+    ) {
+      return normalizeSessionDirs(cached.summary);
+    }
+    const pending = this.inflight.get(sessionId);
+    if (pending !== undefined) return pending;
+    const read = readSessionSummary(
+      this.docs,
+      this.sessionsScope,
+      workspaceId,
+      sessionId,
+      primaryDir,
+    )
+      .then((summary) => {
+        if (summary === undefined) {
+          this.entries.delete(sessionId);
+          return undefined;
+        }
+        this.entries.set(sessionId, {
+          ws: workspaceId,
+          meta: stat.meta,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          primaryDir,
+          summary,
+        });
+        return summary;
+      })
+      .finally(() => {
+        this.inflight.delete(sessionId);
+      });
+    this.inflight.set(sessionId, read);
+    return read;
+  }
+
+  prune(validIds: ReadonlySet<string>): void {
+    for (const id of this.entries.keys()) {
+      if (!validIds.has(id)) this.entries.delete(id);
+    }
+  }
+
+  persist(): Promise<void> {
+    return writeSessionScanCache(this.storage, this.sessionsScope, this.entries);
+  }
+}

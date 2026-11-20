@@ -182,7 +182,6 @@ export const test = base.extend<Options & Fixtures>({
     const env = testEnv({
       set: {
         ELECTRON_RUN_AS_NODE: undefined,
-        KIMI_CODE_SEARCH_WORKER: undefined,
         KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined,
         ...osHomeEnv(osHome),
         ...networkGuardEnv(networkLog, [...kimiServiceStubs(), OFFLINE_MODELS_DEV]),
