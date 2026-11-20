@@ -77,7 +77,7 @@ async function main() {
 
   if (!options.dryRun) {
     console.log('Building the extension once before packaging all targets...');
-    buildExtension();
+    await buildExtension();
   }
 
   const packVsix = options.dryRun ? undefined : loadVscePack();
@@ -109,7 +109,7 @@ async function main() {
   }
 }
 
-function buildExtension() {
+async function buildExtension() {
   runLocalCli('tsdown', 'tsdown', ['--config', 'tsdown.config.ts'], { cwd: extensionRoot });
   runLocalCli('vite', 'vite', ['build', '--config', 'webview-ui/vite.config.ts'], {
     cwd: extensionRoot,

@@ -197,6 +197,7 @@ function verifyForbiddenFiles(files) {
     if (
       lower.includes('kimi-agent-sdk') ||
       lower.includes('download-cli') ||
+      lower.includes('better-sqlite3') ||
       lower.includes('/bin/kimi/') ||
       /(^|\/)uv(?:\.exe)?$/.test(lower)
     ) {

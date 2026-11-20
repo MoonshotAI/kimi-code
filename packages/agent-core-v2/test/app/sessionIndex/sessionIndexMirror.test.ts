@@ -17,16 +17,18 @@ import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import {
+  SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
-  sessionCollection,
-  sessionCountersCollection,
-  type SessionWorkspaceCounts,
+  SESSION_INDEX_SCHEMA_VERSION,
 } from '#/app/sessionIndex/sessionIndexModel';
 import {
   drainSessionIndexMirror,
   SessionIndexMirror,
 } from '#/app/sessionIndex/sessionIndexMirrorService';
-import { drainQueryStoreDisposals, MiniDbQueryStore } from '#/persistence/backends/minidb/miniDbQueryStore';
+import {
+  drainQueryStoreDisposals,
+  SqliteQueryStore,
+} from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { IQueryStore } from '#/persistence/interface/queryStore';
@@ -69,7 +71,7 @@ describe('SessionIndexMirror', () => {
     registerScopedService(
       LifecycleScope.App,
       IQueryStore,
-      MiniDbQueryStore,
+      SqliteQueryStore,
       ScopeActivation.OnDemand,
       'storage',
     );
@@ -85,7 +87,10 @@ describe('SessionIndexMirror', () => {
   });
 
   async function publishGeneration(): Promise<void> {
-    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { seq: GENERATION });
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: GENERATION,
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
   }
 
   function build(
@@ -107,7 +112,7 @@ describe('SessionIndexMirror', () => {
     return mirror;
   }
 
-  it('coalesces updates per session and drains summaries with counters', async () => {
+  it('coalesces updates per session and drains summaries with SQL counts', async () => {
     build();
     await publishGeneration();
 
@@ -120,38 +125,25 @@ describe('SessionIndexMirror', () => {
     expect(mirror.pending()).toEqual([]);
 
     const stored = await queryStore.getMany<{ title?: string; archived: boolean }>(
-      sessionCollection(GENERATION),
+      SESSION_COLLECTION,
       ['a', 'b'],
     );
     expect(stored.get('a')).toMatchObject({ title: 'latest', archived: false });
     expect(stored.get('b')).toMatchObject({ archived: true });
-
-    const counters = await queryStore.getMany<SessionWorkspaceCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 1, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: false })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE })).toBe(2);
   });
 
   it('tracks archive transitions against the stored summary', async () => {
     build();
     await publishGeneration();
-    await queryStore.put(sessionCollection(GENERATION), 'a', summary('a'), {
-      columns: { updatedAt: 2 },
-    });
-    await queryStore.put(sessionCountersCollection(GENERATION), WORKSPACE, {
-      active: 1,
-      archived: 0,
-    } satisfies SessionWorkspaceCounts);
+    await queryStore.put(SESSION_COLLECTION, 'a', summary('a'));
 
     mirror.record(summary('a', { archived: true, updatedAt: 9 }));
     await mirror.drain();
 
-    const counters = await queryStore.getMany<SessionWorkspaceCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 0, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: false })).toBe(0);
+    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: true })).toBe(1);
   });
 
   it('is a no-op when the read model is disabled', async () => {
@@ -187,6 +179,7 @@ describe('SessionIndexMirror', () => {
     const elapsed = performance.now() - t0;
     expect(elapsed).toBeLessThan(500);
     expect(mirror.pending().length).toBe(600);
+    await mirror.drain();
   }, 10_000);
 
   it('keeps entries queued when no generation is published yet', async () => {
@@ -194,6 +187,14 @@ describe('SessionIndexMirror', () => {
     mirror.record(summary('a'));
     await mirror.drain();
     expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: GENERATION,
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION + 1,
+    });
+    await mirror.drain();
+    expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toBeUndefined();
   });
 
   it('retries a failed flush instead of dropping entries', async () => {
@@ -216,7 +217,7 @@ describe('SessionIndexMirror', () => {
 
     await mirror.drain();
     expect(mirror.pending()).toEqual([]);
-    expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toMatchObject({
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({
       id: 'a',
     });
   });
