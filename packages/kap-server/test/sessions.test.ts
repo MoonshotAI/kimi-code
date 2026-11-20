@@ -4315,7 +4315,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
   });
 });
 
-describe('server-v2 /api/v1/sessions (minidb read model)', () => {
+describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
   let base: string;
@@ -4438,8 +4438,8 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
     await (server as RunningServer).close();
     server = undefined;
-    await rm(join(home as string, 'cache', 'query-store'), { recursive: true, force: true });
-    await writeFile(join(home as string, 'cache', 'query-store'), 'sabotage', 'utf8');
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
+    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

@@ -1,8 +1,6 @@
-import { fileURLToPath } from 'node:url';
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
-import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
   startServer,
   createServerLogger,
@@ -52,7 +50,6 @@ export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
   const bashEnv = await resolveWindowsBashEnv();
-  configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
   const envProxyInstalled = installGlobalProxyDispatcher();
   const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
   const homeDir = resolveKimiHome();
