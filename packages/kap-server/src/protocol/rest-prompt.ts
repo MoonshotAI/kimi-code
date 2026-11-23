@@ -67,6 +67,11 @@ export const promptItemSchema = z.object({
 });
 export type PromptItem = z.infer<typeof promptItemSchema>;
 
+export const promptListQuerySchema = z.object({
+  include_audio: z.enum(['true', 'false']).optional(),
+});
+export type PromptListQuery = z.infer<typeof promptListQuerySchema>;
+
 export const promptListResponseSchema = z.object({
   active: promptItemSchema.nullable(),
   queued: z.array(promptItemSchema),

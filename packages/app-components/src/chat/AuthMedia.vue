@@ -5,7 +5,7 @@ import { getClientApi } from '@moonshot-ai/app-client/client';
 const props = withDefaults(
   defineProps<{
     url: string;
-    kind: 'image' | 'video';
+    kind: 'image' | 'video' | 'audio';
     alt?: string;
     fileId?: string;
     sessionId?: string;
@@ -95,6 +95,15 @@ onBeforeUnmount(() => {
     :muted="muted"
     playsinline
     preload="metadata"
+  />
+  <audio
+    v-else-if="kind === 'audio'"
+    ref="mediaEl"
+    :class="mediaClass"
+    :src="resolvedUrl || undefined"
+    :controls="controls"
+    :aria-label="alt || undefined"
+    preload="none"
   />
   <img
     v-else

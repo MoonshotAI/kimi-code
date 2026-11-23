@@ -44,6 +44,7 @@ import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
+import AuthMedia from './AuthMedia.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
@@ -1423,7 +1424,11 @@ function fileAttachments(turn: ChatTurn): TurnAttachment[] {
   const atts = turn.attachments ?? [];
   const snapshot = turnSnapshot(turn);
   return (snapshot === undefined ? stripInlineAttachments(turn.text, atts) : stripSnapshotAttachments(snapshot, atts))
-    .filter((att) => !isMediaAttachment(att));
+    .filter((att) => !isMediaAttachment(att) && att.kind !== 'audio');
+}
+
+function audioAttachments(turn: ChatTurn): TurnAttachment[] {
+  return (turn.attachments ?? []).filter((att) => att.kind === 'audio');
 }
 
 const mediaLightbox = ref<ToolMedia | null>(null);
@@ -1591,6 +1596,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :label="t('composer.mediaAttachments')"
               @activate="(att, img) => openRailMedia(att, img, turn.id)"
             />
+            <div v-if="audioAttachments(turn).length > 0" class="u-audios">
+              <AuthMedia
+                v-for="(att, ai) in audioAttachments(turn)"
+                :key="ai"
+                :url="att.url"
+                kind="audio"
+                :file-id="att.fileId"
+                :session-id="att.sessionId"
+                media-class="u-audio"
+                :alt="att.name"
+              />
+            </div>
             <div v-if="fileAttachments(turn).length > 0" class="u-atts">
               <template v-for="(att, ai) in fileAttachments(turn)" :key="ai">
                 <button
@@ -2717,6 +2734,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   flex-wrap: wrap;
   gap: var(--space-1-5);
   margin-bottom: var(--space-2);
+}
+.u-audios {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-2);
+}
+.u-audio {
+  width: 100%;
+  max-width: 360px;
 }
 .u-media-rail {
   margin-bottom: var(--space-2);

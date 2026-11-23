@@ -4389,6 +4389,29 @@
           {
             "additionalProperties": false,
             "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/MessageContentImageSource"
+              },
+              "type": {
+                "enum": [
+                  "audio"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "file_id": {
                 "minLength": 1,
                 "type": "string"
@@ -4618,6 +4641,28 @@
           },
           {
             "$ref": "#/components/schemas/PostSessionsSkillsRequestAttachmentVideo"
+          },
+          {
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/PostSessionsSkillsRequestAttachmentImageSource"
+              },
+              "type": {
+                "enum": [
+                  "audio"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "source"
+            ],
+            "type": "object"
           },
           {
             "$ref": "#/components/schemas/PostSessionsSkillsRequestAttachmentFile"
@@ -11569,6 +11614,12 @@
                           "additionalProperties": false,
                           "properties": {
                             "agent_close": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
+                            "audio_content": {
                               "enum": [
                                 true
                               ],
@@ -18630,6 +18681,18 @@
         "description": "List the active prompt and queued prompts for a session",
         "operationId": "listPrompts",
         "parameters": [
+          {
+            "in": "query",
+            "name": "include_audio",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "session_id",

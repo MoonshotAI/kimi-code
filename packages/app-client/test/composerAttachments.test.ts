@@ -611,6 +611,33 @@ describe('editRefillAttachments (the edit&resend positional rebuild)', () => {
     expect(editRefillAttachments({ attachments: [f1, img, f2] })).toEqual([f1, img, f2]);
     expect(editRefillAttachments({})).toEqual([]);
   });
+
+  it('preserves audio attachments on edit refill as file pills instead of dropping them', () => {
+    const audio: TurnAttachment = {
+      kind: 'audio',
+      url: '/api/v1/sessions/s_1/media/f_audio',
+      fileId: 'f_audio',
+      sessionId: 's_1',
+      name: 'tone.wav',
+      mediaType: 'audio/wav',
+    };
+    const refill = editRefillAttachments({ attachments: [audio] });
+    expect(refill).toEqual([audio]);
+
+    const entries = seedEntriesForTurnAttachments(refill);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      attId: '1',
+      key: 'blob:s_1:f_audio',
+      kind: 'file',
+      name: 'tone.wav',
+      mediaType: 'audio/wav',
+      fileId: 'f_audio',
+      sessionId: 's_1',
+      uploading: false,
+    });
+    expect(unreferencedSeedFiles(refill, new Set())).toEqual([{ att: audio, ordinal: 1 }]);
+  });
 });
 
 describe('applyEntryPatch (the history-browse snapshot updater)', () => {

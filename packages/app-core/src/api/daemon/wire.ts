@@ -105,6 +105,7 @@ import type {
   taskStateSchema,
   todoEventMessageSchema,
   videoContentSchema,
+  audioContentSchema,
   worktreeBaseSchema,
   worktreeHeldPromptSchema,
   worktreeRiskSchema,
@@ -238,9 +239,10 @@ export type WireFileContent = Omit<z.infer<typeof fileContentSchema>, 'file_id' 
 };
 
 export type WireMessageContent =
-  | Exclude<z.infer<typeof messageContentSchema>, { type: 'image' | 'video' | 'file' }>
+  | Exclude<z.infer<typeof messageContentSchema>, { type: 'image' | 'video' | 'audio' | 'file' }>
   | (Omit<z.infer<typeof imageContentSchema>, 'source'> & { source: WireImageSource })
   | (Omit<z.infer<typeof videoContentSchema>, 'source'> & { source: WireImageSource })
+  | (Omit<z.infer<typeof audioContentSchema>, 'source'> & { source: WireImageSource })
   | WireFileContent;
 
 export type WirePromptSubmission = Omit<z.infer<typeof promptSubmissionSchema>, 'content'> & {

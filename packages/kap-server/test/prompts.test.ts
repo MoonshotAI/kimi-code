@@ -1149,6 +1149,68 @@ describe('server-v2 /api/v1 prompts', () => {
     await expectSessionMedia(server!, id, `${uploaded.data.id}.mp4`, videoBytes);
   });
 
+  it('carries an uploaded audio into the prompt as a session media reference', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const audioBytes = Buffer.from('tiny fake wav bytes');
+    const uploaded = await uploadFile(audioBytes, 'audio/wav', 'clip.wav');
+
+    const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [
+        { type: 'text', text: 'what is said in this audio?' },
+        { type: 'audio', source: { kind: 'file', file_id: uploaded.id } },
+      ],
+    });
+    expect(submitted.body.code).toBe(0);
+
+    const content = submitted.body.data.content as Array<Record<string, unknown>>;
+    expect(content).toEqual([
+      { type: 'text', text: 'what is said in this audio?' },
+      { type: 'audio', source: { kind: 'session_media', file_id: uploaded.id } },
+    ]);
+
+    await expectSessionMedia(server!, id, `${uploaded.id}.wav`, audioBytes);
+  });
+
+  it('materializes large base64 audio into session media instead of journaling inline data', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const audioBytes = Buffer.alloc(8192, 0x41);
+
+    const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [
+        { type: 'text', text: 'transcribe this clip' },
+        { type: 'audio', source: { kind: 'base64', media_type: 'audio/wav', data: audioBytes.toString('base64') }, name: 'tone.wav' },
+      ],
+    });
+    expect(submitted.body.code).toBe(0);
+
+    const content = submitted.body.data.content as Array<Record<string, unknown>>;
+    const audioPart = content.find((part) => part['type'] === 'audio') as {
+      source: { kind: string; file_id: string };
+    };
+    expect(audioPart.source.kind).toBe('session_media');
+    await expectSessionMedia(server!, id, `${audioPart.source.file_id}.wav`, audioBytes);
+
+    const listed = await call<{ active?: { content?: unknown[] } | null; queued: Array<{ content: unknown[] }> }>(
+      'GET',
+      `/api/v1/sessions/${id}/prompts?include_audio=true`,
+    );
+    expect(listed.body.code).toBe(0);
+
+    const session = getLiveSessionById(server!.core.accessor, id);
+    const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    await vi.waitFor(() => {
+      const history = main.accessor.get(IAgentLoopService).history();
+      const prompt = history.find((msg) => msg.role === 'user' && msg.content.some((part) => part.type === 'audio_url'));
+      expect(prompt).toBeDefined();
+      const serialized = JSON.stringify(prompt);
+      expect(serialized).toContain('kimi-file://');
+      expect(serialized).not.toContain('blobref:');
+      expect(serialized).not.toContain('data:audio/wav;base64,');
+    });
+  });
+
   it('carries an oversized uploaded image into the prompt as a lossless session media reference', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);

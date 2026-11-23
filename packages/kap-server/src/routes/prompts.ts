@@ -45,6 +45,7 @@ import {
   promptAbortResponseSchema,
   promptIdSchema,
   promptItemSchema,
+  promptListQuerySchema,
   promptListResponseSchema,
   promptSteerRequestSchema,
   promptSteerResultSchema,
@@ -165,6 +166,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       method: 'GET',
       path: '/sessions/{session_id}/prompts',
       params: sessionIdParamSchema,
+      querystring: promptListQuerySchema,
       success: { data: promptListResponseSchema },
       errors: {
         [ErrorCode.SESSION_NOT_FOUND]: {},
@@ -177,7 +179,9 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
     async (req, reply) => {
       try {
         const { session_id } = req.params;
-        const result = projectPromptList((await resolvePrompt(core, session_id)).prompt);
+        const result = projectPromptList((await resolvePrompt(core, session_id)).prompt, {
+          includeAudio: req.query.include_audio === 'true',
+        });
         reply.send(okEnvelope(result, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -465,14 +469,14 @@ async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
   reply.send(okEnvelope({ aborted: true }, req.id));
 }
 
-function projectPromptList(loop: IAgentLoopService) {
+function projectPromptList(loop: IAgentLoopService, options?: { readonly includeAudio?: boolean }) {
   const snapshot = loop.snapshot();
   const active =
     snapshot.activePromptId === undefined
       ? undefined
       : loop.promptSnapshot(snapshot.activePromptId);
   return {
-    active: active === undefined ? null : projectPromptSnapshot(active),
+    active: active === undefined ? null : projectPromptSnapshot(active, options),
     queued: snapshot.queue
       .map((item) => {
         const { attributes: _attributes, ...coreMessage } = item;
@@ -482,7 +486,7 @@ function projectPromptList(loop: IAgentLoopService) {
           createdAt: item.attributes?.createdAt ?? '',
           state: 'pending',
           message: { ...coreMessage, origin: item.attributes?.origin as PromptOrigin | undefined },
-        });
+        }, options);
       }),
   };
 }
@@ -493,7 +497,7 @@ export function projectPromptSnapshot(prompt: {
   readonly createdAt: string;
   readonly state: PromptState;
   readonly message: ContextMessage;
-}): PromptItem {
+}, options?: { readonly includeAudio?: boolean }): PromptItem {
   const status = prompt.state === 'running' || prompt.state === 'steered'
     ? 'running'
     : prompt.state === 'blocked' || prompt.state === 'failed' ? prompt.state : 'queued';
@@ -502,7 +506,7 @@ export function projectPromptSnapshot(prompt: {
     prompt_id: prompt.id,
     user_message_id: prompt.userMessageId,
     status,
-    content: projectUserContent(prompt.message),
+    content: projectUserContent(prompt.message, options),
     created_at: prompt.createdAt,
     metadata: origin?.kind === 'user' || origin?.kind === 'skill_activation' ? origin.clientMetadata?.[0] : undefined,
   };
@@ -629,7 +633,9 @@ export async function runPromptSubmission(
           prompt_id: result.prompt_id,
           user_message_id: result.prompt_id,
           status: result.state,
-          content: projectPromptContentParts(parts),
+          content: projectPromptContentParts(parts, {
+            includeAudio: submission.content.some((part) => part.type === 'audio'),
+          }),
           created_at: result.created_at,
           metadata: clientMetadata?.[0],
         };
@@ -699,7 +705,9 @@ export async function runPromptSubmission(
         () => staging?.discard(),
         () => staging?.discard(),
       );
-      const projected = projectPromptSnapshot(resolved.prompt.promptSnapshot(submitted.id)!);
+      const projected = projectPromptSnapshot(resolved.prompt.promptSnapshot(submitted.id)!, {
+        includeAudio: submission.content.some((part) => part.type === 'audio'),
+      });
       const terminalStatus = projected.status === 'blocked' || projected.status === 'failed' ? projected.status : undefined;
       return {
         ...projected,
