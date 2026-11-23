@@ -468,6 +468,87 @@ describe('AgentMediaResolverService video strategy', () => {
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
+  it('does not reuse a protocol-specific text fallback when switching protocols under one provider', async () => {
+    const canonical = await plantCanonical(FILE_ID, '.mp4', MP4_MAGIC_BYTES);
+    const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: MP4_MAGIC_BYTES }]]), sessionDir);
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
+
+    const openAi = await resolveMedia(
+      res,
+      [message],
+      requester({ protocol: 'openai', providerType: 'custom', uploadVideo: undefined }),
+    );
+    expect(firstPart(openAi)).toEqual({ type: 'text', text: `<video path="${canonical}"></video>` });
+
+    const anthropic = await resolveMedia(
+      res,
+      [message],
+      requester({ protocol: 'anthropic', providerType: 'custom', uploadVideo: undefined }),
+    );
+    expect(anthropic[0]!.content).toContainEqual({
+      type: 'video_url',
+      videoUrl: { url: `data:video/mp4;base64,${MP4_MAGIC_BYTES.toString('base64')}` },
+    });
+  });
+
+  it('recovers an unlisted video MIME from session media metadata when the filename has no known suffix', async () => {
+    const tsBytes = Buffer.concat([Buffer.from([0x47, 0x40, 0x00, 0x10]), Buffer.alloc(184, 0xff)]);
+    const store: ISessionMediaStore = {
+      ...stubMediaStore(sessionDir),
+      open: async (fileId) =>
+        fileId === FILE_ID
+          ? {
+              name: 'attachment.bin',
+              mediaType: 'video/mp2t',
+              size: tsBytes.length,
+              stream: async function* () { yield tsBytes; },
+            }
+          : undefined,
+    };
+    const uploadVideo = vi.fn(async (): Promise<VideoURLPart> => msPart('ts-1'));
+    const res = resolver(new Map([[FILE_ID, { name: 'attachment.bin', bytes: tsBytes }]]), sessionDir, store);
+
+    const out = await resolveMedia(res, [videoMessage(buildDaemonFileUrl(FILE_ID))], requester({ uploadVideo }));
+
+    expect(out[0]!.content).toContainEqual(msPart('ts-1'));
+    expect(uploadVideo).toHaveBeenCalledWith(
+      expect.objectContaining({ mimeType: 'video/mp2t' }),
+      expect.anything(),
+    );
+  });
+
+  it('keeps inline video base64 out of media.resolved and does not memoize oversized inline videos', async () => {
+    const bigBytes = Buffer.concat([MP4_MAGIC_BYTES, Buffer.alloc(9 * 1024 * 1024)]);
+    const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: bigBytes }]]);
+    const counting = countingFileService(files);
+    const states = new AgentStateService();
+    const res = new AgentMediaResolverService(
+      counting.service,
+      blobStore(),
+      telemetry,
+      states,
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
+      stubImageLimits(),
+      stubSessionContext,
+    );
+    const req = requester({ protocol: 'anthropic', providerType: 'custom', uploadVideo: undefined });
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
+
+    const first = await resolveMedia(res, [message], req);
+    const second = await resolveMedia(res, [message], req);
+
+    expect(first[0]!.content.some((part) => part.type === 'video_url')).toBe(true);
+    expect(second[0]!.content).toEqual(first[0]!.content);
+    expect(counting.gets).toBe(2);
+    for (const part of states.get(mediaResolvedKey).values()) {
+      expect(part.type).not.toBe('video_url');
+    }
+  });
+
   it('reuses a persisted upload across resolver instances without re-uploading', async () => {
     const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]);
     const blobs = blobStore();
@@ -700,6 +781,90 @@ describe('AgentMediaResolverService video strategy', () => {
 
     expect(firstPart(out)).toEqual(msPart('prov-1'));
     expect(upload).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AgentMediaResolverService audio strategy', () => {
+  const AUDIO_BYTES = Buffer.from('fake wav bytes');
+  const AUDIO_CAPABILITY_HINT =
+    '[audio omitted: the current model does not support audio input; use a model with audio input capability or convert the file to text]';
+
+  function audioMessage(url: string): Message {
+    return { role: 'user', content: [{ type: 'audio_url', audioUrl: { url } }] };
+  }
+
+  it('inlines a kimi-file audio reference as a base64 data url for an audio-capable model', async () => {
+    const res = resolver(new Map([[FILE_ID, { name: 'clip.wav', bytes: AUDIO_BYTES }]]));
+    const message = audioMessage(buildDaemonFileUrl(FILE_ID));
+
+    const first = await resolveMedia(res, [message], requester({ audioIn: true }));
+    const second = await resolveMedia(res, [message], requester({ audioIn: true }));
+
+    const expected = {
+      type: 'audio_url',
+      audioUrl: { url: `data:audio/wav;base64,${AUDIO_BYTES.toString('base64')}` },
+    };
+    expect(first[0]!.content).toContainEqual(expected);
+    expect(second[0]!.content).toContainEqual(expected);
+  });
+
+  it('recovers an unlisted audio MIME from session media metadata when the filename has no known suffix', async () => {
+    const store: ISessionMediaStore = {
+      ...stubMediaStore(sessionDir),
+      open: async (fileId) =>
+        fileId === FILE_ID
+          ? {
+              name: 'attachment.bin',
+              mediaType: 'audio/x-wav',
+              size: AUDIO_BYTES.length,
+              stream: async function* () { yield AUDIO_BYTES; },
+            }
+          : undefined,
+    };
+    const res = resolver(new Map([[FILE_ID, { name: 'attachment.bin', bytes: AUDIO_BYTES }]]), sessionDir, store);
+
+    const out = await resolveMedia(res, [audioMessage(buildDaemonFileUrl(FILE_ID))], requester({ audioIn: true }));
+
+    expect(out[0]!.content).toContainEqual({
+      type: 'audio_url',
+      audioUrl: { url: `data:audio/x-wav;base64,${AUDIO_BYTES.toString('base64')}` },
+    });
+  });
+
+  it('degrades to a capability hint when the current model cannot accept audio', async () => {
+    const canonical = await plantCanonical(FILE_ID, '.wav', AUDIO_BYTES);
+    const res = resolver(new Map([[FILE_ID, { name: 'clip.wav', bytes: AUDIO_BYTES }]]), sessionDir);
+    const message = audioMessage(buildDaemonFileUrl(FILE_ID));
+
+    const capable = await resolveMedia(res, [message], requester({ audioIn: true }));
+    expect(capable[0]!.content.some((part) => part.type === 'audio_url')).toBe(true);
+
+    const incapable = await resolveMedia(res, [message], requester({ audioIn: false }));
+    expect(firstPart(incapable)).toEqual({
+      type: 'text',
+      text: `${AUDIO_CAPABILITY_HINT}\n<audio path="${canonical}"></audio>`,
+    });
+  });
+
+  it('degrades to a path tag when the stored file is not recognizable audio', async () => {
+    const canonical = await plantCanonical(FILE_ID, '.bin', AUDIO_BYTES);
+    const res = resolver(new Map([[FILE_ID, { name: 'blob.bin', bytes: AUDIO_BYTES }]]), sessionDir);
+
+    const out = await resolveMedia(res, [audioMessage(buildDaemonFileUrl(FILE_ID))], requester({ audioIn: true }));
+
+    expect(firstPart(out)).toEqual({
+      type: 'text',
+      text: `<audio path="${canonical}"></audio>`,
+    });
+  });
+
+  it('degrades to the unavailable text when the reference is stale', async () => {
+    const res = resolver(new Map());
+    const out = await resolveMedia(res, [audioMessage(buildDaemonFileUrl('missing'))], requester({ audioIn: true }));
+    expect(firstPart(out)).toEqual({
+      type: 'text',
+      text: '[audio omitted: the uploaded file is no longer available]',
+    });
   });
 });
 
@@ -2092,6 +2257,32 @@ describe('AgentMediaResolverService request media budget', () => {
 
     const again = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('v1'))], req);
     expect(again[0]!.content[0]).toEqual(msPart('prov-1'));
+  });
+
+  it('releases a budget drop once the media resolves without inline bytes', async () => {
+    const bigVideo = (size: number): Buffer =>
+      Buffer.concat([MP4_MAGIC_BYTES, Buffer.alloc(size - MP4_MAGIC_BYTES.length)]);
+    const files = new Map([
+      ['v1', { name: 'v1.mp4', bytes: bigVideo(12 * ONE_MIB) }],
+      ['v2', { name: 'v2.mp4', bytes: bigVideo(4 * ONE_MIB) }],
+    ]);
+    await plantCanonical('v1', '.mp4', files.get('v1')!.bytes);
+    const res = budgetResolver(files);
+    const messages = ['v1', 'v2'].map((id) => videoMessage(buildDaemonFileUrl(id)));
+
+    const dropped = await resolveMedia(
+      res,
+      messages,
+      requester({ protocol: 'anthropic', providerType: 'custom', uploadVideo: undefined }),
+    );
+    expect(dropped[0]!.content[0]!.type).toBe('text');
+    expect(dropped[1]!.content.some((part) => part.type === 'video_url')).toBe(true);
+
+    const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-v1'));
+    const recovered = await resolveMedia(res, messages, requester({ uploadVideo: upload }));
+
+    expect(recovered[0]!.content).toContainEqual(msPart('prov-v1'));
+    expect(recovered[1]!.content.some((part) => part.type === 'video_url')).toBe(true);
   });
 });
 

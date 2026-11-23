@@ -34,6 +34,9 @@ export const VIDEO_MIME_BY_SUFFIX: Readonly<Record<string, string>> = Object.fre
   '.flv': 'video/x-flv',
   '.3gp': 'video/3gpp',
   '.3g2': 'video/3gpp2',
+  '.ts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.mts': 'video/mp2t',
 });
 
 export const AUDIO_MIME_BY_SUFFIX: Readonly<Record<string, string>> = Object.freeze({
@@ -53,6 +56,16 @@ const IMAGE_EXT_BY_MIME = invertMimeBySuffix(IMAGE_MIME_BY_SUFFIX);
 const VIDEO_EXT_BY_MIME = invertMimeBySuffix(VIDEO_MIME_BY_SUFFIX);
 const AUDIO_EXT_BY_MIME = invertMimeBySuffix(AUDIO_MIME_BY_SUFFIX);
 
+const MEDIA_EXT_BY_MIME_ALIAS: Readonly<Record<string, string>> = Object.freeze({
+  'audio/x-wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/x-pn-wav': '.wav',
+  'audio/3gpp': '.3gp',
+  'audio/3gpp2': '.3g2',
+  'audio/x-m4a': '.m4a',
+  'audio/x-flac': '.flac',
+});
+
 function invertMimeBySuffix(table: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const [suffix, mime] of Object.entries(table)) {
@@ -64,7 +77,7 @@ function invertMimeBySuffix(table: Readonly<Record<string, string>>): Readonly<R
 export function mediaExtensionForMime(mimeType: string): string | undefined {
   const semi = mimeType.indexOf(';');
   const base = (semi === -1 ? mimeType : mimeType.slice(0, semi)).trim().toLowerCase();
-  return VIDEO_EXT_BY_MIME[base] ?? IMAGE_EXT_BY_MIME[base] ?? AUDIO_EXT_BY_MIME[base];
+  return VIDEO_EXT_BY_MIME[base] ?? IMAGE_EXT_BY_MIME[base] ?? AUDIO_EXT_BY_MIME[base] ?? MEDIA_EXT_BY_MIME_ALIAS[base];
 }
 
 export function mediaKindOfPart(part: ContentPart): 'image' | 'video' | 'audio' | undefined {
@@ -109,7 +122,7 @@ export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
 
 export function daemonFileRefFromPart(
   part: ContentPart,
-): { readonly kind: 'image' | 'video'; readonly ref: DaemonFileRef } | undefined {
+): { readonly kind: 'image' | 'video' | 'audio'; readonly ref: DaemonFileRef } | undefined {
   if (part.type === 'image_url') {
     const ref = parseDaemonFileUrl(part.imageUrl.url);
     return ref === undefined ? undefined : { kind: 'image', ref };
@@ -117,6 +130,10 @@ export function daemonFileRefFromPart(
   if (part.type === 'video_url') {
     const ref = parseDaemonFileUrl(part.videoUrl.url);
     return ref === undefined ? undefined : { kind: 'video', ref };
+  }
+  if (part.type === 'audio_url') {
+    const ref = parseDaemonFileUrl(part.audioUrl.url);
+    return ref === undefined ? undefined : { kind: 'audio', ref };
   }
   return undefined;
 }
