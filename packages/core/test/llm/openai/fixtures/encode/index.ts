@@ -5,6 +5,7 @@ import passthroughOtherModel from './passthrough-other-model';
 import reasoningDetails from './reasoning-details';
 import reasoningOnlyAssistant from './reasoning-only-assistant';
 import responseFormatAndToolText from './response-format-and-tool-text';
+import toolVideoRelocation from './tool-video-relocation';
 
 export const openAIEncodeFixtures = [
   basicTextAndParams,
@@ -14,4 +15,5 @@ export const openAIEncodeFixtures = [
   reasoningDetails,
   reasoningOnlyAssistant,
   responseFormatAndToolText,
+  toolVideoRelocation,
 ];

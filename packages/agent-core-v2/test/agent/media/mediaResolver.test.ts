@@ -19,7 +19,7 @@ import { renderToolResultForModel, shouldRenderWallTime } from '#/agent/contextM
 import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
 import { createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { buildDaemonFileUrl, parseDaemonFileUrl, VIDEO_MIME_BY_SUFFIX } from '#/agent/media/mediaRef';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IImageLimitsService } from '#/agent/media/imageLimits';
@@ -55,6 +55,8 @@ import { stubImageLimits } from './stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
 import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { openAIResponsesMedia } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/lower';
+import { acceptsInlineMime } from '@moonshot-ai/core/llm/protocol/rules/media';
 
 const FILE_ID = 'file_abc';
 const VIDEO_BYTES = Buffer.from('tiny fake mp4 bytes');
@@ -225,6 +227,7 @@ interface TestMediaResolution {
 }
 
 function requester(opts: {
+  modelId?: string;
   videoIn?: boolean;
   imageIn?: boolean;
   audioIn?: boolean;
@@ -238,7 +241,7 @@ function requester(opts: {
   hasFailed?: (id: string) => Promise<boolean>;
 }): TestMediaResolution {
   const model: TestMediaResolution['model'] = {
-    id: 'm',
+    id: opts.modelId ?? 'm',
     aliases: [],
     protocol: opts.protocol ?? 'openai',
     spec: {
@@ -427,6 +430,13 @@ function resolver(
 }
 
 describe('AgentMediaResolverService video strategy', () => {
+  it('accepts every resolver video MIME in the Responses inline encoder policy', () => {
+    const support = openAIResponsesMedia.kinds.video!;
+    for (const mimeType of new Set(Object.values(VIDEO_MIME_BY_SUFFIX))) {
+      expect(acceptsInlineMime(support, mimeType), mimeType).toBe(true);
+    }
+  });
+
   it('uploads a kimi-file video once and reuses the cached reference on later steps', async () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
@@ -507,12 +517,6 @@ describe('AgentMediaResolverService video strategy', () => {
       req: (upload) => requester({ videoIn: false, uploadVideo: upload }),
     },
     {
-      name: 'a no-upload provider whose wire drops inline video (openai family)',
-      files: new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]),
-      fileId: FILE_ID,
-      req: () => requester({ protocol: 'openai', uploadVideo: undefined }),
-    },
-    {
       name: 'the bytes do not sniff as a video',
       files: new Map([[FILE_ID, { name: 'clip.mp4', bytes: PNG_BYTES }]]),
       fileId: FILE_ID,
@@ -543,6 +547,49 @@ describe('AgentMediaResolverService video strategy', () => {
             : `<video path="${canonical}"></video>`,
     });
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('limits Anthropic inline video to encodable MIMEs without leaking fallbacks across protocols', async () => {
+    const wmvFileId = 'wmv-file';
+    const wmvBytes = Buffer.from([1, 2, 3]);
+    const wmvPath = await plantCanonical(wmvFileId, '.wmv', wmvBytes);
+    const wmvUpload = vi.fn(async () => {
+      throw Object.assign(new Error('404 route not found'), { status: 404 });
+    });
+    const wmvRes = resolver(new Map([[wmvFileId, { name: 'clip.wmv', bytes: wmvBytes }]]), sessionDir);
+    const expectedWmvInline = {
+      type: 'video_url',
+      videoUrl: { url: `data:video/x-ms-wmv;base64,${wmvBytes.toString('base64')}` },
+    };
+
+    const wmvOut = await resolveMedia(
+      wmvRes,
+      [videoMessage(buildDaemonFileUrl(wmvFileId))],
+      requester({ protocol: 'anthropic', providerType: 'shared', uploadVideo: wmvUpload }),
+    );
+    expect(firstPart(wmvOut)).toEqual({
+      type: 'text',
+      text: `<video path="${wmvPath}"></video>`,
+    });
+    expect(wmvUpload).toHaveBeenCalledTimes(1);
+
+    const openAiAfterAnthropic = await resolveMedia(
+      wmvRes,
+      [videoMessage(buildDaemonFileUrl(wmvFileId))],
+      requester({ protocol: 'openai', providerType: 'shared', uploadVideo: undefined }),
+    );
+    expect(openAiAfterAnthropic[0]!.content).toContainEqual(expectedWmvInline);
+
+    const anthropicAgain = await resolveMedia(
+      wmvRes,
+      [videoMessage(buildDaemonFileUrl(wmvFileId))],
+      requester({ protocol: 'anthropic', providerType: 'shared', uploadVideo: wmvUpload }),
+    );
+    expect(firstPart(anthropicAgain)).toEqual({
+      type: 'text',
+      text: `<video path="${wmvPath}"></video>`,
+    });
+    expect(wmvUpload).toHaveBeenCalledTimes(1);
   });
 
   it('rethrows an auth failure so it can drive credential refresh', async () => {
@@ -598,31 +645,104 @@ describe('AgentMediaResolverService video strategy', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('retries the upload on a later step after a transient failure instead of freezing the tag', async () => {
+  it('probes upload once per model, skips rebuilding budget-dropped inline videos, and recovers after a model switch', async () => {
+    const notFound = (): Error => Object.assign(new Error('404 route not found'), { status: 404 });
     let uploadCalls = 0;
     const upload = vi.fn(async (): Promise<VideoURLPart> => {
       uploadCalls += 1;
-      if (uploadCalls === 1) throw new Error('files endpoint unavailable');
+      if (uploadCalls === 1) throw notFound();
       return msPart('prov-1');
     });
+    const bigFileId = 'big-file';
+    const bigBytes = Buffer.concat([VIDEO_BYTES, Buffer.alloc(20 * 1024 * 1024)]);
+    const files = new Map([
+      [FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }],
+      [bigFileId, { name: 'big.mp4', bytes: bigBytes }],
+    ]);
+    const counting = countingFileService(files);
+    const states = new AgentStateService();
+    const res = new AgentMediaResolverService(
+      counting.service,
+      blobStore(),
+      telemetry,
+      states,
+      stubMediaStore(sessionDir),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
+      stubImageLimits(),
+      stubSessionContext,
+    );
     const canonical = await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES);
-    const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]), sessionDir);
     const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const req = requester({ uploadVideo: upload });
 
+    const inlinePart: ContentPart = {
+      type: 'video_url',
+      videoUrl: { url: `data:video/mp4;base64,${VIDEO_BYTES.toString('base64')}` },
+    };
+    const expectedInline: Message = {
+      role: 'user',
+      content: [
+        { type: 'text', text: `<video path="${canonical}">` },
+        inlinePart,
+        { type: 'text', text: '</video>' },
+      ],
+    };
     const failed = await resolveMedia(res, [message], req);
-    expect(firstPart(failed)).toEqual({
-      type: 'text',
-      text: `<video path="${canonical}"></video>`,
-    });
+    expect(failed[0]).toEqual(expectedInline);
 
-    const retried = await resolveMedia(res, [message], req);
-    expect(retried[0]!.content).toEqual([
+    const sameModel = await resolveMedia(res, [message], req);
+    expect(sameModel[0]).toEqual(expectedInline);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(counting.gets).toBe(1);
+    for (const part of states.get(mediaResolvedKey).values()) {
+      expect(part.type).not.toBe('video_url');
+    }
+
+    const switchedReq = requester({ modelId: 'switched', uploadVideo: upload });
+    const switched = await resolveMedia(res, [message], switchedReq);
+    expect(switched[0]!.content).toEqual([
       { type: 'text', text: `<video path="${canonical}">` },
       msPart('prov-1'),
       { type: 'text', text: '</video>' },
     ]);
     expect(upload).toHaveBeenCalledTimes(2);
+
+    let bigUploadCalls = 0;
+    const bigUpload = vi.fn(async (): Promise<VideoURLPart> => {
+      bigUploadCalls += 1;
+      if (bigUploadCalls === 1) throw notFound();
+      return msPart('big-prov');
+    });
+    const bigPath = await plantCanonical(bigFileId, '.mp4', bigBytes);
+    const bigMessage = videoMessage(buildDaemonFileUrl(bigFileId));
+    const bigReq = requester({ modelId: 'big', uploadVideo: bigUpload });
+    const readsBeforeBig = counting.gets;
+    const bigFailed = await resolveMedia(res, [bigMessage], bigReq);
+    expect(firstPart(bigFailed)).toEqual({
+      type: 'text',
+      text: `<video path="${bigPath}"></video>`,
+    });
+    expect(counting.gets).toBe(readsBeforeBig + 1);
+
+    const bigSameModel = await resolveMedia(res, [bigMessage], bigReq);
+    expect(firstPart(bigSameModel)).toEqual({
+      type: 'text',
+      text: `<video path="${bigPath}"></video>`,
+    });
+    expect(bigUpload).toHaveBeenCalledTimes(1);
+    expect(counting.gets).toBe(readsBeforeBig + 1);
+
+    const bigSwitchedReq = requester({ modelId: 'switched-big', uploadVideo: bigUpload });
+    const bigSwitched = await resolveMedia(res, [bigMessage], bigSwitchedReq);
+    expect(bigSwitched[0]!.content).toEqual([
+      { type: 'text', text: `<video path="${bigPath}">` },
+      msPart('big-prov'),
+      { type: 'text', text: '</video>' },
+    ]);
+    expect(bigUpload).toHaveBeenCalledTimes(2);
   });
 
   it('emits an unavailable placeholder when a stale reference has no canonical copy', async () => {
@@ -1558,14 +1678,14 @@ describe('AgentMediaResolverService image upload', () => {
     expect(checks).toEqual(['video-1']);
     expect(bodies[0]).toContain('ms://video-1');
     expect(bodies[1]).not.toContain('ms://video-1');
-    expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
+    expect(bodies[1]).toContain(`data:video/mp4;base64,${VIDEO_BYTES.toString('base64')}`);
 
     const persisted = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
     expect(persisted.type).toBe('done');
     expect(uploads).toEqual(['clip.mp4']);
     expect(checks).toEqual(['video-1']);
     expect(bodies[2]).not.toContain('ms://video-1');
-    expect(bodies[2]).toContain(VIDEO_UNAVAILABLE_TEXT);
+    expect(bodies[2]).toContain(`data:video/mp4;base64,${VIDEO_BYTES.toString('base64')}`);
   });
 
   it('recovers uploaded image and video references when the file status check returns 404', async () => {
@@ -1624,7 +1744,7 @@ describe('AgentMediaResolverService image upload', () => {
     expect(bodies[1]).not.toContain('ms://missing-image');
     expect(bodies[1]).not.toContain('ms://missing-video');
     expect(bodies[1]).toContain(PNG_DATA_URL);
-    expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
+    expect(bodies[1]).toContain(`data:video/mp4;base64,${VIDEO_BYTES.toString('base64')}`);
 
     const persisted = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
     expect(persisted.type).toBe('done');
@@ -1633,7 +1753,7 @@ describe('AgentMediaResolverService image upload', () => {
     expect(bodies[2]).not.toContain('ms://missing-image');
     expect(bodies[2]).not.toContain('ms://missing-video');
     expect(bodies[2]).toContain(PNG_DATA_URL);
-    expect(bodies[2]).toContain(VIDEO_UNAVAILABLE_TEXT);
+    expect(bodies[2]).toContain(`data:video/mp4;base64,${VIDEO_BYTES.toString('base64')}`);
   });
 
   it('uploads an image once and serves later resolves from the cached reference', async () => {
