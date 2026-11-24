@@ -36,6 +36,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   const stateBySession = ref<Record<string, Record<string, SessionFolderGitState>>>({});
   const observedContextBySession = ref<Record<string, true>>({});
   const contextBySession = ref<Record<string, SessionContextInfoState>>({});
+  const contextRevisionBySession = ref<Record<string, number>>({});
   const generationBySession = new Map<string, number>();
   const inFlightBySession = new Map<string, Promise<void>>();
   const queuedRefreshBySession = new Map<string, Promise<void>>();
@@ -161,7 +162,17 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     return load(sessionId, generation);
   }
 
+  function bumpContextRevision(sessionId: string): void {
+    if (!sessionId) return;
+    contextRevisionBySession.value[sessionId] = (contextRevisionBySession.value[sessionId] ?? 0) + 1;
+  }
+
+  function contextRevision(sessionId: string): number {
+    return contextRevisionBySession.value[sessionId] ?? 0;
+  }
+
   function refresh(sessionId: string, options?: ReadRequestOptions): Promise<void> {
+    bumpContextRevision(sessionId);
     const tasks: Promise<void>[] = [];
     if (observedContextBySession.value[sessionId]) {
       tasks.push(refreshContext(sessionId, options));
@@ -261,6 +272,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   }
 
   function refreshContext(sessionId: string, options?: ReadRequestOptions): Promise<void> {
+    bumpContextRevision(sessionId);
     if (!observedContextBySession.value[sessionId]) return Promise.resolve();
     const queued = contextQueuedRefreshBySession.get(sessionId);
     if (queued) return queued;
@@ -304,12 +316,14 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     delete foldersBySession.value[sessionId];
     delete stateBySession.value[sessionId];
     delete contextBySession.value[sessionId];
+    delete contextRevisionBySession.value[sessionId];
   }
 
   return {
     foldersForSession,
     rows,
     contextState,
+    contextRevision,
     observe,
     observeContext,
     refresh,

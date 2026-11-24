@@ -250,6 +250,17 @@ export interface LoopRequestContent {
   readonly messages: readonly Message[];
 }
 
+export interface LoopNextRequestPreview extends LoopRequestContent {
+  readonly provider?: string;
+  readonly protocol?: string;
+  readonly model?: string;
+  readonly modelAlias?: string;
+  readonly maxContextTokens?: number;
+  readonly maxOutputTokens?: number;
+  readonly thinkingEffort?: string;
+  readonly wireBody?: unknown;
+}
+
 export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
 
@@ -286,6 +297,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   rawHistory(): readonly Message[];
 
   previewRequestContent(): LoopRequestContent;
+
+  previewNextRequest?(): LoopNextRequestPreview;
 
   historyRevision(): number;
 

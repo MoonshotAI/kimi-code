@@ -18101,6 +18101,2083 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/context/exchanges": {
+      "get": {
+        "description": "List observed LLM HTTP exchanges, per-request token deltas, and context events for a session agent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_auxiliary",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "agent_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "auxiliary_count": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "captured_at": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "events": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "detail": {
+                                    "type": "string"
+                                  },
+                                  "duration_ms": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "exchange_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "compaction",
+                                      "injection",
+                                      "skill",
+                                      "tools_changed",
+                                      "model_switched",
+                                      "cache_break",
+                                      "retry_or_recovery"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "removed_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "timestamp": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "tokens_after": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens_before": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens_delta": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "exchange_id",
+                                  "kind",
+                                  "title"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "exchanges": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "attempt": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "brief": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "entered": {
+                                        "type": "string"
+                                      },
+                                      "prompt": {
+                                        "type": "string"
+                                      },
+                                      "reply": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "cache_break": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "curr_cache_read": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "prev_cache_read": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "reason": {
+                                        "enum": [
+                                          "system_changed",
+                                          "tools_changed",
+                                          "history_rewritten",
+                                          "model_changed",
+                                          "ttl_or_provider"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "reason",
+                                      "prev_cache_read",
+                                      "curr_cache_read"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "error": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string"
+                                      },
+                                      "message": {
+                                        "type": "string"
+                                      },
+                                      "status_code": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "message"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "finish_reason": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "finished_at": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "groups": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "count": {
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "role": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "tokens": {
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "role",
+                                        "count",
+                                        "tokens"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "turn",
+                                      "compaction",
+                                      "prediction",
+                                      "operation",
+                                      "next"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "main_line": {
+                                    "type": "boolean"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "model_alias": {
+                                    "type": "string"
+                                  },
+                                  "protocol": {
+                                    "type": "string"
+                                  },
+                                  "provider": {
+                                    "type": "string"
+                                  },
+                                  "recovery_projection": {
+                                    "type": "string"
+                                  },
+                                  "request_id": {
+                                    "type": "string"
+                                  },
+                                  "seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "started_at": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "status": {
+                                    "enum": [
+                                      "in_flight",
+                                      "completed",
+                                      "failed",
+                                      "aborted",
+                                      "preview"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "thinking_effort": {
+                                    "type": "string"
+                                  },
+                                  "timing": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ms": {
+                                        "minimum": 0,
+                                        "type": "number"
+                                      },
+                                      "stream_ms": {
+                                        "minimum": 0,
+                                        "type": "number"
+                                      },
+                                      "ttft_ms": {
+                                        "minimum": 0,
+                                        "type": "number"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "tokens": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "cache_creation": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "cache_read": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "delta_input": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "input": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "input_other": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "max": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "max_output": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "measured": {
+                                        "type": "boolean"
+                                      },
+                                      "output": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "input",
+                                      "measured"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "kind",
+                                  "status",
+                                  "attempt",
+                                  "main_line",
+                                  "tokens",
+                                  "groups",
+                                  "brief"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "legacy_history": {
+                              "type": "boolean"
+                            },
+                            "session_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "session_id",
+                            "agent_id",
+                            "captured_at",
+                            "legacy_history",
+                            "auxiliary_count",
+                            "exchanges",
+                            "events"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40001
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "message": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "nullable": true,
+                          "type": "array"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40401
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40930
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40931
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40932
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/context/exchanges/{exchange_id}": {
+      "get": {
+        "description": "Get full diagnostic breakdown, adjacent HTTP request delta, and wire payload for a single context exchange",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "exchange_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commands": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "command": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "duration_ms": {
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "exchange_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "is_error": {
+                                    "type": "boolean"
+                                  },
+                                  "seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "command",
+                                  "exchange_id",
+                                  "tokens",
+                                  "is_error"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "delta": {
+                              "additionalProperties": false,
+                              "nullable": true,
+                              "properties": {
+                                "added_items": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "entered_exchange_id": {
+                                        "type": "string"
+                                      },
+                                      "entered_seq": {
+                                        "exclusiveMinimum": true,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "entered_step": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "entered_turn_id": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "has_media": {
+                                        "type": "boolean"
+                                      },
+                                      "hash": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "id": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "is_error": {
+                                        "type": "boolean"
+                                      },
+                                      "line_count": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "parts": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "data": {},
+                                            "kind": {
+                                              "enum": [
+                                                "text",
+                                                "think",
+                                                "definition",
+                                                "function",
+                                                "media"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "text": {
+                                              "type": "string"
+                                            },
+                                            "tokens": {
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "preview": {
+                                        "type": "string"
+                                      },
+                                      "role": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "segment": {
+                                        "enum": [
+                                          "thinking",
+                                          "reply",
+                                          "tool_call"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "subtitle": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "tool_meta": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "args": {},
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "duration_ms": {
+                                            "minimum": 0,
+                                            "type": "number"
+                                          },
+                                          "file_path": {
+                                            "type": "string"
+                                          },
+                                          "tool_name": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "tool_name"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hash",
+                                      "role",
+                                      "title",
+                                      "preview",
+                                      "tokens",
+                                      "has_media",
+                                      "parts"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "current_input_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "net_delta_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "prefix_intact": {
+                                  "type": "boolean"
+                                },
+                                "previous_exchange_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "previous_input_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "previous_output_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "previous_seq": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "removed_items": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "entered_exchange_id": {
+                                        "type": "string"
+                                      },
+                                      "entered_seq": {
+                                        "exclusiveMinimum": true,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "entered_step": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "entered_turn_id": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "has_media": {
+                                        "type": "boolean"
+                                      },
+                                      "hash": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "id": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "is_error": {
+                                        "type": "boolean"
+                                      },
+                                      "line_count": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "parts": {
+                                        "items": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "data": {},
+                                            "kind": {
+                                              "enum": [
+                                                "text",
+                                                "think",
+                                                "definition",
+                                                "function",
+                                                "media"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "text": {
+                                              "type": "string"
+                                            },
+                                            "tokens": {
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "preview": {
+                                        "type": "string"
+                                      },
+                                      "role": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "segment": {
+                                        "enum": [
+                                          "thinking",
+                                          "reply",
+                                          "tool_call"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "subtitle": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "tool_meta": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "args": {},
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "duration_ms": {
+                                            "minimum": 0,
+                                            "type": "number"
+                                          },
+                                          "file_path": {
+                                            "type": "string"
+                                          },
+                                          "tool_name": {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "tool_name"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hash",
+                                      "role",
+                                      "title",
+                                      "preview",
+                                      "tokens",
+                                      "has_media",
+                                      "parts"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "system_changed": {
+                                  "additionalProperties": false,
+                                  "nullable": true,
+                                  "properties": {
+                                    "after_tokens": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "before_tokens": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "before_tokens",
+                                    "after_tokens"
+                                  ],
+                                  "type": "object"
+                                },
+                                "tools_added": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "name": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "enum": [
+                                          "builtin",
+                                          "mcp",
+                                          "user"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "source",
+                                      "tokens"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "tools_removed": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "name": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "enum": [
+                                          "builtin",
+                                          "mcp",
+                                          "user"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "source",
+                                      "tokens"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "previous_exchange_id",
+                                "previous_input_tokens",
+                                "previous_output_tokens",
+                                "current_input_tokens",
+                                "net_delta_tokens",
+                                "prefix_intact",
+                                "system_changed",
+                                "tools_added",
+                                "tools_removed",
+                                "added_items",
+                                "removed_items"
+                              ],
+                              "type": "object"
+                            },
+                            "exchange": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "attempt": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "brief": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "entered": {
+                                      "type": "string"
+                                    },
+                                    "prompt": {
+                                      "type": "string"
+                                    },
+                                    "reply": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "cache_break": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "curr_cache_read": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "prev_cache_read": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "reason": {
+                                      "enum": [
+                                        "system_changed",
+                                        "tools_changed",
+                                        "history_rewritten",
+                                        "model_changed",
+                                        "ttl_or_provider"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "reason",
+                                    "prev_cache_read",
+                                    "curr_cache_read"
+                                  ],
+                                  "type": "object"
+                                },
+                                "error": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    },
+                                    "status_code": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "message"
+                                  ],
+                                  "type": "object"
+                                },
+                                "finish_reason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "finished_at": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "groups": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "count": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "role": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "role",
+                                      "count",
+                                      "tokens"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "turn",
+                                    "compaction",
+                                    "prediction",
+                                    "operation",
+                                    "next"
+                                  ],
+                                  "type": "string"
+                                },
+                                "main_line": {
+                                  "type": "boolean"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "model_alias": {
+                                  "type": "string"
+                                },
+                                "protocol": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                },
+                                "recovery_projection": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
+                                "seq": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "started_at": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "status": {
+                                  "enum": [
+                                    "in_flight",
+                                    "completed",
+                                    "failed",
+                                    "aborted",
+                                    "preview"
+                                  ],
+                                  "type": "string"
+                                },
+                                "step": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "thinking_effort": {
+                                  "type": "string"
+                                },
+                                "timing": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "duration_ms": {
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "stream_ms": {
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "ttft_ms": {
+                                      "minimum": 0,
+                                      "type": "number"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "tokens": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "cache_creation": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "cache_read": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "delta_input": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "input": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "input_other": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "max": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "max_output": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "measured": {
+                                      "type": "boolean"
+                                    },
+                                    "output": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "input",
+                                    "measured"
+                                  ],
+                                  "type": "object"
+                                },
+                                "turn_id": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "kind",
+                                "status",
+                                "attempt",
+                                "main_line",
+                                "tokens",
+                                "groups",
+                                "brief"
+                              ],
+                              "type": "object"
+                            },
+                            "files": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "operations": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "path": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "read_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "search_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "write_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "operations",
+                                  "read_count",
+                                  "write_count",
+                                  "search_count",
+                                  "tokens"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "entered_exchange_id": {
+                                    "type": "string"
+                                  },
+                                  "entered_seq": {
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "entered_step": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "entered_turn_id": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "has_media": {
+                                    "type": "boolean"
+                                  },
+                                  "hash": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "is_error": {
+                                    "type": "boolean"
+                                  },
+                                  "line_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "parts": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "data": {},
+                                        "kind": {
+                                          "enum": [
+                                            "text",
+                                            "think",
+                                            "definition",
+                                            "function",
+                                            "media"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "tokens": {
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "preview": {
+                                    "type": "string"
+                                  },
+                                  "role": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "segment": {
+                                    "enum": [
+                                      "thinking",
+                                      "reply",
+                                      "tool_call"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "subtitle": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "tool_meta": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "args": {},
+                                      "command": {
+                                        "type": "string"
+                                      },
+                                      "duration_ms": {
+                                        "minimum": 0,
+                                        "type": "number"
+                                      },
+                                      "file_path": {
+                                        "type": "string"
+                                      },
+                                      "tool_name": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "tool_name"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "hash",
+                                  "role",
+                                  "title",
+                                  "preview",
+                                  "tokens",
+                                  "has_media",
+                                  "parts"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "response_meta": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "assistant_message": {},
+                                "error": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    },
+                                    "status_code": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "message"
+                                  ],
+                                  "type": "object"
+                                },
+                                "finish_reason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "message_id": {
+                                  "type": "string"
+                                },
+                                "raw_finish_reason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
+                                "timing": {},
+                                "usage": {}
+                              },
+                              "type": "object"
+                            },
+                            "suggestions": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "detail": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "savings_tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "severity": {
+                                    "enum": [
+                                      "info",
+                                      "warn"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "severity",
+                                  "title",
+                                  "detail"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "tools": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "call_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "params": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "description": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "required": {
+                                          "type": "boolean"
+                                        },
+                                        "type": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "required"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "raw_schema": {},
+                                  "source": {
+                                    "enum": [
+                                      "builtin",
+                                      "mcp",
+                                      "user"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "tokens": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "source",
+                                  "tokens",
+                                  "call_count",
+                                  "description",
+                                  "params",
+                                  "raw_schema"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "tools_audit": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "mcp_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "mcp_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "total_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unused_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unused_tokens": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total_count",
+                                "total_tokens",
+                                "unused_count",
+                                "unused_tokens",
+                                "mcp_count",
+                                "mcp_tokens"
+                              ],
+                              "type": "object"
+                            },
+                            "wire_body": {}
+                          },
+                          "required": [
+                            "exchange",
+                            "tools_audit",
+                            "tools",
+                            "items",
+                            "delta",
+                            "files",
+                            "commands",
+                            "suggestions"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40001
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "message": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "nullable": true,
+                          "type": "array"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40401
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40403
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40930
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40931
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40932
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/context/items": {
       "get": {
         "description": "List context block outlines and composition summary for a session agent",

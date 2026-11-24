@@ -10,7 +10,11 @@ export * from './composables/useAnchoredMenu';
 export * from './lib/toolMeta';
 export * from './lib/activitySummary';
 export { useDialogFocus } from './composables/useDialogFocus';
-export { default as ContextComposition } from './composer/ContextComposition.vue';
+export {
+  default as ContextComposition,
+  resolveContextUsageParts,
+  type ContextUsageParts,
+} from './composer/ContextComposition.vue';
 export { default as ContextSummaryBody, resolveCompactPhase, type CompactPhase } from './composer/ContextSummaryBody.vue';
 export { default as WorkspaceIcon } from './WorkspaceIcon.vue';
 export { default as HostNotice } from './HostNotice.vue';

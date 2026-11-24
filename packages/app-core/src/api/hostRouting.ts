@@ -36,6 +36,8 @@ const ROUTES = {
   getSessionContextSummary: 'session',
   getSessionContextItems: 'session',
   getSessionContextItem: 'session',
+  getSessionContextExchanges: 'session',
+  getSessionContextExchangeDetail: 'session',
   archiveSession: 'session',
   restoreSession: 'session',
   reloadSession: 'session',

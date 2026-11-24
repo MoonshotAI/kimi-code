@@ -13,6 +13,7 @@ import {
 } from '#/tool/toolContract';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
+import { AGENT_LLM_EXCHANGES_RECORD_KEY } from '#/agent/llmExchange/llmExchange';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { basename, join, normalize } from 'pathe';
@@ -125,7 +126,8 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
   isWireJournalPath(path: string): boolean {
     const sessionsDir = normalize(join(this.bootstrap.homeDir, this.bootstrap.scope('sessions')));
     const normalized = normalize(path);
-    return normalized.startsWith(`${sessionsDir}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
+    const name = basename(normalized);
+    return normalized.startsWith(`${sessionsDir}/`) && (name === AGENT_WIRE_RECORD_KEY || name === AGENT_LLM_EXCHANGES_RECORD_KEY);
   }
 
   private async saveToolResult(

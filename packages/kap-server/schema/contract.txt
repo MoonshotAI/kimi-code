@@ -991,6 +991,239 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=4093
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=40931>: shape 212b52bd
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=40932>: shape e9b3b59d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns: operation
+GET /api/v1/sessions/{session_id}/context/exchanges param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
+GET /api/v1/sessions/{session_id}/context/exchanges param query:include_auxiliary: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges response 200: oneOf
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.agent_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.auxiliary_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.captured_at: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events: array
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].detail: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].duration_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].exchange_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].kind: enum "cache_break"|"compaction"|"injection"|"model_switched"|"retry_or_recovery"|"skill"|"tools_changed"
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].removed_count: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].step: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].timestamp: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].title: string
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].tokens_after: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].tokens_before: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].tokens_delta: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].turn_id: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges: array
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].attempt: integer maximum=9007199254740991 exclusiveMinimum=true
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].brief.entered: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].brief.prompt: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].brief.reply: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].brief: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break.curr_cache_read: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break.prev_cache_read: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break.reason: enum "history_rewritten"|"model_changed"|"system_changed"|"tools_changed"|"ttl_or_provider"
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].error: shape 5419c789 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].finish_reason: string nullable optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].finished_at: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].groups: array
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].groups[]: shape 39e44e46
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].kind: enum "compaction"|"next"|"operation"|"prediction"|"turn"
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].main_line: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].model: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].model_alias: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].protocol: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].provider: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].recovery_projection: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].request_id: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].started_at: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].status: enum "aborted"|"completed"|"failed"|"in_flight"|"preview"
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].step: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].thinking_effort: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].timing.duration_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].timing.stream_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].timing.ttft_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].timing: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.cache_creation: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.cache_read: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.delta_input: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.input: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.input_other: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.max: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.max_output: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.measured: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens.output: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].tokens: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].turn_id: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.legacy_history: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=40930>: shape 9d70335c
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=40931>: shape 212b52bd
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=40932>: shape e9b3b59d
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} param path:exchange_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200: oneOf
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].command: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].duration_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].exchange_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].is_error: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].step: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].turn_id: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.added_items: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.added_items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.current_input_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.net_delta_tokens: integer minimum=-9007199254740991 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.prefix_intact: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_exchange_id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_input_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_output_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.removed_items: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.removed_items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed.after_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed.before_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed: object nullable closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_added: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_added[].name: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_added[].source: enum "builtin"|"mcp"|"user"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_added[].tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_added[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_removed: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_removed[].name: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_removed[].source: enum "builtin"|"mcp"|"user"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_removed[].tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.tools_removed[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta: object nullable closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.attempt: integer maximum=9007199254740991 exclusiveMinimum=true
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.brief.entered: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.brief.prompt: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.brief.reply: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.brief: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break.curr_cache_read: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break.prev_cache_read: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break.reason: enum "history_rewritten"|"model_changed"|"system_changed"|"tools_changed"|"ttl_or_provider"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.error: shape 5419c789 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.finish_reason: string nullable optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.finished_at: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.groups: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.groups[]: shape 39e44e46
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.kind: enum "compaction"|"next"|"operation"|"prediction"|"turn"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.main_line: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.model: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.model_alias: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.protocol: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.provider: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.recovery_projection: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.request_id: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.started_at: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.status: enum "aborted"|"completed"|"failed"|"in_flight"|"preview"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.step: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.thinking_effort: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.timing.duration_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.timing.stream_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.timing.ttft_ms: number minimum=0 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.timing: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.cache_creation: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.cache_read: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.delta_input: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.input: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.input_other: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.max: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.max_output: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.measured: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens.output: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.tokens: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.turn_id: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].operations: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].operations[]: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].path: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].read_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].search_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].write_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.assistant_message: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.error: shape 5419c789 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.finish_reason: string nullable optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.message_id: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.raw_finish_reason: string nullable optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.request_id: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.timing: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.usage: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[].detail: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[].id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[].savings_tokens: integer minimum=0 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[].severity: enum "info"|"warn"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[].title: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.suggestions[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].call_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].description: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].id: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].name: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params: array
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params[].description: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params[].name: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params[].required: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params[].type: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].params[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].raw_schema: any
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].source: enum "builtin"|"mcp"|"user"
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[].tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.mcp_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.mcp_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.total_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.total_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.unused_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit.unused_tokens: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.tools_audit: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.wire_body: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>.code: enum 40403
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>.data: enum null nullable
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>.details: any optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>.msg: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>.request_id: string
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40403>: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40930>: shape 9d70335c
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40931>: shape 212b52bd
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=40932>: shape e9b3b59d
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id}: operation
+GET /api/v1/sessions/{session_id}/context/exchanges: operation
 GET /api/v1/sessions/{session_id}/context/items param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/items param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
 GET /api/v1/sessions/{session_id}/context/items param query:limit: integer minimum=1 maximum=500 optional
@@ -1015,10 +1248,7 @@ GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.items[
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.agent_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.captured_at: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups: array
-GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups[].count: integer minimum=0 maximum=9007199254740991
-GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups[].role: string minLength=1
-GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups[].tokens: integer minimum=0 maximum=9007199254740991
-GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups[]: object closed
+GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.groups[]: shape 39e44e46
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.model: string optional
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/items response 200<code=0>.data.summary.tokens.max: integer minimum=0 maximum=9007199254740991 optional
@@ -1055,12 +1285,7 @@ GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.name: string optional
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts: array
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[].data: any optional
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[].kind: enum "definition"|"function"|"media"|"text"|"think"
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[].name: string optional
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[].text: string optional
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[].tokens: integer minimum=0 maximum=9007199254740991 optional
-GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[]: object closed
+GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.parts[]: shape 1a16c7da
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.raw: any
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.role: string minLength=1
 GET /api/v1/sessions/{session_id}/context/items/{item_id} response 200<code=0>.data.segment: enum "reply"|"thinking"|"tool_call" optional
@@ -1091,10 +1316,7 @@ GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.code: enu
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.agent_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.captured_at: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups: array
-GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups[].count: integer minimum=0 maximum=9007199254740991
-GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups[].role: string minLength=1
-GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups[].tokens: integer minimum=0 maximum=9007199254740991
-GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups[]: object closed
+GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.groups[]: shape 39e44e46
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.model: string optional
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=0>.data.tokens.max: integer minimum=0 maximum=9007199254740991 optional
@@ -4286,6 +4508,11 @@ shape 197643f0.data: enum null nullable
 shape 197643f0.details: any optional
 shape 197643f0.msg: string
 shape 197643f0.request_id: string
+shape 1a16c7da.data: any optional
+shape 1a16c7da.kind: enum "definition"|"function"|"media"|"text"|"think"
+shape 1a16c7da.name: string optional
+shape 1a16c7da.text: string optional
+shape 1a16c7da.tokens: integer minimum=0 maximum=9007199254740991 optional
 shape 1a42e90c.code: enum 0
 shape 1a42e90c.data: array
 shape 1a42e90c.data[]: shape 0efcbe14
@@ -4349,6 +4576,9 @@ shape 3941565c.index: integer maximum=9007199254740991 exclusiveMinimum=0
 shape 3941565c.outcome: enum "completed"|"failed"|"interrupted"
 shape 3941565c.started_at: string
 shape 3941565c.usage: shape 87f50821 optional
+shape 39e44e46.count: integer minimum=0 maximum=9007199254740991
+shape 39e44e46.role: string minLength=1
+shape 39e44e46.tokens: integer minimum=0 maximum=9007199254740991
 shape 3c3e0d22.data: string minLength=1
 shape 3c3e0d22.kind: enum "base64"
 shape 3c3e0d22.media_type: string minLength=1
@@ -4357,6 +4587,11 @@ shape 3fb7704d.data: enum null nullable
 shape 3fb7704d.details: any optional
 shape 3fb7704d.msg: string
 shape 3fb7704d.request_id: string
+shape 40d39d32.args: any optional
+shape 40d39d32.command: string optional
+shape 40d39d32.duration_ms: number minimum=0 optional
+shape 40d39d32.file_path: string optional
+shape 40d39d32.tool_name: string minLength=1
 shape 4235e1c4.message: string
 shape 4235e1c4.name: string
 shape 4235e1c4.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
@@ -4384,6 +4619,29 @@ shape 4c937256.data: enum null nullable
 shape 4c937256.details: any optional
 shape 4c937256.msg: string
 shape 4c937256.request_id: string
+shape 4f24848e.entered_exchange_id: string optional
+shape 4f24848e.entered_seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+shape 4f24848e.entered_step: integer minimum=0 maximum=9007199254740991 optional
+shape 4f24848e.entered_turn_id: integer minimum=0 maximum=9007199254740991 optional
+shape 4f24848e.has_media: boolean
+shape 4f24848e.hash: string minLength=1
+shape 4f24848e.id: string minLength=1
+shape 4f24848e.is_error: boolean optional
+shape 4f24848e.line_count: integer minimum=0 maximum=9007199254740991 optional
+shape 4f24848e.model: string optional
+shape 4f24848e.name: string optional
+shape 4f24848e.parts: array
+shape 4f24848e.parts[]: shape 1a16c7da
+shape 4f24848e.preview: string
+shape 4f24848e.role: string minLength=1
+shape 4f24848e.segment: enum "reply"|"thinking"|"tool_call" optional
+shape 4f24848e.subtitle: string optional
+shape 4f24848e.title: string
+shape 4f24848e.tokens: integer minimum=0 maximum=9007199254740991
+shape 4f24848e.tool_meta: shape 40d39d32 optional
+shape 5419c789.kind: string optional
+shape 5419c789.message: string
+shape 5419c789.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1

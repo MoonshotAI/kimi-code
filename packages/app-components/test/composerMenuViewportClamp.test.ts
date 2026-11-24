@@ -231,6 +231,44 @@ describe('Composer context ring', () => {
     expect(host.querySelector('.ctx-card')).toBeNull();
   });
 
+  it('opens the context card on mouse hover without a tooltip and keeps it open across the card gap', async () => {
+    isMobileViewport = false;
+    await setContextInspectorEnabled(true);
+    await mountComposer(1200, 820);
+
+    vi.useFakeTimers();
+    try {
+      const ring = host.querySelector<HTMLButtonElement>('.ctx-trigger')!;
+      expect(ring.closest('.ui-tip')).toBeNull();
+
+      const mouseEvent = (type: string) => {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+        return event;
+      };
+
+      ring.dispatchEvent(mouseEvent('pointerenter'));
+      await nextTick();
+      const card = host.querySelector<HTMLElement>('.ctx-card')!;
+      expect(card).not.toBeNull();
+      expect(card.querySelector('.ctx-card-usage')?.textContent).toBe('已用 74.4k / 剩 182k');
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+      ring.dispatchEvent(mouseEvent('pointerleave'));
+      await vi.advanceTimersByTimeAsync(80);
+      card.dispatchEvent(mouseEvent('pointerenter'));
+      await vi.advanceTimersByTimeAsync(150);
+      expect(host.querySelector('.ctx-card')).not.toBeNull();
+
+      card.dispatchEvent(mouseEvent('pointerleave'));
+      await vi.advanceTimersByTimeAsync(160);
+      await nextTick();
+      expect(ring.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('closes the card with Escape while focus stays on the ring', async () => {
     isMobileViewport = false;
     await setContextInspectorEnabled(true);

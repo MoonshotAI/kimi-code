@@ -408,6 +408,8 @@ import '#/features/tower/towerFeature';
 export * from '#/agent/usage/usage';
 export * from '#/agent/usage/cacheProbe';
 export * from '#/agent/usage/cacheProbeService';
+export * from '#/agent/llmExchange/llmExchange';
+import '#/agent/llmExchange/llmExchangeService';
 export * from '#/session/usage/sessionUsage';
 export * from '#/session/usage/usageAgentModel';
 export * from '#/session/usage/sessionUsageService';

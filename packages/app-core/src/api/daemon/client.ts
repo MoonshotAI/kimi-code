@@ -30,6 +30,8 @@ import type {
   AppSession,
   AppSessionRatingReport,
   AppSessionRatingOffer,
+  SessionContextExchangeDetail,
+  SessionContextExchangesResponse,
   SessionContextItemDetail,
   SessionContextItemsResponse,
   SessionContextSummary,
@@ -874,6 +876,34 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.get<SessionContextItemDetail>(
       `/sessions/${encodeURIComponent(sessionId)}/context/items/${encodeURIComponent(itemId)}`,
       { agent_id: agentId },
+    );
+  }
+
+  async getSessionContextExchanges(
+    sessionId: string,
+    query?: { agentId?: string; includeAuxiliary?: boolean },
+    options?: ReadRequestOptions,
+  ): Promise<SessionContextExchangesResponse> {
+    return this.http.get<SessionContextExchangesResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/exchanges`,
+      {
+        agent_id: query?.agentId,
+        include_auxiliary: query?.includeAuxiliary ? 'true' : undefined,
+      },
+      options,
+    );
+  }
+
+  async getSessionContextExchangeDetail(
+    sessionId: string,
+    exchangeId: string,
+    agentId?: string,
+    options?: ReadRequestOptions,
+  ): Promise<SessionContextExchangeDetail> {
+    return this.http.get<SessionContextExchangeDetail>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/exchanges/${encodeURIComponent(exchangeId)}`,
+      { agent_id: agentId },
+      options,
     );
   }
 

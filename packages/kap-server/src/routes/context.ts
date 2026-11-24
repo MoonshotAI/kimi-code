@@ -18,6 +18,8 @@ import { okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  contextExchangeDetailSchema,
+  contextExchangesResponseSchema,
   contextItemDetailSchema,
   contextItemsResponseSchema,
   contextSummarySchema,
@@ -31,6 +33,7 @@ import {
 import { userMessageOriginOf } from '../services/conversation/conversationItems';
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { readSessionContextExchangeDetail, readSessionContextExchanges } from './contextExchanges';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { selectContextItems } from './contextItems';
 
@@ -54,8 +57,21 @@ const itemParamsSchema = z.object({
   item_id: z.string().min(1),
 });
 
+const exchangeParamsSchema = z.object({
+  session_id: z.string().min(1),
+  exchange_id: z.string().min(1),
+});
+
 const summaryQuerySchema = z.object({
   agent_id: z.string().min(1).regex(/^[^/\\]+$/).optional(),
+});
+
+const exchangesQuerySchema = z.object({
+  agent_id: z.string().min(1).regex(/^[^/\\]+$/).optional(),
+  include_auxiliary: z.preprocess(
+    (val) => (val === 'true' || val === true ? true : val === 'false' || val === false ? false : val),
+    z.boolean().optional(),
+  ),
 });
 
 const itemsQuerySchema = z.object({
@@ -640,5 +656,84 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
     itemDetailRoute.path,
     itemDetailRoute.options,
     itemDetailRoute.handler as Parameters<ContextRouteHost['get']>[2],
+  );
+
+  const exchangesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/context/exchanges',
+      params: sessionParamsSchema,
+      querystring: exchangesQuerySchema,
+      success: { data: contextExchangesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        ...sessionConflictErrors,
+      },
+      description: 'List observed LLM HTTP exchanges, per-request token deltas, and context events for a session agent',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const { session_id } = req.params;
+        const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
+        const payload = await readSessionContextExchanges(
+          session_id,
+          resolvedAgentId,
+          agent,
+          req.query.include_auxiliary === true,
+        );
+        reply.send(okEnvelope(payload, req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    exchangesRoute.path,
+    exchangesRoute.options,
+    exchangesRoute.handler as Parameters<ContextRouteHost['get']>[2],
+  );
+
+  const exchangeDetailRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/context/exchanges/{exchange_id}',
+      params: exchangeParamsSchema,
+      querystring: summaryQuerySchema,
+      success: { data: contextExchangeDetailSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.MESSAGE_NOT_FOUND]: {},
+        ...sessionConflictErrors,
+      },
+      description: 'Get full diagnostic breakdown, adjacent HTTP request delta, and wire payload for a single context exchange',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const { session_id, exchange_id } = req.params;
+        const { agent } = await resolveAgent(core, session_id, req.query.agent_id);
+        const detail = await readSessionContextExchangeDetail(agent, exchange_id);
+        if (detail === undefined) {
+          reply.send({
+            code: ErrorCode.MESSAGE_NOT_FOUND,
+            msg: `Context exchange not found: ${exchange_id}`,
+            data: null,
+            request_id: req.id,
+          });
+          return;
+        }
+        reply.send(okEnvelope(detail, req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    exchangeDetailRoute.path,
+    exchangeDetailRoute.options,
+    exchangeDetailRoute.handler as Parameters<ContextRouteHost['get']>[2],
   );
 }

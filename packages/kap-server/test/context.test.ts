@@ -8,7 +8,9 @@ import {
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   getLiveSessionById,
   IAgentLifecycleService,
+  IAgentLlmExchangeLogService,
   IAgentLoopService,
+  IAppendLogStore,
   IEventDispatcher,
   IModelCatalog,
   ISessionTokenCountingService,
@@ -24,6 +26,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type {
+  ContextExchangeDetail,
+  ContextExchangesResponse,
   ContextItemDetail,
   ContextItemsResponse,
   ContextSummary,
@@ -581,5 +585,221 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(after.items.find((entry) => entry.id === 'system')?.tokens).toBe(
       3 * before.items.find((entry) => entry.id === 'system')!.tokens,
     );
+  });
+
+  it('flags pre-existing unrecorded sessions as legacy_history while serving the next request preview', async () => {
+    const sid = await createSession();
+    await seedMainAgent(sid);
+
+    const timeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    expect(timeline.legacy_history).toBe(true);
+    expect(timeline.exchanges.map((entry) => [entry.id, entry.kind, entry.status])).toEqual([
+      ['next', 'next', 'preview'],
+    ]);
+
+    const detail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
+    expect(detail.exchange.id).toBe('next');
+    expect(detail.delta).toBeNull();
+    expect(detail.items.some((entry) => entry.role === 'system')).toBe(true);
+    expect(detail.items.some((entry) => entry.role === 'user')).toBe(true);
+  });
+
+  it('persists content-addressed HTTP exchanges, computes exact request deltas, and rehydrates wire payloads across session restarts', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    await loop.setProfile({
+      modelAlias: 'kimi-code/k3',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: '# Identity\nYou are Kimi Code.',
+    });
+
+    const exchangeLog = main.accessor.get(IAgentLlmExchangeLogService);
+    const catalogModel = server!.core.accessor.get(IModelCatalog).get('kimi-code/k3');
+    const tools = [
+      {
+        name: 'Read',
+        description: 'Read a file from disk',
+        parameters: { type: 'object', properties: { file_path: { type: 'string', description: 'Target file' } }, required: ['file_path'] },
+      },
+      {
+        name: 'mcp__linear__list_issues',
+        description: 'List issues from Linear workspace',
+        parameters: { type: 'object', properties: { team: { type: 'string' } } },
+      },
+    ];
+    const fakeProtocol = {
+      base: {
+        media: { kinds: {} },
+        encode: (mod: { model: { spec: { name: string } }; profile: { systemPrompt?: string; tools?: unknown[] }; content: { messages: unknown[] } }) => ({
+          params: {
+            model: mod.model.spec.name,
+            system: mod.profile.systemPrompt,
+            tools: mod.profile.tools,
+            messages: mod.content.messages,
+          },
+        }),
+      },
+      options: undefined,
+    } as never;
+
+    const msgUser1 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Inspect src/App.vue' }] };
+    const req1Id = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 1 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 256000,
+      attempt: 1,
+      startedAt: 1000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
+        content: { messages: [msgUser1] },
+      } as never,
+    });
+    const assistantStep1 = {
+      role: 'assistant' as const,
+      content: [{ type: 'think' as const, think: 'Let me read src/App.vue.' }],
+      toolCalls: [{ type: 'function' as const, id: 'call_read_1', name: 'Read', arguments: '{"file_path":"src/App.vue"}' }],
+    };
+    exchangeLog.completeAttempt(req1Id, {
+      type: 'done',
+      message: assistantStep1 as never,
+      usage: { inputCacheRead: 1200, inputCacheCreation: 0, inputOther: 300, output: 120 },
+      timing: { firstTokenLatencyMs: 420, streamDurationMs: 680, serverDecodeMs: 260, clientConsumeMs: 260 },
+      finish: { finishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
+      requestId: 'req_trace_1',
+    });
+
+    const retryFailId = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 2 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 256000,
+      attempt: 1,
+      startedAt: 2000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
+        content: { messages: [msgUser1, assistantStep1] },
+      } as never,
+    });
+    exchangeLog.failAttempt(retryFailId, 'failed', { kind: 'rate_limit', message: '429 Too Many Requests', statusCode: 429 }, 'req_fail_429');
+
+    const msgToolResult1 = {
+      role: 'tool' as const,
+      toolCallId: 'call_read_1',
+      content: [{ type: 'text' as const, text: '<template>\n  <main>Hello</main>\n</template>' }],
+    };
+    const msgReminder = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: '<system-reminder>Check lint rules</system-reminder>' }],
+      attributes: { origin: { kind: 'injection', variant: 'todo' } },
+    };
+    const req2Id = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 2 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 256000,
+      attempt: 2,
+      startedAt: 2400,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
+        content: { messages: [msgUser1, assistantStep1, msgToolResult1, msgReminder] as never },
+      } as never,
+    });
+    const assistantStep2 = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'src/App.vue renders Hello.' }],
+      toolCalls: [],
+    };
+    exchangeLog.completeAttempt(req2Id, {
+      type: 'done',
+      message: assistantStep2 as never,
+      usage: { inputCacheRead: 1500, inputCacheCreation: 0, inputOther: 920, output: 85 },
+      timing: { firstTokenLatencyMs: 310, streamDurationMs: 400, serverDecodeMs: 90, clientConsumeMs: 90 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_trace_2',
+    });
+
+    const msgCompacted = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'Summary: inspected src/App.vue and verified layout.' }],
+      attributes: { origin: { kind: 'compaction_summary' } },
+    };
+    const msgUser2 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Now ship it' }] };
+    const req3Id = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 2, step: 1 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 256000,
+      attempt: 1,
+      startedAt: 4000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
+        content: { messages: [msgCompacted, msgUser2] as never },
+      } as never,
+    });
+    exchangeLog.completeAttempt(req3Id, {
+      type: 'done',
+      message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Done!' }], toolCalls: [] } as never,
+      usage: { inputCacheRead: 900, inputCacheCreation: 0, inputOther: 200, output: 40 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_trace_3',
+    });
+
+    await server!.core.accessor.get(IAppendLogStore).flush();
+    await closeSessionById(server!.core.accessor, sid);
+
+    const timeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    expect(timeline.legacy_history).toBe(false);
+    expect(timeline.auxiliary_count).toBe(1);
+    expect(timeline.exchanges.map((entry) => [entry.id, entry.tokens.input, entry.tokens.delta_input])).toEqual([
+      ['req-1', 1500, undefined],
+      ['req-3', 2420, 920],
+      ['req-4', 1100, -1320],
+      ['next', timeline.exchanges[3]!.tokens.input, timeline.exchanges[3]!.tokens.delta_input],
+    ]);
+
+    const allExchanges = await getJson<ContextExchangesResponse>(
+      `/api/v1/sessions/${sid}/context/exchanges?include_auxiliary=true`,
+    );
+    expect(allExchanges.exchanges.some((entry) => entry.id === 'req-2' && entry.status === 'failed')).toBe(true);
+    expect(timeline.events.some((ev) => ev.kind === 'injection')).toBe(true);
+    expect(timeline.events.some((ev) => ev.kind === 'compaction')).toBe(true);
+
+    const step2Detail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/req-3`);
+    expect(step2Detail.tools_audit).toMatchObject({
+      total_count: 2,
+      unused_count: 1,
+      mcp_count: 1,
+    });
+    expect(step2Detail.tools.find((t) => t.name === 'Read')?.call_count).toBe(1);
+    expect(step2Detail.tools.find((t) => t.name === 'mcp__linear__list_issues')?.call_count).toBe(0);
+    expect(step2Detail.delta?.prefix_intact).toBe(true);
+    expect(step2Detail.delta?.net_delta_tokens).toBe(920);
+    expect(step2Detail.delta?.added_items.reduce((acc, entry) => acc + entry.tokens, 0)).toBe(920);
+    expect(step2Detail.files.map((f) => [f.path, f.read_count])).toEqual([['src/App.vue', 1]]);
+    expect(step2Detail.wire_body).toMatchObject({
+      model: catalogModel.spec.name,
+      system: '# Identity\nYou are Kimi Code.',
+    });
+
+    const postCompactDetail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/req-4`);
+    expect(postCompactDetail.delta?.prefix_intact).toBe(false);
+    expect(postCompactDetail.delta?.net_delta_tokens).toBe(-1320);
+    expect(postCompactDetail.delta?.removed_items.length).toBeGreaterThanOrEqual(3);
+
+    const missing = await getEnvelope<null>(`/api/v1/sessions/${sid}/context/exchanges/req-999`);
+    expect(missing.code).toBe(ErrorCode.MESSAGE_NOT_FOUND);
   });
 });

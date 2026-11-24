@@ -1010,6 +1010,7 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
   private readonly history: WireRecord[] = [];
+  private readonly sidecarLogs = new Map<string, unknown[]>();
   private historySeeded = false;
 
   constructor(
@@ -1024,7 +1025,19 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     this.historySeeded = true;
   }
 
-  append<R>(_scope: string, _key: string, record: R): void {
+  private sidecarKey(scope: string, key: string): string {
+    return `${scope}::${key}`;
+  }
+
+  append<R>(scope: string, key: string, record: R): void {
+    if (key !== AGENT_WIRE_RECORD_KEY) {
+      const sk = this.sidecarKey(scope, key);
+      const bucket = this.sidecarLogs.get(sk);
+      const cloned = structuredClone(record);
+      if (bucket) bucket.push(cloned);
+      else this.sidecarLogs.set(sk, [cloned]);
+      return;
+    }
     this.seedHistory();
     const event = record as WireRecord;
     this.onAppend(event);
@@ -1032,7 +1045,14 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     this.history.push(cloneRecord(event));
   }
 
-  async *read<R>(_scope: string, _key: string): AsyncIterable<R> {
+  async *read<R>(scope: string, key: string): AsyncIterable<R> {
+    if (key !== AGENT_WIRE_RECORD_KEY) {
+      const bucket = this.sidecarLogs.get(this.sidecarKey(scope, key)) ?? [];
+      for (const item of bucket) {
+        yield structuredClone(item) as R;
+      }
+      return;
+    }
     this.seedHistory();
     for await (const event of this.persistence.read()) {
       this.onRead(event);
@@ -1040,7 +1060,14 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     }
   }
 
-  rewrite<R>(_scope: string, _key: string, records: readonly R[]): Promise<void> {
+  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
+    if (key !== AGENT_WIRE_RECORD_KEY) {
+      this.sidecarLogs.set(
+        this.sidecarKey(scope, key),
+        records.map((item) => structuredClone(item)),
+      );
+      return Promise.resolve();
+    }
     this.persistence.rewrite(records as readonly WireRecord[]);
     return Promise.resolve();
   }

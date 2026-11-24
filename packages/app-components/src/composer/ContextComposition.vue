@@ -1,9 +1,34 @@
+<script lang="ts">
+import type { SessionContextGroup, SessionContextSummary } from '@moonshot-ai/app-core/api';
+import { formatTokenEstimate, formatTokens, formatTokenShare } from '@moonshot-ai/app-core/lib';
+
+export interface ContextUsageParts {
+  used: string;
+  remaining?: string;
+}
+
+export function resolveContextUsageParts(
+  snapshot: SessionContextSummary | null | undefined,
+  ctxUsed: number | undefined,
+  ctxMax: number | undefined,
+  labels: { used: (amount: string) => string; remaining: (amount: string) => string },
+): ContextUsageParts | null {
+  const usedTokens = snapshot?.tokens.used ?? ctxUsed ?? 0;
+  const maxTokens = snapshot?.tokens.max ?? ctxMax ?? 0;
+  if (maxTokens <= 0 && usedTokens <= 0 && !snapshot) return null;
+  const used = labels.used(formatTokens(usedTokens));
+  if (maxTokens <= 0) return { used };
+  return {
+    used,
+    remaining: labels.remaining(formatTokens(Math.max(0, maxTokens - usedTokens))),
+  };
+}
+</script>
+
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tooltip } from '@moonshot-ai/app-ui';
-import type { SessionContextGroup, SessionContextSummary } from '@moonshot-ai/app-core/api';
-import { formatTokenEstimate, formatTokens, formatTokenShare } from '@moonshot-ai/app-core/lib';
 
 const props = withDefaults(defineProps<{
   snapshot: SessionContextSummary | null;
@@ -23,19 +48,7 @@ const { t, te } = useI18n();
 
 const selectable = computed(() => props.selectedRoles !== undefined);
 const filtering = computed(() => (props.selectedRoles?.length ?? 0) > 0);
-const usedTokens = computed(() => props.snapshot?.tokens.used ?? props.ctxUsed ?? 0);
 const maxTokens = computed(() => props.snapshot?.tokens.max ?? props.ctxMax ?? 0);
-
-const usage = computed(() => {
-  if (!props.snapshot && props.ctxUsed === undefined) return null;
-  const used = formatTokens(usedTokens.value);
-  if (maxTokens.value <= 0) return { headline: `${t('inspector.usedLabel')} ${used}`, total: '' };
-  const pct = Math.min(100, Math.ceil((usedTokens.value / maxTokens.value) * 100));
-  return {
-    headline: t('inspector.usedPercent', { pct }),
-    total: `${used} / ${formatTokens(maxTokens.value)}`,
-  };
-});
 
 function groupCountLabel(group: SessionContextGroup): string {
   const countKey = `inspector.compositionCount.${group.role}`;
@@ -67,62 +80,53 @@ const rows = computed(() => {
 </script>
 
 <template>
-  <div class="ctx-composition" :class="`is-${size}`">
-    <div v-if="usage" class="ctx-usage">
-      <span class="ctx-usage-headline">{{ usage.headline }}</span>
-      <span class="ctx-usage-trailing">
-        <span v-if="usage.total" class="ctx-usage-total">{{ usage.total }}</span>
-        <slot name="headline-extra" />
-      </span>
+  <div v-if="snapshot" class="ctx-composition" :class="`is-${size}`">
+    <div class="ctx-composition-bar" :aria-label="t('inspector.composition')">
+      <Tooltip v-for="row in rows" :key="row.role" :text="row.label">
+        <button
+          v-if="selectable"
+          type="button"
+          class="ctx-composition-seg"
+          :class="{ dimmed: filtering && !row.selected }"
+          :data-context-role="row.role"
+          :style="{ width: row.width }"
+          :aria-label="row.label"
+          :aria-pressed="row.selected"
+          @click="emit('toggle', row.role)"
+        />
+        <span v-else class="ctx-composition-seg" :data-context-role="row.role" :style="{ width: row.width }" />
+      </Tooltip>
+      <span class="ctx-composition-free" />
     </div>
-    <template v-if="snapshot">
-      <div class="ctx-composition-bar" :aria-label="t('inspector.composition')">
-        <Tooltip v-for="row in rows" :key="row.role" :text="row.label">
+    <div v-if="rows.length > 0" class="ctx-role-list">
+      <template v-if="selectable">
+        <Tooltip v-for="row in rows" :key="row.role" :text="row.count">
           <button
-            v-if="selectable"
             type="button"
-            class="ctx-composition-seg"
-            :class="{ dimmed: filtering && !row.selected }"
+            class="ctx-role-row ctx-role-toggle"
+            :class="{ selected: row.selected, muted: filtering && !row.selected }"
             :data-context-role="row.role"
-            :style="{ width: row.width }"
-            :aria-label="row.label"
             :aria-pressed="row.selected"
             @click="emit('toggle', row.role)"
-          />
-          <span v-else class="ctx-composition-seg" :data-context-role="row.role" :style="{ width: row.width }" />
-        </Tooltip>
-        <span class="ctx-composition-free" />
-      </div>
-      <div v-if="rows.length > 0" class="ctx-role-list">
-        <template v-if="selectable">
-          <Tooltip v-for="row in rows" :key="row.role" :text="row.count">
-            <button
-              type="button"
-              class="ctx-role-row ctx-role-toggle"
-              :class="{ selected: row.selected, muted: filtering && !row.selected }"
-              :data-context-role="row.role"
-              :aria-pressed="row.selected"
-              @click="emit('toggle', row.role)"
-            >
-              <span class="ctx-role-marker" />
-              <span class="ctx-role-name">{{ row.name }}</span>
-              <span class="ctx-role-tokens">{{ row.tokens }}</span>
-              <span v-if="row.share" class="ctx-role-share">{{ row.share }}</span>
-            </button>
-          </Tooltip>
-        </template>
-        <template v-else>
-          <div v-for="row in rows" :key="row.role" class="ctx-role-row" :data-context-role="row.role">
+          >
             <span class="ctx-role-marker" />
-            <Tooltip :text="row.count">
-              <span class="ctx-role-name" tabindex="0">{{ row.name }}</span>
-            </Tooltip>
+            <span class="ctx-role-name">{{ row.name }}</span>
             <span class="ctx-role-tokens">{{ row.tokens }}</span>
             <span v-if="row.share" class="ctx-role-share">{{ row.share }}</span>
-          </div>
-        </template>
-      </div>
-    </template>
+          </button>
+        </Tooltip>
+      </template>
+      <template v-else>
+        <div v-for="row in rows" :key="row.role" class="ctx-role-row" :data-context-role="row.role">
+          <span class="ctx-role-marker" />
+          <Tooltip :text="row.count">
+            <span class="ctx-role-name" tabindex="0">{{ row.name }}</span>
+          </Tooltip>
+          <span class="ctx-role-tokens">{{ row.tokens }}</span>
+          <span v-if="row.share" class="ctx-role-share">{{ row.share }}</span>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -132,29 +136,6 @@ const rows = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
   font-family: var(--font-ui);
-}
-
-.ctx-usage {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.ctx-usage-headline {
-  font-size: var(--ui-font-size);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-.ctx-usage-trailing {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.ctx-usage-total {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
 }
 
 .ctx-composition-bar {

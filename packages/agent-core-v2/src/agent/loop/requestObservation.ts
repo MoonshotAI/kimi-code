@@ -32,6 +32,7 @@ import { defineState } from '#/state/state';
 import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
 import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
+import type { IAgentLlmExchangeLogService } from '#/agent/llmExchange/llmExchange';
 import {
   agentLLMRequestLogFields,
   type AgentLLMRequestLogFields,
@@ -97,6 +98,8 @@ export const llmRequesterEmittedThinkingEffortWarningsKey = defineState<Set<stri
 );
 
 export class AgentLoopRequestObserver {
+  private exchangeLog: IAgentLlmExchangeLogService | undefined;
+
   constructor(
     @ILogService private readonly log: ILogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -112,6 +115,10 @@ export class AgentLoopRequestObserver {
     this.states.contributeState(llmRequesterLastConfigLogSignatureKey);
     this.states.contributeState(llmRequesterLastMeasuredRequestKey);
     this.states.contributeState(llmRequesterEmittedThinkingEffortWarningsKey);
+  }
+
+  bindExchangeLog(exchangeLog: IAgentLlmExchangeLogService | undefined): void {
+    this.exchangeLog = exchangeLog;
   }
 
   start(
@@ -188,6 +195,17 @@ export class AgentLoopRequestObserver {
       }));
     }
     this.logRequest(request, logInput);
+    observation.attemptCount += 1;
+    observation.activeExchangeId = this.exchangeLog?.beginAttempt({
+      source: request.source,
+      modelAlias: request.modelAlias,
+      protocol: request.model.protocol,
+      maxContextTokens: request.model.spec.maxInputSize ?? request.model.spec.maxContextSize,
+      attempt: observation.attemptCount,
+      ...(projection === undefined ? {} : { recoveryProjection: projection }),
+      startedAt: Date.now(),
+      request: attemptRequest,
+    });
     observation.recorded = {
       toolsHash: toolsSnapshot.hash,
       systemPromptHash: fingerprint(logInput.systemPrompt),
@@ -209,6 +227,25 @@ export class AgentLoopRequestObserver {
     }
     if (event.type === 'llm.delta.response_header') return;
     if (event.type !== 'llm.retry') return;
+    if (observation.activeExchangeId !== undefined) {
+      const statusCode =
+        'statusCode' in event.error && typeof event.error.statusCode === 'number'
+          ? event.error.statusCode
+          : undefined;
+      this.exchangeLog?.failAttempt(
+        observation.activeExchangeId,
+        'failed',
+        {
+          kind: event.error.kind,
+          message: event.error.message,
+          ...(statusCode === undefined ? {} : { statusCode }),
+        },
+        llmErrorRequestId(event.error) ?? observation.currentRequestId,
+        event.usage,
+        event.timing,
+      );
+      observation.activeExchangeId = undefined;
+    }
     if (event.reason === 'backoff') {
       if (infiniteRetry) {
         this.log.warn('llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)', {
@@ -316,6 +353,10 @@ export class AgentLoopRequestObserver {
         usage,
       );
     }
+    if (observation.activeExchangeId !== undefined) {
+      this.exchangeLog?.completeAttempt(observation.activeExchangeId, outcome);
+      observation.activeExchangeId = undefined;
+    }
     this.logResponse(request.logFields, usage ?? emptyUsage(), timing);
   }
 
@@ -329,6 +370,28 @@ export class AgentLoopRequestObserver {
     const requestId = aborted
       ? undefined
       : (outcomeRequestId ?? apiRequestId(error) ?? observation.currentRequestId);
+    if (observation.activeExchangeId !== undefined) {
+      const statusCode = apiStatusCode(error);
+      const classification = aborted ? undefined : classifyApiError(unwrapErrorCause(error));
+      const message = error instanceof Error
+        ? error.message
+        : isLlmErrorMessage(error)
+          ? error.message
+          : String(error);
+      this.exchangeLog?.failAttempt(
+        observation.activeExchangeId,
+        aborted ? 'aborted' : 'failed',
+        aborted
+          ? undefined
+          : {
+              ...(classification === undefined ? {} : { kind: classification.kind }),
+              message,
+              ...(statusCode === undefined ? {} : { statusCode }),
+            },
+        requestId,
+      );
+      observation.activeExchangeId = undefined;
+    }
     if (!aborted) {
       this.logRequestFailure(observation, error);
       this.trackApiError(observation, error, requestId);
@@ -557,6 +620,8 @@ export class AgentRequestObservation {
   readonly media: AttemptObservation = {};
   context: ResolvedRequestContext | undefined;
   recorded: RecordedRequestSnapshot | undefined;
+  attemptCount = 0;
+  activeExchangeId: string | undefined;
   private readonly trace = new MutableLLMRequestTrace();
 
   constructor(

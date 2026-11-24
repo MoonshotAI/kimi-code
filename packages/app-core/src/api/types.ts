@@ -1193,6 +1193,17 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+  getSessionContextExchanges(
+    sessionId: string,
+    query?: { agentId?: string; includeAuxiliary?: boolean },
+    options?: ReadRequestOptions,
+  ): Promise<SessionContextExchangesResponse>;
+  getSessionContextExchangeDetail(
+    sessionId: string,
+    exchangeId: string,
+    agentId?: string,
+    options?: ReadRequestOptions,
+  ): Promise<SessionContextExchangeDetail>;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';
@@ -1326,6 +1337,246 @@ export interface SessionContextItemDetail {
   has_media: boolean;
   parts: SessionContextItemPart[];
   raw: unknown;
+}
+
+export type SessionContextExchangeKind = 'turn' | 'compaction' | 'prediction' | 'operation' | 'next';
+export type SessionContextExchangeStatus = 'in_flight' | 'completed' | 'failed' | 'aborted' | 'preview';
+export type SessionContextCacheBreakReason =
+  | 'system_changed'
+  | 'tools_changed'
+  | 'history_rewritten'
+  | 'model_changed'
+  | 'ttl_or_provider';
+
+export interface SessionContextExchangeTokens {
+  input: number;
+  measured: boolean;
+  max?: number;
+  max_output?: number;
+  output?: number;
+  cache_read?: number;
+  cache_creation?: number;
+  input_other?: number;
+  delta_input?: number;
+}
+
+export interface SessionContextExchangeTiming {
+  ttft_ms?: number;
+  stream_ms?: number;
+  duration_ms?: number;
+}
+
+export interface SessionContextCacheBreak {
+  reason: SessionContextCacheBreakReason;
+  prev_cache_read: number;
+  curr_cache_read: number;
+}
+
+export interface SessionContextExchangeBrief {
+  prompt?: string;
+  entered?: string;
+  reply?: string;
+}
+
+export interface SessionContextExchangeError {
+  kind?: string;
+  message: string;
+  status_code?: number;
+}
+
+export interface SessionContextExchangeSummary {
+  id: string;
+  seq?: number;
+  kind: SessionContextExchangeKind;
+  status: SessionContextExchangeStatus;
+  attempt: number;
+  main_line: boolean;
+  recovery_projection?: string;
+  turn_id?: number;
+  step?: number;
+  started_at?: number;
+  finished_at?: number;
+  provider?: string;
+  protocol?: string;
+  model?: string;
+  model_alias?: string;
+  thinking_effort?: string;
+  tokens: SessionContextExchangeTokens;
+  timing?: SessionContextExchangeTiming;
+  finish_reason?: string | null;
+  request_id?: string;
+  cache_break?: SessionContextCacheBreak;
+  groups: SessionContextGroup[];
+  brief: SessionContextExchangeBrief;
+  error?: SessionContextExchangeError;
+}
+
+export type SessionContextLifecycleEventKind =
+  | 'compaction'
+  | 'injection'
+  | 'skill'
+  | 'tools_changed'
+  | 'model_switched'
+  | 'cache_break'
+  | 'retry_or_recovery';
+
+export interface SessionContextLifecycleEvent {
+  id: string;
+  exchange_id: string;
+  seq?: number;
+  turn_id?: number;
+  step?: number;
+  timestamp?: number;
+  kind: SessionContextLifecycleEventKind;
+  title: string;
+  detail?: string;
+  tokens_delta?: number;
+  tokens_before?: number;
+  tokens_after?: number;
+  removed_count?: number;
+  duration_ms?: number;
+}
+
+export interface SessionContextExchangesResponse {
+  session_id: string;
+  agent_id: string;
+  captured_at: number;
+  legacy_history: boolean;
+  auxiliary_count: number;
+  exchanges: SessionContextExchangeSummary[];
+  events: SessionContextLifecycleEvent[];
+}
+
+export type SessionContextToolSource = 'builtin' | 'mcp' | 'user';
+
+export interface SessionContextToolParam {
+  name: string;
+  type: string;
+  required: boolean;
+  description?: string;
+}
+
+export interface SessionContextToolAuditItem {
+  id: string;
+  name: string;
+  source: SessionContextToolSource;
+  tokens: number;
+  call_count: number;
+  description: string;
+  params: SessionContextToolParam[];
+  raw_schema: unknown;
+}
+
+export interface SessionContextToolsAuditSummary {
+  total_count: number;
+  total_tokens: number;
+  unused_count: number;
+  unused_tokens: number;
+  mcp_count: number;
+  mcp_tokens: number;
+}
+
+export interface SessionContextProfilerToolMeta {
+  tool_name: string;
+  args?: unknown;
+  file_path?: string;
+  command?: string;
+  duration_ms?: number;
+}
+
+export interface SessionContextProfilerItem {
+  id: string;
+  hash: string;
+  role: string;
+  segment?: SessionContextItemSegment;
+  name?: string;
+  model?: string;
+  title: string;
+  subtitle?: string;
+  preview: string;
+  tokens: number;
+  has_media: boolean;
+  is_error?: boolean;
+  line_count?: number;
+  entered_exchange_id?: string;
+  entered_seq?: number;
+  entered_turn_id?: number;
+  entered_step?: number;
+  tool_meta?: SessionContextProfilerToolMeta;
+  parts: SessionContextItemPart[];
+}
+
+export interface SessionContextToolDeltaEntry {
+  name: string;
+  source: SessionContextToolSource;
+  tokens: number;
+}
+
+export interface SessionContextExchangeDelta {
+  previous_exchange_id: string;
+  previous_seq?: number;
+  previous_input_tokens: number;
+  previous_output_tokens: number;
+  current_input_tokens: number;
+  net_delta_tokens: number;
+  prefix_intact: boolean;
+  system_changed: { before_tokens: number; after_tokens: number } | null;
+  tools_added: SessionContextToolDeltaEntry[];
+  tools_removed: SessionContextToolDeltaEntry[];
+  added_items: SessionContextProfilerItem[];
+  removed_items: SessionContextProfilerItem[];
+}
+
+export interface SessionContextFileActivity {
+  path: string;
+  operations: string[];
+  read_count: number;
+  write_count: number;
+  search_count: number;
+  tokens: number;
+}
+
+export interface SessionContextCommandActivity {
+  command: string;
+  exchange_id: string;
+  seq?: number;
+  turn_id?: number;
+  step?: number;
+  tokens: number;
+  is_error: boolean;
+  duration_ms?: number;
+}
+
+export interface SessionContextSuggestion {
+  id: string;
+  severity: 'info' | 'warn';
+  title: string;
+  detail: string;
+  savings_tokens?: number;
+}
+
+export interface SessionContextResponseMeta {
+  usage?: unknown;
+  timing?: unknown;
+  finish_reason?: string | null;
+  raw_finish_reason?: string | null;
+  request_id?: string;
+  message_id?: string;
+  assistant_message?: unknown;
+  error?: SessionContextExchangeError;
+}
+
+export interface SessionContextExchangeDetail {
+  exchange: SessionContextExchangeSummary;
+  tools_audit: SessionContextToolsAuditSummary;
+  tools: SessionContextToolAuditItem[];
+  items: SessionContextProfilerItem[];
+  delta: SessionContextExchangeDelta | null;
+  files: SessionContextFileActivity[];
+  commands: SessionContextCommandActivity[];
+  suggestions: SessionContextSuggestion[];
+  wire_body?: unknown;
+  response_meta?: SessionContextResponseMeta;
 }
 
 export interface AuthResult {

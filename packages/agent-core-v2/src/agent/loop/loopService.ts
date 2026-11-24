@@ -109,6 +109,10 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
+import {
+  encodeRequestWireBody,
+  IAgentLlmExchangeLogService,
+} from '#/agent/llmExchange/llmExchange';
 import { LOOP_CONTROL_SECTION, type LoopControl } from './configSection';
 import {
   IAgentLoopService,
@@ -119,6 +123,7 @@ import {
   type LoopNotify,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
+  type LoopNextRequestPreview,
   type LoopRequestContent,
   type LoopSnapshot,
   type LoopSubmitResult,
@@ -236,6 +241,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const space = this.scopeContext.agentContext.space;
     if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.history()));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
+    try {
+      const exchangeLog = instantiation.invokeFunction((accessor) => accessor.get(IAgentLlmExchangeLogService));
+      this.observer.bindExchangeLog(exchangeLog);
+    } catch {
+      this.observer.bindExchangeLog(undefined);
+    }
     this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
     this.requestMetadata = new RequestMetadataTracker(scopeContext, dispatcher, attribution);
     this.mediaPolicyFactory = (model, request) => createAgentMediaPolicy(mediaResolver, model, request);
@@ -460,6 +471,56 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       tools: this.baselineTools(),
       messages: this.rawHistory(),
     };
+  }
+
+  previewNextRequest(): LoopNextRequestPreview {
+    const systemPrompt = this.loop?.state.profile.systemPrompt || this.getSystemPrompt();
+    const tools = this.baselineTools().filter((tool) => tool.deferred !== true);
+    const messages = this.projector.project(this.rawHistory(), false);
+    try {
+      const config = this.requestConfigSnapshot();
+      const binding = this.bindRequester(
+        {
+          source: () => ({ type: 'operation', requestKind: 'preview' }),
+          runtime: { historyRevision: () => this.historyRevision() },
+          tools,
+          config,
+        },
+        config,
+      );
+      const base = mergeFields(contentsOf(binding.request) as Fields, {
+        profile: { systemPrompt, tools },
+        content: { messages },
+      } as Fields) as unknown as CoreLlmRequest;
+      const wireBody = encodeRequestWireBody(base);
+      const maxOut = base.model.maxOutputTokens;
+      const maxContextTokens =
+        config.resolved.model.maxInputSize ??
+        config.resolved.model.maxContextSize ??
+        binding.model.spec.maxInputSize ??
+        binding.model.spec.maxContextSize;
+      return {
+        systemPrompt,
+        tools,
+        messages,
+        provider: binding.model.spec.provider,
+        protocol: binding.model.protocol,
+        model: binding.model.spec.name,
+        modelAlias: config.resolved.modelAlias,
+        ...(maxContextTokens !== undefined && maxContextTokens > 0 ? { maxContextTokens } : {}),
+        ...(typeof maxOut === 'number' ? { maxOutputTokens: maxOut } : {}),
+        thinkingEffort: config.resolved.thinkingLevel,
+        ...(wireBody === undefined ? {} : { wireBody }),
+      };
+    } catch {
+      const modelAlias = this.data().modelAlias || undefined;
+      return {
+        systemPrompt,
+        tools,
+        messages,
+        ...(modelAlias === undefined ? {} : { modelAlias }),
+      };
+    }
   }
 
   historyRevision(): number {

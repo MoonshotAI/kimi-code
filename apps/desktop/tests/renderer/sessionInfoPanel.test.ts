@@ -477,9 +477,8 @@ describe('SessionInfoPanel', () => {
     const section = host.querySelector<HTMLElement>('.si-context')!;
     expect(section).not.toBeNull();
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
-    expect(section.querySelector('.sic-usage')).toBeNull();
-    expect(section.querySelector('.ctx-usage-headline')?.textContent).toBe('62% 已用');
-    expect(section.querySelector('.ctx-usage-total')?.textContent).toBe('625k / 1M');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
+    expect(section.querySelector('.ctx-usage')).toBeNull();
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(segWidths).toHaveLength(3);
@@ -513,7 +512,7 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(section.querySelector('.ctx-summary')).toBeNull();
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k · 剩余 399k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
 
     app.unmount();
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
@@ -639,8 +638,8 @@ describe('SessionInfoPanel', () => {
       },
     });
     await nextTick();
-    expect(host!.querySelector('.ctx-usage-headline')?.textContent).toBe('已用 2.9k');
-    expect(host!.querySelector('.ctx-usage-total')).toBeNull();
+    expect(host!.querySelector('.sic-usage')?.textContent).toBe('已用 2.9k');
+    expect(host!.querySelector('.ctx-usage')).toBeNull();
     expect([...host!.querySelectorAll('.ctx-role-tokens')].map((el) => el.textContent)).toEqual(['~1000', '~2k']);
     expect(host!.querySelector('.ctx-role-share')).toBeNull();
     const widths = [...host!.querySelectorAll<HTMLElement>('.ctx-composition-seg')]

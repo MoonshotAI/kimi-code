@@ -88,6 +88,7 @@ import {
   createWireMetadataRecord,
   type WireRecord,
 } from '#/wire/record';
+import { AGENT_LLM_EXCHANGES_RECORD_KEY } from '#/agent/llmExchange/llmExchange';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { repairWireJournal } from '#/wire/repair';
 import { flattenChain } from '#/wire/tree/index';
@@ -1034,6 +1035,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       removals.push(this.hostFs.remove(join(agentDir, 'tasks')));
       removals.push(this.hostFs.remove(join(agentDir, 'cron')));
       removals.push(this.hostFs.remove(join(agentDir, FILE_HISTORY_BLOB_PREFIX)));
+      removals.push(this.hostFs.remove(join(agentDir, AGENT_LLM_EXCHANGES_RECORD_KEY)));
     }
     await Promise.all(removals);
   }
