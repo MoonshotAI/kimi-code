@@ -1356,8 +1356,7 @@ pairedTestkitTest(
     });
     agent.get(IAgentToolRegistryService).register(makeTool('PairOk'));
     agent.get(IAgentToolRegistryService).register(makeTool('PairFail'));
-    loop.addActiveTool('PairOk');
-    loop.addActiveTool('PairFail');
+    loop.update({ activeToolNames: ['PairOk', 'PairFail'] });
     const hook = agent.get(IAgentToolExecutorService).registerHook({
       beforeExecute: (hookCtx) => {
         if (hookCtx.call.name === 'PairFail') throw new Error('PairFail rejected before execute');
@@ -1740,6 +1739,7 @@ testkitTest(
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
+    loop.update({ activeToolNames: ['Read'] });
     let injected = false;
     loop.hooks.onWillBeginStep.register('inject-setup-reminder', async (_hookCtx, next) => {
       if (!injected) {

@@ -223,7 +223,13 @@ async function promptAndWait(ctx: CaseContext, input: readonly ContentPart[]): P
 function openAiMessages(ctx: CaseContext, callIndex: number): Record<string, unknown>[] {
   const body = ctx.body(callIndex) as { messages?: Record<string, unknown>[] };
   expect(body.messages, `request #${callIndex} should carry a messages array`).toBeDefined();
-  return body.messages!.filter((message) => !isDateReminderMessage(message));
+  return body.messages!.filter((message) => !isDateReminderMessage(message) && !isTodoGuidanceMessage(message));
+}
+
+const TODO_GUIDANCE_MARKER = 'When you track work in `TodoList`, keep it in step';
+
+function isTodoGuidanceMessage(message: Record<string, unknown>): boolean {
+  return JSON.stringify(message).includes(TODO_GUIDANCE_MARKER);
 }
 
 const DATE_REMINDER_MARKERS = [

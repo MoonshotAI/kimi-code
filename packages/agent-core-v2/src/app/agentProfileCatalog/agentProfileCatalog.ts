@@ -24,7 +24,6 @@ export interface AgentProfileContext {
   readonly productName?: string;
   readonly replyStyleGuide?: string;
   readonly notifyUserActive?: boolean;
-  readonly todoListActive?: boolean;
   readonly planModeAvailable?: boolean;
   readonly [key: string]: unknown;
 }
@@ -43,6 +42,7 @@ export interface AgentProfile {
   readonly description?: string;
   readonly whenToUse?: string;
   readonly override?: boolean;
+  readonly inheritsBasePrompt?: boolean;
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
   readonly subagents?: readonly string[];

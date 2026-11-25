@@ -79,7 +79,7 @@ mergedTest('keeps Read text-only in wire tools when ReadMediaFile is disabled by
     .toContain('Read a UTF-8 or UTF-16 text file');
   expect(JSON.stringify(request.view.tools.find((tool) => tool.name === 'Read')?.parameters))
     .toContain('Path to a text file');
-  expect(request.remindersSinceReply).toEqual([]);
+  expect(request.remindersSinceReply).toEqual([expect.stringContaining('When you track work in `TodoList`')]);
 });
 
 mergedTest('keeps ReadMediaFile and a stable tool baseline when Read is disabled by tool policy', async ({ agent, model }) => {
@@ -92,7 +92,7 @@ mergedTest('keeps ReadMediaFile and a stable tool baseline when Read is disabled
   const request = model.requests('main')[0]!;
   expect(request.tools).toContain('ReadMediaFile');
   expect(request.tools).not.toContain('Read');
-  expect(request.remindersSinceReply).toEqual([]);
+  expect(request.remindersSinceReply).toEqual([expect.stringContaining('When you track work in `TodoList`')]);
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
