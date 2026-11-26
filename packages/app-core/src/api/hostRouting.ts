@@ -160,6 +160,8 @@ const ROUTES = {
   logout: 'local',
   getUsage: 'local',
   getUserInfo: 'local',
+  listManagedWorkspaces: 'local',
+  switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getUiPreferences: 'local',

@@ -16,9 +16,10 @@ export {
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
+  describeManagedOAuthFailure,
   isBusinessMembershipRevokedCode,
 } from './business-membership';
-export type { BusinessMembershipRevokedCode } from './business-membership';
+export type { BusinessMembershipRevokedCode, ManagedOAuthFailureInfo } from './business-membership';
 
 export type {
   DeviceAuthorization,
