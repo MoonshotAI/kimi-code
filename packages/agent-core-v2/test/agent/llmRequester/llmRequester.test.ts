@@ -5,7 +5,7 @@ import type {
   ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
@@ -21,8 +21,11 @@ import {
   logServices,
   createMockProvider,
   telemetryServices,
+  testkitAgentFixtures,
   type TestAgentContext,
+  type TestkitAgentFixtures,
 } from '../../harness';
+import { say, withUsage } from '@moonshot-ai/testkit/model';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 
 interface CapturedLogEntry {
@@ -46,6 +49,53 @@ function captureLogs(): { logger: Logger; entries: CapturedLogEntry[] } {
   };
   return { logger, entries };
 }
+
+const requestUsageRecords: TelemetryRecord[] = [];
+const requestUsageTest = base.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures({ telemetry: recordingTelemetry(requestUsageRecords) }),
+);
+
+describe('llm_request_usage telemetry', () => {
+  requestUsageTest(
+    'emits llm_request_usage exactly once per measured request with gap and mutation fields',
+    async ({ agent: ctx, model }) => {
+      model.script(
+        withUsage({ input: 100, output: 50, cacheRead: 10000, cacheWrite: 0 }, say('response-1')),
+        withUsage({ input: 100, output: 50, cacheRead: 5000, cacheWrite: 0 }, say('response-2')),
+      );
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first main turn' }] });
+      await ctx.untilTurnEnd();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second main turn' }] });
+      await ctx.untilTurnEnd();
+
+      const events = requestUsageRecords.filter((record) => record.event === 'llm_request_usage');
+      expect(events).toHaveLength(2);
+      expect(events[0]?.properties).toMatchObject({
+        agent_id: 'main',
+        request_kind: 'turn',
+        turn_id: 0,
+        step_no: 1,
+        model: expect.any(String),
+        input_other: 100,
+        input_cache_read: 10000,
+        input_cache_creation: 0,
+        output: 50,
+      });
+      expect(events[0]?.properties?.['gap_ms']).toBeUndefined();
+      expect(events[0]?.properties?.['history_rewritten']).toBeUndefined();
+      expect(events[0]?.properties?.['context_mutations']).toBeUndefined();
+      expect(events[1]?.properties).toMatchObject({
+        agent_id: 'main',
+        request_kind: 'turn',
+        input_cache_read: 5000,
+        gap_ms: expect.any(Number),
+      });
+      expect(events[1]?.properties?.['context_mutations']).toBeUndefined();
+      await ctx.expectResumeMatches();
+    },
+  );
+});
 
 describe('LLMRequester service migration coverage', () => {
   describe('wire observability records', () => {

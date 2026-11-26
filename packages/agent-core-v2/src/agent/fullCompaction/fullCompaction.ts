@@ -1,6 +1,7 @@
 import type {
   CompactionResult,
   CompactionSource,
+  CompactionTriggerKind,
 } from './types';
 import { createDecorator } from "#/_base/di/instantiation";
 import type { Event } from '#/_base/event';
@@ -9,6 +10,7 @@ import type { Hooks } from '#/hooks';
 export interface FullCompactionInput {
   readonly source: CompactionSource;
   readonly instruction?: string;
+  readonly trigger?: CompactionTriggerKind;
 }
 
 export interface FullCompactionTask {

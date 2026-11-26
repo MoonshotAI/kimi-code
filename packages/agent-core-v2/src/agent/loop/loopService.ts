@@ -10,7 +10,7 @@ import { abortError, isUserCancellation, userCancellationReason } from '#/_base/
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { timeoutOutcome } from '#/_base/utils/promise';
-import { AgentLoopRequestObserver } from './requestObservation';
+import { AgentLoopRequestObserver, recordLlmContextMutation } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
@@ -576,6 +576,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const ack = this.loop?.setContext([...messages], reason);
     if (ack?.type !== 'context.settled') return false;
     onAccepted?.();
+    if (reason === 'clear' || reason === 'context.clear') {
+      recordLlmContextMutation(this.states, { kind: 'clear' });
+    } else if (reason === 'fork') {
+      recordLlmContextMutation(this.states, { kind: 'fork' });
+    }
     void this.dispatcher.dispatch(new ContextSpliced({
       agentId: this.scopeContext.agentId,
       start: 0,
