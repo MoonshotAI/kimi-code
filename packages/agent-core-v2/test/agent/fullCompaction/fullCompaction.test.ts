@@ -348,6 +348,9 @@ describe('FullCompaction', () => {
       properties: expect.objectContaining({
         agent_id: 'main',
         source: 'manual',
+        trigger_kind: 'manual',
+        model: expect.any(String),
+        max_context_tokens: expect.any(Number),
         tokens_before: expect.any(Number),
         tokens_after: expect.any(Number),
         duration_ms: expect.any(Number),
@@ -360,6 +363,9 @@ describe('FullCompaction', () => {
         input_cache_creation: 0,
       }),
     });
+    const finishedRecord = records.find((record) => record.event === 'compaction_finished');
+    expect(finishedRecord?.properties?.['idle_ms']).toBeUndefined();
+    expect(finishedRecord?.properties?.['strip_strategy']).toBeUndefined();
     await ctx.expectResumeMatches();
   });
 
@@ -1021,8 +1027,9 @@ describe('FullCompaction', () => {
 
   it('lets context overflow reach compaction shrink instead of retrying when KIMI_CODE_INFINITE_RETRY is set', async () => {
     vi.stubEnv('KIMI_CODE_INFINITE_RETRY', '1');
+    const records: TelemetryRecord[] = [];
     model().lane('compaction').script(httpError(400, { message: 'context length exceeded' }), say('Recovered compacted summary.'));
-    const ctx = await openTestAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1037,6 +1044,17 @@ describe('FullCompaction', () => {
     await completed;
 
     expect(model().requests().length).toBe(2);
+    const finished = records.find((record) => record.event === 'compaction_finished');
+    expect(finished?.properties).toMatchObject({
+      source: 'manual',
+      trigger_kind: 'manual',
+      strip_strategy: 'overflow_shrink',
+      retry_count: 0,
+    });
+    expect(finished?.properties?.['max_context_tokens']).toEqual(expect.any(Number));
+    expect(finished?.properties?.['max_context_tokens'] as number).toBeLessThan(
+      CATALOGUED_MODEL_CAPABILITIES.maxContextSize,
+    );
     await ctx.expectResumeMatches();
   });
 
@@ -1276,8 +1294,9 @@ describe('FullCompaction', () => {
   });
 
   it('fails the compaction instead of compacting an empty history when overflow shrink drops everything', async () => {
+    const records: TelemetryRecord[] = [];
     model().lane('compaction').script(httpError(400, { message: 'Context length exceeded', requestId: 'req-shrink-empty' }));
-    const ctx = await openTestAgent({ model: model() });
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1290,6 +1309,11 @@ describe('FullCompaction', () => {
 
     expect(model().requests().length).toBe(1);
     expect(ctx.context.history()).toHaveLength(2);
+    const failedRecord = records.find((record) => record.event === 'compaction_failed');
+    expect(failedRecord?.properties?.['max_context_tokens']).toEqual(expect.any(Number));
+    expect(failedRecord?.properties?.['max_context_tokens'] as number).toBeLessThan(
+      CATALOGUED_MODEL_CAPABILITIES.maxContextSize,
+    );
   });
 
   it('waits before retrying compaction generation after a retryable failure', async () => {
@@ -2628,9 +2652,24 @@ describe('FullCompaction', () => {
         agent_id: 'main',
         turn_id: 0,
         source: 'auto',
+        trigger_kind: 'threshold',
+        idle_ms: expect.any(Number),
       }),
     });
     expect(model().requests().length).toBe(3);
+    const usageEvents = records.filter((record) => record.event === 'llm_request_usage');
+    expect(usageEvents).toHaveLength(3);
+    expect(usageEvents[0]?.properties).toMatchObject({ request_kind: 'turn' });
+    expect(usageEvents[0]?.properties?.['context_mutations']).toBeUndefined();
+    expect(usageEvents[1]?.properties).toMatchObject({ request_kind: 'full_compaction' });
+    expect(usageEvents[1]?.properties?.['context_mutations']).toBeUndefined();
+    expect(usageEvents[2]?.properties).toMatchObject({
+      request_kind: 'turn',
+      history_rewritten: true,
+      context_mutations: 'compaction',
+      compaction_trigger_kind: 'threshold',
+    });
+    expect(usageEvents[2]?.properties?.['compaction_strip_strategy']).toBeUndefined();
     const applyCompactionIndex = eventIndex(events, 'context.apply_compaction');
     const splicedIndex = events.findIndex(
       (event, index) => index > applyCompactionIndex && (event as { event?: unknown }).event === 'context.spliced',
@@ -3212,6 +3251,51 @@ describe('FullCompaction', () => {
 
     await ctx.expectResumeMatches();
   });
+
+  const overflowRecoveryRecords: TelemetryRecord[] = [];
+  const overflowRecoveryTest = base.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures({ telemetry: recordingTelemetry(overflowRecoveryRecords) }),
+  );
+
+  overflowRecoveryTest(
+    'reports overflow_recovery trigger kind and request-side attribution after overflow compaction',
+    async ({ agent: ctx, model }) => {
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+      model.script(
+        httpError(400, { message: 'Context length exceeded', requestId: 'req-context-overflow' }),
+        say('Recovered after overflow compaction.'),
+      );
+      model.lane('compaction').script(say('Overflow compacted summary.'));
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Retry after provider overflow' }] });
+      await ctx.untilTurnEnd();
+
+      expect(overflowRecoveryRecords).toContainEqual({
+        event: 'compaction_finished',
+        properties: expect.objectContaining({
+          source: 'auto',
+          trigger_kind: 'overflow_recovery',
+          model: expect.any(String),
+          max_context_tokens: expect.any(Number),
+        }),
+      });
+      const finishedRecord = overflowRecoveryRecords.find((record) => record.event === 'compaction_finished');
+      expect(finishedRecord?.properties?.['idle_ms']).toBeUndefined();
+      const usageEvents = overflowRecoveryRecords.filter((record) => record.event === 'llm_request_usage');
+      expect(usageEvents).toHaveLength(2);
+      expect(usageEvents[0]?.properties).toMatchObject({ request_kind: 'full_compaction' });
+      expect(usageEvents[0]?.properties?.['context_mutations']).toBeUndefined();
+      expect(usageEvents[0]?.properties?.['gap_ms']).toBeUndefined();
+      expect(usageEvents[1]?.properties).toMatchObject({
+        request_kind: 'turn',
+        history_rewritten: true,
+        context_mutations: 'compaction',
+        compaction_trigger_kind: 'overflow_recovery',
+        gap_ms: expect.any(Number),
+      });
+      await ctx.expectResumeMatches();
+    },
+  );
 
   it('compacts and retries when provider context overflow follows an earlier LLM retry', async () => {
     model().script(
@@ -5393,7 +5477,7 @@ describe('FullCompaction prompt-cache prefix', () => {
     expect(nextCalls).toBe(2);
     expect(shouldCompact).toHaveBeenCalledOnce();
     expect(begin).toHaveBeenCalledOnce();
-    expect(begin).toHaveBeenCalledWith({ source: 'auto' });
+    expect(begin).toHaveBeenCalledWith({ source: 'auto', trigger: 'threshold' });
     registration.dispose();
   });
 });

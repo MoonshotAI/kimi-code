@@ -11,6 +11,8 @@ export interface CompactionResult {
 
 export type CompactionSource = 'manual' | 'auto';
 
+export type CompactionTriggerKind = 'manual' | 'threshold' | 'overflow_recovery';
+
 export interface CompactionBeginData {
   instruction?: string;
   source: CompactionSource;
