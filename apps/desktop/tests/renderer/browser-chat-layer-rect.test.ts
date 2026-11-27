@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+
+import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
+import { browserChatLayerRect, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
+
+const area = { left: 600, top: 40, width: 800, height: 700 };
+
+function layout(patch: Partial<FloatingChatLayout>): FloatingChatLayout {
+  return { ...FLOATING_CHAT_DEFAULT, ...patch };
+}
+
+describe('browser chat layer bounds', () => {
+  it('places an open card at its anchor inside the browser viewport', () => {
+    expect(browserChatLayerRect({ layout: layout({}), area, collapsedHeight: 60 }))
+      .toEqual({ left: 600 + 800 - 16 - 420, top: 40 + 700 - 16 - 560, width: 420, height: 560 });
+  });
+
+  it('shrinks a collapsed card to the reported content height, keeping its anchored edge', () => {
+    const bottom = browserChatLayerRect({ layout: layout({ state: 'collapsed' }), area, collapsedHeight: 60 });
+    expect(bottom).toEqual({ left: 964, top: 40 + 700 - 16 - 60, width: 420, height: 60 });
+    const top = browserChatLayerRect({
+      layout: layout({ state: 'collapsed', anchor: { vertical: 'top', horizontal: 'left' } }),
+      area,
+      collapsedHeight: 60,
+    });
+    expect(top).toEqual({ left: 616, top: 56, width: 420, height: 60 });
+  });
+
+  it('turns a minimized card into the restore button at the same anchor', () => {
+    const rect = browserChatLayerRect({
+      layout: layout({ minimized: true, anchor: { vertical: 'bottom', horizontal: 'center' } }),
+      area,
+      collapsedHeight: 60,
+    });
+    expect(rect).toEqual({ left: 600 + (800 - 40) / 2, top: 40 + 700 - 16 - 40, width: 40, height: 40 });
+  });
+
+  it('interpolates every edge of the rect', () => {
+    expect(interpolateRect({ left: 0, top: 0, width: 100, height: 100 }, { left: 100, top: 50, width: 200, height: 0 }, 0.5))
+      .toEqual({ left: 50, top: 25, width: 150, height: 50 });
+  });
+});

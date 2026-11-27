@@ -26,6 +26,7 @@ export interface KimiClientDeps {
   onWorkspaceDestroyed?: (workspaceId: string, root: string, sessionIds: string[]) => void;
   consumeSessionIntent?: (fallback: SessionCreatedSource) => SessionCreatedSource;
   onPluginsShelfEvent?: (event: AppEvent) => void;
+  sessionUrlRouting?: boolean;
 }
 
 const defaultDeps: KimiClientDeps = {
@@ -70,6 +71,10 @@ export function getDeviceApi(hostId: string | undefined): KimiWebApi {
   if (deviceApi !== undefined) return deviceApi(hostId);
   if (hostId === undefined) return getKimiWebApi();
   throw new Error(`SSH host "${hostId}" is unavailable without host routing`);
+}
+
+export function sessionUrlRoutingEnabled(): boolean {
+  return cell.current.sessionUrlRouting ?? true;
 }
 
 export function t(key: string, params?: Record<string, unknown>): string {

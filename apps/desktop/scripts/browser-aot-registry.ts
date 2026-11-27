@@ -2,6 +2,7 @@ import { browserValidatorSchema } from '../src/shared/browser-validator';
 import { browserValidators as browser } from '../src/shared/browser';
 import { browserValidators as annotation } from '../src/shared/browser-annotation';
 import { browserValidators as annotationDetails } from '../src/shared/browser-annotation-details';
+import { browserValidators as chatLayer } from '../src/shared/browser-chat-layer';
 import { browserValidators as automationUi } from '../src/shared/browser-automation-ui';
 import { browserValidators as autoplay } from '../src/shared/browser-autoplay';
 import { browserValidators as control } from '../src/shared/browser-control';
@@ -21,7 +22,7 @@ import { browserValidators as zoom } from '../src/shared/browser-zoom';
 
 const modules = {
   browser, 'browser-annotation': annotation, 'browser-annotation-details': annotationDetails, 'browser-autoplay': autoplay,
-  'browser-automation-ui': automationUi, 'browser-control': control, 'browser-data': data, 'browser-data-records': dataRecords,
+  'browser-automation-ui': automationUi, 'browser-chat-layer': chatLayer, 'browser-control': control, 'browser-data': data, 'browser-data-records': dataRecords,
   'browser-device': device, 'browser-dialogs': dialogs, 'browser-overlay': overlay, 'browser-panel-state': panelState, 'browser-receipt': receipt, 'browser-run': run, 'browser-search': search,
   'browser-sites': sites, 'browser-sound': sound, 'browser-user-agent': userAgent, 'browser-zoom': zoom,
 };

@@ -7,6 +7,7 @@ import { isBrowserTabCommand, type BrowserTabCommand } from '../../shared/browse
 import { browserValidators as siteValidators, type BrowserPermissionRequest, type BrowserPermissionDecision } from '../../shared/browser-sites';
 import { browserValidators as dialogValidators, type BrowserPageDialog, type BrowserPageDialogAnswer } from '../../shared/browser-dialogs';
 import { isBrowserControlConfig, isBrowserControlOwnership, type BrowserControlOwnership, type BrowserControlConfig } from '../../shared/browser-control';
+import { asBrowserChatLayerCommand, asBrowserChatLayerEvent, asBrowserChatLayerUpdate, type BrowserChatLayerCommand, type BrowserChatLayerEvent, type BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
 import { asBrowserOverlayMenuId, asBrowserOverlayDialogRequest, asBrowserOverlayMenuRequest, isBrowserOverlayAction, isBrowserOverlayClosed, isBrowserOverlayDialogAction, isBrowserOverlayDialogClosed } from '../../shared/browser-overlay';
 import { asBrowserDeviceModeRequest, asBrowserDeviceModeUpdate, type BrowserDeviceModeRequest } from '../../shared/browser-device';
 import { browserValidators as pageValidators, asBrowserCloneRequest, asBrowserNavigateRequest, asBrowserFocusEmulationRequest, EMPTY_BROWSER_STATE, isBrowserState, asBrowserId, asBrowserBoundsRequest, asBrowserOcclusionRequest, asBrowserVisibilityRequest, asBrowserZoomRequest, isBrowserStateEvent } from '../../shared/browser';
@@ -553,6 +554,9 @@ export type KimiDesktopApi = {
   browserOverlayCloseDialog: (dialogId: string) => void;
   onBrowserOverlayDialogAction: (cb: (payload: BrowserOverlayDialogAction) => void) => () => void;
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
+  browserChatLayerSet: (update: BrowserChatLayerUpdate) => void;
+  browserChatLayerCommand: (command: BrowserChatLayerCommand) => void;
+  onBrowserChatLayerEvent: (cb: (event: BrowserChatLayerEvent) => void) => () => void;
   fetchProviderModels: (request: {
     url: string;
     headers: Record<string, string>;
@@ -1326,6 +1330,20 @@ export const api: KimiDesktopApi = {
     };
     ipcRenderer.on('kimi:browser-overlay-dialog-closed', listener);
     return () => ipcRenderer.removeListener('kimi:browser-overlay-dialog-closed', listener);
+  },
+  browserChatLayerSet: (update) => {
+    if (asBrowserChatLayerUpdate(update) !== null) ipcRenderer.send('kimi:browser-chat-layer-set', update);
+  },
+  browserChatLayerCommand: (command) => {
+    if (asBrowserChatLayerCommand(command) !== null) ipcRenderer.send('kimi:browser-chat-layer-command', command);
+  },
+  onBrowserChatLayerEvent: (cb) => {
+    const listener = (_event: unknown, payload: unknown) => {
+      const event = asBrowserChatLayerEvent(payload);
+      if (event !== null) cb(event);
+    };
+    ipcRenderer.on('kimi:browser-chat-layer-event', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-chat-layer-event', listener);
   },
   fetchProviderModels: async (request) => {
     const result = asProviderModelsFetchResult(

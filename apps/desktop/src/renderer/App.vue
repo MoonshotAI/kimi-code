@@ -85,6 +85,9 @@ import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { useFloatingChat } from './composables/useFloatingChat';
+import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
+import { createRemoteConversationPane } from './composables/browserChatLayerPane';
+import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
 import FloatingChatChrome from './components/chat/FloatingChatChrome.vue';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
@@ -189,7 +192,7 @@ provide(RevealInFolderKey, (path: string) => {
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
-  conversationPaneRef.value?.insertComposerPathMention(path, kind);
+  chatPane.value?.insertComposerPathMention(path, kind);
 });
 provide(
   ResolveSwarmMembersKey,
@@ -661,7 +664,7 @@ function selectAllFromMenu(): void {
     selectContentsOf(document.body);
     return;
   }
-  conversationPaneRef.value?.selectAllRegion(active);
+  chatPane.value?.selectAllRegion(active);
 }
 
 function undoRedoFromMenu(command: 'undo' | 'redo'): void {
@@ -1135,7 +1138,7 @@ function moveTerminalToPanel(id: string, index: number): void {
 }
 
 function closeDockWorkPanel(): void {
-  conversationPaneRef.value?.closeDockPanel();
+  chatPane.value?.closeDockPanel();
 }
 function toggleRightPanel(): void {
   track('session_menu_action', { action: 'togglePanel' });
@@ -1150,8 +1153,8 @@ const sidebarToggleLabel = computed(() => (sidebarCollapsed.value ? t('sidebar.e
 const sidebarToggleTooltip = computed(() => shortcutTooltip(sidebarToggleLabel.value, 'toggleSidebar'));
 const newChatTooltip = computed(() => shortcutTooltip(t('sidebar.newChat'), 'newSession'));
 
-provide(panelApiKey, {
-  openFile: (req) => {
+const hostPanelApi = {
+  openFile: (req: FilePreviewRequest) => {
     closeDockWorkPanel();
     panel.openFilePreview(req);
   },
@@ -1195,7 +1198,7 @@ provide(panelApiKey, {
     const mime = filePreview.previewFile.value?.mime ?? '';
     return isPurePreviewFile(payload.path, mime);
   },
-  pfcHost: () => (chatFloating.value ? null : panelTabsRef.value?.pfcHostEl ?? null),
+  pfcHost: () => (chatFloating.value || browserChatLayerActive.value ? null : panelTabsRef.value?.pfcHostEl ?? null),
   togglePanel: () => {
     if (panel.panelVisible.value) {
       panel.hidePanel();
@@ -1203,7 +1206,8 @@ provide(panelApiKey, {
       panel.showPanel();
     }
   },
-} satisfies PanelApi);
+} satisfies PanelApi;
+provide(panelApiKey, hostPanelApi);
 
 watch(
   () => client.mainView.value,
@@ -1386,7 +1390,7 @@ const mobileGoalActive = computed(() => {
 });
 function onMobileFocusGoal(): void {
   showMobileSettings.value = false;
-  conversationPaneRef.value?.focusGoal();
+  chatPane.value?.focusGoal();
 }
 
 const {
@@ -1433,7 +1437,7 @@ const {
     );
   },
   beforePendingPromptSend: (pending) => {
-    conversationPaneRef.value?.clearComposerAfterDispatch(pending.prompt.snapshot);
+    chatPane.value?.clearComposerAfterDispatch(pending.prompt.snapshot);
   },
   onWorkspaceAdded: () => {
     track('workspace_added', { workspace_count: client.workspacesView.value.length });
@@ -1488,7 +1492,7 @@ if (desktopBridge) {
     SessionRatingKey,
     enableSessionRating({
       canPrompt: () =>
-        !anyOverlayOpen.value && conversationPaneRef.value?.composerPopupOpen() !== true,
+        !anyOverlayOpen.value && chatPane.value?.composerPopupOpen() !== true,
     }),
   );
 }
@@ -1500,6 +1504,72 @@ const browserConfirmUsesNativeSurface = computed(
     panel.activeTab.value?.type === 'browser',
 );
 const browserOccluded = computed(() => interruptiveOverlayOpen.value);
+
+const browserChatLayerActive = computed(() =>
+  client.experimentalFlags.value['browser_chat_layer'] === true
+  && !isMobile.value
+  && mainView.value === 'chat'
+  && panel.panelExpanded.value
+  && panel.activeTab.value?.type === 'browser'
+  && !browserOccluded.value,
+);
+function activeBrowserViewport(): HTMLElement | null {
+  const candidates = panelTabsRef.value?.bodyEl?.querySelectorAll('.pb-viewport') ?? [];
+  for (const el of candidates) {
+    if (el instanceof HTMLElement && el.getClientRects().length > 0) return el;
+  }
+  return null;
+}
+const { remeasure: remeasureBrowserChatLayer, sendCommand: sendBrowserChatLayerCommand } = useBrowserChatLayer({
+  active: browserChatLayerActive,
+  layout: floatingChatLayout,
+  resolveArea: activeBrowserViewport,
+  title: computed(() => sessionViews.activeSessionTitle || ''),
+  sessionId: computed(() => activeSessionId.value ?? ''),
+  running: computed(() => Boolean(working.value)),
+  onPaneAction: (name, args) => runBrowserChatLayerAction(name, args),
+  onPaneState: (state) => browserChatLayerPane.setState(state),
+});
+const browserChatLayerPane = createRemoteConversationPane(sendBrowserChatLayerCommand);
+const chatPane = computed(() => (browserChatLayerActive.value ? browserChatLayerPane : conversationPaneRef.value));
+function runBrowserChatLayerAction(name: BrowserChatLayerPaneAction, args: unknown[]): void {
+  const [first] = args;
+  switch (name) {
+    case 'submit': void handleSubmit(first as SubmitPayload); return;
+    case 'steer': void handleSteer(first as Parameters<typeof handleSteer>[0]); return;
+    case 'command': void handleCommand(first as Parameters<typeof handleCommand>[0]); return;
+    case 'interrupt': void handleInterrupt(); return;
+    case 'continue': void handleContinue(); return;
+    case 'steerQueued': void handleSteerQueued(first as number); return;
+    case 'pickModel': void openModelPicker(); return;
+    case 'login': openLogin(); return;
+    case 'configureModel': openProviderSettings(); return;
+    case 'openMedia': onOpenMedia(first as Parameters<typeof onOpenMedia>[0]); return;
+    case 'editMessage': void handleEditMessage(first as Parameters<typeof handleEditMessage>[0]); return;
+    case 'quoteAction': handleQuoteAction(first as SelectionActionPayload); return;
+    case 'screenshot': void handleScreenshot(); return;
+    case 'selectWorkspace': handleDraftWorkspaceSelect(first as string); return;
+    case 'addWorkspace': requestWorkspaceDialog(); return;
+    case 'openPr': openPr(first as string); return;
+    case 'openDiff': panel.openDiffDetail(first as string); return;
+    case 'activateTab': panel.activateTab(first as string); return;
+    case 'openTab': openSessionInfoTab(first as PanelLauncherType); return;
+    case 'showTabs': panel.showPanel(); return;
+    case 'togglePin': togglePinFromHeader(first as string); return;
+    case 'panel.openFile': hostPanelApi.openFile(first as FilePreviewRequest); return;
+    case 'panel.openAgent': hostPanelApi.openAgent(first as string); return;
+    case 'panel.openContext': hostPanelApi.openContext(); return;
+    case 'panel.openTurnDiff': hostPanelApi.openTurnDiff(first as Parameters<typeof hostPanelApi.openTurnDiff>[0]); return;
+    case 'panel.openCompaction': hostPanelApi.openCompaction(first as { turnId: string }); return;
+    case 'panel.openDiff': hostPanelApi.openDiff(); return;
+    case 'panel.openBtw': hostPanelApi.openBtw(); return;
+    case 'panel.openTerm': hostPanelApi.openTerm(); return;
+    case 'panel.togglePanel': hostPanelApi.togglePanel(); return;
+  }
+}
+watch(() => panel.activeTabId.value, () => {
+  if (browserChatLayerActive.value) void nextTick(remeasureBrowserChatLayer);
+});
 
 
 async function confirmLogout(): Promise<void> {
@@ -1664,8 +1734,8 @@ async function handleEditMessage(payload: {
   const result = await client.undo(payload.turnId);
   if (result === null) return;
   await nextTick();
-  conversationPaneRef.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
-  conversationPaneRef.value?.notifyUndone();
+  chatPane.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
+  chatPane.value?.notifyUndone();
 }
 
 async function handleInterrupt(): Promise<void> {
@@ -1687,19 +1757,19 @@ async function handleContinue(): Promise<void> {
 
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
 watch(
-  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false] as const,
+  () => [client.activeSessionId.value, chatPane.value?.hasInsertableComposer() ?? false] as const,
   ([sid, ready]) => {
     if (pendingQuoteInserts.value.length === 0) return;
     pendingQuoteInserts.value = sweepPendingQuotes(pendingQuoteInserts.value, sid, (item) => {
       if (!ready) return false;
-      return conversationPaneRef.value?.insertComposerQuote(item.quote, item.comment, item.source) === true;
+      return chatPane.value?.insertComposerQuote(item.quote, item.comment, item.source) === true;
     });
   },
 );
 
 function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string): void {
   const comment = payload.action === 'comment' ? payload.comment : undefined;
-  if (conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
+  if (chatPane.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
     pendingQuoteInserts.value = [
       ...pendingQuoteInserts.value,
       { quote: payload.quote, comment, source: quoteSource, sessionId: client.activeSessionId.value },
@@ -1721,7 +1791,7 @@ let lastConsumedScreenshotCaptureId: string | undefined;
 const pendingScreenshotInserts = ref<Array<{ file: File; comment: string; sessionId: string | undefined }>>([]);
 
 watch(
-  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false, client.sessions.value.map((session) => session.id).join('\n')] as const,
+  () => [client.activeSessionId.value, chatPane.value?.hasInsertableComposer() ?? false, client.sessions.value.map((session) => session.id).join('\n')] as const,
   ([sid, ready, sessionIds]) => {
     if (pendingScreenshotInserts.value.length === 0) return;
     const known = new Set(sessionIds.split('\n').filter(Boolean));
@@ -1735,7 +1805,7 @@ watch(
         remaining.push(item);
         continue;
       }
-      if (conversationPaneRef.value?.insertScreenshotAnnotation(item.file, item.comment) !== true) remaining.push(item);
+      if (chatPane.value?.insertScreenshotAnnotation(item.file, item.comment) !== true) remaining.push(item);
     }
     pendingScreenshotInserts.value = remaining;
   },
@@ -1751,14 +1821,14 @@ function consumeScreenshotResult(result: ScreenshotCaptureBridgeResult, targetSe
     const file = new File([bytes.buffer], `screenshot-${Date.now()}.png`, { type: 'image/png' });
     const comment = result.comment.trim();
     const canInsertNow = targetSessionId === client.activeSessionId.value
-      && conversationPaneRef.value?.hasInsertableComposer() === true;
-    if (!canInsertNow || conversationPaneRef.value?.insertScreenshotAnnotation(file, comment) !== true) {
+      && chatPane.value?.hasInsertableComposer() === true;
+    if (!canInsertNow || chatPane.value?.insertScreenshotAnnotation(file, comment) !== true) {
       pendingScreenshotInserts.value = [
         ...pendingScreenshotInserts.value,
         { file, comment, sessionId: targetSessionId },
       ];
     } else {
-      conversationPaneRef.value?.focusComposer();
+      chatPane.value?.focusComposer();
     }
   } else if (result.status === 'error') {
     client.notify({ severity: 'warning', title: t('composer.screenshotFailed') });
@@ -1886,7 +1956,7 @@ async function passWorkspaceGateForCommand(text: string, attachments: PromptAtta
     variant: 'primary',
   });
   if (!preserveDraft) {
-    conversationPaneRef.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
+    chatPane.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
   }
   if (pick) requestWorkspaceDialog();
   return false;
@@ -1934,14 +2004,14 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
     const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
     if (result === undefined) {
       if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+        chatPane.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       }
       client.notify({ severity: 'warning', title: t('commands.compact.requiresSession') });
       return;
     }
     if (result === 'duplicate' || result === 'compacting') {
       if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+        chatPane.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       }
       client.notify({
         severity: 'warning',
@@ -2027,7 +2097,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   if (cmd === '/btw' || cmd.startsWith('/btw ')) {
     if (!client.activeSessionId.value) {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      chatPane.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
       return;
     }
@@ -2146,7 +2216,7 @@ async function handleSteerDispatch(payload: { text: string; attachments: PromptA
   if ((client.activeSessionId.value ?? undefined) !== gateSid) { restore(); return; }
   const prompt = client.createPromptEnvelope({ text: payload.text, attachments: payload.attachments, skills: payload.skills, snapshot: payload.snapshot });
   releasePromptDispatch(owner);
-  conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
+  chatPane.value?.clearComposerAfterDispatch(payload.snapshot);
   const outcome = await client.steerPromptDirect(prompt);
   if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
@@ -2167,7 +2237,7 @@ function restoreDraftAtOrigin(originSid: string | undefined, text: string, attac
   restoreSendDraftAtOrigin(originSid || undefined, { text: restoreText ?? text, attachments, restoreEntries, snapshot }, {
     activeSessionId: () => client.activeSessionId.value || undefined,
     composer: () => {
-      const pane = conversationPaneRef.value;
+      const pane = chatPane.value;
       if (!pane) return null;
       return {
         isComposerEmpty: () => pane.isComposerEmpty(),
@@ -2213,7 +2283,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
   const wsId = client.activeWorkspaceId.value;
   if (!client.activeSessionId.value && wsId) {
     releasePromptDispatch(owner);
-    conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
+    chatPane.value?.clearComposerAfterDispatch(payload.snapshot);
     const started = await client.startSessionAndSendPrompt(wsId, prompt);
     if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
       restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
@@ -2242,7 +2312,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
   }
   const sid = client.activeSessionId.value;
   releasePromptDispatch(owner);
-  conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
+  chatPane.value?.clearComposerAfterDispatch(payload.snapshot);
   const outcome = await client.sendPrompt(
     prompt,
     payload.editText ?? payload.restoreText,
@@ -2370,7 +2440,7 @@ async function openWorkspaceByRoot(root: string, newChat = false): Promise<void>
 
 function focusComposerAfterDraft(): void {
   void nextTick(() => {
-    conversationPaneRef.value?.focusComposer();
+    chatPane.value?.focusComposer();
   });
 }
 
@@ -2492,7 +2562,7 @@ function openPr(url: string): void {
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat'"
+      v-show="mainView === 'chat' && !browserChatLayerActive"
       :class="{ 'floating-dragging': floatingChatDragging || floatingChatResizing }"
       :style="floatingPaneState !== undefined ? floatingChatStyle : undefined"
       :floating="floatingPaneState"

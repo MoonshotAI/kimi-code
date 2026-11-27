@@ -1,0 +1,308 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { Icon, StatusDot } from '@moonshot-ai/app-ui';
+import { initServerAuth, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
+import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
+import { turnFileContentFetcher, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import {
+  FetchTurnFileContentKey,
+  InsertPathMentionKey,
+  ModelDisplayKey,
+  ResolveSwarmMembersKey,
+  SubagentEffortKey,
+} from '@moonshot-ai/app-client/contracts';
+import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import type {
+  BrowserChatLayerCommand,
+  BrowserChatLayerEvent,
+  BrowserChatLayerPaneAction,
+  BrowserChatLayerViewModel,
+} from '../../../shared/browser-chat-layer';
+import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
+import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
+import ConversationPane from '../chat/ConversationPane.vue';
+import FloatingChatChrome from '../chat/FloatingChatChrome.vue';
+
+interface ChatLayerBridge {
+  ready: () => void;
+  send: (event: BrowserChatLayerEvent) => void;
+  onView: (cb: (view: BrowserChatLayerViewModel) => void) => () => void;
+  onCommand: (cb: (command: BrowserChatLayerCommand) => void) => () => void;
+}
+
+const bridge = (window as { kimiChatLayer?: ChatLayerBridge }).kimiChatLayer ?? null;
+const { t } = useI18n();
+initServerAuth();
+const client = useKimiWebClient();
+const {
+  activeSessionId,
+  status,
+  planMode,
+  working,
+  queued,
+  pendingQuestionActions,
+  pendingApprovalActions,
+  loadMoreMessagesError,
+} = client;
+const view = ref<BrowserChatLayerViewModel | null>(null);
+const cardEl = ref<HTMLElement | null>(null);
+const paneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
+const loaded = ref(false);
+let stopView: (() => void) | null = null;
+let stopCommands: (() => void) | null = null;
+let observer: ResizeObserver | null = null;
+
+function send(event: BrowserChatLayerEvent): void {
+  bridge?.send(event);
+}
+
+const sendPaneAction = createOrderedArgSender<BrowserChatLayerPaneAction>((encoded, name) => send({ type: 'pane-action', name, args: encoded }));
+
+function forward(name: BrowserChatLayerPaneAction, ...args: unknown[]): void {
+  sendPaneAction(args, name);
+}
+
+const forwardingPanelApi: PanelApi = {
+  openFile: (req: FilePreviewRequest) => forward('panel.openFile', req),
+  openAgent: (id) => forward('panel.openAgent', id),
+  openContext: () => forward('panel.openContext'),
+  openTurnDiff: (payload) => forward('panel.openTurnDiff', payload),
+  openCompaction: (target) => forward('panel.openCompaction', target),
+  isCompactionOpen: () => false,
+  openDiff: () => forward('panel.openDiff'),
+  openBtw: () => forward('panel.openBtw'),
+  openTerm: () => forward('panel.openTerm'),
+  isVisible: () => true,
+  isExpanded: () => true,
+  activeTabType: () => 'browser',
+  activeTabPurePreview: () => false,
+  pfcHost: () => null,
+  togglePanel: () => forward('panel.togglePanel'),
+};
+
+provide(panelApiKey, forwardingPanelApi);
+provide(ResolveImageKey, client.resolveImageUrl);
+provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
+  paneRef.value?.insertComposerPathMention(path, kind);
+});
+provide(
+  ResolveSwarmMembersKey,
+  (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
+);
+provide(ModelDisplayKey, (alias: string | undefined): string | undefined => modelDisplayName(alias, client.models.value));
+provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
+provide(SubagentEffortKey, (effort: string | undefined): string | undefined => subagentEffortSuffix(effort));
+
+function capture(event: PointerEvent): void {
+  const target = event.currentTarget;
+  if (target instanceof HTMLElement) target.setPointerCapture(event.pointerId);
+}
+
+function onDragStart(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  capture(event);
+  send({ type: 'drag-start', screenX: event.screenX, screenY: event.screenY, offsetX: event.clientX, offsetY: event.clientY });
+}
+
+function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  capture(event);
+  send({ type: 'resize-start', screenX: event.screenX, screenY: event.screenY, handle });
+}
+
+function onPointerMove(event: PointerEvent): void {
+  send({ type: 'pointer-move', screenX: event.screenX, screenY: event.screenY });
+}
+
+function onPointerUp(event: PointerEvent): void {
+  send({ type: 'pointer-end', screenX: event.screenX, screenY: event.screenY });
+}
+
+function onSetState(state: FloatingChatState): void {
+  send({ type: 'set-state', state });
+}
+
+function runCommand(command: BrowserChatLayerCommand): void {
+  const pane = paneRef.value;
+  if (pane === null) return;
+  const method = pane[command.method] as (...args: unknown[]) => unknown;
+  method(...decodeBrowserChatLayerArgs(command.args));
+}
+
+function syncSession(): void {
+  const target = view.value?.sessionId ?? '';
+  if (!loaded.value || target === '' || target === activeSessionId.value) return;
+  void client.selectSession(target, { urlMode: 'none', skipTrack: true });
+}
+
+watch(() => view.value?.sessionId, syncSession);
+watch(loaded, syncSession);
+
+watch(
+  () => {
+    const pane = paneRef.value;
+    if (pane === null) return null;
+    return { composerEmpty: pane.isComposerEmpty(), insertable: pane.hasInsertableComposer(), popupOpen: pane.composerPopupOpen() };
+  },
+  (state) => {
+    if (state !== null) send({ type: 'pane-state', ...state });
+  },
+  { flush: 'post', deep: true },
+);
+
+watch(cardEl, (el) => {
+  observer?.disconnect();
+  observer = null;
+  if (el === null) return;
+  observer = new ResizeObserver(() => {
+    if (view.value?.state === 'collapsed') send({ type: 'content-height', height: el.offsetHeight });
+  });
+  observer.observe(el);
+});
+
+watch(
+  () => view.value?.state,
+  (state) => {
+    if (state === 'collapsed' && cardEl.value !== null) send({ type: 'content-height', height: cardEl.value.offsetHeight });
+  },
+  { flush: 'post' },
+);
+
+onMounted(() => {
+  stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
+  stopCommands = bridge?.onCommand(runCommand) ?? null;
+  bridge?.ready();
+  void client.load().then(() => { loaded.value = true; });
+});
+
+onBeforeUnmount(() => {
+  stopView?.();
+  stopCommands?.();
+  observer?.disconnect();
+});
+</script>
+
+<template>
+  <div v-if="view" class="bcl-stage">
+    <button
+      v-if="view.mode === 'button'"
+      type="button"
+      class="bcl-button"
+      :aria-label="t('layout.floatingChatRestore')"
+      :title="t('layout.floatingChatRestore')"
+      @click="send({ type: 'restore' })"
+    >
+      <Icon name="message" />
+      <span v-if="view.running" class="bcl-live" aria-hidden="true"><StatusDot status="running" /></span>
+    </button>
+    <div v-else ref="cardEl" class="bcl-card" :class="{ collapsed: view.state === 'collapsed' }">
+      <ConversationPane
+        ref="paneRef"
+        class="bcl-pane"
+        :floating="view.state"
+        :session-id="activeSessionId"
+        :status="status"
+        :plan-mode="planMode"
+        :pending-question-actions="pendingQuestionActions"
+        :pending-approval-actions="pendingApprovalActions"
+        :queued="queued"
+        :working="working"
+        :loading-more-error="loadMoreMessagesError"
+        main-view="chat"
+        right-panel-open
+        @select-workspace="forward('selectWorkspace', $event)"
+        @add-workspace="forward('addWorkspace')"
+        @open-pr="forward('openPr', $event)"
+        @open-diff="forward('openDiff', $event)"
+        @activate-tab="forward('activateTab', $event)"
+        @open-tab="forward('openTab', $event)"
+        @show-tabs="forward('showTabs')"
+        @submit="forward('submit', $event)"
+        @steer="forward('steer', $event)"
+        @login="forward('login')"
+        @command="forward('command', $event)"
+        @interrupt="forward('interrupt')"
+        @continue="forward('continue')"
+        @steer-queued="forward('steerQueued', $event)"
+        @toggle-pin="forward('togglePin', $event)"
+        @pick-model="forward('pickModel')"
+        @configure-model="forward('configureModel')"
+        @open-media="forward('openMedia', $event)"
+        @edit-message="forward('editMessage', $event)"
+        @quote-action="forward('quoteAction', $event)"
+        @screenshot="forward('screenshot')"
+      >
+        <template #floating>
+          <FloatingChatChrome
+            :state="view.state"
+            :title="view.title || t('layout.floatingChatAria')"
+            :running="view.running"
+            :handles="view.handles"
+            @drag-start="onDragStart"
+            @resize-start="onResizeStart"
+            @pointer-move="onPointerMove"
+            @pointer-up="onPointerUp"
+            @set-state="onSetState"
+            @minimize="send({ type: 'minimize' })"
+          />
+        </template>
+      </ConversationPane>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+:global(html),
+:global(body),
+:global(#app) {
+  background: transparent !important;
+  overflow: clip;
+}
+.bcl-stage {
+  position: fixed;
+  inset: 0;
+}
+.bcl-card {
+  position: absolute;
+  inset: 0;
+}
+.bcl-card.collapsed {
+  bottom: auto;
+}
+.bcl-card :deep(.bcl-pane) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+}
+.bcl-card.collapsed :deep(.bcl-pane) {
+  position: relative;
+  height: auto;
+}
+.bcl-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  box-sizing: border-box;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--bg);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.bcl-live {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+}
+</style>

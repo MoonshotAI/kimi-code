@@ -20,6 +20,7 @@ import { trackDesktopEvent } from '../diagnostics/track';
 import { restoreRemoteControlOnStartup } from './remote-control-restore';
 import { continueSessionsAfterRestart } from './session-continue';
 import { IPC } from '../ipc/ipc-channels';
+import { setBrowserChatLayerLaunchUrl } from '../browser/browser-chat-layer';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 
 let serverHandle: DesktopServerHandle | null = null;
@@ -237,6 +238,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
       const url = rendererUrl(origin, token, devBase, isOnboarded(), isVibrancyEnabled(), !target.external, isLinuxNativeTitleBar());
       const loadStartedAt = Date.now();
       logStartup('load-url', `url=${redactUrlForLog(url)}`);
+      setBrowserChatLayerLaunchUrl(url);
       if (target.external) {
         await loadRenderer(win, url);
       } else {

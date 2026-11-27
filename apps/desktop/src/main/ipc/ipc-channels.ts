@@ -159,6 +159,11 @@ export const IPC = {
   browserOverlayDialogClose: 'kimi:browser-overlay-dialog-close',
   browserOverlayDialogAction: 'kimi:browser-overlay-dialog-action',
   browserOverlayDialogClosed: 'kimi:browser-overlay-dialog-closed',
+  browserChatLayerSet: 'kimi:browser-chat-layer-set',
+  browserChatLayerReady: 'kimi:browser-chat-layer-ready',
+  browserChatLayerView: 'kimi:browser-chat-layer-view',
+  browserChatLayerEvent: 'kimi:browser-chat-layer-event',
+  browserChatLayerCommand: 'kimi:browser-chat-layer-command',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -221,5 +226,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayClosed
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
+  | typeof IPC.browserChatLayerEvent
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;
