@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { SessionTitleMenu } from '@moonshot-ai/app-components';
 import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
+import type { FloatingChatSessionAction, FloatingChatSessionView } from '../../composables/floatingChatSession';
 
 const props = defineProps<{
   state: FloatingChatState;
   title: string;
+  session: FloatingChatSessionView | null;
   running: boolean;
   handles: FloatingChatResizeHandle[];
 }>();
@@ -17,12 +20,15 @@ const emit = defineEmits<{
   pointerUp: [event: PointerEvent];
   setState: [state: FloatingChatState];
   minimize: [];
+  sessionAction: [action: FloatingChatSessionAction];
+  rename: [title: string];
+  menuOpen: [open: boolean];
 }>();
 
 const { t } = useI18n();
 
 function onBarPointerDown(event: PointerEvent): void {
-  if (event.target instanceof Element && event.target.closest('button') !== null) return;
+  if (event.target instanceof Element && event.target.closest('button, input') !== null) return;
   emit('dragStart', event);
 }
 
@@ -42,8 +48,22 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
       @pointerup="emit('pointerUp', $event)"
       @pointercancel="emit('pointerUp', $event)"
     >
-      <Icon class="fcc-grip" name="message" size="sm" />
-      <span class="fcc-title">{{ props.title }}</span>
+      <SessionTitleMenu
+        v-if="props.session"
+        class="fcc-chip"
+        :session-id="props.session.id"
+        :title="props.session.title || props.title"
+        :pinned="props.session.pinned"
+        :unread="props.session.unread"
+        :state-tag="props.session.stateTag"
+        @action="emit('sessionAction', $event)"
+        @rename="emit('rename', $event)"
+        @open-change="emit('menuOpen', $event)"
+      />
+      <span v-else class="fcc-new">
+        <Icon class="fcc-grip" name="message" size="sm" />
+        <span class="fcc-title">{{ props.title }}</span>
+      </span>
       <StatusDot v-if="props.running" class="fcc-running" status="running" />
       <span class="fcc-spacer" />
       <IconButton
@@ -86,8 +106,8 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 36px;
-  padding: 0 var(--space-2) 0 var(--space-3);
+  height: 40px;
+  padding: 0 var(--space-2) 0 var(--space-1-5);
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -95,6 +115,13 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
 }
 .fcc-bar:active {
   cursor: grabbing;
+}
+.fcc-new {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: 0 var(--space-2);
 }
 .fcc-grip {
   flex: none;

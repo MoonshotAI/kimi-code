@@ -11,15 +11,45 @@ const Handle = Type.Object(
   { additionalProperties: false },
 );
 const State = Type.Enum(['open', 'collapsed']);
+const Title = Type.String({ maxLength: 512 });
+
+export const BROWSER_CHAT_LAYER_SESSION_ACTIONS = [
+  'unread',
+  'fork',
+  'reload',
+  'pin',
+  'restore',
+  'archive',
+  'export',
+  'delete',
+] as const;
+
+const Session = Type.Object(
+  {
+    id: Type.String({ maxLength: 256 }),
+    title: Title,
+    pinned: Type.Boolean(),
+    unread: Type.Boolean(),
+    stateTag: Type.Enum(['open', 'done']),
+  },
+  { additionalProperties: false },
+);
+
+const Frame = Type.Object(
+  { left: Coordinate, top: Coordinate, width: Coordinate, height: Coordinate },
+  { additionalProperties: false },
+);
 
 const ViewModel = Type.Object(
   {
     mode: Type.Enum(['card', 'button']),
     state: State,
-    title: Type.String({ maxLength: 512 }),
+    title: Title,
     sessionId: Type.String({ maxLength: 256 }),
+    session: Type.Union([Session, Type.Null()]),
     running: Type.Boolean(),
     handles: Type.Array(Handle, { maxItems: 6 }),
+    frame: Frame,
   },
   { additionalProperties: false },
 );
@@ -109,6 +139,12 @@ const Event = Type.Union([
     { additionalProperties: false },
   ),
   Type.Object(
+    { type: Type.Literal('session-action'), action: Type.Enum([...BROWSER_CHAT_LAYER_SESSION_ACTIONS]) },
+    { additionalProperties: false },
+  ),
+  Type.Object({ type: Type.Literal('session-rename'), title: Title }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('overlay'), open: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object(
     { type: Type.Literal('pane-state'), composerEmpty: Type.Boolean(), insertable: Type.Boolean(), popupOpen: Type.Boolean() },
     { additionalProperties: false },
   ),
@@ -119,6 +155,9 @@ export type BrowserChatLayerUpdate = Static<typeof Update>;
 export type BrowserChatLayerEvent = Static<typeof Event>;
 export type BrowserChatLayerCommand = Static<typeof Command>;
 export type BrowserChatLayerPaneAction = (typeof BROWSER_CHAT_LAYER_PANE_ACTIONS)[number];
+export type BrowserChatLayerSessionAction = (typeof BROWSER_CHAT_LAYER_SESSION_ACTIONS)[number];
+export type BrowserChatLayerSessionView = Static<typeof Session>;
+export type BrowserChatLayerFrame = Static<typeof Frame>;
 export type BrowserChatLayerPaneCommand = (typeof BROWSER_CHAT_LAYER_PANE_COMMANDS)[number];
 
 export const browserValidators = {
@@ -157,6 +196,9 @@ export function scaleBrowserChatLayerEvent(event: BrowserChatLayerEvent, zoom: n
     case 'content-height':
     case 'pane-action':
     case 'pane-state':
+    case 'session-action':
+    case 'session-rename':
+    case 'overlay':
       return event;
   }
 }

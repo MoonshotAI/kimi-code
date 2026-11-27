@@ -1,5 +1,12 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
-import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerPaneAction, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
+import type {
+  BrowserChatLayerCommand,
+  BrowserChatLayerEvent,
+  BrowserChatLayerPaneAction,
+  BrowserChatLayerSessionAction,
+  BrowserChatLayerSessionView,
+  BrowserChatLayerUpdate,
+} from '../../shared/browser-chat-layer';
 import type { BrowserChatLayerPaneState } from './browserChatLayerPane';
 import {
   clampFloatingChatRect,
@@ -58,6 +65,41 @@ export function browserChatLayerRect({ layout, area, collapsedHeight }: BrowserC
   return { left: open.left, top, width: open.width, height };
 }
 
+export interface BrowserChatLayerUpdateInput {
+  active: boolean;
+  card: FloatingChatRect | null;
+  area: FloatingChatRect | null;
+  overlay: boolean;
+  view: Omit<BrowserChatLayerUpdate['view'], 'frame'>;
+}
+
+function roundedRect(rect: FloatingChatRect): FloatingChatRect {
+  const left = Math.round(rect.left);
+  const top = Math.round(rect.top);
+  return {
+    left,
+    top,
+    width: Math.max(1, Math.round(rect.left + rect.width) - left),
+    height: Math.max(1, Math.round(rect.top + rect.height) - top),
+  };
+}
+
+export function browserChatLayerUpdate({ active, card, area, overlay, view }: BrowserChatLayerUpdateInput): BrowserChatLayerUpdate {
+  if (!active || card === null) {
+    return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, frame: { left: 0, top: 0, width: 1, height: 1 } } };
+  }
+  const cardRect = roundedRect(card);
+  const host = overlay && area !== null ? roundedRect(area) : cardRect;
+  return {
+    visible: true,
+    bounds: { x: host.left, y: host.top, width: host.width, height: host.height },
+    view: {
+      ...view,
+      frame: { left: cardRect.left - host.left, top: cardRect.top - host.top, width: cardRect.width, height: cardRect.height },
+    },
+  };
+}
+
 export function interpolateRect(from: FloatingChatRect, to: FloatingChatRect, t: number): FloatingChatRect {
   const mix = (a: number, b: number) => a + (b - a) * t;
   return { left: mix(from.left, to.left), top: mix(from.top, to.top), width: mix(from.width, to.width), height: mix(from.height, to.height) };
@@ -101,19 +143,24 @@ export interface BrowserChatLayerOptions {
   resolveArea: () => HTMLElement | null;
   title: Ref<string>;
   sessionId: Ref<string>;
+  session: Ref<BrowserChatLayerSessionView | null>;
   running: Ref<boolean>;
   onPaneAction: (name: BrowserChatLayerPaneAction, args: unknown[]) => void;
   onPaneState: (state: BrowserChatLayerPaneState) => void;
+  onSessionAction: (action: BrowserChatLayerSessionAction) => void;
+  onSessionRename: (title: string) => void;
 }
 
 export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
-  const { active, layout, resolveArea, title, sessionId, running, onPaneAction, onPaneState } = options;
+  const { active, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename } = options;
   const bridge = getBrowserChatLayerBridge();
   const area = ref<FloatingChatRect | null>(null);
   const collapsedHeight = ref(COLLAPSED_FALLBACK_HEIGHT);
   const dragRect = ref<FloatingChatRect | null>(null);
   const animated = ref<FloatingChatRect | null>(null);
   const holdCard = ref(false);
+  const menuOverlay = ref(false);
+  const popupOverlay = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
   let animation: Animation | null = null;
@@ -271,33 +318,45 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         if (active.value) onPaneAction(event.name, event.args);
         return;
       case 'pane-state':
+        popupOverlay.value = event.popupOpen;
         onPaneState({ composerEmpty: event.composerEmpty, insertable: event.insertable, popupOpen: event.popupOpen });
+        return;
+      case 'session-action':
+        if (active.value) onSessionAction(event.action);
+        return;
+      case 'session-rename':
+        if (active.value) onSessionRename(event.title);
+        return;
+      case 'overlay':
+        menuOverlay.value = event.open;
         return;
     }
   }
 
   const stopEvents = bridge?.onBrowserChatLayerEvent(handle) ?? null;
 
+  watch(active, (on) => {
+    if (on) return;
+    menuOverlay.value = false;
+    popupOverlay.value = false;
+  });
+
   watch(
-    () => {
-      const rect = displayed.value;
-      const visible = active.value && rect !== null;
-      const minimized = layout.value.minimized && !holdCard.value;
-      return {
-        visible,
-        bounds: rect === null
-          ? { x: 0, y: 0, width: 1, height: 1 }
-          : { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) },
-        view: {
-          mode: minimized ? 'button' : 'card',
-          state: layout.value.state,
-          title: title.value.slice(0, 512),
-          sessionId: sessionId.value.slice(0, 256),
-          running: running.value,
-          handles: floatingChatResizeHandles(layout.value.anchor),
-        },
-      } satisfies BrowserChatLayerUpdate;
-    },
+    () => browserChatLayerUpdate({
+      active: active.value,
+      card: displayed.value,
+      area: area.value,
+      overlay: menuOverlay.value || popupOverlay.value,
+      view: {
+        mode: layout.value.minimized && !holdCard.value ? 'button' : 'card',
+        state: layout.value.state,
+        title: title.value.slice(0, 512),
+        sessionId: sessionId.value.slice(0, 256),
+        session: session.value === null ? null : { ...session.value, title: session.value.title.slice(0, 512) },
+        running: running.value,
+        handles: floatingChatResizeHandles(layout.value.anchor),
+      },
+    }),
     (update, previous) => {
       if (bridge === null) return;
       if (previous !== undefined && !update.visible && !previous.visible) return;
@@ -313,7 +372,16 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     bridge?.browserChatLayerSet({
       visible: false,
       bounds: { x: 0, y: 0, width: 1, height: 1 },
-      view: { mode: 'card', state: layout.value.state, title: '', sessionId: '', running: false, handles: [] },
+      view: {
+        mode: 'card',
+        state: layout.value.state,
+        title: '',
+        sessionId: '',
+        session: null,
+        running: false,
+        handles: [],
+        frame: { left: 0, top: 0, width: 1, height: 1 },
+      },
     });
   });
 

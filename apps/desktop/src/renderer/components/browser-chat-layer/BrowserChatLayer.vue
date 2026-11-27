@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot } from '@moonshot-ai/app-ui';
 import { initServerAuth, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
@@ -18,6 +18,7 @@ import type {
   BrowserChatLayerCommand,
   BrowserChatLayerEvent,
   BrowserChatLayerPaneAction,
+  BrowserChatLayerSessionAction,
   BrowserChatLayerViewModel,
 } from '../../../shared/browser-chat-layer';
 import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
@@ -104,7 +105,14 @@ function onDragStart(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
   capture(event);
-  send({ type: 'drag-start', screenX: event.screenX, screenY: event.screenY, offsetX: event.clientX, offsetY: event.clientY });
+  const frame = view.value?.frame;
+  send({
+    type: 'drag-start',
+    screenX: event.screenX,
+    screenY: event.screenY,
+    offsetX: event.clientX - (frame?.left ?? 0),
+    offsetY: event.clientY - (frame?.top ?? 0),
+  });
 }
 
 function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): void {
@@ -121,6 +129,29 @@ function onPointerMove(event: PointerEvent): void {
 function onPointerUp(event: PointerEvent): void {
   send({ type: 'pointer-end', screenX: event.screenX, screenY: event.screenY });
 }
+
+function onSessionAction(action: BrowserChatLayerSessionAction): void {
+  send({ type: 'session-action', action });
+}
+
+function onSessionRename(title: string): void {
+  send({ type: 'session-rename', title: title.slice(0, 512) });
+}
+
+function onMenuOpen(open: boolean): void {
+  send({ type: 'overlay', open });
+}
+
+const frameStyle = computed(() => {
+  const frame = view.value?.frame;
+  if (frame === undefined) return undefined;
+  return {
+    left: `${frame.left}px`,
+    top: `${frame.top}px`,
+    width: `${frame.width}px`,
+    height: `${frame.height}px`,
+  };
+});
 
 function onSetState(state: FloatingChatState): void {
   send({ type: 'set-state', state });
@@ -176,6 +207,7 @@ onMounted(() => {
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
   bridge?.ready();
+  send({ type: 'overlay', open: false });
   void client.load().then(() => { loaded.value = true; });
 });
 
@@ -192,6 +224,7 @@ onBeforeUnmount(() => {
       v-if="view.mode === 'button'"
       type="button"
       class="bcl-button"
+      :style="frameStyle"
       :aria-label="t('layout.floatingChatRestore')"
       :title="t('layout.floatingChatRestore')"
       @click="send({ type: 'restore' })"
@@ -199,7 +232,7 @@ onBeforeUnmount(() => {
       <Icon name="message" />
       <span v-if="view.running" class="bcl-live" aria-hidden="true"><StatusDot status="running" /></span>
     </button>
-    <div v-else ref="cardEl" class="bcl-card" :class="{ collapsed: view.state === 'collapsed' }">
+    <div v-else ref="cardEl" class="bcl-card" :class="{ collapsed: view.state === 'collapsed' }" :style="frameStyle">
       <ConversationPane
         ref="paneRef"
         class="bcl-pane"
@@ -240,6 +273,7 @@ onBeforeUnmount(() => {
           <FloatingChatChrome
             :state="view.state"
             :title="view.title || t('layout.floatingChatAria')"
+            :session="view.session"
             :running="view.running"
             :handles="view.handles"
             @drag-start="onDragStart"
@@ -248,6 +282,9 @@ onBeforeUnmount(() => {
             @pointer-up="onPointerUp"
             @set-state="onSetState"
             @minimize="send({ type: 'minimize' })"
+            @session-action="onSessionAction"
+            @rename="onSessionRename"
+            @menu-open="onMenuOpen"
           />
         </template>
       </ConversationPane>
@@ -268,10 +305,9 @@ onBeforeUnmount(() => {
 }
 .bcl-card {
   position: absolute;
-  inset: 0;
 }
 .bcl-card.collapsed {
-  bottom: auto;
+  height: auto !important;
 }
 .bcl-card :deep(.bcl-pane) {
   position: absolute;
@@ -285,12 +321,10 @@ onBeforeUnmount(() => {
   height: auto;
 }
 .bcl-button {
-  position: relative;
+  position: absolute;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  height: 100%;
   padding: 0;
   box-sizing: border-box;
   border: var(--p-hairline) solid var(--line);

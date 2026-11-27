@@ -89,8 +89,10 @@ const view: BrowserChatLayerUpdate['view'] = {
   state: 'open',
   title: 'Session',
   sessionId: 'session-1',
+  session: null,
   running: false,
   handles: [{ y: 'top' }],
+  frame: { left: 0, top: 0, width: 400, height: 500 },
 };
 
 function order(host: InstanceType<typeof mocks.FakeHost>, named: Record<string, unknown>): string[] {

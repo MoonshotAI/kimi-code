@@ -10,7 +10,16 @@ describe('browser chat layer contract', () => {
     const update = {
       visible: true,
       bounds: { x: 10, y: 20, width: 300, height: 400 },
-      view: { mode: 'button', state: 'collapsed', title: '', sessionId: '', running: false, handles: [] },
+      view: {
+        mode: 'button',
+        state: 'collapsed',
+        title: '',
+        sessionId: '',
+        session: null,
+        running: false,
+        handles: [],
+        frame: { left: 0, top: 0, width: 300, height: 400 },
+      },
     };
     expect(asBrowserChatLayerUpdate(update)).toEqual(update);
     expect(asBrowserChatLayerUpdate({ ...update, url: 'https://example.com' })).toBeNull();
@@ -24,5 +33,8 @@ describe('browser chat layer contract', () => {
       .toEqual({ type: 'pointer-end', screenX: 25, screenY: 20 });
     expect(scaleBrowserChatLayerEvent({ type: 'content-height', height: 90 }, 2))
       .toEqual({ type: 'content-height', height: 90 });
+    expect(scaleBrowserChatLayerEvent({ type: 'session-action', action: 'pin' }, 2))
+      .toEqual({ type: 'session-action', action: 'pin' });
+    expect(scaleBrowserChatLayerEvent({ type: 'overlay', open: true }, 2)).toEqual({ type: 'overlay', open: true });
   });
 });

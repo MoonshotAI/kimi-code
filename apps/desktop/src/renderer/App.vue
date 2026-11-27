@@ -89,6 +89,7 @@ import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
 import FloatingChatChrome from './components/chat/FloatingChatChrome.vue';
+import { useFloatingChatSession } from './composables/floatingChatSession';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
 import { useJumpList } from './composables/useJumpList';
@@ -1520,15 +1521,19 @@ function activeBrowserViewport(): HTMLElement | null {
   }
   return null;
 }
+const floatingChatSession = useFloatingChatSession(client);
 const { remeasure: remeasureBrowserChatLayer, sendCommand: sendBrowserChatLayerCommand } = useBrowserChatLayer({
   active: browserChatLayerActive,
   layout: floatingChatLayout,
   resolveArea: activeBrowserViewport,
   title: computed(() => sessionViews.activeSessionTitle || ''),
   sessionId: computed(() => activeSessionId.value ?? ''),
+  session: floatingChatSession.session,
   running: computed(() => Boolean(working.value)),
   onPaneAction: (name, args) => runBrowserChatLayerAction(name, args),
   onPaneState: (state) => browserChatLayerPane.setState(state),
+  onSessionAction: floatingChatSession.run,
+  onSessionRename: floatingChatSession.rename,
 });
 const browserChatLayerPane = createRemoteConversationPane(sendBrowserChatLayerCommand);
 const chatPane = computed(() => (browserChatLayerActive.value ? browserChatLayerPane : conversationPaneRef.value));
@@ -2605,6 +2610,7 @@ function openPr(url: string): void {
         <FloatingChatChrome
           :state="floatingChatLayout.state"
           :title="sessionViews.activeSessionTitle || t('layout.floatingChatAria')"
+          :session="floatingChatSession.session.value"
           :running="Boolean(working)"
           :handles="floatingChatResizeHandles"
           @drag-start="startFloatingChatDrag"
@@ -2613,6 +2619,8 @@ function openPr(url: string): void {
           @pointer-up="onFloatingChatPointerUp"
           @set-state="setFloatingChatState"
           @minimize="minimizeFloatingChat"
+          @session-action="floatingChatSession.run"
+          @rename="floatingChatSession.rename"
         />
       </template>
     </ConversationPane>

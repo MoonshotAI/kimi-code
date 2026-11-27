@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
-import { browserChatLayerRect, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
+import { browserChatLayerRect, browserChatLayerUpdate, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
 
 const area = { left: 600, top: 40, width: 800, height: 700 };
 
@@ -38,5 +38,39 @@ describe('browser chat layer bounds', () => {
   it('interpolates every edge of the rect', () => {
     expect(interpolateRect({ left: 0, top: 0, width: 100, height: 100 }, { left: 100, top: 50, width: 200, height: 0 }, 0.5))
       .toEqual({ left: 50, top: 25, width: 150, height: 50 });
+  });
+
+  describe('native view update', () => {
+    const view = {
+      mode: 'card' as const,
+      state: 'open' as const,
+      title: 'T',
+      sessionId: 'session-1',
+      session: null,
+      running: false,
+      handles: [],
+    };
+    const card = { left: 620.4, top: 60.6, width: 420, height: 560 };
+
+    it('sizes the view to the card and places the card at the view origin', () => {
+      expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, view })).toEqual({
+        visible: true,
+        bounds: { x: 620, y: 61, width: 420, height: 560 },
+        view: { ...view, frame: { left: 0, top: 0, width: 420, height: 560 } },
+      });
+    });
+
+    it('covers the whole browser viewport while a menu is open, keeping the card where it was', () => {
+      expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, view })).toEqual({
+        visible: true,
+        bounds: { x: 600, y: 40, width: 800, height: 700 },
+        view: { ...view, frame: { left: 20, top: 21, width: 420, height: 560 } },
+      });
+    });
+
+    it('hides the view when the layer is inactive or there is no card', () => {
+      expect(browserChatLayerUpdate({ active: false, card, area, overlay: true, view }).visible).toBe(false);
+      expect(browserChatLayerUpdate({ active: true, card: null, area, overlay: false, view }).visible).toBe(false);
+    });
   });
 });
