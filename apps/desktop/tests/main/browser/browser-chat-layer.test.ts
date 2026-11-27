@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => {
     loadURL = vi.fn(async () => undefined);
     setWindowOpenHandler = vi.fn();
     setZoomFactor = vi.fn((value: number) => { this.zoom = value; });
+    enableDeviceEmulation = vi.fn();
+    disableDeviceEmulation = vi.fn();
     getZoomFactor(): number { return this.zoom; }
     isFocused(): boolean { return this.focused; }
     isDestroyed(): boolean { return this.destroyed; }
@@ -97,6 +99,7 @@ const view: BrowserChatLayerUpdate['view'] = {
   handles: [{ y: 'top' }],
   origin: { x: 0, y: 0 },
   viewport: { width: 400, height: 500 },
+  content: { width: 400, align: 'right' },
   frame: { left: 0, top: 0, width: 400, height: 500 },
 };
 
@@ -245,5 +248,29 @@ describe('browser chat layer view', () => {
     expect(host.webContents.send).toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'pointer-move', x: 400, y: 300 });
     expect(layer.isBrowserChatLayerSender(created.webContents as never)).toBe(true);
     expect(layer.isBrowserChatLayerSender(host.webContents as never)).toBe(false);
+  });
+
+  it('lays the layer page out at the host width while the view is narrower, so breakpoints match the host', async () => {
+    const { layer, host } = await setup();
+    host.webContents.zoom = 1.5;
+    const wide = (width: number, height: number): BrowserChatLayerUpdate => ({
+      visible: true,
+      bounds: { x: 100, y: 80, width: 400, height },
+      view: { ...view, viewport: { width, height } },
+    });
+    layer.setBrowserChatLayer(wide(1200, 500));
+    const created = mocks.FakeWebContentsView.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    expect(created.webContents.enableDeviceEmulation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ viewSize: { width: 1800, height: 750 }, scale: 1, screenPosition: 'desktop' }),
+    );
+    const calls = created.webContents.enableDeviceEmulation.mock.calls.length;
+    layer.setBrowserChatLayer(wide(1200, 500));
+    expect(created.webContents.enableDeviceEmulation).toHaveBeenCalledTimes(calls);
+    layer.setBrowserChatLayer(wide(400, 500));
+    expect(created.webContents.disableDeviceEmulation).toHaveBeenCalledOnce();
+    layer.setBrowserChatLayer(wide(1200, 500));
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    expect(created.webContents.enableDeviceEmulation).toHaveBeenCalledTimes(calls + 2);
   });
 });

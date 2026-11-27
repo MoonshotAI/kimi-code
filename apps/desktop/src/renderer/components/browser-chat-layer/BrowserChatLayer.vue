@@ -165,6 +165,18 @@ const frameStyle = computed(() => {
   };
 });
 
+const cardClipping = computed(() => {
+  const frame = placement.value?.frame;
+  const content = view.value?.content;
+  return frame !== undefined && content !== undefined && frame.width < content.width - 0.5;
+});
+
+const cardStyle = computed(() => {
+  const content = view.value?.content;
+  if (content === undefined) return frameStyle.value;
+  return { ...frameStyle.value, '--bcl-content-width': `${content.width}px` };
+});
+
 
 function runCommand(command: BrowserChatLayerCommand): void {
   const pane = paneRef.value;
@@ -248,7 +260,7 @@ onBeforeUnmount(() => {
       <Icon name="message" />
       <span v-if="view.running" class="bcl-live" aria-hidden="true"><StatusDot status="running" /></span>
     </button>
-    <div v-else ref="cardEl" class="bcl-card" :class="{ collapsed: view.state === 'collapsed' }" :style="frameStyle">
+    <div v-else ref="cardEl" class="bcl-card" :class="[`align-${view.content.align}`, { collapsed: view.state === 'collapsed', clipping: cardClipping }]" :style="cardStyle">
       <ConversationPane
         ref="paneRef"
         class="bcl-pane"
@@ -322,19 +334,50 @@ onBeforeUnmount(() => {
 .bcl-card {
   position: absolute;
 }
+.bcl-card.clipping {
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+}
 .bcl-card.collapsed {
   height: auto !important;
 }
 .bcl-card :deep(.bcl-pane) {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 0;
+  bottom: 0;
+  width: var(--bcl-content-width, 100%);
   height: 100%;
   box-shadow: none;
 }
+.bcl-card.align-left :deep(.bcl-pane) {
+  left: 0;
+}
+.bcl-card.align-right :deep(.bcl-pane) {
+  right: 0;
+}
+.bcl-card.align-center :deep(.bcl-pane) {
+  left: 50%;
+  transform: translateX(-50%);
+}
 .bcl-card.collapsed :deep(.bcl-pane) {
   position: relative;
+  left: auto;
+  right: auto;
   height: auto;
+  transform: none;
+}
+.bcl-card.collapsed {
+  display: flex;
+  align-items: flex-start;
+}
+.bcl-card.collapsed.align-right {
+  justify-content: flex-end;
+}
+.bcl-card.collapsed.align-center {
+  justify-content: center;
+}
+.bcl-card.collapsed :deep(.bcl-pane) {
+  flex: none;
 }
 .bcl-button {
   position: absolute;

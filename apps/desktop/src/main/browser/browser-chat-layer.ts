@@ -15,6 +15,7 @@ interface BrowserChatLayerEntry {
   view: WebContentsView;
   ready: boolean;
   visible: boolean;
+  layout: { width: number; height: number } | null;
 }
 
 let hostWindow: MainWindow | null = null;
@@ -94,7 +95,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   view.setVisible(false);
   view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
   host.contentView.addChildView(view);
-  const created: BrowserChatLayerEntry = { host, view, ready: false, visible: false };
+  const created: BrowserChatLayerEntry = { host, view, ready: false, visible: false, layout: null };
   entry = created;
   const initialUrl = layerUrl();
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -121,6 +122,25 @@ function ensureEntry(): BrowserChatLayerEntry | null {
     if (entry === created) destroyEntry();
   });
   return created;
+}
+
+function emulateLayoutWidth(current: BrowserChatLayerEntry, width: number, bounds: Rectangle): void {
+  const next = width > bounds.width ? { width, height: bounds.height } : null;
+  const previous = current.layout;
+  if (next?.width === previous?.width && next?.height === previous?.height) return;
+  current.layout = next;
+  if (next === null) {
+    current.view.webContents.disableDeviceEmulation();
+    return;
+  }
+  current.view.webContents.enableDeviceEmulation({
+    screenPosition: 'desktop',
+    screenSize: { width: 0, height: 0 },
+    viewPosition: { x: 0, y: 0 },
+    deviceScaleFactor: 0,
+    viewSize: next,
+    scale: 1,
+  });
 }
 
 function raiseAboveBrowsers(current: BrowserChatLayerEntry): void {
@@ -155,7 +175,9 @@ function apply(): void {
   if (current === null) return;
   const zoom = hostZoom(current.host);
   if (Math.abs(current.view.webContents.getZoomFactor() - zoom) > 0.001) current.view.webContents.setZoomFactor(zoom);
-  current.view.setBounds(scaledBounds(update.bounds, zoom));
+  const bounds = scaledBounds(update.bounds, zoom);
+  current.view.setBounds(bounds);
+  emulateLayoutWidth(current, Math.round(update.view.viewport.width * zoom), bounds);
   current.view.webContents.send(IPC.browserChatLayerView, update.view);
   if (!current.ready) return;
   raiseAboveBrowsers(current);
@@ -182,6 +204,7 @@ export function markBrowserChatLayerReady(contents: WebContents): void {
   const current = liveEntry();
   if (current === null || current.view.webContents !== contents) return;
   current.ready = true;
+  current.layout = null;
   apply();
 }
 

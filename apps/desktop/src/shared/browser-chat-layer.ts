@@ -51,6 +51,10 @@ const ViewModel = Type.Object(
     handles: Type.Array(Handle, { maxItems: 6 }),
     origin: Type.Object({ x: Coordinate, y: Coordinate }, { additionalProperties: false }),
     viewport: Type.Object({ width: Coordinate, height: Coordinate }, { additionalProperties: false }),
+    content: Type.Object(
+      { width: Coordinate, align: Type.Enum(['left', 'center', 'right']) },
+      { additionalProperties: false },
+    ),
     frame: Frame,
   },
   { additionalProperties: false },

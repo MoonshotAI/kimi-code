@@ -72,6 +72,7 @@ export interface BrowserChatLayerUpdateInput {
   card: FloatingChatRect | null;
   area: FloatingChatRect | null;
   overlay: boolean;
+  layoutWidth: number;
   view: Omit<BrowserChatLayerUpdate['view'], 'frame' | 'origin' | 'viewport'>;
 }
 
@@ -86,7 +87,7 @@ function roundedRect(rect: FloatingChatRect): FloatingChatRect {
   };
 }
 
-export function browserChatLayerUpdate({ active, card, area, overlay, view }: BrowserChatLayerUpdateInput): BrowserChatLayerUpdate {
+export function browserChatLayerUpdate({ active, card, area, overlay, layoutWidth, view }: BrowserChatLayerUpdateInput): BrowserChatLayerUpdate {
   if (!active || card === null) {
     return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, viewport: { width: 1, height: 1 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
   }
@@ -98,7 +99,7 @@ export function browserChatLayerUpdate({ active, card, area, overlay, view }: Br
     view: {
       ...view,
       origin: { x: host.left, y: host.top },
-      viewport: { width: host.width, height: host.height },
+      viewport: { width: Math.max(host.width, Math.round(layoutWidth)), height: host.height },
       frame: { left: cardRect.left - host.left, top: cardRect.top - host.top, width: cardRect.width, height: cardRect.height },
     },
   };
@@ -173,6 +174,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const { active, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename } = options;
   const bridge = getBrowserChatLayerBridge();
   const area = ref<FloatingChatRect | null>(null);
+  const layoutWidth = ref(0);
   const collapsedHeight = ref(COLLAPSED_FALLBACK_HEIGHT);
   const dragRect = ref<FloatingChatRect | null>(null);
   const animated = ref<FloatingChatRect | null>(null);
@@ -200,6 +202,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       area.value = null;
       return;
     }
+    layoutWidth.value = globalThis.innerWidth;
     const r = el.getBoundingClientRect();
     area.value = r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
   }
@@ -371,6 +374,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       card: displayed.value,
       area: area.value,
       overlay: menuOverlay.value || popupOverlay.value || pointerOverlay.value,
+      layoutWidth: layoutWidth.value,
       view: {
         mode: layout.value.minimized && !holdCard.value ? 'button' : 'card',
         state: layout.value.state,
@@ -379,6 +383,10 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         session: session.value === null ? null : { ...session.value, title: session.value.title.slice(0, 512) },
         running: running.value,
         handles: floatingChatResizeHandles(layout.value.anchor),
+        content: {
+          width: Math.round(area.value === null ? layout.value.size.width : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value).width),
+          align: layout.value.anchor.horizontal,
+        },
       },
     }),
     (update, previous) => {
@@ -404,6 +412,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         session: null,
         running: false,
         handles: [],
+        content: { width: 1, align: 'left' },
         origin: { x: 0, y: 0 },
         viewport: { width: 1, height: 1 },
         frame: { left: 0, top: 0, width: 1, height: 1 },
