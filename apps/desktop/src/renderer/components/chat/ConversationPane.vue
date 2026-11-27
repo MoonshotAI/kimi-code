@@ -94,6 +94,7 @@ const emit = defineEmits<{
   openTab: [type: PanelLauncherType];
   showTabs: [];
   togglePin: [id: string];
+  expand: [];
 }>();
 
 const screenshotSupported = (
@@ -393,6 +394,10 @@ function toggleDockPanel(panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan')
 function closeDockPanel(): void {
   dockPanel.value = null;
 }
+
+watch(dockPanel, (panel) => {
+  if (panel !== null && props.floating === 'collapsed') emit('expand');
+});
 
 function focusGoal(): void {
   if (goal.value && !pendingQuestion.value) dockPanel.value = 'goal';

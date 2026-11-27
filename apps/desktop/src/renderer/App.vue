@@ -2625,6 +2625,7 @@ function openPr(url: string): void {
       @interrupt="handleInterrupt"
       @continue="handleContinue"
       @steer-queued="handleSteerQueued"
+      @expand="setChatCardState('open')"
       @toggle-pin="togglePinFromHeader"
       @pick-model="openModelPicker()"
       @configure-model="openProviderSettings()"

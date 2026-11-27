@@ -274,6 +274,7 @@ onBeforeUnmount(() => {
         @continue="forward('continue')"
         @steer-queued="forward('steerQueued', $event)"
         @toggle-pin="forward('togglePin', $event)"
+        @expand="send({ type: 'set-state', state: 'open' })"
         @pick-model="forward('pickModel')"
         @configure-model="forward('configureModel')"
         @open-media="forward('openMedia', $event)"

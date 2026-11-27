@@ -90,7 +90,16 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
 });
 
 vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
-  default: { render: () => h('div', { class: 'chat-dock' }) },
+  default: {
+    emits: ['toggle-dock-panel'],
+    setup(_: unknown, { emit }: { emit: (event: 'toggle-dock-panel', panel: string) => void }) {
+      return () => h('div', { class: 'chat-dock' }, [
+        h('button', { class: 'dock-pill', 'data-panel': 'todos', onClick: () => emit('toggle-dock-panel', 'todos') }),
+        h('button', { class: 'dock-pill', 'data-panel': 'bash', onClick: () => emit('toggle-dock-panel', 'bash') }),
+        h('button', { class: 'dock-pill', 'data-panel': 'subagent', onClick: () => emit('toggle-dock-panel', 'subagent') }),
+      ]);
+    },
+  },
 }));
 
 import DesktopConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
@@ -229,5 +238,28 @@ describe('floating ConversationPane without a conversation', () => {
     expect(el.querySelector('.ws-chip')).toBeNull();
     expect(el.querySelector('.empty-hint')).toBeNull();
     expect(el.querySelector('.con')?.classList.contains('transcript-hidden')).toBe(true);
+  });
+});
+
+describe('floating ConversationPane work pills', () => {
+  it.each(['todos', 'bash', 'subagent'])('asks the host to open a collapsed card when the %s panel opens', async (panel) => {
+    const onExpand = vi.fn();
+    const { el } = mountPane(DesktopConversationPane, { floating: 'collapsed', onExpand });
+    await nextTick();
+    el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
+    await nextTick();
+    expect(onExpand).toHaveBeenCalledOnce();
+    el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
+    await nextTick();
+    expect(onExpand).toHaveBeenCalledOnce();
+  });
+
+  it('leaves an open card alone', async () => {
+    const onExpand = vi.fn();
+    const { el } = mountPane(DesktopConversationPane, { floating: 'open', onExpand });
+    await nextTick();
+    el.querySelector<HTMLButtonElement>('.dock-pill')!.click();
+    await nextTick();
+    expect(onExpand).not.toHaveBeenCalled();
   });
 });
