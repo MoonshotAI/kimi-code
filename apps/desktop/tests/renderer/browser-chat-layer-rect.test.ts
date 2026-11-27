@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
-import { browserChatLayerRect, browserChatLayerUpdate, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
+import { browserChatLayerDropAnchor, browserChatLayerRect, browserChatLayerUpdate, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
 
 const area = { left: 600, top: 40, width: 800, height: 700 };
 
@@ -71,6 +71,36 @@ describe('browser chat layer bounds', () => {
     it('hides the view when the layer is inactive or there is no card', () => {
       expect(browserChatLayerUpdate({ active: false, card, area, overlay: true, view }).visible).toBe(false);
       expect(browserChatLayerUpdate({ active: true, card: null, area, overlay: false, view }).visible).toBe(false);
+    });
+  });
+
+  describe('drop anchor', () => {
+    const tallTop = { left: 616, top: 56, width: 420, height: 560 };
+    const tallBottom = { left: 616, top: 40 + 700 - 16 - 560, width: 420, height: 560 };
+    const grab = (rect: typeof tallTop) => ({ startX: rect.left + 200, startY: rect.top + 20, startRect: rect, offsetX: 200, offsetY: 20 });
+
+    it('docks a tall open card to the bottom when the pointer is released in the lower half', () => {
+      expect(browserChatLayerDropAnchor(grab(tallTop), { screenX: 1350, screenY: 700 }, area))
+        .toEqual({ vertical: 'bottom', horizontal: 'right' });
+      expect(browserChatLayerDropAnchor(grab(tallTop), { screenX: 1000, screenY: 600 }, area))
+        .toEqual({ vertical: 'bottom', horizontal: 'center' });
+    });
+
+    it('docks a bottom card to the top when the pointer is released in the upper half', () => {
+      expect(browserChatLayerDropAnchor(grab(tallBottom), { screenX: 1350, screenY: 100 }, area))
+        .toEqual({ vertical: 'top', horizontal: 'right' });
+    });
+
+    it('reaches all six spots from wherever the pointer ends', () => {
+      const spots = [
+        [650, 60, 'top', 'left'], [1000, 60, 'top', 'center'], [1390, 60, 'top', 'right'],
+        [650, 730, 'bottom', 'left'], [1000, 730, 'bottom', 'center'], [1390, 730, 'bottom', 'right'],
+      ] as const;
+      for (const start of [tallTop, tallBottom]) {
+        for (const [x, y, vertical, horizontal] of spots) {
+          expect(browserChatLayerDropAnchor(grab(start), { screenX: x, screenY: y }, area)).toEqual({ vertical, horizontal });
+        }
+      }
     });
   });
 });

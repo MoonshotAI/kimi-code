@@ -16,6 +16,7 @@ import {
   nearestFloatingChatAnchor,
   resizeFloatingChat,
   FLOATING_CHAT_MARGIN,
+  type FloatingChatAnchor,
   type FloatingChatLayout,
   type FloatingChatRect,
   type FloatingChatResizeHandle,
@@ -115,12 +116,26 @@ function prefersReducedMotion(): boolean {
     && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-interface DragSession {
+export interface DragSession {
   startX: number;
   startY: number;
   startRect: FloatingChatRect;
   offsetX: number;
   offsetY: number;
+}
+
+export function browserChatLayerDropAnchor(
+  drag: DragSession,
+  pointer: { screenX: number; screenY: number },
+  area: FloatingChatRect,
+): FloatingChatAnchor {
+  return nearestFloatingChatAnchor(
+    {
+      x: drag.startRect.left + drag.offsetX + pointer.screenX - drag.startX,
+      y: drag.startRect.top + drag.offsetY + pointer.screenY - drag.startY,
+    },
+    area,
+  );
 }
 
 interface ResizeSession {
@@ -294,10 +309,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
           return;
         }
         dragRect.value = null;
-        layout.value = {
-          ...layout.value,
-          anchor: nearestFloatingChatAnchor({ x: moved.left + session.offsetX, y: moved.top + session.offsetY }, a),
-        };
+        layout.value = { ...layout.value, anchor: browserChatLayerDropAnchor(session, event, a) };
         animateTo(moved);
         return;
       }
