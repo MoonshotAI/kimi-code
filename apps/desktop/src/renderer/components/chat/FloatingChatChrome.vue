@@ -18,35 +18,17 @@ const emit = defineEmits<{
   resizeStart: [event: PointerEvent, handle: FloatingChatResizeHandle];
   pointerMove: [event: PointerEvent];
   pointerUp: [event: PointerEvent];
-  setState: [state: FloatingChatState];
   minimize: [];
   sessionAction: [action: FloatingChatSessionAction];
   rename: [title: string];
   menuOpen: [open: boolean];
 }>();
 
-const CLICK_SLOP = 4;
 const { t } = useI18n();
-let press: { pointerId: number; x: number; y: number } | null = null;
 
 function onBarPointerDown(event: PointerEvent): void {
-  press = null;
   if (event.target instanceof Element && event.target.closest('button, input') !== null) return;
-  press = event.button === 0 ? { pointerId: event.pointerId, x: event.screenX, y: event.screenY } : null;
   emit('dragStart', event);
-}
-
-function onBarPointerMove(event: PointerEvent): void {
-  if (press !== null && event.pointerId === press.pointerId && Math.hypot(event.screenX - press.x, event.screenY - press.y) >= CLICK_SLOP) press = null;
-  emit('pointerMove', event);
-}
-
-function onBarPointerUp(event: PointerEvent): void {
-  const clicked = press !== null && event.pointerId === press.pointerId && event.type === 'pointerup'
-    && Math.hypot(event.screenX - press.x, event.screenY - press.y) < CLICK_SLOP;
-  press = null;
-  emit('pointerUp', event);
-  if (clicked) emit('setState', props.state === 'collapsed' ? 'open' : 'collapsed');
 }
 
 function handleClass(handle: FloatingChatResizeHandle): string[] {
@@ -61,9 +43,9 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
       class="fcc-bar"
       :title="props.state === 'collapsed' ? t('layout.floatingChatHeaderCollapsed') : t('layout.floatingChatHeaderOpen')"
       @pointerdown="onBarPointerDown"
-      @pointermove="onBarPointerMove"
-      @pointerup="onBarPointerUp"
-      @pointercancel="onBarPointerUp"
+      @pointermove="emit('pointerMove', $event)"
+      @pointerup="emit('pointerUp', $event)"
+      @pointercancel="emit('pointerUp', $event)"
     >
       <SessionTitleMenu
         v-if="props.session"

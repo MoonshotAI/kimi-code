@@ -36,10 +36,10 @@ describe('browser chat layer preload', () => {
     bridge.send({ type: 'minimize' });
     bridge.send({ type: 'set-state', state: 'collapsed' });
     bridge.send({ type: 'set-state', state: 'hidden' });
-    bridge.send({ type: 'pointer-move', screenX: 'a', screenY: 1 });
+    bridge.send({ type: 'pointer-move', x: 'a', y: 1 });
     bridge.send({ type: 'minimize', extra: true });
     bridge.send({ type: 'navigate', url: 'https://example.com' });
-    bridge.send({ type: 'resize-start', screenX: 1, screenY: 2, handle: { x: 'left' } });
+    bridge.send({ type: 'resize-start', x: 1, y: 2, handle: { x: 'left' } });
     bridge.send({ type: 'session-action', action: 'pin' });
     bridge.send({ type: 'session-action', action: 'rename' });
     bridge.send({ type: 'session-rename', title: 'Renamed' });
@@ -48,7 +48,7 @@ describe('browser chat layer preload', () => {
       ['kimi:browser-chat-layer-ready'],
       ['kimi:browser-chat-layer-event', { type: 'minimize' }],
       ['kimi:browser-chat-layer-event', { type: 'set-state', state: 'collapsed' }],
-      ['kimi:browser-chat-layer-event', { type: 'resize-start', screenX: 1, screenY: 2, handle: { x: 'left' } }],
+      ['kimi:browser-chat-layer-event', { type: 'resize-start', x: 1, y: 2, handle: { x: 'left' } }],
       ['kimi:browser-chat-layer-event', { type: 'session-action', action: 'pin' }],
       ['kimi:browser-chat-layer-event', { type: 'session-rename', title: 'Renamed' }],
       ['kimi:browser-chat-layer-event', { type: 'overlay', open: true }],
@@ -69,6 +69,7 @@ describe('browser chat layer preload', () => {
       session: { id: 'session-1', title: 'T', pinned: true, unread: false, stateTag: 'open' },
       running: true,
       handles: [{ x: 'left', y: 'top' }],
+      origin: { x: 0, y: 0 },
       frame: { left: 0, top: 0, width: 400, height: 500 },
     };
     listener({}, valid);

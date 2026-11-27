@@ -321,6 +321,7 @@ export function useFloatingChat(
       if (moved === null || a === null) {
         dragRect.value = null;
         dragTarget.value = null;
+        if (target === 'card' && event.type === 'pointerup') setState(layout.value.state === 'collapsed' ? 'open' : 'collapsed');
         return;
       }
       swallowButtonClick = target === 'button' && event.type === 'pointerup';

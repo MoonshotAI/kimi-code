@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, nextTick, ref, type App, type Ref } from 'vue';
+
+import type { BrowserChatLayerEvent } from '../../src/shared/browser-chat-layer';
+import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
+import { useBrowserChatLayer } from '../../src/renderer/composables/useBrowserChatLayer';
+
+let app: App | undefined;
+let emit: (event: BrowserChatLayerEvent) => void = () => undefined;
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  Object.assign(window, {
+    kimiDesktop: {
+      browserChatLayerSet: vi.fn(),
+      browserChatLayerCommand: vi.fn(),
+      onBrowserChatLayerEvent: (cb: (event: BrowserChatLayerEvent) => void) => {
+        emit = cb;
+        return () => undefined;
+      },
+    },
+  });
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  vi.unstubAllGlobals();
+});
+
+async function mountLayer(initial: Partial<FloatingChatLayout>): Promise<Ref<FloatingChatLayout>> {
+  const layout = ref<FloatingChatLayout>({ ...FLOATING_CHAT_DEFAULT, ...initial });
+  const area = document.createElement('div');
+  area.getBoundingClientRect = () => ({ left: 220, top: 98, width: 915, height: 819, right: 1135, bottom: 917, x: 220, y: 98, toJSON: () => ({}) });
+  app = createApp({
+    setup() {
+      useBrowserChatLayer({
+        active: ref(true),
+        layout,
+        resolveArea: () => area,
+        title: ref(''),
+        sessionId: ref(''),
+        session: ref(null),
+        running: ref(false),
+        onPaneAction: vi.fn(),
+        onPaneState: vi.fn(),
+        onSessionAction: vi.fn(),
+        onSessionRename: vi.fn(),
+      });
+      return () => null;
+    },
+  });
+  app.mount(document.createElement('div'));
+  await nextTick();
+  return layout;
+}
+
+function press(x: number, y: number, offsetX = 200, offsetY = 20): void {
+  emit({ type: 'drag-start', x: x, y: y, offsetX, offsetY });
+}
+
+function release(x: number, y: number, cancelled = false): void {
+  emit({ type: 'pointer-end', x: x, y: y, cancelled });
+}
+
+describe('browser chat layer pointer handling', () => {
+  it('toggles collapsed and open when the header is pressed and released without moving', async () => {
+    const layout = await mountLayer({ state: 'open' });
+    press(436, 134);
+    release(436, 134);
+    expect(layout.value.state).toBe('collapsed');
+    press(436, 134);
+    emit({ type: 'pointer-move', x: 438, y: 135 });
+    release(438, 135);
+    expect(layout.value.state).toBe('open');
+  });
+
+  it('does not toggle after a drag or a cancelled pointer', async () => {
+    const layout = await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
+    press(436, 134);
+    release(436, 134, true);
+    expect(layout.value.state).toBe('open');
+    press(436, 134);
+    emit({ type: 'pointer-move', x: 900, y: 134 });
+    release(900, 134);
+    expect(layout.value).toMatchObject({ state: 'open', anchor: { vertical: 'top', horizontal: 'right' } });
+  });
+
+  it('docks a tall open card to the bottom left where the pointer is released', async () => {
+    const layout = await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
+    press(436, 134);
+    for (const y of [300, 600, 880]) emit({ type: 'pointer-move', x: 300, y: y });
+    release(300, 880);
+    expect(layout.value).toMatchObject({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'left' } });
+  });
+
+  it('holds the view over the whole browser area while the card is dragged, so pointer positions stay in one frame', async () => {
+    await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
+    const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
+    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number }; view: { origin: { x: number; y: number } } };
+    expect(last().bounds).toMatchObject({ x: 236, y: 114 });
+    press(436, 134);
+    await nextTick();
+    expect(last()).toMatchObject({ bounds: { x: 220, y: 98, width: 915, height: 819 }, view: { origin: { x: 220, y: 98 } } });
+    emit({ type: 'pointer-move', x: 600, y: 400 });
+    await nextTick();
+    expect(last().bounds).toMatchObject({ x: 220, y: 98 });
+    release(600, 400);
+    await nextTick();
+    expect(last().view.origin).toEqual({ x: last().bounds.x, y: last().bounds.y });
+    expect(last().bounds).not.toMatchObject({ width: 915, height: 819 });
+  });
+
+  it('restores the minimized button on a click and moves it on a drag', async () => {
+    const layout = await mountLayer({ state: 'collapsed', minimized: true, anchor: { vertical: 'top', horizontal: 'left' } });
+    press(256, 134, 20, 20);
+    emit({ type: 'pointer-move', x: 1100, y: 890 });
+    release(1100, 890);
+    expect(layout.value).toMatchObject({ minimized: true, anchor: { vertical: 'bottom', horizontal: 'right' } });
+    press(1095, 881, 20, 20);
+    release(1095, 881);
+    expect(layout.value).toMatchObject({ minimized: false, state: 'collapsed', anchor: { vertical: 'bottom', horizontal: 'right' } });
+  });
+});

@@ -2,12 +2,7 @@ import { app, WebContentsView } from 'electron';
 import type { Rectangle, View, WebContents } from 'electron';
 import { join } from 'node:path';
 
-import {
-  scaleBrowserChatLayerEvent,
-  type BrowserChatLayerCommand,
-  type BrowserChatLayerEvent,
-  type BrowserChatLayerUpdate,
-} from '../../shared/browser-chat-layer';
+import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
 import { rendererDevBase } from '../app/protocol';
 import { log } from '../diagnostics/log';
 import { registerAppWebContents } from '../server/server-auth';
@@ -193,7 +188,7 @@ export function markBrowserChatLayerReady(contents: WebContents): void {
 export function forwardBrowserChatLayerEvent(contents: WebContents, event: BrowserChatLayerEvent): void {
   const current = liveEntry();
   if (current === null || current.view.webContents !== contents || current.host.webContents.isDestroyed()) return;
-  current.host.webContents.send(IPC.browserChatLayerEvent, scaleBrowserChatLayerEvent(event, hostZoom(current.host)));
+  current.host.webContents.send(IPC.browserChatLayerEvent, event);
 }
 
 export function sendBrowserChatLayerCommand(command: BrowserChatLayerCommand): void {

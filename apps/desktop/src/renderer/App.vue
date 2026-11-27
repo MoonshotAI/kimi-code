@@ -2644,7 +2644,6 @@ function openPr(url: string): void {
           @resize-start="startFloatingChatResize"
           @pointer-move="onFloatingChatPointerMove"
           @pointer-up="onFloatingChatPointerUp"
-          @set-state="setFloatingChatState"
           @minimize="minimizeFloatingChat"
           @session-action="floatingChatSession.run"
           @rename="floatingChatSession.rename"

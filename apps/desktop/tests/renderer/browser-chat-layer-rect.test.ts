@@ -56,7 +56,7 @@ describe('browser chat layer bounds', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, view })).toEqual({
         visible: true,
         bounds: { x: 620, y: 61, width: 420, height: 560 },
-        view: { ...view, frame: { left: 0, top: 0, width: 420, height: 560 } },
+        view: { ...view, origin: { x: 620, y: 61 }, frame: { left: 0, top: 0, width: 420, height: 560 } },
       });
     });
 
@@ -64,7 +64,7 @@ describe('browser chat layer bounds', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, view })).toEqual({
         visible: true,
         bounds: { x: 600, y: 40, width: 800, height: 700 },
-        view: { ...view, frame: { left: 20, top: 21, width: 420, height: 560 } },
+        view: { ...view, origin: { x: 600, y: 40 }, frame: { left: 20, top: 21, width: 420, height: 560 } },
       });
     });
 
@@ -80,14 +80,14 @@ describe('browser chat layer bounds', () => {
     const grab = (rect: typeof tallTop) => ({ startX: rect.left + 200, startY: rect.top + 20, startRect: rect, offsetX: 200, offsetY: 20 });
 
     it('docks a tall open card to the bottom when the pointer is released in the lower half', () => {
-      expect(browserChatLayerDropAnchor(grab(tallTop), { screenX: 1350, screenY: 700 }, area))
+      expect(browserChatLayerDropAnchor(grab(tallTop), { x: 1350, y: 700 }, area))
         .toEqual({ vertical: 'bottom', horizontal: 'right' });
-      expect(browserChatLayerDropAnchor(grab(tallTop), { screenX: 1000, screenY: 600 }, area))
+      expect(browserChatLayerDropAnchor(grab(tallTop), { x: 1000, y: 600 }, area))
         .toEqual({ vertical: 'bottom', horizontal: 'center' });
     });
 
     it('docks a bottom card to the top when the pointer is released in the upper half', () => {
-      expect(browserChatLayerDropAnchor(grab(tallBottom), { screenX: 1350, screenY: 100 }, area))
+      expect(browserChatLayerDropAnchor(grab(tallBottom), { x: 1350, y: 100 }, area))
         .toEqual({ vertical: 'top', horizontal: 'right' });
     });
 
@@ -98,7 +98,7 @@ describe('browser chat layer bounds', () => {
       ] as const;
       for (const start of [tallTop, tallBottom]) {
         for (const [x, y, vertical, horizontal] of spots) {
-          expect(browserChatLayerDropAnchor(grab(start), { screenX: x, screenY: y }, area)).toEqual({ vertical, horizontal });
+          expect(browserChatLayerDropAnchor(grab(start), { x: x, y: y }, area)).toEqual({ vertical, horizontal });
         }
       }
     });

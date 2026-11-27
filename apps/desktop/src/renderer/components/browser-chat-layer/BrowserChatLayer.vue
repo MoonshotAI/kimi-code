@@ -21,7 +21,7 @@ import type {
   BrowserChatLayerSessionAction,
   BrowserChatLayerViewModel,
 } from '../../../shared/browser-chat-layer';
-import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
+import type { FloatingChatResizeHandle } from '../../composables/floatingChatLayout';
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
 import ConversationPane from '../chat/ConversationPane.vue';
 import FloatingChatChrome from '../chat/FloatingChatChrome.vue';
@@ -101,6 +101,11 @@ function capture(event: PointerEvent): void {
   if (target instanceof HTMLElement) target.setPointerCapture(event.pointerId);
 }
 
+function hostPoint(event: PointerEvent): { x: number; y: number } {
+  const origin = view.value?.origin ?? { x: 0, y: 0 };
+  return { x: origin.x + event.clientX, y: origin.y + event.clientY };
+}
+
 function onDragStart(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -108,32 +113,10 @@ function onDragStart(event: PointerEvent): void {
   const frame = view.value?.frame;
   send({
     type: 'drag-start',
-    screenX: event.screenX,
-    screenY: event.screenY,
+    ...hostPoint(event),
     offsetX: event.clientX - (frame?.left ?? 0),
     offsetY: event.clientY - (frame?.top ?? 0),
   });
-}
-
-const BUTTON_CLICK_SLOP = 4;
-let buttonPress: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
-
-function onButtonPointerDown(event: PointerEvent): void {
-  buttonPress = event.button === 0 ? { pointerId: event.pointerId, x: event.screenX, y: event.screenY, moved: false } : null;
-  onDragStart(event);
-}
-
-function onButtonPointerMove(event: PointerEvent): void {
-  const press = buttonPress;
-  if (press !== null && event.pointerId === press.pointerId && Math.hypot(event.screenX - press.x, event.screenY - press.y) >= BUTTON_CLICK_SLOP) press.moved = true;
-  onPointerMove(event);
-}
-
-function onButtonPointerUp(event: PointerEvent): void {
-  const press = buttonPress;
-  buttonPress = null;
-  onPointerUp(event);
-  if (press !== null && event.type === 'pointerup' && !press.moved) send({ type: 'restore' });
 }
 
 function onButtonKeyClick(event: MouseEvent): void {
@@ -144,15 +127,15 @@ function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): v
   if (event.button !== 0) return;
   event.preventDefault();
   capture(event);
-  send({ type: 'resize-start', screenX: event.screenX, screenY: event.screenY, handle });
+  send({ type: 'resize-start', ...hostPoint(event), handle });
 }
 
 function onPointerMove(event: PointerEvent): void {
-  send({ type: 'pointer-move', screenX: event.screenX, screenY: event.screenY });
+  send({ type: 'pointer-move', ...hostPoint(event) });
 }
 
 function onPointerUp(event: PointerEvent): void {
-  send({ type: 'pointer-end', screenX: event.screenX, screenY: event.screenY });
+  send({ type: 'pointer-end', ...hostPoint(event), cancelled: event.type !== 'pointerup' });
 }
 
 function onSessionAction(action: BrowserChatLayerSessionAction): void {
@@ -178,9 +161,6 @@ const frameStyle = computed(() => {
   };
 });
 
-function onSetState(state: FloatingChatState): void {
-  send({ type: 'set-state', state });
-}
 
 function runCommand(command: BrowserChatLayerCommand): void {
   const pane = paneRef.value;
@@ -255,10 +235,10 @@ onBeforeUnmount(() => {
       :style="frameStyle"
       :aria-label="t('layout.floatingChatRestore')"
       :title="t('layout.floatingChatRestoreHint')"
-      @pointerdown="onButtonPointerDown"
-      @pointermove="onButtonPointerMove"
-      @pointerup="onButtonPointerUp"
-      @pointercancel="onButtonPointerUp"
+      @pointerdown="onDragStart"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerUp"
       @click="onButtonKeyClick"
     >
       <Icon name="message" />
@@ -312,7 +292,6 @@ onBeforeUnmount(() => {
             @resize-start="onResizeStart"
             @pointer-move="onPointerMove"
             @pointer-up="onPointerUp"
-            @set-state="onSetState"
             @minimize="send({ type: 'minimize' })"
             @session-action="onSessionAction"
             @rename="onSessionRename"

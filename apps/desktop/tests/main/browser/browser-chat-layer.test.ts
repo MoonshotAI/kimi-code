@@ -73,7 +73,10 @@ const mocks = vi.hoisted(() => {
   return { FakeView, FakeWebContentsView, FakeHost, overlayViews: new Set<unknown>(), registerAppWebContents: vi.fn() };
 });
 
-vi.mock('electron', () => ({ app: { isPackaged: true }, WebContentsView: mocks.FakeWebContentsView }));
+vi.mock('electron', () => ({
+  app: { isPackaged: true },
+  WebContentsView: mocks.FakeWebContentsView,
+}));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: vi.fn() } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: () => undefined }));
 vi.mock('../../../src/main/server/server-auth', () => ({ registerAppWebContents: mocks.registerAppWebContents }));
@@ -92,6 +95,7 @@ const view: BrowserChatLayerUpdate['view'] = {
   session: null,
   running: false,
   handles: [{ y: 'top' }],
+  origin: { x: 0, y: 0 },
   frame: { left: 0, top: 0, width: 400, height: 500 },
 };
 
@@ -229,15 +233,15 @@ describe('browser chat layer view', () => {
     expect(host.webContents.focus).toHaveBeenCalledOnce();
   });
 
-  it('forwards layer events to the host in host CSS pixels, and only from the layer page', async () => {
+  it('forwards layer events to the host unchanged, and only from the layer page', async () => {
     const { layer, host } = await setup();
     host.webContents.zoom = 2;
     layer.setBrowserChatLayer(update(true));
     const created = mocks.FakeWebContentsView.instances[0]!;
     layer.forwardBrowserChatLayerEvent(host.webContents as never, { type: 'minimize' });
     expect(host.webContents.send).not.toHaveBeenCalled();
-    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-move', screenX: 400, screenY: 300 });
-    expect(host.webContents.send).toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'pointer-move', screenX: 200, screenY: 150 });
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-move', x: 400, y: 300 });
+    expect(host.webContents.send).toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'pointer-move', x: 400, y: 300 });
     expect(layer.isBrowserChatLayerSender(created.webContents as never)).toBe(true);
     expect(layer.isBrowserChatLayerSender(host.webContents as never)).toBe(false);
   });

@@ -49,6 +49,7 @@ const ViewModel = Type.Object(
     session: Type.Union([Session, Type.Null()]),
     running: Type.Boolean(),
     handles: Type.Array(Handle, { maxItems: 6 }),
+    origin: Type.Object({ x: Coordinate, y: Coordinate }, { additionalProperties: false }),
     frame: Frame,
   },
   { additionalProperties: false },
@@ -63,7 +64,7 @@ const Update = Type.Object(
   { additionalProperties: false },
 );
 
-const Point = { screenX: Coordinate, screenY: Coordinate };
+const Point = { x: Coordinate, y: Coordinate };
 
 export const BROWSER_CHAT_LAYER_PANE_ACTIONS = [
   'submit',
@@ -126,7 +127,7 @@ const Event = Type.Union([
   ),
   Type.Object({ type: Type.Literal('resize-start'), ...Point, handle: Handle }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('pointer-move'), ...Point }, { additionalProperties: false }),
-  Type.Object({ type: Type.Literal('pointer-end'), ...Point }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('pointer-end'), ...Point, cancelled: Type.Boolean() }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('set-state'), state: State }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('minimize') }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('restore') }, { additionalProperties: false }),
@@ -181,24 +182,4 @@ export function asBrowserChatLayerEvent(value: unknown): BrowserChatLayerEvent |
 
 export function asBrowserChatLayerCommand(value: unknown): BrowserChatLayerCommand | null {
   return browserValidators.ChatLayerCommand.Check(value) ? value : null;
-}
-
-export function scaleBrowserChatLayerEvent(event: BrowserChatLayerEvent, zoom: number): BrowserChatLayerEvent {
-  switch (event.type) {
-    case 'drag-start':
-    case 'resize-start':
-    case 'pointer-move':
-    case 'pointer-end':
-      return { ...event, screenX: event.screenX / zoom, screenY: event.screenY / zoom };
-    case 'set-state':
-    case 'minimize':
-    case 'restore':
-    case 'content-height':
-    case 'pane-action':
-    case 'pane-state':
-    case 'session-action':
-    case 'session-rename':
-    case 'overlay':
-      return event;
-  }
 }
