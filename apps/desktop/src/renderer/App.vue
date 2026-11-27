@@ -85,6 +85,7 @@ import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { useFloatingChat } from './composables/useFloatingChat';
+import type { FloatingChatState } from './composables/floatingChatLayout';
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
@@ -1522,16 +1523,11 @@ function activeBrowserViewport(): HTMLElement | null {
   return null;
 }
 const floatingChatSession = useFloatingChatSession(client);
-watch(
-  () => client.activeSessionId.value || '',
-  (id, previous) => {
-    if (id === '' && previous !== '') setFloatingChatState('collapsed');
-  },
-);
-function openFloatingChatOnSend(): void {
-  if (chatFloating.value || browserChatLayerActive.value) setFloatingChatState('open');
-}
-const { remeasure: remeasureBrowserChatLayer, sendCommand: sendBrowserChatLayerCommand } = useBrowserChatLayer({
+const {
+  remeasure: remeasureBrowserChatLayer,
+  sendCommand: sendBrowserChatLayerCommand,
+  setState: setBrowserChatLayerState,
+} = useBrowserChatLayer({
   active: browserChatLayerActive,
   layout: floatingChatLayout,
   resolveArea: activeBrowserViewport,
@@ -1545,6 +1541,25 @@ const { remeasure: remeasureBrowserChatLayer, sendCommand: sendBrowserChatLayerC
   onSessionRename: floatingChatSession.rename,
 });
 const browserChatLayerPane = createRemoteConversationPane(sendBrowserChatLayerCommand);
+function setChatCardState(state: FloatingChatState): void {
+  if (browserChatLayerActive.value) setBrowserChatLayerState(state);
+  else setFloatingChatState(state);
+}
+watch(
+  () => client.activeSessionId.value || '',
+  (id, previous) => {
+    if (id === '' && previous !== '') setChatCardState('collapsed');
+  },
+);
+function openFloatingChatOnSend(): void {
+  if (chatFloating.value || browserChatLayerActive.value) setChatCardState('open');
+}
+watch(
+  () => client.pendingApprovals.value.length + client.questions.value.length,
+  (count, previous) => {
+    if (count > previous && (chatFloating.value || browserChatLayerActive.value)) setChatCardState('open');
+  },
+);
 const chatPane = computed(() => (browserChatLayerActive.value ? browserChatLayerPane : conversationPaneRef.value));
 function runBrowserChatLayerAction(name: BrowserChatLayerPaneAction, args: unknown[]): void {
   const [first] = args;

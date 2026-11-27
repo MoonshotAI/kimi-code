@@ -20,6 +20,7 @@ import {
   type FloatingChatRect,
   type FloatingChatResizeHandle,
   type FloatingChatSize,
+  type FloatingChatState,
 } from './floatingChatLayout';
 import { FLOATING_CHAT_BUTTON_SIZE } from './useFloatingChat';
 
@@ -301,7 +302,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         return;
       }
       case 'set-state':
-        if (event.state !== layout.value.state) mutateAnimated({ state: event.state });
+        setState(event.state);
         return;
       case 'minimize':
         holdCard.value = true;
@@ -389,5 +390,9 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     if (active.value) bridge?.browserChatLayerCommand(command);
   }
 
-  return { remeasure: measure, sendCommand, available: bridge !== null };
+  function setState(state: FloatingChatState): void {
+    if (state !== layout.value.state) mutateAnimated({ state });
+  }
+
+  return { remeasure: measure, sendCommand, setState, available: bridge !== null };
 }
