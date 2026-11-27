@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { SessionTitleMenu } from '@moonshot-ai/app-components';
@@ -25,8 +26,23 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+let menuOpen = false;
+let pressClosesMenu = false;
+
+function onMenuOpen(open: boolean): void {
+  menuOpen = open;
+  emit('menuOpen', open);
+}
+
+function notePress(): void {
+  pressClosesMenu = menuOpen;
+}
+
+onMounted(() => window.addEventListener('pointerdown', notePress, true));
+onBeforeUnmount(() => window.removeEventListener('pointerdown', notePress, true));
 
 function onBarPointerDown(event: PointerEvent): void {
+  if (pressClosesMenu) return;
   if (event.target instanceof Element && event.target.closest('button, input') !== null) return;
   emit('dragStart', event);
 }
@@ -57,7 +73,7 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
         :state-tag="props.session.stateTag"
         @action="emit('sessionAction', $event)"
         @rename="emit('rename', $event)"
-        @open-change="emit('menuOpen', $event)"
+        @open-change="onMenuOpen"
       />
       <span v-else class="fcc-new">
         <Icon class="fcc-grip" name="message" size="sm" />

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 
@@ -15,14 +15,16 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function mountChrome(state: FloatingChatState) {
+const SESSION = { id: 'session-1', title: 'Chat', pinned: false, unread: false, stateTag: 'open' as const };
+
+function mountChrome(state: FloatingChatState, session: typeof SESSION | null = null) {
   const onDragStart = vi.fn();
   const onPointerUp = vi.fn();
   const el = document.createElement('div');
   document.body.append(el);
   app = createApp({
     render: () =>
-      h(FloatingChatChrome, { state, title: 'Chat', session: null, running: false, handles: [], onDragStart, onPointerUp }),
+      h(FloatingChatChrome, { state, title: 'Chat', session, running: false, handles: [], onDragStart, onPointerUp }),
   });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(IconResolverKey, () => ({ render: () => h('svg') }));
@@ -55,6 +57,20 @@ describe('floating chat header', () => {
     const { el, onDragStart } = mountChrome('collapsed');
     pointer(el.querySelector('button')!, 'pointerdown');
     expect(onDragStart).not.toHaveBeenCalled();
+  });
+
+  it('does not toggle the card when a header press only closes the title menu', async () => {
+    const { bar, el, onDragStart } = mountChrome('collapsed', SESSION);
+    el.querySelector<HTMLButtonElement>('.stm-chip')!.click();
+    await nextTick();
+    const chip = el.querySelector('.stm-chip')!;
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    pointer(bar, 'pointerdown');
+    await nextTick();
+    expect(onDragStart).not.toHaveBeenCalled();
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    pointer(bar, 'pointerdown');
+    expect(onDragStart).toHaveBeenCalledOnce();
   });
 
   it('has no separate collapse button', () => {
