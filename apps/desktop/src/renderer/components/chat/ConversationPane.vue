@@ -791,8 +791,9 @@ function notifyUndone(): void {
 const showEmptyToggles = computed(
   () => !props.mobile && props.floating === undefined && turns.value.length === 0 && !sessionLoading.value,
 );
+const conversationEmpty = computed(() => turns.value.length === 0 && !sessionLoading.value);
 const transcriptHidden = computed(
-  () => props.floating === 'collapsed' && !(turns.value.length === 0 && !sessionLoading.value),
+  () => props.floating === 'collapsed' || (props.floating !== undefined && conversationEmpty.value),
 );
 
 defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
@@ -846,7 +847,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="floating === undefined ? contentWrapStyle : undefined">
-          <template v-if="turns.length === 0 && !sessionLoading">
+          <template v-if="conversationEmpty && floating === undefined">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1017,7 +1018,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         </div>
       </div>
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!conversationEmpty || floating !== undefined"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
         :style="chatDockStyle"

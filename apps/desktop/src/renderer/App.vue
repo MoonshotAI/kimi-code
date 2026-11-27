@@ -1522,6 +1522,15 @@ function activeBrowserViewport(): HTMLElement | null {
   return null;
 }
 const floatingChatSession = useFloatingChatSession(client);
+watch(
+  () => client.activeSessionId.value || '',
+  (id, previous) => {
+    if (id === '' && previous !== '') setFloatingChatState('collapsed');
+  },
+);
+function openFloatingChatOnSend(): void {
+  if (chatFloating.value || browserChatLayerActive.value) setFloatingChatState('open');
+}
 const { remeasure: remeasureBrowserChatLayer, sendCommand: sendBrowserChatLayerCommand } = useBrowserChatLayer({
   active: browserChatLayerActive,
   layout: floatingChatLayout,
@@ -2259,6 +2268,7 @@ function restoreDraftAfterFailedSend(generation: number, originSid: string | und
 
 async function handleSubmit(payload: SubmitPayload): Promise<void> {
   if (promptDispatchInFlight !== 0) return;
+  openFloatingChatOnSend();
   const owner = beginPromptDispatch();
   try {
     await handleSubmitDispatch(payload, owner);

@@ -89,6 +89,10 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
+  default: { render: () => h('div', { class: 'chat-dock' }) },
+}));
+
 import DesktopConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 
 let app: App | undefined;
@@ -117,7 +121,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
   return { id, host: `${id}.example.test`, status: 'ready', ...extra };
 }
 
-function mountPane(component: unknown) {
+function mountPane(component: unknown, props: Record<string, unknown> = {}) {
   const onSelectWorkspace = vi.fn();
   const onAddWorkspace = vi.fn();
   host = document.createElement('div');
@@ -128,6 +132,7 @@ function mountPane(component: unknown) {
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         onSelectWorkspace,
         onAddWorkspace,
+        ...props,
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -211,5 +216,18 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
     await nextTick();
     expect(onAddWorkspace).toHaveBeenCalledOnce();
     expect(el.querySelector('.ws-panel')).toBeNull();
+  });
+});
+
+describe('floating ConversationPane without a conversation', () => {
+  it.each(['open', 'collapsed'])('shows only the docked composer when %s, not the new session hero', async (floating) => {
+    showProjects();
+    const { el } = mountPane(DesktopConversationPane, { floating });
+    await nextTick();
+
+    expect(el.querySelector('.chat-dock')).not.toBeNull();
+    expect(el.querySelector('.ws-chip')).toBeNull();
+    expect(el.querySelector('.empty-hint')).toBeNull();
+    expect(el.querySelector('.con')?.classList.contains('transcript-hidden')).toBe(true);
   });
 });

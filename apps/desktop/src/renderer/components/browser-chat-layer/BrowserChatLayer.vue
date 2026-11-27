@@ -165,9 +165,12 @@ function runCommand(command: BrowserChatLayerCommand): void {
 }
 
 function syncSession(): void {
-  const target = view.value?.sessionId ?? '';
-  if (!loaded.value || target === '' || target === activeSessionId.value) return;
-  void client.selectSession(target, { urlMode: 'none', skipTrack: true });
+  const current = view.value;
+  if (!loaded.value || current === null) return;
+  const target = current.sessionId;
+  if (target === (activeSessionId.value ?? '')) return;
+  if (target === '') client.clearActiveSession();
+  else void client.selectSession(target, { urlMode: 'none', skipTrack: true });
 }
 
 watch(() => view.value?.sessionId, syncSession);
