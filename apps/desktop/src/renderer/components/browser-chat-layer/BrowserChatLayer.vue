@@ -115,6 +115,31 @@ function onDragStart(event: PointerEvent): void {
   });
 }
 
+const BUTTON_CLICK_SLOP = 4;
+let buttonPress: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
+
+function onButtonPointerDown(event: PointerEvent): void {
+  buttonPress = event.button === 0 ? { pointerId: event.pointerId, x: event.screenX, y: event.screenY, moved: false } : null;
+  onDragStart(event);
+}
+
+function onButtonPointerMove(event: PointerEvent): void {
+  const press = buttonPress;
+  if (press !== null && event.pointerId === press.pointerId && Math.hypot(event.screenX - press.x, event.screenY - press.y) >= BUTTON_CLICK_SLOP) press.moved = true;
+  onPointerMove(event);
+}
+
+function onButtonPointerUp(event: PointerEvent): void {
+  const press = buttonPress;
+  buttonPress = null;
+  onPointerUp(event);
+  if (press !== null && event.type === 'pointerup' && !press.moved) send({ type: 'restore' });
+}
+
+function onButtonKeyClick(event: MouseEvent): void {
+  if (event.detail === 0) send({ type: 'restore' });
+}
+
 function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): void {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -229,8 +254,12 @@ onBeforeUnmount(() => {
       class="bcl-button"
       :style="frameStyle"
       :aria-label="t('layout.floatingChatRestore')"
-      :title="t('layout.floatingChatRestore')"
-      @click="send({ type: 'restore' })"
+      :title="t('layout.floatingChatRestoreHint')"
+      @pointerdown="onButtonPointerDown"
+      @pointermove="onButtonPointerMove"
+      @pointerup="onButtonPointerUp"
+      @pointercancel="onButtonPointerUp"
+      @click="onButtonKeyClick"
     >
       <Icon name="message" />
       <span v-if="view.running" class="bcl-live" aria-hidden="true"><StatusDot status="running" /></span>
@@ -335,6 +364,11 @@ onBeforeUnmount(() => {
   background: var(--bg);
   color: var(--color-text);
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.bcl-button:active {
+  cursor: grabbing;
 }
 .bcl-live {
   position: absolute;

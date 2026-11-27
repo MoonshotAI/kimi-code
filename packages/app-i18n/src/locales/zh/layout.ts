@@ -7,5 +7,6 @@ export default {
   floatingChatAria: '对话',
   floatingChatMinimize: '最小化对话',
   floatingChatRestore: '打开对话',
+  floatingChatRestoreHint: '点击打开，拖动以移动',
   floatingChatResize: '调整对话大小',
 };

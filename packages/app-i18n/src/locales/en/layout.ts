@@ -7,5 +7,6 @@ export default {
   floatingChatAria: 'Chat',
   floatingChatMinimize: 'Minimize chat',
   floatingChatRestore: 'Open chat',
+  floatingChatRestoreHint: 'Click to open, drag to move',
   floatingChatResize: 'Resize chat',
 } as const;

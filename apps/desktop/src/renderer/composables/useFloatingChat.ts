@@ -60,6 +60,8 @@ interface DragSession {
   startX: number;
   startY: number;
   startRect: FloatingChatRect;
+  el: HTMLElement;
+  target: 'card' | 'button';
 }
 
 interface ResizeSession {
@@ -78,6 +80,8 @@ export function useFloatingChat(
   const layout = ref<FloatingChatLayout>(readStoredLayout());
   const area = ref<FloatingChatRect | null>(null);
   const dragRect = ref<FloatingChatRect | null>(null);
+  const dragTarget = ref<'card' | 'button' | null>(null);
+  let swallowButtonClick = false;
   const resizing = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
@@ -136,7 +140,7 @@ export function useFloatingChat(
   const style = computed<CSSProperties>(() => {
     const r = openRect.value;
     if (r === null) return {};
-    const d = dragRect.value;
+    const d = dragTarget.value === 'card' ? dragRect.value : null;
     if (d !== null) {
       const height = layout.value.state === 'open' ? { height: `${d.height}px` } : {};
       return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, ...height };
@@ -144,9 +148,11 @@ export function useFloatingChat(
     return anchoredStyle(r.width, layout.value.state === 'open' ? r.height : null);
   });
 
-  const buttonStyle = computed<CSSProperties>(() =>
-    anchoredStyle(FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE),
-  );
+  const buttonStyle = computed<CSSProperties>(() => {
+    const d = dragTarget.value === 'button' ? dragRect.value : null;
+    if (d !== null) return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, height: `${d.height}px` };
+    return anchoredStyle(FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE);
+  });
 
   const resizeHandles = computed(() => floatingChatResizeHandles(layout.value.anchor));
 
@@ -171,8 +177,7 @@ export function useFloatingChat(
     return animation;
   }
 
-  async function animateBetween(mutate: () => void, kind: 'move' | 'resize'): Promise<void> {
-    const el = cardEl.value;
+  async function animateBetween(mutate: () => void, kind: 'move' | 'resize', el: HTMLElement | null = cardEl.value): Promise<void> {
     const from = el?.getBoundingClientRect();
     mutate();
     await nextTick();
@@ -235,15 +240,32 @@ export function useFloatingChat(
     );
   }
 
-  function startDrag(event: PointerEvent): void {
-    const card = cardEl.value;
-    if (event.button !== 0 || area.value === null || card === null) return;
+  function beginDrag(event: PointerEvent, el: HTMLElement | null, target: DragSession['target']): void {
+    if (event.button !== 0 || area.value === null || el === null) return;
     const handle = event.currentTarget;
     if (!(handle instanceof HTMLElement)) return;
     event.preventDefault();
     running?.finish();
     handle.setPointerCapture(event.pointerId);
-    drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startRect: elementRect(card) };
+    drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startRect: elementRect(el), el, target };
+  }
+
+  function startDrag(event: PointerEvent): void {
+    beginDrag(event, cardEl.value, 'card');
+  }
+
+  function startButtonDrag(event: PointerEvent): void {
+    const button = event.currentTarget;
+    swallowButtonClick = false;
+    beginDrag(event, button instanceof HTMLElement ? button : null, 'button');
+  }
+
+  function onButtonClick(): void {
+    if (swallowButtonClick) {
+      swallowButtonClick = false;
+      return;
+    }
+    void restore();
   }
 
   function startResize(event: PointerEvent, handleSpec: FloatingChatResizeHandle): void {
@@ -270,6 +292,7 @@ export function useFloatingChat(
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
       if (dragRect.value === null && Math.hypot(dx, dy) < 4) return;
+      dragTarget.value = drag.target;
       dragRect.value = clampFloatingChatRect(
         { ...drag.startRect, left: drag.startRect.left + dx, top: drag.startRect.top + dy },
         a,
@@ -292,16 +315,20 @@ export function useFloatingChat(
   function onPointerUp(event: PointerEvent): void {
     if (drag !== null && event.pointerId === drag.pointerId) {
       const moved = dragRect.value;
+      const { el, target } = drag;
       drag = null;
       const a = area.value;
       if (moved === null || a === null) {
         dragRect.value = null;
+        dragTarget.value = null;
         return;
       }
+      swallowButtonClick = target === 'button' && event.type === 'pointerup';
       void animateBetween(() => {
         dragRect.value = null;
+        dragTarget.value = null;
         layout.value = { ...layout.value, anchor: nearestFloatingChatAnchor({ x: event.clientX, y: event.clientY }, a) };
-      }, 'move');
+      }, 'move', el);
     }
     if (resize !== null && event.pointerId === resize.pointerId) {
       resize = null;
@@ -309,7 +336,8 @@ export function useFloatingChat(
     }
   }
 
-  const dragging = computed(() => dragRect.value !== null);
+  const dragging = computed(() => dragRect.value !== null && dragTarget.value === 'card');
+  const buttonDragging = computed(() => dragRect.value !== null && dragTarget.value === 'button');
 
   return {
     layout,
@@ -317,11 +345,14 @@ export function useFloatingChat(
     buttonStyle,
     resizeHandles,
     dragging,
+    buttonDragging,
     resizing,
     setState,
     minimize,
     restore,
     startDrag,
+    startButtonDrag,
+    onButtonClick,
     startResize,
     onPointerMove,
     onPointerUp,

@@ -1334,8 +1334,10 @@ const {
   resizeHandles: floatingChatResizeHandles,
   setState: setFloatingChatState,
   minimize: minimizeFloatingChat,
-  restore: restoreFloatingChat,
   startDrag: startFloatingChatDrag,
+  startButtonDrag: startFloatingChatButtonDrag,
+  onButtonClick: onFloatingChatButtonClick,
+  buttonDragging: floatingChatButtonDragging,
   startResize: startFloatingChatResize,
   onPointerMove: onFloatingChatPointerMove,
   onPointerUp: onFloatingChatPointerUp,
@@ -2655,10 +2657,15 @@ function openPr(url: string): void {
         v-if="chatFloating && floatingChatLayout.minimized"
         type="button"
         class="floating-chat-restore"
+        :class="{ dragging: floatingChatButtonDragging }"
         :style="floatingChatButtonStyle"
         :aria-label="t('layout.floatingChatRestore')"
-        :title="t('layout.floatingChatRestore')"
-        @click="restoreFloatingChat"
+        :title="t('layout.floatingChatRestoreHint')"
+        @pointerdown="startFloatingChatButtonDrag"
+        @pointermove="onFloatingChatPointerMove"
+        @pointerup="onFloatingChatPointerUp"
+        @pointercancel="onFloatingChatPointerUp"
+        @click="onFloatingChatButtonClick"
       >
         <Icon name="message" />
         <span v-if="working" class="floating-chat-live" aria-hidden="true"><StatusDot status="running" /></span>
@@ -3094,7 +3101,12 @@ function openPr(url: string): void {
   color: var(--color-text);
   box-shadow: var(--shadow-md);
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
   -webkit-app-region: no-drag;
+}
+.floating-chat-restore.dragging {
+  cursor: grabbing;
 }
 .floating-chat-restore-enter-active,
 .floating-chat-restore-leave-active {
