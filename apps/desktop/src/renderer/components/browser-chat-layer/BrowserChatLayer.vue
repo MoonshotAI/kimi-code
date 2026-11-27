@@ -24,6 +24,7 @@ import type {
 } from '../../../shared/browser-chat-layer';
 import type { FloatingChatResizeHandle } from '../../composables/floatingChatLayout';
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
+import { useBrowserChatLayerPlacement } from '../../composables/browserChatLayerPlacement';
 import ConversationPane from '../chat/ConversationPane.vue';
 import FloatingChatChrome from '../chat/FloatingChatChrome.vue';
 
@@ -49,6 +50,7 @@ const {
   loadMoreMessagesError,
 } = client;
 const view = ref<BrowserChatLayerViewModel | null>(null);
+const placement = useBrowserChatLayerPlacement(view);
 const cardEl = ref<HTMLElement | null>(null);
 const paneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const loaded = ref(false);
@@ -104,7 +106,7 @@ function capture(event: PointerEvent): void {
 }
 
 function hostPoint(event: PointerEvent): { x: number; y: number } {
-  const origin = view.value?.origin ?? { x: 0, y: 0 };
+  const origin = placement.value?.origin ?? { x: 0, y: 0 };
   return { x: origin.x + event.clientX, y: origin.y + event.clientY };
 }
 
@@ -112,7 +114,7 @@ function onDragStart(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
   capture(event);
-  const frame = view.value?.frame;
+  const frame = placement.value?.frame;
   send({
     type: 'drag-start',
     ...hostPoint(event),
@@ -153,7 +155,7 @@ function onMenuOpen(open: boolean): void {
 }
 
 const frameStyle = computed(() => {
-  const frame = view.value?.frame;
+  const frame = placement.value?.frame;
   if (frame === undefined) return undefined;
   return {
     left: `${frame.left}px`,

@@ -16,6 +16,7 @@ describe('browser chat layer contract', () => {
         running: false,
         handles: [],
         origin: { x: 10, y: 20 },
+        viewport: { width: 300, height: 400 },
         frame: { left: 0, top: 0, width: 300, height: 400 },
       },
     };

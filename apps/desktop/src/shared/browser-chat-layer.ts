@@ -50,6 +50,7 @@ const ViewModel = Type.Object(
     running: Type.Boolean(),
     handles: Type.Array(Handle, { maxItems: 6 }),
     origin: Type.Object({ x: Coordinate, y: Coordinate }, { additionalProperties: false }),
+    viewport: Type.Object({ width: Coordinate, height: Coordinate }, { additionalProperties: false }),
     frame: Frame,
   },
   { additionalProperties: false },

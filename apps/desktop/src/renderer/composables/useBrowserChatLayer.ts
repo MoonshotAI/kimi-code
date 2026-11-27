@@ -72,7 +72,7 @@ export interface BrowserChatLayerUpdateInput {
   card: FloatingChatRect | null;
   area: FloatingChatRect | null;
   overlay: boolean;
-  view: Omit<BrowserChatLayerUpdate['view'], 'frame' | 'origin'>;
+  view: Omit<BrowserChatLayerUpdate['view'], 'frame' | 'origin' | 'viewport'>;
 }
 
 function roundedRect(rect: FloatingChatRect): FloatingChatRect {
@@ -88,7 +88,7 @@ function roundedRect(rect: FloatingChatRect): FloatingChatRect {
 
 export function browserChatLayerUpdate({ active, card, area, overlay, view }: BrowserChatLayerUpdateInput): BrowserChatLayerUpdate {
   if (!active || card === null) {
-    return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
+    return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, viewport: { width: 1, height: 1 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
   }
   const cardRect = roundedRect(card);
   const host = overlay && area !== null ? roundedRect(area) : cardRect;
@@ -98,6 +98,7 @@ export function browserChatLayerUpdate({ active, card, area, overlay, view }: Br
     view: {
       ...view,
       origin: { x: host.left, y: host.top },
+      viewport: { width: host.width, height: host.height },
       frame: { left: cardRect.left - host.left, top: cardRect.top - host.top, width: cardRect.width, height: cardRect.height },
     },
   };
@@ -404,6 +405,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         running: false,
         handles: [],
         origin: { x: 0, y: 0 },
+        viewport: { width: 1, height: 1 },
         frame: { left: 0, top: 0, width: 1, height: 1 },
       },
     });
