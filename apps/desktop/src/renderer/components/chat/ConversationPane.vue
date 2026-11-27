@@ -1203,6 +1203,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .con.floating.transcript-hidden :deep(.chat-dock)::before {
   display: none;
 }
+.con.floating :deep(.chat-dock)::before {
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
 .chat-main {
   flex: 1;
   min-width: 0;

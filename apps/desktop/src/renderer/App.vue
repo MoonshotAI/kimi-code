@@ -1315,20 +1315,28 @@ const chatFloating = computed(() => {
     && type !== 'browser';
 });
 const panelBodyEl = computed(() => panelTabsRef.value?.bodyEl ?? null);
+const conversationPaneEl = computed<HTMLElement | null>(() => {
+  const el: unknown = conversationPaneRef.value?.$el;
+  return el instanceof HTMLElement ? el : null;
+});
 const {
   layout: floatingChatLayout,
   style: floatingChatStyle,
   dragging: floatingChatDragging,
   resizing: floatingChatResizing,
+  buttonStyle: floatingChatButtonStyle,
+  resizeHandles: floatingChatResizeHandles,
   setState: setFloatingChatState,
+  minimize: minimizeFloatingChat,
+  restore: restoreFloatingChat,
   startDrag: startFloatingChatDrag,
   startResize: startFloatingChatResize,
   onPointerMove: onFloatingChatPointerMove,
   onPointerUp: onFloatingChatPointerUp,
-} = useFloatingChat(chatFloating, panelBodyEl);
+} = useFloatingChat(chatFloating, panelBodyEl, conversationPaneEl);
 const floatingPaneState = computed(() => {
-  const state = floatingChatLayout.value.state;
-  return chatFloating.value && state !== 'minimized' ? state : undefined;
+  const { state, minimized } = floatingChatLayout.value;
+  return chatFloating.value && !minimized ? state : undefined;
 });
 
 function openSessionInfoTab(type: PanelLauncherType): void {
@@ -2528,32 +2536,31 @@ function openPr(url: string): void {
           :state="floatingChatLayout.state"
           :title="sessionViews.activeSessionTitle || t('layout.floatingChatAria')"
           :running="Boolean(working)"
-          :resizable="floatingPaneState === 'open'"
-          :handles-side="{
-            right: floatingChatLayout.corner.endsWith('right'),
-            bottom: floatingChatLayout.corner.startsWith('bottom'),
-          }"
+          :handles="floatingChatResizeHandles"
           @drag-start="startFloatingChatDrag"
           @resize-start="startFloatingChatResize"
           @pointer-move="onFloatingChatPointerMove"
           @pointer-up="onFloatingChatPointerUp"
           @set-state="setFloatingChatState"
+          @minimize="minimizeFloatingChat"
         />
       </template>
     </ConversationPane>
 
-    <button
-      v-if="chatFloating && floatingChatLayout.state === 'minimized'"
-      type="button"
-      class="floating-chat-restore"
-      :style="floatingChatStyle"
-      :aria-label="t('layout.floatingChatRestore')"
-      :title="t('layout.floatingChatRestore')"
-      @click="setFloatingChatState('open')"
-    >
-      <Icon name="message" />
-      <span v-if="working" class="floating-chat-live" aria-hidden="true"><StatusDot status="running" /></span>
-    </button>
+    <Transition name="floating-chat-restore">
+      <button
+        v-if="chatFloating && floatingChatLayout.minimized"
+        type="button"
+        class="floating-chat-restore"
+        :style="floatingChatButtonStyle"
+        :aria-label="t('layout.floatingChatRestore')"
+        :title="t('layout.floatingChatRestore')"
+        @click="restoreFloatingChat"
+      >
+        <Icon name="message" />
+        <span v-if="working" class="floating-chat-live" aria-hidden="true"><StatusDot status="running" /></span>
+      </button>
+    </Transition>
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
@@ -2985,6 +2992,15 @@ function openPr(url: string): void {
   box-shadow: var(--shadow-md);
   cursor: pointer;
   -webkit-app-region: no-drag;
+}
+.floating-chat-restore-enter-active,
+.floating-chat-restore-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.floating-chat-restore-enter-from,
+.floating-chat-restore-leave-to {
+  opacity: 0;
+  transform: scale(0.5);
 }
 .floating-chat-live {
   position: absolute;

@@ -1,21 +1,28 @@
-import { computed, onBeforeUnmount, ref, watch, type CSSProperties, type Ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties, type Ref } from 'vue';
 import {
   FLOATING_CHAT_MARGIN,
   clampFloatingChatRect,
-  floatingChatCornerRect,
-  isBottomCorner,
-  isRightCorner,
-  nearestFloatingChatCorner,
+  floatingChatAnchorLeft,
+  floatingChatAnchorRect,
+  floatingChatResizeHandles,
+  nearestFloatingChatAnchor,
   parseFloatingChatLayout,
   resizeFloatingChat,
+  type FloatingChatAnchor,
   type FloatingChatLayout,
   type FloatingChatRect,
-  type FloatingChatResizeAxis,
+  type FloatingChatResizeHandle,
   type FloatingChatSize,
   type FloatingChatState,
 } from './floatingChatLayout';
 
 export const FLOATING_CHAT_STORAGE_KEY = 'kimi.floatingChat.layout';
+export const FLOATING_CHAT_BUTTON_SIZE = 40;
+
+const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+const SNAP_MS = 260;
+const RESIZE_MS = 220;
+const MINIMIZE_MS = 180;
 
 function readStoredLayout(): FloatingChatLayout {
   try {
@@ -34,9 +41,18 @@ function writeStoredLayout(layout: FloatingChatLayout): void {
   }
 }
 
+function prefersReducedMotion(): boolean {
+  return typeof globalThis.matchMedia === 'function'
+    && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 function elementRect(el: HTMLElement): FloatingChatRect {
   const r = el.getBoundingClientRect();
   return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+function anchorOrigin(anchor: FloatingChatAnchor): string {
+  return `${anchor.vertical} ${anchor.horizontal}`;
 }
 
 interface DragSession {
@@ -51,10 +67,14 @@ interface ResizeSession {
   startX: number;
   startY: number;
   startSize: FloatingChatSize;
-  axis: FloatingChatResizeAxis;
+  handle: FloatingChatResizeHandle;
 }
 
-export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | null>) {
+export function useFloatingChat(
+  active: Ref<boolean>,
+  areaEl: Ref<HTMLElement | null>,
+  cardEl: Ref<HTMLElement | null>,
+) {
   const layout = ref<FloatingChatLayout>(readStoredLayout());
   const area = ref<FloatingChatRect | null>(null);
   const dragRect = ref<FloatingChatRect | null>(null);
@@ -62,6 +82,7 @@ export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | 
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
   let observer: ResizeObserver | null = null;
+  let running: Animation | null = null;
 
   function measure(): void {
     area.value = areaEl.value === null ? null : elementRect(areaEl.value);
@@ -85,60 +106,160 @@ export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | 
     },
     { immediate: true, flush: 'post' },
   );
-  onBeforeUnmount(stopObserving);
+  onBeforeUnmount(() => {
+    stopObserving();
+    running?.cancel();
+  });
 
   watch(layout, writeStoredLayout, { deep: true });
 
-  const rect = computed<FloatingChatRect | null>(() => {
-    if (area.value === null) return null;
-    if (dragRect.value !== null) return dragRect.value;
-    return floatingChatCornerRect(layout.value.corner, layout.value.size, area.value);
-  });
+  const openRect = computed<FloatingChatRect | null>(() =>
+    area.value === null ? null : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value),
+  );
 
-  const style = computed<CSSProperties>(() => {
-    const r = rect.value;
+  function anchoredStyle(width: number, height: number | null): CSSProperties {
     const a = area.value;
-    if (r === null || a === null) return {};
-    const { state, corner } = layout.value;
-    if (state === 'open' || dragRect.value !== null) {
-      return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` };
-    }
-    const horizontal = isRightCorner(corner)
-      ? { right: `${globalThis.innerWidth - (a.left + a.width) + FLOATING_CHAT_MARGIN}px` }
-      : { left: `${a.left + FLOATING_CHAT_MARGIN}px` };
-    const vertical = isBottomCorner(corner)
+    if (a === null) return {};
+    const { anchor } = layout.value;
+    const vertical = anchor.vertical === 'bottom'
       ? { bottom: `${globalThis.innerHeight - (a.top + a.height) + FLOATING_CHAT_MARGIN}px` }
       : { top: `${a.top + FLOATING_CHAT_MARGIN}px` };
-    const width = state === 'collapsed' ? { width: `${r.width}px` } : {};
-    return { ...horizontal, ...vertical, ...width, maxHeight: `${a.height - FLOATING_CHAT_MARGIN * 2}px` };
-  });
-
-  function setState(state: FloatingChatState): void {
-    layout.value = { ...layout.value, state };
+    return {
+      left: `${floatingChatAnchorLeft(anchor.horizontal, width, a)}px`,
+      ...vertical,
+      width: `${width}px`,
+      ...(height === null ? {} : { height: `${height}px` }),
+      maxHeight: `${a.height - FLOATING_CHAT_MARGIN * 2}px`,
+    };
   }
 
-  function startDrag(event: PointerEvent, card: HTMLElement): void {
-    if (event.button !== 0 || area.value === null) return;
+  const style = computed<CSSProperties>(() => {
+    const r = openRect.value;
+    if (r === null) return {};
+    const d = dragRect.value;
+    if (d !== null) {
+      const height = layout.value.state === 'open' ? { height: `${d.height}px` } : {};
+      return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, ...height };
+    }
+    return anchoredStyle(r.width, layout.value.state === 'open' ? r.height : null);
+  });
+
+  const buttonStyle = computed<CSSProperties>(() =>
+    anchoredStyle(FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE),
+  );
+
+  const resizeHandles = computed(() => floatingChatResizeHandles(layout.value.anchor));
+
+  function play(
+    el: HTMLElement,
+    keyframes: Keyframe[],
+    duration: number,
+    origin?: string,
+    fill: FillMode = 'none',
+  ): Animation | null {
+    running?.cancel();
+    if (prefersReducedMotion() || typeof el.animate !== 'function') return null;
+    if (origin !== undefined) el.style.transformOrigin = origin;
+    const animation = el.animate(keyframes, { duration, easing: EASE, fill });
+    running = animation;
+    const done = () => {
+      if (running === animation) running = null;
+      el.style.removeProperty('transform-origin');
+    };
+    animation.addEventListener('finish', done);
+    animation.addEventListener('cancel', done);
+    return animation;
+  }
+
+  async function animateBetween(mutate: () => void, kind: 'move' | 'resize'): Promise<void> {
+    const el = cardEl.value;
+    const from = el?.getBoundingClientRect();
+    mutate();
+    await nextTick();
+    if (el === null || from === undefined) return;
+    const to = el.getBoundingClientRect();
+    if (kind === 'move') {
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      if (Math.hypot(dx, dy) < 1) return;
+      play(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], SNAP_MS);
+      return;
+    }
+    if (Math.abs(from.height - to.height) < 1) return;
+    const previousOverflow = el.style.overflow;
+    el.style.overflow = 'hidden';
+    const animation = play(el, [{ height: `${from.height}px` }, { height: `${to.height}px` }], RESIZE_MS);
+    const restore = () => { el.style.overflow = previousOverflow; };
+    if (animation === null) restore();
+    else {
+      animation.addEventListener('finish', restore);
+      animation.addEventListener('cancel', restore);
+    }
+  }
+
+  function setState(state: FloatingChatState): void {
+    if (state === layout.value.state) return;
+    void animateBetween(() => { layout.value = { ...layout.value, state }; }, 'resize');
+  }
+
+  function minimize(): void {
+    const el = cardEl.value;
+    const animation = el === null
+      ? null
+      : play(
+          el,
+          [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.6)' }],
+          MINIMIZE_MS,
+          anchorOrigin(layout.value.anchor),
+          'forwards',
+        );
+    const commit = async () => {
+      layout.value = { ...layout.value, minimized: true };
+      await nextTick();
+      animation?.cancel();
+    };
+    if (animation === null) void commit();
+    else animation.addEventListener('finish', () => void commit());
+  }
+
+  async function restore(): Promise<void> {
+    layout.value = { ...layout.value, minimized: false };
+    await nextTick();
+    const el = cardEl.value;
+    if (el === null) return;
+    play(
+      el,
+      [{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'none' }],
+      MINIMIZE_MS,
+      anchorOrigin(layout.value.anchor),
+    );
+  }
+
+  function startDrag(event: PointerEvent): void {
+    const card = cardEl.value;
+    if (event.button !== 0 || area.value === null || card === null) return;
     const handle = event.currentTarget;
     if (!(handle instanceof HTMLElement)) return;
     event.preventDefault();
+    running?.finish();
     handle.setPointerCapture(event.pointerId);
     drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startRect: elementRect(card) };
   }
 
-  function startResize(event: PointerEvent, axis: FloatingChatResizeAxis): void {
-    if (event.button !== 0 || area.value === null || rect.value === null) return;
+  function startResize(event: PointerEvent, handleSpec: FloatingChatResizeHandle): void {
+    if (event.button !== 0 || area.value === null || openRect.value === null) return;
     const handle = event.currentTarget;
     if (!(handle instanceof HTMLElement)) return;
     event.preventDefault();
+    running?.finish();
     handle.setPointerCapture(event.pointerId);
     resizing.value = true;
     resize = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startSize: { width: rect.value.width, height: rect.value.height },
-      axis,
+      startSize: { width: openRect.value.width, height: openRect.value.height },
+      handle: handleSpec,
     };
   }
 
@@ -158,8 +279,8 @@ export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | 
     if (resize !== null && event.pointerId === resize.pointerId) {
       const size = resizeFloatingChat(
         resize.startSize,
-        layout.value.corner,
-        resize.axis,
+        layout.value.anchor,
+        resize.handle,
         event.clientX - resize.startX,
         event.clientY - resize.startY,
         a,
@@ -172,10 +293,15 @@ export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | 
     if (drag !== null && event.pointerId === drag.pointerId) {
       const moved = dragRect.value;
       drag = null;
-      dragRect.value = null;
-      if (moved !== null && area.value !== null) {
-        layout.value = { ...layout.value, corner: nearestFloatingChatCorner(moved, area.value) };
+      const a = area.value;
+      if (moved === null || a === null) {
+        dragRect.value = null;
+        return;
       }
+      void animateBetween(() => {
+        dragRect.value = null;
+        layout.value = { ...layout.value, anchor: nearestFloatingChatAnchor({ x: event.clientX, y: event.clientY }, a) };
+      }, 'move');
     }
     if (resize !== null && event.pointerId === resize.pointerId) {
       resize = null;
@@ -185,5 +311,19 @@ export function useFloatingChat(active: Ref<boolean>, areaEl: Ref<HTMLElement | 
 
   const dragging = computed(() => dragRect.value !== null);
 
-  return { layout, style, dragging, resizing, setState, startDrag, startResize, onPointerMove, onPointerUp };
+  return {
+    layout,
+    style,
+    buttonStyle,
+    resizeHandles,
+    dragging,
+    resizing,
+    setState,
+    minimize,
+    restore,
+    startDrag,
+    startResize,
+    onPointerMove,
+    onPointerUp,
+  };
 }

@@ -1,37 +1,39 @@
 <script setup lang="ts">
-import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
-import type { FloatingChatResizeAxis, FloatingChatState } from '../../composables/floatingChatLayout';
+import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
 
 const props = defineProps<{
   state: FloatingChatState;
   title: string;
   running: boolean;
-  resizable: boolean;
-  handlesSide: { right: boolean; bottom: boolean };
+  handles: FloatingChatResizeHandle[];
 }>();
 
 const emit = defineEmits<{
-  dragStart: [event: PointerEvent, card: HTMLElement];
-  resizeStart: [event: PointerEvent, axis: FloatingChatResizeAxis];
+  dragStart: [event: PointerEvent];
+  resizeStart: [event: PointerEvent, handle: FloatingChatResizeHandle];
   pointerMove: [event: PointerEvent];
   pointerUp: [event: PointerEvent];
   setState: [state: FloatingChatState];
+  minimize: [];
 }>();
 
 const { t } = useI18n();
-const rootEl = ref<HTMLElement | null>(null);
 
 function onBarPointerDown(event: PointerEvent): void {
   if (event.target instanceof Element && event.target.closest('button') !== null) return;
-  const card = rootEl.value?.parentElement;
-  if (card) emit('dragStart', event, card);
+  emit('dragStart', event);
+}
+
+function handleClass(handle: FloatingChatResizeHandle): string[] {
+  const edges = [handle.x, handle.y].filter((edge) => edge !== undefined);
+  return [edges.length === 2 ? 'fcc-corner' : 'fcc-edge', ...edges.map((edge) => `at-${edge}`)];
 }
 </script>
 
 <template>
-  <div ref="rootEl" class="fcc">
+  <div class="fcc">
     <div
       class="fcc-bar"
       :title="t('layout.floatingChatMove')"
@@ -56,24 +58,22 @@ function onBarPointerDown(event: PointerEvent): void {
         size="sm"
         :label="t('layout.floatingChatMinimize')"
         :tooltip="t('layout.floatingChatMinimize')"
-        @click="emit('setState', 'minimized')"
+        @click="emit('minimize')"
       >
         <Icon name="minus" size="sm" />
       </IconButton>
     </div>
-    <template v-if="props.resizable">
-      <div
-        v-for="axis in (['x', 'y', 'xy'] as const)"
-        :key="axis"
-        class="fcc-resize"
-        :class="[`fcc-resize-${axis}`, { 'from-right': !props.handlesSide.right, 'from-bottom': !props.handlesSide.bottom }]"
-        :aria-label="t('layout.floatingChatResize')"
-        @pointerdown="emit('resizeStart', $event, axis)"
-        @pointermove="emit('pointerMove', $event)"
-        @pointerup="emit('pointerUp', $event)"
-        @pointercancel="emit('pointerUp', $event)"
-      />
-    </template>
+    <div
+      v-for="handle in props.state === 'open' ? props.handles : []"
+      :key="`${handle.x ?? ''}-${handle.y ?? ''}`"
+      class="fcc-resize"
+      :class="handleClass(handle)"
+      :aria-label="t('layout.floatingChatResize')"
+      @pointerdown="emit('resizeStart', $event, handle)"
+      @pointermove="emit('pointerMove', $event)"
+      @pointerup="emit('pointerUp', $event)"
+      @pointercancel="emit('pointerUp', $event)"
+    />
   </div>
 </template>
 
@@ -120,46 +120,34 @@ function onBarPointerDown(event: PointerEvent): void {
   z-index: var(--z-dropdown);
   touch-action: none;
 }
-.fcc-resize-x {
+.fcc-edge.at-left,
+.fcc-edge.at-right {
   top: 0;
   bottom: 0;
-  left: -3px;
   width: 6px;
   cursor: ew-resize;
 }
-.fcc-resize-x.from-right {
-  left: auto;
-  right: -3px;
-}
-.fcc-resize-y {
+.fcc-edge.at-top,
+.fcc-edge.at-bottom {
   left: 0;
   right: 0;
-  top: -3px;
   height: 6px;
   cursor: ns-resize;
 }
-.fcc-resize-y.from-bottom {
-  top: auto;
-  bottom: -3px;
+.fcc-corner {
+  width: 14px;
+  height: 14px;
 }
-.fcc-resize-xy {
-  top: -4px;
-  left: -4px;
-  width: 12px;
-  height: 12px;
+.fcc-resize.at-left { left: -3px; }
+.fcc-resize.at-right { right: -3px; }
+.fcc-resize.at-top { top: -3px; }
+.fcc-resize.at-bottom { bottom: -3px; }
+.fcc-corner.at-left.at-top,
+.fcc-corner.at-right.at-bottom {
   cursor: nwse-resize;
 }
-.fcc-resize-xy.from-right {
-  left: auto;
-  right: -4px;
+.fcc-corner.at-right.at-top,
+.fcc-corner.at-left.at-bottom {
   cursor: nesw-resize;
-}
-.fcc-resize-xy.from-bottom {
-  top: auto;
-  bottom: -4px;
-  cursor: nesw-resize;
-}
-.fcc-resize-xy.from-right.from-bottom {
-  cursor: nwse-resize;
 }
 </style>
