@@ -84,6 +84,8 @@ import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
+import { useFloatingChat } from './composables/useFloatingChat';
+import FloatingChatChrome from './components/chat/FloatingChatChrome.vue';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
 import { useJumpList } from './composables/useJumpList';
@@ -1193,7 +1195,7 @@ provide(panelApiKey, {
     const mime = filePreview.previewFile.value?.mime ?? '';
     return isPurePreviewFile(payload.path, mime);
   },
-  pfcHost: () => panelTabsRef.value?.pfcHostEl ?? null,
+  pfcHost: () => (chatFloating.value ? null : panelTabsRef.value?.pfcHostEl ?? null),
   togglePanel: () => {
     if (panel.panelVisible.value) {
       panel.hidePanel();
@@ -1303,6 +1305,31 @@ function onTerminalWindowResize(): void {
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
+
+const chatFloating = computed(() => {
+  const type = panel.activeTab.value?.type;
+  return !isMobile.value
+    && mainView.value === 'chat'
+    && panel.panelExpanded.value
+    && type !== 'btw'
+    && type !== 'browser';
+});
+const panelBodyEl = computed(() => panelTabsRef.value?.bodyEl ?? null);
+const {
+  layout: floatingChatLayout,
+  style: floatingChatStyle,
+  dragging: floatingChatDragging,
+  resizing: floatingChatResizing,
+  setState: setFloatingChatState,
+  startDrag: startFloatingChatDrag,
+  startResize: startFloatingChatResize,
+  onPointerMove: onFloatingChatPointerMove,
+  onPointerUp: onFloatingChatPointerUp,
+} = useFloatingChat(chatFloating, panelBodyEl);
+const floatingPaneState = computed(() => {
+  const state = floatingChatLayout.value.state;
+  return chatFloating.value && state !== 'minimized' ? state : undefined;
+});
 
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
@@ -2404,6 +2431,7 @@ function openPr(url: string): void {
         vibrancy: isMacosDesktop && vibrancy,
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
+        'chat-floating': floatingPaneState !== undefined,
         'right-panel-open': panel.panelVisible.value,
       }"
       :inert="showOnboarding"
@@ -2457,6 +2485,9 @@ function openPr(url: string): void {
     <ConversationPane
       ref="conversationPaneRef"
       v-show="mainView === 'chat'"
+      :class="{ 'floating-dragging': floatingChatDragging || floatingChatResizing }"
+      :style="floatingPaneState !== undefined ? floatingChatStyle : undefined"
+      :floating="floatingPaneState"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :main-view="mainView"
@@ -2491,7 +2522,38 @@ function openPr(url: string): void {
       @edit-message="handleEditMessage"
       @quote-action="handleQuoteAction"
       @screenshot="handleScreenshot"
-    />
+    >
+      <template #floating>
+        <FloatingChatChrome
+          :state="floatingChatLayout.state"
+          :title="sessionViews.activeSessionTitle || t('layout.floatingChatAria')"
+          :running="Boolean(working)"
+          :resizable="floatingPaneState === 'open'"
+          :handles-side="{
+            right: floatingChatLayout.corner.endsWith('right'),
+            bottom: floatingChatLayout.corner.startsWith('bottom'),
+          }"
+          @drag-start="startFloatingChatDrag"
+          @resize-start="startFloatingChatResize"
+          @pointer-move="onFloatingChatPointerMove"
+          @pointer-up="onFloatingChatPointerUp"
+          @set-state="setFloatingChatState"
+        />
+      </template>
+    </ConversationPane>
+
+    <button
+      v-if="chatFloating && floatingChatLayout.state === 'minimized'"
+      type="button"
+      class="floating-chat-restore"
+      :style="floatingChatStyle"
+      :aria-label="t('layout.floatingChatRestore')"
+      :title="t('layout.floatingChatRestore')"
+      @click="setFloatingChatState('open')"
+    >
+      <Icon name="message" />
+      <span v-if="working" class="floating-chat-live" aria-hidden="true"><StatusDot status="running" /></span>
+    </button>
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
@@ -2896,13 +2958,39 @@ function openPr(url: string): void {
 .app.panel-expanded {
   grid-template-columns: auto 0 0 minmax(0, 1fr);
 }
-.app.panel-expanded > .con,
+.app.panel-expanded:not(.chat-floating) > .con,
 .app.panel-expanded > .terminal-drop-zone,
 .app.panel-expanded > .terminal-panel {
   display: none;
 }
 .app.macos-desktop.vibrancy {
   background: transparent;
+}
+.app > .con.floating-dragging {
+  user-select: none;
+}
+.floating-chat-restore {
+  position: fixed;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: var(--p-hairline) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--bg);
+  color: var(--color-text);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.floating-chat-live {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
 }
 .app > * {
   min-height: 0;

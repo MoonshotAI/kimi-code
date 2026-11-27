@@ -606,6 +606,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  box-sizing: border-box;
+  padding-bottom: var(--pfc-host-h, 0px);
   background: var(--color-bg);
 }
 

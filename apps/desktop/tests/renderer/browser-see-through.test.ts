@@ -22,6 +22,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', async () => {
 vi.mock('../../src/renderer/lib/nativeBrowser', () => ({ getNativeBrowserBridge: () => native.bridge }));
 
 import PanelBrowserTab from '../../src/renderer/components/browser/PanelBrowserTab.vue';
+import panelBrowserTabSource from '../../src/renderer/components/browser/PanelBrowserTab.vue?raw';
 
 const renderer = createRenderer<object, object>({
   patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
@@ -320,4 +321,10 @@ it('waits for the native page to become renderable before punching the hole', as
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
   app.unmount();
+});
+
+it('keeps the native page clear of the expanded panel composer', () => {
+  const shellRule = /\.panel-browser \{[^}]*\}/.exec(panelBrowserTabSource)?.[0] ?? '';
+  expect(shellRule).toContain('padding-bottom: var(--pfc-host-h, 0px);');
+  expect(shellRule).toContain('box-sizing: border-box;');
 });

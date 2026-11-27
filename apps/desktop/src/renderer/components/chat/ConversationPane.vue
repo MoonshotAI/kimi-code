@@ -69,6 +69,7 @@ const props = defineProps<{
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  floating?: 'open' | 'collapsed';
 }>();
 
 const emit = defineEmits<{
@@ -430,7 +431,9 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
 
 const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
 const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
+const sessionInfoPanelVisible = computed(
+  () => sessionInfoVisible.value && !wideTableActive.value && props.floating === undefined,
+);
 
 function syncWideTableToc(): void {
   syncWideTable(panesRef.value);
@@ -786,16 +789,20 @@ function notifyUndone(): void {
 }
 
 const showEmptyToggles = computed(
-  () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
+  () => !props.mobile && props.floating === undefined && turns.value.length === 0 && !sessionLoading.value,
+);
+const transcriptHidden = computed(
+  () => props.floating === 'collapsed' && !(turns.value.length === 0 && !sessionLoading.value),
 );
 
 defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section ref="conversationRootRef" class="con" :class="{ mobile, floating: floating !== undefined, 'transcript-hidden': transcriptHidden }">
+    <slot v-if="floating !== undefined" name="floating" />
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoPanelVisible"
       :session-info-disabled="wideTableActive"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
@@ -811,6 +818,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     <ViewToggles v-if="showEmptyToggles" class="empty-toggles" />
 
     <ConversationToc
+      v-if="floating === undefined"
       :items="conversationTocItems"
       :session-id="sessionId"
       :active-turn-id="activeTurnId"
@@ -824,6 +832,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     <div class="chat-layout">
       <div class="chat-main">
       <div
+        v-show="!transcriptHidden"
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
@@ -1169,6 +1178,30 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   height: 100%;
   min-height: 0;
   position: relative;
+}
+.con.floating {
+  position: fixed;
+  z-index: var(--z-sticky);
+  box-sizing: border-box;
+  background: var(--bg);
+  border: var(--p-hairline) solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  height: auto;
+}
+.con.floating .chat-layout {
+  flex: 1;
+  height: auto;
+}
+.con.floating.transcript-hidden .chat-layout {
+  flex: none;
+}
+.con.floating.transcript-hidden :deep(.chat-dock) {
+  position: relative;
+  inset: auto;
+}
+.con.floating.transcript-hidden :deep(.chat-dock)::before {
+  display: none;
 }
 .chat-main {
   flex: 1;
