@@ -88,7 +88,6 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
   gap: var(--space-2);
   height: 36px;
   padding: 0 var(--space-2) 0 var(--space-3);
-  border-bottom: var(--p-hairline) solid var(--line);
   cursor: grab;
   user-select: none;
   touch-action: none;

@@ -845,7 +845,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @touchstart.passive="onPanesTouchStart"
         @touchmove.passive="onPanesTouchMove"
       >
-        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
+        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="floating === undefined ? contentWrapStyle : undefined">
           <template v-if="turns.length === 0 && !sessionLoading">
             <div class="empty-spacer" />
             <WorkspaceHome
@@ -1064,7 +1064,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         <button
           v-if="showPill && turns.length > 0"
           class="newmsg-pill"
-          :style="{ bottom: `${dockHeight + 12}px` }"
+          :style="{ bottom: `${floating === undefined ? dockHeight + 12 : 12}px` }"
           :aria-label="t('conversation.jumpToLatestAria')"
           @click="scrollToBottom(true)"
         >
@@ -1183,9 +1183,11 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   position: fixed;
   z-index: var(--z-sticky);
   box-sizing: border-box;
-  background: var(--bg);
-  border: var(--p-hairline) solid var(--line);
-  border-radius: var(--radius-lg);
+  --bg: var(--color-composer-bg);
+  --color-bg: var(--color-composer-bg);
+  background: var(--color-composer-bg);
+  border: var(--p-hairline) solid var(--color-composer-line);
+  border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-lg);
   height: auto;
 }
@@ -1196,15 +1198,29 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .con.floating.transcript-hidden .chat-layout {
   flex: none;
 }
-.con.floating.transcript-hidden :deep(.chat-dock) {
+.con.floating :deep(.chat-dock) {
   position: relative;
   inset: auto;
-}
-.con.floating.transcript-hidden :deep(.chat-dock)::before {
-  display: none;
+  max-width: none;
+  border-top: var(--p-hairline) solid var(--line);
 }
 .con.floating :deep(.chat-dock)::before {
-  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  display: none;
+}
+.con.floating .content-wrap {
+  padding-bottom: var(--space-4);
+}
+.con.floating :deep(.composer) {
+  padding: 0;
+}
+.con.floating :deep(.composer-card) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.con.floating :deep(.composer-card)::after {
+  display: none;
 }
 .chat-main {
   flex: 1;
