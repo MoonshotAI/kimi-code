@@ -135,6 +135,7 @@ export {
   type FontPreviewPlatform,
 } from './settings/fontPreviewChrome';
 export { default as ManagedProviderView } from './settings/ManagedProviderView.vue';
+export { ComposerMenusFollowViewportKey } from './composer/menuViewport';
 export { ComposerNativeMenuHostKey } from './composer/nativeMenus';
 export { default as ModelPicker } from './settings/ModelPicker.vue';
 export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';

@@ -14,6 +14,7 @@ import {
   SubagentEffortKey,
 } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { ComposerMenusFollowViewportKey } from '@moonshot-ai/app-components';
 import type {
   BrowserChatLayerCommand,
   BrowserChatLayerEvent,
@@ -84,6 +85,7 @@ const forwardingPanelApi: PanelApi = {
 };
 
 provide(panelApiKey, forwardingPanelApi);
+provide(ComposerMenusFollowViewportKey, true);
 provide(ResolveImageKey, client.resolveImageUrl);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
   paneRef.value?.insertComposerPathMention(path, kind);

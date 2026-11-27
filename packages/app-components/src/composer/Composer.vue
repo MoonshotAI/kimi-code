@@ -54,6 +54,7 @@ let composerMenuSequence = 0;
 
 <script setup lang="ts">
 import { useComposerNativeMenuHost } from './nativeMenus';
+import { ComposerMenusFollowViewportKey } from './menuViewport';
 import { applyModelMenuDraft } from './modelMenuDraft';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
@@ -176,6 +177,7 @@ const isSideChat = computed(() => props.variant === 'side-chat');
 
 const { t, locale } = useI18n();
 const panelApi = inject(panelApiKey, undefined);
+const menusFollowViewport = inject(ComposerMenusFollowViewportKey, false);
 const client = useKimiWebClient();
 
 const sessionId = client.activeSessionId;
@@ -3174,7 +3176,34 @@ function clampCtxCardToViewport(): void {
   });
 }
 
+async function reclampOpenMenus(): Promise<void> {
+  if (dropdownOpen.value) {
+    modelMenuDropDown.value = false;
+    modelMenuMaxWidth.value = '';
+    modelMenuMaxHeight.value = '';
+  }
+  if (permDropdownOpen.value) {
+    permMenuDropDown.value = false;
+    permissionMenuMaxWidth.value = '';
+    permissionMenuMaxHeight.value = '';
+  }
+  if (ctxCardOpen.value) {
+    ctxCardDropDown.value = false;
+    ctxCardLeft.value = '';
+    ctxCardMaxWidth.value = '';
+    ctxCardMaxHeight.value = '';
+  }
+  await nextTick();
+  if (dropdownOpen.value) clampModelMenuToViewport();
+  if (permDropdownOpen.value) clampPermissionMenuToViewport();
+  if (ctxCardOpen.value) clampCtxCardToViewport();
+}
+
 function onViewportResize(): void {
+  if (menusFollowViewport) {
+    void reclampOpenMenus();
+    return;
+  }
   closeDropdown();
   closePermDropdown();
   closeCtxCard();
