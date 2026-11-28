@@ -16,6 +16,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
+import { ActivityRunEntranceKey } from './activityRunEntrance';
 import { PinScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import TurnFold from './TurnFold.vue';
@@ -53,6 +54,7 @@ import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
 import {
+  activityRunKey,
   activityRunTailIndex as getActivityRunTailIndex,
   canCopyUserTurn,
   estimateUserTurnHeight,
@@ -489,6 +491,40 @@ const notifyUserEnabled = computed(
   () => client.experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
+
+const seenActivityRuns = new Set<string>();
+let activityRunBaselineReady = false;
+
+function seedActivityRunBaseline(): void {
+  seenActivityRuns.clear();
+  for (const turn of props.turns) {
+    if (turn.role !== 'assistant') continue;
+    const fold = splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value });
+    for (const block of flattenAssistantFold(fold)) {
+      if (block.kind === 'activity-run') seenActivityRuns.add(activityRunKey(turn.id, block.items));
+    }
+  }
+  activityRunBaselineReady = true;
+}
+
+if (!props.sessionLoading) seedActivityRunBaseline();
+watch(
+  [() => props.sessionId, () => props.sessionLoading],
+  ([sessionId, loading], [prevSessionId, prevLoading]) => {
+    if (loading) {
+      activityRunBaselineReady = false;
+      return;
+    }
+    if (sessionId !== prevSessionId || prevLoading || !activityRunBaselineReady) seedActivityRunBaseline();
+  },
+);
+
+provide(ActivityRunEntranceKey, (turnId, items) => {
+  const key = activityRunKey(turnId ?? '', items);
+  if (seenActivityRuns.has(key)) return false;
+  seenActivityRuns.add(key);
+  return activityRunBaselineReady && turnId !== undefined && turnId === streamingTurnId.value;
+});
 
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
@@ -1582,6 +1618,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
+          :turn-id="turn.id"
           :items="assistantFold(turn).folded"
           mobile
           :streaming-tail-index="streamingTailIndex(turn)"
@@ -1604,6 +1641,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             v-else-if="blk.kind === 'activity-run'"
             :data-block-key="renderBlockKey(blk, bi)"
             :items="blk.items"
+            :turn-id="turn.id"
             mobile
             :live="isLiveActivityRun(turn, blk)"
             :streaming="isStreamingActivityRun(turn, blk)"

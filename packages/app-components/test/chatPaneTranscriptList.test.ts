@@ -49,11 +49,12 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       unqueue: vi.fn(),
     }),
     getKimiWebApi: () => ({}),
+    t: (key: string) => key,
   };
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
 import ChatPane from '../src/chat/ChatPane.vue';
 
@@ -176,5 +177,166 @@ describe('ChatPane with the transcript list', () => {
     await nextTick();
     expect(host.querySelector('.top-sentinel')).toBeNull();
     expect(rowMarkup()).toEqual(before);
+  });
+});
+
+describe('ActivityRun entrance animation', () => {
+  const quietTool = (id: string, status: ToolCall['status'] = 'ok'): TurnBlock => ({
+    kind: 'tool',
+    tool: { id, name: 'read', arg: '{"path":"src/a.ts"}', status },
+  });
+  const textBlock = (text: string): TurnBlock => ({ kind: 'text', text });
+  const userTurn = (id: string): ChatTurn => ({ id, role: 'user', no: 1, text: 'Question' });
+  const assistantTurn = (id: string, blocks: TurnBlock[]): ChatTurn => ({ id, role: 'assistant', no: 1, text: '', blocks });
+
+  function mountHarness(initial: { turns: ChatTurn[]; turnActive?: boolean; sessionLoading?: boolean }) {
+    const historyState = new Map<string, unknown>();
+    const state = ref({
+      turns: initial.turns,
+      turnActive: initial.turnActive ?? false,
+      sessionLoading: initial.sessionLoading ?? false,
+      sessionId: 's1',
+      paneKey: 0,
+    });
+    app = createApp({
+      setup() {
+        scroll = useTranscriptScroll({ sessionId: () => state.value.sessionId });
+        return () => h('div', { ref: (el: unknown) => scroll.bindScroller(el as HTMLElement | null) }, [
+          h(ChatPane, {
+            key: state.value.paneKey,
+            turns: state.value.turns,
+            sessionId: state.value.sessionId,
+            turnActive: state.value.turnActive,
+            sessionLoading: state.value.sessionLoading,
+            windowHistory: true,
+            historyState,
+          }),
+        ]);
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    return state;
+  }
+
+  const flush = async () => {
+    await nextTick();
+    await nextTick();
+  };
+  const visibleRun = (key: string, turnId?: string) => host.querySelector<HTMLElement>(
+    `${turnId ? `[data-row-key="${turnId}"] ` : ''}.block-list > .history-row > .activity-run[data-block-key="${key}"]`,
+  );
+  const enteringRuns = () => [...host.querySelectorAll<HTMLElement>('.activity-run.entering')];
+
+  it.each([false, true])('does not animate snapshot runs when opening a running session (async baseline: %s)', async (asyncBaseline) => {
+    const snapshot = [userTurn('u1'), assistantTurn('a1', [textBlock('Checking'), quietTool('t1'), quietTool('t2', 'running')])];
+    const state = mountHarness(asyncBaseline
+      ? { turns: [], turnActive: true, sessionLoading: true }
+      : { turns: snapshot, turnActive: true });
+    if (asyncBaseline) {
+      await flush();
+      state.value = { ...state.value, turns: snapshot, sessionLoading: false };
+    }
+    await flush();
+    expect(visibleRun('activity-run-1')).not.toBeNull();
+    expect(enteringRuns()).toEqual([]);
+  });
+
+  it('animates a newly streamed run once and does not replay when folding into TurnFold', async () => {
+    const state = mountHarness({
+      turns: [userTurn('u1'), assistantTurn('a1', [textBlock('Checking'), quietTool('t1'), quietTool('t2')])],
+      turnActive: true,
+    });
+    await flush();
+    expect(visibleRun('activity-run-1')?.classList.contains('entering')).toBe(false);
+
+    state.value = {
+      ...state.value,
+      turns: [userTurn('u1'), assistantTurn('a1', [quietTool('t1'), quietTool('t2'), textBlock('Checking'), quietTool('t3'), quietTool('t4', 'running')])],
+    };
+    await flush();
+    expect(visibleRun('activity-run-3')?.classList.contains('entering')).toBe(true);
+    expect(host.querySelector('.turn-fold .activity-run')?.classList.contains('entering')).toBe(false);
+
+    state.value = {
+      ...state.value,
+      turnActive: false,
+      turns: [userTurn('u1'), assistantTurn('a1', [quietTool('t1'), quietTool('t2'), textBlock('Checking'), quietTool('t3'), quietTool('t4'), textBlock('Done')])],
+    };
+    await flush();
+    host.querySelector<HTMLElement>('.tf-head')!.click();
+    await flush();
+    const foldedRuns = [...host.querySelectorAll<HTMLElement>('.turn-fold .activity-run')];
+    expect(foldedRuns).toHaveLength(2);
+    expect(foldedRuns.every((el) => !el.classList.contains('entering'))).toBe(true);
+    expect(enteringRuns()).toEqual([]);
+  });
+
+  it('animates a new prompt run in an open session but not after switching back to it', async () => {
+    const state = mountHarness({
+      turns: [userTurn('u1'), assistantTurn('a1', [textBlock('First'), quietTool('t1'), quietTool('t2')])],
+    });
+    await flush();
+
+    state.value = {
+      ...state.value,
+      turnActive: true,
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [textBlock('First'), quietTool('t1'), quietTool('t2')]),
+        userTurn('u2'),
+        assistantTurn('a2', [textBlock('Second'), quietTool('t3'), quietTool('t4', 'running')]),
+      ],
+    };
+    await flush();
+    const streamed = visibleRun('activity-run-1', 'a2');
+    expect(streamed?.classList.contains('entering')).toBe(true);
+
+    state.value = { ...state.value, paneKey: state.value.paneKey + 1 };
+    await flush();
+    expect(enteringRuns()).toEqual([]);
+
+    state.value = {
+      ...state.value,
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [textBlock('First'), quietTool('t1'), quietTool('t2')]),
+        userTurn('u2'),
+        assistantTurn('a2', [textBlock('Second'), quietTool('t3'), quietTool('t4'), textBlock('More'), quietTool('t5'), quietTool('t6', 'running')]),
+      ],
+    };
+    await flush();
+    expect(enteringRuns().map((el) => el.dataset.blockKey)).toEqual(['activity-run-4']);
+  });
+
+  it('does not animate older runs prepended by history pagination or loaded after a session switch', async () => {
+    const state = mountHarness({
+      turns: [userTurn('u2'), assistantTurn('a2', [textBlock('Recent'), quietTool('t3'), quietTool('t4', 'running')])],
+      turnActive: true,
+    });
+    await flush();
+
+    state.value = {
+      ...state.value,
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [textBlock('Older'), quietTool('t1'), quietTool('t2')]),
+        ...state.value.turns,
+      ],
+    };
+    await flush();
+    expect(host.querySelectorAll('.activity-run')).toHaveLength(2);
+    expect(enteringRuns()).toEqual([]);
+
+    state.value = { ...state.value, sessionId: 's2', sessionLoading: true, turns: [] };
+    await flush();
+    state.value = {
+      ...state.value,
+      sessionLoading: false,
+      turns: [userTurn('u3'), assistantTurn('a3', [textBlock('Other session'), quietTool('t5'), quietTool('t6', 'running')])],
+    };
+    await flush();
+    expect(host.querySelectorAll('.activity-run')).toHaveLength(1);
+    expect(enteringRuns()).toEqual([]);
   });
 });
