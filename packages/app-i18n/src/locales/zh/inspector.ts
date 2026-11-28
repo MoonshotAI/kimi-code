@@ -130,6 +130,8 @@ export default {
     hideRemovedItems: '收起被替换消息',
     itemsUnit: '{n} 项',
     sectionsCount: '{n} 段',
+    expandAll: '展开全部',
+    collapseAll: '收起全部',
     sortSize: '大小',
     sortCalls: '调用',
     sortName: '名称',

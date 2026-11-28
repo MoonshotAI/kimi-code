@@ -130,6 +130,8 @@ export default {
     hideRemovedItems: 'Hide summarized',
     itemsUnit: '{n} items',
     sectionsCount: '{n} sections',
+    expandAll: 'Expand all',
+    collapseAll: 'Collapse all',
     sortSize: 'Size',
     sortCalls: 'Calls',
     sortName: 'Name',

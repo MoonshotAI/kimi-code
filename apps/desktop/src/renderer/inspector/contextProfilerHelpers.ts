@@ -1,12 +1,40 @@
+import { getKimiWebApi } from '@moonshot-ai/app-client/client';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
 import type {
+  ReadRequestOptions,
   SessionContextExchangeDelta,
   SessionContextExchangeDetail,
   SessionContextExchangeSummary,
+  SessionContextExchangesResponse,
   SessionContextLifecycleEvent,
   SessionContextProfilerItem,
   SessionContextToolAuditItem,
+  SessionContextToolsAuditSummary,
 } from '@moonshot-ai/app-core/api';
+
+export function useContextExchangeClient() {
+  return {
+    hasExchangeEndpoints(): boolean {
+      const api = getKimiWebApi();
+      return typeof api.getSessionContextExchanges === 'function';
+    },
+    listExchanges(
+      sessionId: string,
+      options?: ReadRequestOptions,
+    ): Promise<SessionContextExchangesResponse> {
+      return getKimiWebApi().getSessionContextExchanges(sessionId, undefined, options);
+    },
+    async getExchangeDetail(
+      sessionId: string,
+      exchangeId: string,
+      options?: ReadRequestOptions,
+    ): Promise<SessionContextExchangeDetail | null> {
+      const api = getKimiWebApi();
+      if (typeof api.getSessionContextExchangeDetail !== 'function') return null;
+      return api.getSessionContextExchangeDetail(sessionId, exchangeId, undefined, options);
+    },
+  };
+}
 
 export const CONTEXT_ROLE_ORDER: readonly string[] = [
   'system',
@@ -24,7 +52,15 @@ export type TranslateFn = (key: string, paramsOrDefault?: Record<string, unknown
 
 export type InspectableEntity =
   | { kind: 'item'; item: SessionContextProfilerItem; partIndex?: number }
-  | { kind: 'tool'; tool: SessionContextToolAuditItem };
+  | { kind: 'tool'; tool: SessionContextToolAuditItem }
+  | {
+      kind: 'tools';
+      tools: readonly SessionContextToolAuditItem[];
+      audit: SessionContextToolsAuditSummary;
+      totalTokens: number;
+      showCallCounts?: boolean;
+      addedToolNames?: ReadonlySet<string>;
+    };
 
 export interface PresentedProfilerItem {
   codeLabel?: string;

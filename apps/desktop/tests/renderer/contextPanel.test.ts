@@ -1848,7 +1848,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelectorAll('.wf-delta.is-steady').length).toBe(2);
   });
 
-  it('unifies system prompt, expandable tool definitions with inline tool diffs, and messages into one sequential list while formatting cache break hit-rate drops cleanly', async () => {
+  it('unifies system prompt, modal tool definitions with inline tool diffs, and messages into one sequential list while formatting cache break hit-rate drops cleanly', async () => {
     const fixture = buildFixtureExchanges();
     const modelSwitchTurn: SessionContextExchangeSummary = {
       ...fixture.list.exchanges[0]!,
@@ -1901,6 +1901,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(seqRows[0]?.querySelector('.seq-index')?.textContent?.trim()).toBe('01');
     expect(seqRows[1]?.getAttribute('data-context-role')).toBe('definition');
     expect(seqRows[1]?.querySelector('.seq-index')?.textContent?.trim()).toBe('02');
+    expect(seqRows[1]?.textContent).toContain('3 项');
     expect(seqRows[1]?.textContent).toContain('+select_tools');
     expect(seqRows[1]?.textContent).toContain('−Skill');
     expect(seqRows[2]?.querySelector('.seq-index')?.textContent?.trim()).toBe('03');
@@ -1912,7 +1913,20 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     seqRows[1]!.click();
     await settle();
-    expect(root.querySelector('.seq-tools-drawer')).toBeTruthy();
-    expect(root.querySelectorAll('.seq-tools-drawer .tool-row').length).toBe(3);
+    expect(root.querySelector('.seq-tools-drawer')).toBeNull();
+
+    const dialogSection = document.body.querySelector<HTMLElement>('.context-message[data-context-role="definition"]');
+    expect(dialogSection).toBeTruthy();
+    expect(dialogSection?.querySelector('.message-title')?.textContent?.trim()).toBe('工具定义');
+    expect(dialogSection?.querySelector('.message-position')?.textContent?.trim()).toMatch(/^2 \/ /);
+    expect(dialogSection?.querySelectorAll('.tool-card-box').length).toBe(3);
+    expect(dialogSection?.querySelector('.tool-card-detail')).toBeTruthy();
+
+    const prevBtn = dialogSection?.querySelector<HTMLButtonElement>('button[aria-label="上一条"]');
+    prevBtn?.click();
+    await settle();
+    const sysDialog = document.body.querySelector<HTMLElement>('.context-message[data-context-role="system"]');
+    expect(sysDialog?.querySelector('.message-title')?.textContent?.trim()).toBe('系统提示词');
+    expect(sysDialog?.querySelector('.message-position')?.textContent?.trim()).toMatch(/^1 \/ /);
   });
 });

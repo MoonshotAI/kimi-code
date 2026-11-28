@@ -19,7 +19,7 @@ import {
   formatTokenEstimate,
   modelDisplayName,
 } from '@moonshot-ai/app-core/lib';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { AppModel, SessionContextToolAuditItem } from '@moonshot-ai/app-core/api';
 import ContextPartView from './ContextPartView.vue';
 import JsonTree from './JsonTree.vue';
 import { contextPartText } from './contextCopy';
@@ -49,16 +49,123 @@ const mode = ref<'readable' | 'markdown' | 'source'>('readable');
 const messageRoot = ref<HTMLElement>();
 const bodyScrollRef = ref<{ viewport: HTMLElement | null } | null>(null);
 const copyState = ref<'idle' | 'copied' | 'failed'>('idle');
+const toolQuery = ref('');
+const toolSource = ref<'all' | 'mcp' | 'builtin' | 'user'>('all');
+const toolSort = ref<'size' | 'calls' | 'name'>('size');
+const expandedToolIds = ref<Set<string>>(new Set());
 let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
 let lastKeyNavigation = 0;
 
 const roleName = computed(() =>
-  props.entity.kind === 'tool' ? 'definition' : props.entity.item.role,
+  props.entity.kind === 'tool' || props.entity.kind === 'tools'
+    ? 'definition'
+    : props.entity.item.role,
 );
 
-const entityTokens = computed(() =>
-  props.entity.kind === 'tool' ? props.entity.tool.tokens : props.entity.item.tokens,
+const entityTokens = computed(() => {
+  if (props.entity.kind === 'tools') return props.entity.totalTokens;
+  if (props.entity.kind === 'tool') return props.entity.tool.tokens;
+  return props.entity.item.tokens;
+});
+
+const entityIdentityKey = computed(() => {
+  if (props.entity.kind === 'tools') return `tools:${props.entity.tools.length}:${props.entity.totalTokens}`;
+  if (props.entity.kind === 'tool') return `tool:${props.entity.tool.id}`;
+  return `item:${props.entity.item.id}`;
+});
+
+const hasCollectionCallCounts = computed(() => {
+  if (props.entity.kind !== 'tools') return false;
+  return Boolean(props.entity.showCallCounts) || props.entity.tools.some((tl) => tl.call_count > 0);
+});
+
+const toolsMcpCount = computed(() => {
+  if (props.entity.kind !== 'tools') return 0;
+  return props.entity.tools.filter((tl) => tl.source === 'mcp').length;
+});
+
+const toolSourceOptions = computed(() => {
+  if (props.entity.kind !== 'tools') return [];
+  const hasMcp = props.entity.tools.some((tl) => tl.source === 'mcp');
+  const hasUser = props.entity.tools.some((tl) => tl.source === 'user');
+  const opts = [
+    { value: 'all', label: t('inspector.profiler.sourceAll') },
+    { value: 'builtin', label: t('inspector.profiler.sourceBuiltin') },
+  ];
+  if (hasMcp) opts.push({ value: 'mcp', label: t('inspector.profiler.sourceMcp') });
+  if (hasUser) opts.push({ value: 'user', label: t('inspector.profiler.sourceUser') });
+  return opts;
+});
+
+const toolSortOptions = computed(() => [
+  { value: 'size', label: t('inspector.profiler.sortSize') },
+  ...(hasCollectionCallCounts.value ? [{ value: 'calls', label: t('inspector.profiler.sortCalls') }] : []),
+  { value: 'name', label: t('inspector.profiler.sortName') },
+]);
+
+const filteredDialogTools = computed<SessionContextToolAuditItem[]>(() => {
+  if (props.entity.kind !== 'tools') return [];
+  const q = toolQuery.value.trim().toLowerCase();
+  const list = props.entity.tools.filter((tl) => {
+    if (toolSource.value !== 'all' && tl.source !== toolSource.value) return false;
+    if (!q) return true;
+    if (tl.name.toLowerCase().includes(q) || tl.description.toLowerCase().includes(q)) return true;
+    return tl.params.some(
+      (p) => p.name.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q),
+    );
+  });
+  if (toolSort.value === 'calls') {
+    return list.toSorted((a, b) => b.call_count - a.call_count || b.tokens - a.tokens);
+  }
+  if (toolSort.value === 'name') {
+    return list.toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+  return list.toSorted((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
+});
+
+const areAllFilteredExpanded = computed(
+  () =>
+    filteredDialogTools.value.length > 0 &&
+    filteredDialogTools.value.every((tl) => expandedToolIds.value.has(tl.id)),
 );
+
+function isToolExpanded(id: string): boolean {
+  return expandedToolIds.value.has(id);
+}
+
+function toggleToolExpanded(id: string): void {
+  const next = new Set(expandedToolIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedToolIds.value = next;
+}
+
+function toggleExpandAllTools(): void {
+  const next = new Set(expandedToolIds.value);
+  if (areAllFilteredExpanded.value) {
+    for (const tl of filteredDialogTools.value) next.delete(tl.id);
+  } else {
+    for (const tl of filteredDialogTools.value) next.add(tl.id);
+  }
+  expandedToolIds.value = next;
+}
+
+function firstLinePreview(text: string): string {
+  const line = text
+    .split('\n')
+    .map((s) => s.trim())
+    .find(Boolean);
+  return line ?? '';
+}
+
+function onToolSearchKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.key !== 'Escape') return;
+  if (toolQuery.value) {
+    event.stopPropagation();
+    event.preventDefault();
+    toolQuery.value = '';
+  }
+}
 
 const resolvedModel = computed(() => {
   if (props.entity.kind !== 'item') return undefined;
@@ -89,6 +196,9 @@ const effectiveMode = computed(() => {
 });
 
 const dialogTitle = computed(() => {
+  if (props.entity.kind === 'tools') {
+    return t('inspector.role.definition');
+  }
   if (props.entity.kind === 'tool') {
     return `${t('inspector.role.definition')} · ${props.entity.tool.name}`;
   }
@@ -131,7 +241,34 @@ const isArgsOnlyCall = computed(() => {
   );
 });
 
+function serializeToolSchema(tool: SessionContextToolAuditItem): unknown {
+  const raw = tool.raw_schema;
+  if (raw && typeof raw === 'object' && Object.keys(raw as object).length > 0) {
+    return raw;
+  }
+  return {
+    name: tool.name,
+    source: tool.source,
+    description: tool.description,
+    parameters: tool.params,
+  };
+}
+
 const readableText = computed(() => {
+  if (props.entity.kind === 'tools') {
+    return filteredDialogTools.value
+      .map((tl) => {
+        const head = `${tl.name} (${sourceLabel(tl.source)}, ${formatTokenEstimate(tl.tokens)})`;
+        const paramsText = tl.params
+          .map(
+            (p) =>
+              `  - ${p.name}: ${p.type}${p.required ? ` (${t('inspector.requiredParameter')})` : ''}${p.description ? ` — ${p.description}` : ''}`,
+          )
+          .join('\n');
+        return [head, tl.description, paramsText].filter(Boolean).join('\n');
+      })
+      .join('\n\n');
+  }
   if (props.entity.kind === 'tool') {
     return props.entity.tool.description || props.entity.tool.name;
   }
@@ -147,18 +284,11 @@ const readableText = computed(() => {
 });
 
 const sourcePayload = computed<unknown>(() => {
+  if (props.entity.kind === 'tools') {
+    return filteredDialogTools.value.map(serializeToolSchema);
+  }
   if (props.entity.kind === 'tool') {
-    const { tool } = props.entity;
-    const raw = tool.raw_schema;
-    if (raw && typeof raw === 'object' && Object.keys(raw as object).length > 0) {
-      return raw;
-    }
-    return {
-      name: tool.name,
-      source: tool.source,
-      description: tool.description,
-      parameters: tool.params,
-    };
+    return serializeToolSchema(props.entity.tool);
   }
   const { item } = props.entity;
   if (item.parts.length === 1 && item.parts[0]?.data !== undefined) {
@@ -236,12 +366,20 @@ function syncScrollPosition(): void {
 
 watch(
   [
-    () => props.entity.kind,
-    () => (props.entity.kind === 'tool' ? props.entity.tool.id : props.entity.item.id),
+    entityIdentityKey,
     () => (props.entity.kind === 'item' ? props.entity.partIndex : undefined),
   ],
   () => {
     resetCopyState();
+    if (props.entity.kind === 'tools') {
+      toolQuery.value = '';
+      toolSource.value = 'all';
+      toolSort.value = 'size';
+      expandedToolIds.value =
+        props.entity.tools.length <= 3
+          ? new Set(props.entity.tools.map((tl) => tl.id))
+          : new Set();
+    }
     syncScrollPosition();
   },
   { immediate: true },
@@ -377,6 +515,15 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
             </span>
           </template>
 
+          <template v-else-if="entity.kind === 'tools'">
+            <span class="meta-faint">
+              {{ t('inspector.profiler.itemsUnit', { n: entity.tools.length }) }}
+            </span>
+            <span v-if="toolsMcpCount > 0" class="meta-faint">
+              {{ t('inspector.profiler.sourceMcp') }} {{ toolsMcpCount }}
+            </span>
+          </template>
+
           <template v-else>
             <span class="meta-faint">{{ sourceLabel(entity.tool.source) }}</span>
             <span v-if="entity.tool.call_count > 0" class="meta-faint">
@@ -402,6 +549,137 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
           <Skeleton width="100%" height="8px" />
           <Skeleton width="84%" height="8px" />
           <Skeleton width="60%" height="8px" />
+        </div>
+
+        <div v-else-if="entity.kind === 'tools'" class="tools-collection-view">
+          <div v-if="entity.tools.length > 1" class="tools-dialog-toolbar">
+            <label class="tools-search-box">
+              <Icon name="search" size="sm" class="tools-search-icon" />
+              <input
+                v-model="toolQuery"
+                type="text"
+                class="tools-search-input"
+                :placeholder="t('inspector.searchPlaceholder')"
+                @keydown="onToolSearchKeydown"
+              />
+              <button
+                v-if="toolQuery"
+                type="button"
+                class="tools-search-clear"
+                :aria-label="t('inspector.clearSearch')"
+                @click.prevent="toolQuery = ''"
+              >
+                <Icon name="close" size="sm" />
+              </button>
+            </label>
+
+            <SegmentedControl
+              v-if="toolSourceOptions.length > 2"
+              v-model="toolSource"
+              size="xs"
+              :options="toolSourceOptions"
+            />
+            <SegmentedControl
+              v-if="entity.tools.length >= 6"
+              v-model="toolSort"
+              size="xs"
+              :options="toolSortOptions"
+            />
+
+            <Button
+              v-if="filteredDialogTools.length > 0"
+              size="xs"
+              variant="text"
+              class="tools-expand-btn"
+              @click="toggleExpandAllTools"
+            >
+              {{
+                t(
+                  areAllFilteredExpanded
+                    ? 'inspector.profiler.collapseAll'
+                    : 'inspector.profiler.expandAll',
+                )
+              }}
+            </Button>
+          </div>
+
+          <EmptyState
+            v-if="filteredDialogTools.length === 0"
+            :title="t('inspector.noMatches')"
+          />
+
+          <div v-else class="tools-card-list">
+            <div
+              v-for="tool in filteredDialogTools"
+              :key="tool.id"
+              class="tool-card-box"
+              :data-tool-name="tool.name"
+            >
+              <button
+                type="button"
+                class="tool-card-head"
+                :aria-expanded="isToolExpanded(tool.id)"
+                @click="toggleToolExpanded(tool.id)"
+              >
+                <Icon
+                  :name="isToolExpanded(tool.id) ? 'chevron-down' : 'chevron-right'"
+                  size="sm"
+                  class="tool-card-chevron"
+                />
+                <code
+                  class="tool-card-name"
+                  :class="{ 'is-unused': hasCollectionCallCounts && tool.call_count === 0 }"
+                >{{ tool.name }}</code>
+                <code
+                  v-if="entity.addedToolNames?.has(tool.name)"
+                  class="tool-added-chip"
+                >+</code>
+                <span class="tool-source-pill" :data-source="tool.source">
+                  {{ sourceLabel(tool.source) }}
+                </span>
+                <span
+                  v-if="hasCollectionCallCounts && tool.call_count > 0"
+                  class="tool-call-pill"
+                >
+                  {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
+                </span>
+                <span
+                  v-if="!isToolExpanded(tool.id) && tool.description"
+                  class="tool-card-summary"
+                >
+                  {{ firstLinePreview(tool.description) }}
+                </span>
+                <span class="tool-card-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
+              </button>
+
+              <div v-if="isToolExpanded(tool.id)" class="tool-card-detail">
+                <div v-if="tool.description" class="prose tool-card-prose">
+                  {{ tool.description }}
+                </div>
+                <div v-if="tool.params.length > 0" class="tool-params-block">
+                  <div class="section-title">
+                    {{ t('inspector.toolParameters') }} · {{ tool.params.length }}
+                  </div>
+                  <div
+                    v-for="param in tool.params"
+                    :key="param.name"
+                    class="parameter-row"
+                  >
+                    <div class="parameter-head">
+                      <code>{{ param.name }}</code>
+                      <span class="parameter-type">{{ param.type }}</span>
+                      <Badge size="sm" :variant="param.required ? 'info' : 'neutral'">
+                        {{ t(param.required ? 'inspector.requiredParameter' : 'inspector.optionalParameter') }}
+                      </Badge>
+                    </div>
+                    <div v-if="param.description" class="parameter-description">
+                      {{ param.description }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div v-else-if="entity.kind === 'tool'" class="tool-view">
@@ -603,11 +881,202 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
 }
 
 .part-list,
-.tool-view {
+.tool-view,
+.tools-collection-view {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
+}
+
+.tools-dialog-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tools-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 160px;
+  flex: 1 1 180px;
+  max-width: 280px;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-bg);
+}
+
+.tools-search-box:focus-within {
+  border-color: var(--color-accent-bd);
+  box-shadow: var(--p-focus-ring);
+}
+
+.tools-search-icon {
+  flex: none;
+  color: var(--color-text-faint);
+}
+
+.tools-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
+.tools-search-input::placeholder {
+  color: var(--color-text-faint);
+}
+
+.tools-search-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+
+.tools-search-clear:hover {
+  color: var(--color-text);
+}
+
+.tools-expand-btn {
+  margin-left: auto;
+}
+
+.tools-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.tool-card-box {
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.tool-card-head {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.tool-card-head:hover {
+  background: var(--color-fill-1);
+}
+
+.tool-card-head:focus {
+  outline: none;
+}
+
+.tool-card-head:focus-visible {
+  box-shadow: inset var(--p-focus-ring);
+}
+
+.tool-card-chevron {
+  flex: none;
+  color: var(--color-text-faint);
+}
+
+.tool-card-name {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--color-text);
+}
+
+.tool-card-name.is-unused {
+  color: var(--color-text-muted);
+}
+
+.tool-added-chip {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.tool-source-pill {
+  flex: none;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  border: var(--p-hairline) solid var(--color-line);
+  color: var(--color-text-faint);
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.tool-source-pill[data-source="mcp"] {
+  color: var(--color-accent);
+  border-color: var(--color-accent-bd);
+  background: var(--color-accent-soft);
+}
+
+.tool-call-pill {
+  flex: none;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+}
+
+.tool-card-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-card-tokens {
+  margin-left: auto;
+  flex: none;
+  padding-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.tool-card-detail {
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+
+.tool-card-prose + .tool-params-block {
+  border-top: var(--p-hairline) solid var(--color-line);
 }
 
 .part-anchor.is-focused :deep(.part-box) {

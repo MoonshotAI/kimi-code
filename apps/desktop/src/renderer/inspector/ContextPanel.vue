@@ -11,7 +11,7 @@ import {
   Skeleton,
   Tooltip,
 } from '@moonshot-ai/app-ui';
-import { getKimiWebApi, sessionObservationOptions, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { sessionObservationOptions, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionInfoStore } from '@moonshot-ai/app-client/stores';
 import {
   formatTokenEstimate,
@@ -33,6 +33,7 @@ import {
   buildMetricSparkline,
   cacheHitPercent,
   computeArbitraryExchangeDelta,
+  useContextExchangeClient,
   computeSessionTelemetrySummary,
   exchangeTps,
   formatDurationMs,
@@ -111,6 +112,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const client = useKimiWebClient();
+const exchangeClient = useContextExchangeClient();
 const infoStore = sessionInfoStore();
 
 const rootRef = ref<HTMLElement | null>(null);
@@ -329,10 +331,8 @@ async function resolveExchangeDetail(
     return detailCache.get(cacheKey)!;
   }
 
-  const api = getKimiWebApi();
-  if (typeof api.getSessionContextExchangeDetail !== 'function') return null;
-
-  const det = await api.getSessionContextExchangeDetail(sid, exchangeId, undefined, options);
+  const det = await exchangeClient.getExchangeDetail(sid, exchangeId, options);
+  if (!det) return null;
   if (cacheable) detailCache.set(cacheKey, det);
   return det;
 }
@@ -376,8 +376,7 @@ async function fetchProfiler(mode: 'reset' | 'refresh', options?: ReadRequestOpt
   if (mode === 'reset') loading.value = true;
   error.value = '';
 
-  const api = getKimiWebApi();
-  if (typeof api.getSessionContextExchanges !== 'function') {
+  if (!exchangeClient.hasExchangeEndpoints()) {
     unsupportedLedgerEndpoint.value = true;
     exchangesRes.value = null;
     activeDetail.value = null;
@@ -386,7 +385,7 @@ async function fetchProfiler(mode: 'reset' | 'refresh', options?: ReadRequestOpt
   }
 
   try {
-    const res = await api.getSessionContextExchanges(sid, undefined, options);
+    const res = await exchangeClient.listExchanges(sid, options);
     if (seq !== listReqSeq || props.sessionId !== sid) return;
 
     unsupportedLedgerEndpoint.value = false;

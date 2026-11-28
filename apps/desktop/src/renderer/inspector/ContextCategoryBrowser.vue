@@ -47,7 +47,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const seqToolsOpen = ref(false);
 const showRemovedInline = ref(false);
 
 const toolSort = ref<'size' | 'calls' | 'name'>('size');
@@ -200,7 +199,9 @@ const visibleStreamItems = computed(() =>
 const sequenceToolsSummary = computed(() => {
   if (!includesRole('definition')) return null;
   const q = normalizedQuery.value;
-  const matching = props.tools.filter((tl) => matchesTool(tl, q));
+  const matching = props.tools
+    .filter((tl) => matchesTool(tl, q))
+    .toSorted((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
   const summaryGroup = !q ? props.roleSummaries?.find((g) => g.role === 'definition') : undefined;
   const count = !q
     ? (summaryGroup?.count ?? (props.toolsAudit.total_count || matching.length))
@@ -217,17 +218,24 @@ const sequenceToolsSummary = computed(() => {
     mcpCount > 0
       ? `${countLabel} · ${t('inspector.profiler.sourceMcp')} ${mcpCount}`
       : countLabel;
+  const entity: Extract<InspectableEntity, { kind: 'tools' }> | null =
+    matching.length > 0
+      ? {
+          kind: 'tools',
+          tools: matching,
+          audit: props.toolsAudit,
+          totalTokens: tokens,
+          showCallCounts: hasCallCounts.value,
+          addedToolNames: addedToolNames.value,
+        }
+      : null;
   return {
     count,
     tokens,
     summaryText,
-    hasExpandableTools: matching.length > 0,
+    entity,
   };
 });
-
-const isToolsDrawerOpen = computed(
-  () => (seqToolsOpen.value || Boolean(normalizedQuery.value)) && filteredTools.value.length > 0,
-);
 
 const singleAssistantItems = computed(() => {
   if (!isOnlyAssistant.value) return [];
@@ -371,16 +379,36 @@ function sequenceKindLabel(item: SessionContextProfilerItem): string {
   return t(`inspector.role.${item.role}`, item.role);
 }
 
+const visibleSequenceEntities = computed<InspectableEntity[]>(() => {
+  const list: InspectableEntity[] = visibleSystemItems.value.map((it) => ({
+    kind: 'item',
+    item: it,
+  }));
+  if (sequenceToolsSummary.value?.entity) {
+    list.push(sequenceToolsSummary.value.entity);
+  }
+  for (const it of visibleStreamItems.value) {
+    list.push({ kind: 'item', item: it });
+  }
+  return list;
+});
+
 function openItemFromList(list: readonly SessionContextProfilerItem[], idx: number): void {
   const entities: InspectableEntity[] = list.map((it) => ({ kind: 'item', item: it }));
   emit('inspect', entities, idx);
 }
 
 function openSequenceItem(item: SessionContextProfilerItem): void {
-  const all = [...visibleSystemItems.value, ...visibleStreamItems.value];
-  const entities: InspectableEntity[] = all.map((it) => ({ kind: 'item', item: it }));
-  const idx = all.findIndex((it) => it.id === item.id);
+  const entities = visibleSequenceEntities.value;
+  const idx = entities.findIndex((ent) => ent.kind === 'item' && ent.item.id === item.id);
   emit('inspect', entities, Math.max(0, idx));
+}
+
+function openSequenceTools(): void {
+  const entities = visibleSequenceEntities.value;
+  const idx = entities.findIndex((ent) => ent.kind === 'tools');
+  if (idx < 0) return;
+  emit('inspect', entities, idx);
 }
 
 function openSystemPart(item: SessionContextProfilerItem, partIdx: number): void {
@@ -616,88 +644,37 @@ function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number):
           </span>
         </button>
 
-        <template v-if="sequenceToolsSummary">
-          <button
-            type="button"
-            class="seq-row item-row"
-            data-context-role="definition"
-            :disabled="!sequenceToolsSummary.hasExpandableTools"
-            :aria-expanded="sequenceToolsSummary.hasExpandableTools ? isToolsDrawerOpen : undefined"
-            @click="seqToolsOpen = !seqToolsOpen"
-          >
-            <span class="seq-index">{{ formatSeqNum(toolsSequenceIndex) }}</span>
-            <span class="seq-kind">{{ t('inspector.role.definition') }}</span>
-            <span class="item-primary">{{ sequenceToolsSummary.summaryText }}</span>
-            <span class="item-right">
-              <template v-if="delta && delta.tools_added.length > 0">
-                <template v-if="delta.tools_added.length <= 2">
-                  <code v-for="entry in delta.tools_added" :key="entry.name" class="diff-chip is-added">
-                    +{{ entry.name }}
-                  </code>
-                </template>
-                <code v-else class="diff-chip is-added">+{{ delta.tools_added.length }}</code>
+        <button
+          v-if="sequenceToolsSummary"
+          type="button"
+          class="seq-row item-row"
+          data-context-role="definition"
+          :disabled="!sequenceToolsSummary.entity"
+          @click="openSequenceTools"
+        >
+          <span class="seq-index">{{ formatSeqNum(toolsSequenceIndex) }}</span>
+          <span class="seq-kind">{{ t('inspector.role.definition') }}</span>
+          <span class="item-primary">{{ sequenceToolsSummary.summaryText }}</span>
+          <span class="item-right">
+            <template v-if="delta && delta.tools_added.length > 0">
+              <template v-if="delta.tools_added.length <= 2">
+                <code v-for="entry in delta.tools_added" :key="entry.name" class="diff-chip is-added">
+                  +{{ entry.name }}
+                </code>
               </template>
-              <template v-if="delta && delta.tools_removed.length > 0">
-                <template v-if="delta.tools_removed.length <= 2">
-                  <code v-for="entry in delta.tools_removed" :key="entry.name" class="diff-chip is-removed">
-                    −{{ entry.name }}
-                  </code>
-                </template>
-                <code v-else class="diff-chip is-removed">−{{ delta.tools_removed.length }}</code>
+              <code v-else class="diff-chip is-added">+{{ delta.tools_added.length }}</code>
+            </template>
+            <template v-if="delta && delta.tools_removed.length > 0">
+              <template v-if="delta.tools_removed.length <= 2">
+                <code v-for="entry in delta.tools_removed" :key="entry.name" class="diff-chip is-removed">
+                  −{{ entry.name }}
+                </code>
               </template>
-              <span class="row-tokens">{{ formatTokenEstimate(sequenceToolsSummary.tokens) }}</span>
-              <Icon
-                v-if="sequenceToolsSummary.hasExpandableTools"
-                :name="isToolsDrawerOpen ? 'chevron-down' : 'chevron-right'"
-                size="sm"
-                class="seq-chevron"
-              />
-            </span>
-          </button>
-
-          <div
-            v-if="isToolsDrawerOpen"
-            class="seq-tools-drawer"
-            data-context-role="definition"
-          >
-            <div v-if="filteredTools.length >= 6 || toolSourceOptions.length > 2" class="sub-toolbar">
-              <SegmentedControl
-                v-if="toolSourceOptions.length > 2"
-                v-model="toolSource"
-                size="xs"
-                :options="toolSourceOptions"
-              />
-              <SegmentedControl
-                v-if="filteredTools.length >= 6"
-                v-model="toolSort"
-                size="xs"
-                class="sub-toolbar-right"
-                :options="toolSortOptions"
-              />
-            </div>
-            <div class="item-rows">
-              <button
-                v-for="(tool, tIdx) in filteredTools"
-                :key="tool.name"
-                type="button"
-                class="item-row tool-row"
-                :class="{ 'is-unused': hasCallCounts && tool.call_count === 0 }"
-                @click="openToolDetail(tIdx)"
-              >
-                <code class="tool-name">{{ tool.name }}</code>
-                <code v-if="addedToolNames.has(tool.name)" class="diff-chip is-added">+</code>
-                <span class="source-pill" :data-source="tool.source">{{ sourceLabel(tool.source) }}</span>
-                <span
-                  v-if="hasCallCounts && tool.call_count > 0"
-                  class="call-pill is-active"
-                >
-                  {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
-                </span>
-                <span class="row-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
-              </button>
-            </div>
-          </div>
-        </template>
+              <code v-else class="diff-chip is-removed">−{{ delta.tools_removed.length }}</code>
+            </template>
+            <span class="row-tokens">{{ formatTokenEstimate(sequenceToolsSummary.tokens) }}</span>
+          </span>
+        </button>
 
         <template v-for="(item, idx) in visibleStreamItems" :key="item.id">
           <template v-if="hasCompactionFold && delta && compactionAnchorItemId === item.id">
@@ -1005,20 +982,6 @@ function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number):
   font-weight: var(--weight-medium);
   color: var(--role-ink, var(--color-text-muted));
   white-space: nowrap;
-}
-
-.seq-chevron {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.seq-tools-drawer {
-  padding: var(--space-1-5) var(--space-2) var(--space-2) calc(var(--space-3) + 20px + var(--space-2));
-  background: color-mix(in srgb, var(--color-fill-1) 55%, var(--color-bg));
-  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
 }
 
 .seq-fold-bar {

@@ -684,7 +684,7 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
   app.get(
     exchangesRoute.path,
     exchangesRoute.options,
-    exchangesRoute.handler as Parameters<ContextRouteHost['get']>[2],
+    exchangesRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 
   const exchangeDetailRoute = defineRoute(
@@ -726,6 +726,6 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
   app.get(
     exchangeDetailRoute.path,
     exchangeDetailRoute.options,
-    exchangeDetailRoute.handler as Parameters<ContextRouteHost['get']>[2],
+    exchangeDetailRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 }
