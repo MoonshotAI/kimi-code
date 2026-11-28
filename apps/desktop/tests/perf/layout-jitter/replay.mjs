@@ -1,6 +1,6 @@
 import { createApp, h, ref } from 'vue';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon } from '@moonshot-ai/app-client/icons';
+import { getIcon } from '@moonshot-ai/app-ui/icons';
 import { createPinia } from 'pinia';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
@@ -279,7 +279,7 @@ async function toggleBash(where) {
       openGeometry = { panelTop: panel.top, panelBottom: panel.bottom, pillTop: pill.top, gap: pill.top - panel.bottom, dockTop: dock().getBoundingClientRect().top };
     }
   }, () => {
-    const jump = document.querySelector('.newmsg-pill');
+    const jump = document.querySelector('.con .jump-pill');
     return { content: (where === 'bottom' ? ref.getBoundingClientRect().bottom : ref.getBoundingClientRect().top) - paneTop(), dock: dock().offsetHeight, jump: jump ? jump.getBoundingClientRect().top : null, open: !!document.querySelector('.dock-work-panel') };
   });
   tasks.value = [];

@@ -3,11 +3,11 @@ import {
   IAgentLoopService,
   ISessionTokenCountingService,
   ISessionUsageService,
-  IModelCatalog,
-  IModelService,
+  isMissingConfiguredModelError,
   type IAgentScopeHandle,
   type UsageStatus,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 export interface LegacyStatusSnapshot {
   readonly usage?: UsageStatus;
@@ -33,9 +33,14 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   const usage = usageService.status(context);
   const contextTokens = tokenCounting.statusSize(context);
   const model = profile.getModel();
-  const modelSpec = resolveConfiguredModelSpec(profile, model);
+  let modelSpec;
+  try {
+    modelSpec = model === '' ? undefined : profile.resolveModelContext().model;
+  } catch (error) {
+    if (!isMissingConfiguredModelError(error, model)) throw error;
+  }
   let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
-  if (maxContextTokens === 0 && model === '') {
+  if (maxContextTokens === 0) {
     maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
   return {
@@ -46,22 +51,9 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   };
 }
 
-function resolveConfiguredModelSpec(
-  profile: IAgentLoopService,
-  model: string,
-): ReturnType<IAgentLoopService['resolveModelContext']>['model'] | undefined {
-  if (model === '') return undefined;
-  try {
-    return profile.resolveModelContext().model;
-  } catch {
-    return undefined;
-  }
-}
-
 function defaultModelContextTokens(agent: IAgentScopeHandle): number | undefined {
-  const models = agent.accessor.get(IModelService) as IModelService | undefined;
-  const catalog = agent.accessor.get(IModelCatalog) as IModelCatalog | undefined;
-  const defaultModel = models?.getDefaultModel();
+  const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+  const defaultModel = catalog?.getDefaultModelId();
   if (defaultModel === undefined || defaultModel.length === 0 || catalog === undefined) {
     return undefined;
   }

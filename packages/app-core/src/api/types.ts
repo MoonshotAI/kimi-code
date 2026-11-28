@@ -1,5 +1,6 @@
 
 import type { ToolMedia } from '../client/types';
+import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
 import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
 import type { RcDeviceList } from '../lib/rcDevicesApi';
 
@@ -20,19 +21,6 @@ export interface PageRequest {
 }
 
 export type AppNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
-
-export type AppNoticePosition = 'top-center' | 'top-right' | 'bottom-center' | 'bottom-right';
-
-export interface AppNoticeDetail {
-  label: string;
-  value: string;
-}
-
-export interface AppNoticeCopyLink {
-  label: string;
-  copiedLabel: string;
-  url: string;
-}
 
 export interface AppNotice {
   severity: AppNoticeSeverity;
@@ -807,6 +795,13 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export type ExperimentalProfile = 'cli' | 'desktop';
+
+export interface AppExperimentalConfig {
+  cli?: Record<string, boolean>;
+  desktop?: Record<string, boolean>;
+}
+
 export interface AppConfig {
   providers: Record<string, AppConfigProvider>;
   defaultProvider?: string;
@@ -832,10 +827,16 @@ export interface AppConfig {
   extraSkillDirs?: string[];
   loopControl?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
+}
+
+export interface EditableTextFile {
+  path: string;
+  content: string;
+  revision: string | null;
 }
 
 export interface AppSkill {
@@ -997,11 +998,35 @@ export interface AppSessionWarning {
 export interface MediaBlobOptions {
   prefixBytes?: number;
   signal?: AbortSignal;
+  cache?: RequestCache;
 }
 
 export interface ReadRequestOptions {
   background?: boolean;
   signal?: AbortSignal;
+}
+
+export type CreateFeedbackInput =
+  | {
+    kind: 'global';
+    source: 'sidebar' | 'command' | 'menu';
+    category: 'bug' | 'suggestion' | 'other';
+    content: string;
+    session_id?: string;
+    client?: 'desktop' | 'web';
+    upload_session?: boolean;
+    upload_logs?: boolean;
+  }
+  | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
+
+export type UpdateFeedbackInput =
+  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'cancel' };
+
+export interface FeedbackAttachmentInput {
+  kind: 'media' | 'diagnostics';
+  file: Blob;
+  fileName: string;
 }
 
 export interface RemoteControlStatus {
@@ -1020,10 +1045,58 @@ export interface RemoteControlStatus {
   };
 }
 
+export interface ServerExperimentalBeta {
+  profile: ExperimentalProfile;
+  enabled: boolean;
+  source: 'env' | 'config' | 'default';
+  env: string;
+  configValue?: boolean;
+}
+
+export interface ServerExperimentalFeature {
+  id: string;
+  title: string;
+  description: string;
+  stage: 'experimental' | 'beta' | 'ga';
+  effectTiming: 'immediate' | 'next-session' | 'restart';
+  env: string;
+  enabled: boolean;
+  active: boolean;
+  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  configValue?: boolean;
+}
+
+export interface ServerMeta {
+  protocolVersion: string;
+  serverVersion: string;
+  serverId: string;
+  startedAt: string;
+  homeDir: string;
+  capabilities: Record<string, boolean>;
+  openInApps: string[];
+  dangerousBypassAuth: boolean;
+  experimentalFlags: Record<string, boolean>;
+  experimentalBeta?: ServerExperimentalBeta;
+  experimentalFeatures?: ServerExperimentalFeature[];
+  backend: 'v1' | 'v2';
+  webTitle: string;
+}
+
+export type PromptPredictionCancelReason =
+  | 'input'
+  | 'escape'
+  | 'new_turn'
+  | 'session'
+  | 'dialog'
+  | 'queue'
+  | 'submit'
+  | 'visibility'
+  | 'shutdown';
+
 export interface KimiWebApi {
   dispose(): void;
   getHealth(): Promise<{ status: 'ok'; uptimeSec: number }>;
-  getMeta(): Promise<{ protocolVersion: string; serverVersion: string; serverId: string; startedAt: string; homeDir: string; capabilities: Record<string, boolean>; openInApps: string[]; dangerousBypassAuth: boolean; experimentalFlags: Record<string, boolean>; backend: 'v1' | 'v2'; webTitle: string }>;
+  getMeta(): Promise<ServerMeta>;
   getRemoteControlStatus(): Promise<RemoteControlStatus>;
   setRemoteControlEnabled(enabled: boolean): Promise<RemoteControlStatus>;
   listRemoteControlDevices(): Promise<RcDeviceList>;
@@ -1038,6 +1111,10 @@ export interface KimiWebApi {
   updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; swarmMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
+  createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
+  updateFeedback(feedbackId: number, input: UpdateFeedbackInput, sessionId?: string): Promise<{ feedback_id: number }>;
+  uploadFeedbackAttachment(feedbackId: number, input: FeedbackAttachmentInput, signal?: AbortSignal): Promise<{ upload_id: number }>;
+  uploadFeedbackSession(feedbackId: number, sessionId: string, signal?: AbortSignal, globalFeedback?: { hostId?: string }): Promise<{ upload_id: number }>;
   getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
@@ -1083,6 +1160,8 @@ export interface KimiWebApi {
   forkSession(sessionId: string, input?: { title?: string; turnIndex?: number }): Promise<AppSession>;
   startBtw(sessionId: string): Promise<{ agentId: string }>;
   closeAgent(sessionId: string, agentId: string): Promise<{ closed: true }>;
+  predictNextPrompt(sessionId: string, input: { predictionId: string; expectedTurnId: number }): Promise<string | null>;
+  cancelPromptPrediction(sessionId: string, predictionId: string, reason?: PromptPredictionCancelReason): Promise<boolean>;
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
@@ -1100,6 +1179,7 @@ export interface KimiWebApi {
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
+  inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
   completeMcpAuth(input: { flowId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<null>;
   cancelMcpAuth(flowId: string): Promise<null>;
@@ -1167,6 +1247,8 @@ export interface KimiWebApi {
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  readHostTextFile(path: string): Promise<EditableTextFile>;
+  writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 
   getAuth(): Promise<AuthResult>;
   startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult>;

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { AgentLLMRequestSource } from '#/agent/loop/requesterContract';
+import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import type { ToolSource } from '#/tool/toolContract';
 import type { ContentPart, Message, ToolCall, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';

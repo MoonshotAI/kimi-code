@@ -7,6 +7,7 @@ import {
   IAgentLoopService,
   IAgentProfileService,
   ISessionTokenCountingService,
+  missingConfiguredModelAlias,
   resumeSessionById,
   type IAgentScopeHandle,
   type PromptOrigin,
@@ -16,7 +17,7 @@ import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
 import { okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   contextExchangeDetailSchema,
@@ -37,17 +38,6 @@ import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { readSessionContextExchangeDetail, readSessionContextExchanges } from './contextExchanges';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { selectContextItems } from './contextItems';
-
-interface ContextRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
 
 const sessionParamsSchema = z.object({
   session_id: z.string().min(1),
@@ -372,13 +362,13 @@ async function readAgentContextSources(agent: IAgentScopeHandle) {
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService);
   const legacyStatus = readLegacyStatus(agent);
   let fallbackMaxTokens = legacyStatus?.maxContextTokens;
-  if (fallbackMaxTokens === undefined) {
+  if (fallbackMaxTokens === undefined || missingConfiguredModelAlias(agent) !== undefined) {
     try {
       const exchangeLog = agent.accessor.get(IAgentLlmExchangeLogService);
       const recorded = await exchangeLog.readExchanges();
-      fallbackMaxTokens = recorded.at(-1)?.maxContextTokens;
+      fallbackMaxTokens = recorded.at(-1)?.maxContextTokens ?? fallbackMaxTokens;
     } catch {
-      fallbackMaxTokens = undefined;
+      fallbackMaxTokens = legacyStatus?.maxContextTokens;
     }
   }
   const request = loop.previewRequestContent();
@@ -530,7 +520,7 @@ function readContextItem(sources: ContextSources, itemId: string): ContextItemDe
   return undefined;
 }
 
-export function registerContextRoutes(app: ContextRouteHost, core: Scope): void {
+export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
   const summaryRoute = defineRoute(
     {
       method: 'GET',
@@ -560,7 +550,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
   app.get(
     summaryRoute.path,
     summaryRoute.options,
-    summaryRoute.handler as Parameters<ContextRouteHost['get']>[2],
+    summaryRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 
   const itemsRoute = defineRoute(
@@ -616,7 +606,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
   app.get(
     itemsRoute.path,
     itemsRoute.options,
-    itemsRoute.handler as Parameters<ContextRouteHost['get']>[2],
+    itemsRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 
   const itemDetailRoute = defineRoute(
@@ -658,7 +648,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
   app.get(
     itemDetailRoute.path,
     itemDetailRoute.options,
-    itemDetailRoute.handler as Parameters<ContextRouteHost['get']>[2],
+    itemDetailRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 
   const exchangesRoute = defineRoute(

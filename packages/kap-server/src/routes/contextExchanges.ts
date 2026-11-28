@@ -2,6 +2,7 @@ import {
   IAgentLlmExchangeLogService,
   IAgentLoopService,
   ISessionTokenCountingService,
+  missingConfiguredModelAlias,
   sha256Json,
   type IAgentScopeHandle,
   type LlmExchangeMessageEntry,
@@ -1374,7 +1375,9 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
     };
 
     const resolvedFallbackMax =
-      legacyStatus?.maxContextTokens ?? nextPreview.maxContextTokens ?? lastRecordedMax;
+      missingConfiguredModelAlias(agent) !== undefined
+        ? (lastRecordedMax ?? legacyStatus?.maxContextTokens)
+        : (legacyStatus?.maxContextTokens ?? nextPreview.maxContextTokens ?? lastRecordedMax);
     return {
       recordedCount: recorded.length,
       nodes: [...recordedNodes, nextNode],

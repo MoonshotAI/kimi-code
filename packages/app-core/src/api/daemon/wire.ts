@@ -500,7 +500,10 @@ export interface WireConfig {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: {
+    cli?: Record<string, boolean>;
+    desktop?: Record<string, boolean>;
+  };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;
@@ -714,6 +717,11 @@ export interface WireMcpAuthStatus {
     | 'oauth-authorized'
     | 'oauth-expired'
     | 'unavailable';
+}
+
+export interface WireMcpServerAuthInspection {
+  runtime_name: string;
+  auth_status: WireMcpAuthStatus['auth_status'];
 }
 
 export type WireMcpServerLocator =

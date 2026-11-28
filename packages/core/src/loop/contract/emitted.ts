@@ -19,6 +19,8 @@ export interface LlmMessageTiming {
   readonly llmStreamDurationMs?: number;
 }
 
+export type TurnContinuation = 'turn' | 'background' | 'none';
+
 export type ToolEvent =
   | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay }
   | { type: 'tool.delta'; toolCallId: string; update: ToolUpdate }
@@ -59,7 +61,7 @@ export type LoopEmitted =
   /** Messages moved from the normal inbox to the notify inbox (`Loop.steer`, `Loop.sendNowQueued`); `messages` lists the moved ones, absent when nothing moved. */
   | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
   /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
-  | { type: 'prompt.canceled'; promptId: string; canceled: boolean }
+  | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
   | { type: 'turn.started'; turnId: number; trigger: TurnTrigger; promptOnly?: true; message?: UserMessage }
   | { type: 'turn.resumed'; turnId: number; step: number }
   | {
@@ -82,9 +84,7 @@ export type LoopEmitted =
       timing?: LlmTiming;
       llmTiming?: LlmMessageTiming;
     }
-  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; durationMs?: number; stopReason?: string; requestId?: string }
-  | { type: 'loop.drained'; generation: number }
-  | { type: 'loop.idle'; generation: number }
+  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
   | { type: 'context.settled'; messages: Message[]; reason?: string }
   | { type: 'context.rejected'; messages: Message[]; reason?: string }
   | { type: 'system_prompt.settled'; systemPrompt: string }

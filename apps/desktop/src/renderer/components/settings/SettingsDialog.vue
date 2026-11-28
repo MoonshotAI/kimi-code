@@ -7,8 +7,8 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
@@ -24,16 +24,18 @@ import {
   effortLabel,
   logWarn,
   modelThinkingAvailability,
+  nativePath,
   segmentsFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
+  workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
-import { configStore, hostsStore } from '@moonshot-ai/app-client/stores';
+import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { configStore, hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
@@ -46,7 +48,7 @@ import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, Thinking
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
-import { Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,
@@ -63,8 +65,8 @@ const { t } = useI18n();
 const { vibrancy, setVibrancy } = useVibrancy();
 const { preventSleepState, lidSleepStopped, setPreventSystemSleep, setPreventLidSleep } = usePreventSystemSleep();
 
-const { sidebarTabs, setSidebarTabs } = useSidebarTabs();
-const { contextInspectorEnabled, setContextInspectorEnabled } = useContextInspector();
+const { sidebarTabs } = useSidebarTabs();
+const { contextInspectorEnabled } = useContextInspector();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
@@ -77,22 +79,121 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
   track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'settings' });
 }
 
-function onSidebarTabsChange(on: boolean): void {
-  setSidebarTabs(on);
-  track('settings_changed', { key: 'sidebar-multi-tab', value: on ? 'on' : 'off', source_panel: 'settings' });
+const { sessionMentions } = useSessionMentions();
+const desktopBridge = hasDesktopBridge();
+
+const betaMasterState = computed(() => configStore().experimentalBeta);
+const betaMasterEnabled = computed(() => betaMasterState.value?.enabled === true);
+const betaMasterLockedByEnv = computed(() => betaMasterState.value?.source === 'env');
+const labProfilePending = computed(() => !desktopBridge && betaMasterState.value === null);
+
+function findExperimentalFeature(id: string) {
+  return configStore().experimentalFeatures.find((feature) => feature.id === id);
 }
 
-const { sessionMentions, setSessionMentions } = useSessionMentions();
+const contextInspectorFeature = computed(() => findExperimentalFeature('context_inspector'));
+const contextInspectorToggleEnabled = computed(
+  () => contextInspectorFeature.value?.enabled ?? contextInspectorEnabled.value,
+);
+const contextInspectorLockedByEnv = computed(
+  () => contextInspectorFeature.value?.source === 'env',
+);
+const contextInspectorLocked = computed(
+  () =>
+    contextInspectorLockedByEnv.value || betaMasterEnabled.value || labProfilePending.value,
+);
 
-function onSessionMentionsChange(on: boolean): void {
-  setSessionMentions(on);
-  track('settings_changed', { key: 'session-mentions', value: on ? 'on' : 'off', source_panel: 'settings' });
+const promptPredictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
+const promptPredictionEnabled = computed(
+  () =>
+    promptPredictionFeature.value?.enabled ??
+    (betaMasterEnabled.value || configStore().experimentalFlags['prompt_prediction'] === true),
+);
+const promptPredictionLockedByEnv = computed(
+  () => promptPredictionFeature.value?.source === 'env',
+);
+const promptPredictionLocked = computed(
+  () =>
+    promptPredictionLockedByEnv.value || betaMasterEnabled.value || labProfilePending.value,
+);
+
+const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
+const notifyUserEnabled = computed(
+  () => notifyUserFeature.value?.enabled ?? configStore().experimentalFlags['notify_user'] === true,
+);
+const notifyUserLockedByEnv = computed(() => notifyUserFeature.value?.source === 'env');
+const notifyUserLocked = computed(() => notifyUserLockedByEnv.value || labProfilePending.value);
+
+const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
+const sessionMentionsToggleEnabled = computed(
+  () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
+);
+const sessionMentionsLockedByEnv = computed(
+  () => sessionMentionsFeature.value?.source === 'env',
+);
+const sessionMentionsLocked = computed(
+  () => sessionMentionsLockedByEnv.value || labProfilePending.value,
+);
+
+const sidebarTabsFeature = computed(() => findExperimentalFeature('sidebar_multi_tab'));
+const sidebarTabsToggleEnabled = computed(
+  () => sidebarTabsFeature.value?.enabled ?? sidebarTabs.value,
+);
+const sidebarTabsLockedByEnv = computed(
+  () => sidebarTabsFeature.value?.source === 'env',
+);
+const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProfilePending.value);
+
+const towerFeature = computed(() => findExperimentalFeature('tower'));
+const towerToggleEnabled = computed(
+  () => towerFeature.value?.enabled ?? configStore().experimentalFlags['tower'] === true,
+);
+const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
+const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
+const towerPendingRestart = computed(
+  () => towerFeature.value?.enabled === true && !towerFeature.value.active,
+);
+
+async function onBetaMasterChange(on: boolean): Promise<void> {
+  if (await configStore().setBetaFeaturesEnabled(on)) {
+    track('settings_changed', { key: 'beta-features', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
 }
 
-const notifyUserEnabled = computed(() => configStore().experimentalFlags['notify_user'] === true);
+async function onContextInspectorChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('context_inspector', on)) {
+    track('settings_changed', { key: 'context-inspector', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onPromptPredictionChange(on: boolean): Promise<void> {
+  if (await configStore().setPromptPredictionEnabled(on)) {
+    track('settings_changed', { key: 'prompt-prediction', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
 
 async function onNotifyUserChange(on: boolean): Promise<void> {
-  await configStore().setNotifyUserEnabled(on);
+  if (await configStore().setNotifyUserEnabled(on)) {
+    track('settings_changed', { key: 'notify-user', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onSessionMentionsChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('session_mentions', on)) {
+    track('settings_changed', { key: 'session-mentions', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onSidebarTabsChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('sidebar_multi_tab', on)) {
+    track('settings_changed', { key: 'sidebar-multi-tab', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onTowerChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('tower', on)) {
+    track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
 }
 
 function onColorScheme(scheme: ColorScheme): void {
@@ -237,15 +338,6 @@ const accountName = computed(() => {
 
 const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim() ?? '');
 
-const avatarLoadFailed = ref(false);
-watch(
-  () => props.managedUserInfo?.avatar,
-  () => {
-    avatarLoadFailed.value = false;
-  },
-);
-const showAvatar = computed(() => Boolean(props.managedUserInfo?.avatar) && !avatarLoadFailed.value);
-
 const accountSubtitle = computed(() =>
   signedIn.value ? t('settings.signedIn') : t('settings.signedOutHint'),
 );
@@ -319,7 +411,6 @@ const remoteControl = useRemoteControl();
 onMounted(() => {
   void probePluginSupport();
 });
-const desktopBridge = hasDesktopBridge();
 const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
 watch(
   () => pluginsState.unsupported,
@@ -334,12 +425,6 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-const permissionModes = ['manual', 'yolo', 'auto'] as const;
-const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
-  manual: 'status.permissionManual',
-  auto: 'status.permissionAuto',
-  yolo: 'status.permissionYolo',
-};
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -349,7 +434,7 @@ const { isConfirmOpen, confirm } = useConfirmDialog();
 function handleKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && !e.defaultPrevented && !isConfirmOpen.value && !remoteControl.conflictDialogOpen.value && !runtimeEnvironmentOpen.value) {
     e.stopPropagation();
-    emit('close');
+    void requestClose();
   }
 }
 onMounted(() => {
@@ -474,7 +559,7 @@ async function onCheckUpdate(): Promise<void> {
   checkingUpdate.value = true;
   checkResult.value = null;
   try {
-    checkResult.value = await updateTracker.check();
+    checkResult.value = await updateTracker.checkAndOpen();
   } finally {
     checkingUpdate.value = false;
   }
@@ -488,7 +573,7 @@ const checkResultText = computed(() => {
       if (updateTracker.status.value.state === 'downloaded') {
         return t('settings.updateCheckDownloaded', { version: result.version ?? '' });
       }
-      if (updateTracker.autoDownload.value) {
+      if (updateTracker.status.value.state === 'downloading' || updateTracker.autoDownload.value) {
         return t('settings.updateCheckAvailableAuto', { version: result.version ?? '' });
       }
       return t('settings.updateCheckAvailable', { version: result.version ?? '' });
@@ -539,21 +624,6 @@ const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>
     .map(([provider, options]) => ({ provider, options }));
 });
 
-const defaultModelSelectOptions = computed(() => {
-  const options: Array<{ value: string; label: string; group?: string; disabled?: boolean }> = modelGroups.value.flatMap((group) =>
-    group.options.map((model) => ({ value: model.id, label: model.label, group: providerDisplayName(group.provider, t) })),
-  );
-  if (!props.config?.defaultModel) {
-    options.unshift({ value: '', label: t('settings.noDefaultModel'), group: '', disabled: true });
-  }
-  return options;
-});
-
-const defaultPermissionMode = computed(() => {
-  const mode = props.config?.defaultPermissionMode;
-  return mode === 'auto' || mode === 'yolo' || mode === 'manual' ? mode : 'manual';
-});
-
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const source = raw as Record<string, unknown>;
@@ -569,20 +639,6 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
   if (model && resolvedProvider) return `${id} (${providerDisplayName(resolvedProvider, t)}/${model})`;
   if (model) return `${id} (${model})`;
   return id;
-}
-
-function configBool(value: boolean | undefined): boolean {
-  return value === true;
-}
-
-function setDefaultModel(value: string): void {
-  if (!value || value === props.config?.defaultModel) return;
-  emit('updateConfig', { defaultModel: value });
-}
-
-function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo'): void {
-  if (mode === defaultPermissionMode.value) return;
-  emit('updateConfig', { defaultPermissionMode: mode });
 }
 
 const secondaryModel = computed(
@@ -616,11 +672,6 @@ async function setSecondaryModel(value: { model: string | null; effort?: string 
   emit('updateConfig', {
     secondaryModel: buildSecondaryModelPatch(props.config?.secondaryModel, { ...value, model }),
   });
-}
-
-function toggleConfigBoolean(key: 'defaultPlanMode'): void {
-  const current = props.config?.[key];
-  emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
 }
 
 const defaultModelInfo = computed(() =>
@@ -668,18 +719,35 @@ function toggleAutoSessionTitle(): void {
   emit('updateConfig', { autoSessionTitle: !enabled } as Partial<AppConfig>);
 }
 
-function setTab(tab: SettingsTab): void {
+const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
+const globalAgentsMdOpen = ref(false);
+
+async function setTab(tab: SettingsTab): Promise<void> {
   if (tab !== activeTab.value) {
+    if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return;
     clearHighlightTimer();
     highlightedSetting.value = null;
   }
   activeTab.value = tab;
 }
 
+async function confirmDiscard(): Promise<boolean> {
+  if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return false;
+  return true;
+}
+
+async function requestClose(): Promise<void> {
+  if (!(await confirmDiscard())) return;
+  emit('close');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
 const fontPage = useSettingsSubpage<FontTarget>(() => bodyRef.value);
 const fontPageTarget = fontPage.page;
-watch(activeTab, () => fontPage.reset());
+watch(activeTab, () => {
+  fontPage.reset();
+  globalAgentsMdSettingRef.value?.reset();
+});
 
 const client = useKimiWebClient();
 
@@ -715,21 +783,29 @@ watch(
   { immediate: true },
 );
 
-const archiveWorkspaces = computed<string[]>(() => {
-  const set = new Set<string>();
-  for (const s of archivedItems.value) set.add(s.cwd);
-  return Array.from(set).sort((a, b) => a.localeCompare(b));
+function archiveWorkspaceOf(session: AppSession): { id: string; label: string; path?: string } {
+  const id = workspacesStore().workspaceIdForSession(session);
+  const workspace = workspacesStore().workspaces.find((w) => w.id === id);
+  if (workspace === undefined) return { id: workspaceRootKey(session.cwd), label: nativePath(session.cwd) };
+  const shortPath = workspacesStore().workspaceById.get(id)?.shortPath ?? nativePath(workspace.root);
+  return { id, label: workspace.name, path: hostsStore().workspacePathLabel({ shortPath, hostId: workspace.hostId }, t) };
+}
+
+const archiveWorkspaces = computed(() => {
+  const workspaces = new Map(archivedItems.value.map(archiveWorkspaceOf).map((workspace) => [workspace.id, workspace]));
+  return Array.from(workspaces.values(), ({ id, label, path }) => ({ value: id, label, description: path }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 });
 const archiveWorkspaceSelectOptions = computed(() => [
   { value: 'all', label: t('settings.archivedAllWorkspaces') },
-  ...archiveWorkspaces.value.map((workspace) => ({ value: workspace, label: workspace })),
+  ...archiveWorkspaces.value,
 ]);
 
 const filteredArchived = computed<AppSession[]>(() => {
   const q = archiveQuery.value.trim().toLowerCase();
   let rows = archivedItems.value.filter((s) => s.archived === true && !client.isSessionDeleted(s.id));
   if (archiveWsFilter.value !== 'all') {
-    rows = rows.filter((s) => s.cwd === archiveWsFilter.value);
+    rows = rows.filter((s) => archiveWorkspaceOf(s).id === archiveWsFilter.value);
   }
   if (q) rows = rows.filter((s) => s.title.toLowerCase().includes(q));
   rows = rows.slice();
@@ -745,14 +821,15 @@ const filteredArchived = computed<AppSession[]>(() => {
   return rows;
 });
 
-const groupedArchived = computed<{ cwd: string; items: AppSession[] }[]>(() => {
-  const map = new Map<string, AppSession[]>();
+const groupedArchived = computed<{ id: string; label: string; path?: string; items: AppSession[] }[]>(() => {
+  const map = new Map<string, { id: string; label: string; path?: string; items: AppSession[] }>();
   for (const s of filteredArchived.value) {
-    const list = map.get(s.cwd) ?? [];
-    list.push(s);
-    map.set(s.cwd, list);
+    const workspace = archiveWorkspaceOf(s);
+    const group = map.get(workspace.id) ?? { ...workspace, items: [] };
+    group.items.push(s);
+    map.set(workspace.id, group);
   }
-  return Array.from(map.entries()).map(([cwd, items]) => ({ cwd, items }));
+  return Array.from(map.values());
 });
 
 async function onRestore(id: string): Promise<void> {
@@ -775,10 +852,12 @@ function archiveTime(iso: string): string {
   const pad = (n: number): string => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+defineExpose({ confirmDiscard });
 </script>
 
 <template>
-  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="fontPage.fitHeight.value === null ? undefined : { height: `${fontPage.fitHeight.value}px` }" :padded="false" level="grouped" @close="emit('close')">
+  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="fontPage.fitHeight.value === null ? undefined : { height: `${fontPage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
     <div ref="dialogRef" class="sd">
       <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
         <header class="settings-tabs-header">
@@ -803,7 +882,7 @@ function archiveTime(iso: string): string {
 
       <section class="settings-region">
         <header class="settings-region-header">
-          <IconButton size="sm" :label="t('settings.close')" :tooltip="t('settings.close')" @click="emit('close')">
+          <IconButton size="sm" :label="t('settings.close')" :tooltip="t('settings.close')" @click="requestClose">
             <Icon name="close" size="md" />
           </IconButton>
         </header>
@@ -1051,10 +1130,7 @@ function archiveTime(iso: string): string {
             <h3 class="sec-title">{{ t('settings.account') }}</h3>
             <div class="settings-group">
             <div class="account-row">
-              <span class="account-avatar" aria-hidden="true">
-                <img v-if="showAvatar" :src="props.managedUserInfo?.avatar" alt="" @error="avatarLoadFailed = true" />
-                <Icon v-else name="user" size="md" />
-              </span>
+              <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
               <span class="account-meta">
                 <span class="account-name-row">
                   <span class="account-name">{{ accountName }}</span>
@@ -1076,6 +1152,7 @@ function archiveTime(iso: string): string {
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
+          <div v-show="!globalAgentsMdOpen">
           <section class="sec">
             <div class="sec-head">
               <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
@@ -1083,34 +1160,6 @@ function archiveTime(iso: string): string {
 
             <div class="settings-group">
             <template v-if="config">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultModel') }}
-                  <span class="hint">{{ t('settings.defaultModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <Select
-                    :model-value="config.defaultModel ?? ''"
-                    :options="defaultModelSelectOptions"
-                    :aria-label="t('settings.defaultModel')"
-                    @update:model-value="setDefaultModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ config.defaultModel ?? t('settings.noDefaultModel') }}</span>
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPermission') }}
-                  <span class="hint">{{ t('settings.defaultPermissionHint') }}</span>
-                </span>
-                <SegmentedControl
-                  :model-value="defaultPermissionMode"
-                  :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
-                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo')"
-                />
-              </div>
-
               <div class="row">
                 <span class="rlabel">
                   {{ t('settings.defaultThinking') }}
@@ -1133,18 +1182,6 @@ function archiveTime(iso: string): string {
                 />
                 <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
               </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPlanMode') }}
-                  <span class="hint">{{ t('settings.defaultPlanModeHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="configBool(config.defaultPlanMode)"
-                  :label="t('settings.defaultPlanMode')"
-                  @update:model-value="toggleConfigBoolean('defaultPlanMode')"
-                />
-              </div>
             </template>
 
             <div v-else class="empty-config">
@@ -1152,7 +1189,11 @@ function archiveTime(iso: string): string {
             </div>
             </div>
           </section>
+          </div>
 
+          <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
+
+          <div v-show="!globalAgentsMdOpen">
           <section v-if="config" class="sec">
             <div class="sec-head">
               <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
@@ -1262,6 +1303,7 @@ function archiveTime(iso: string): string {
             </div>
             </div>
           </section>
+          </div>
         </section>
 
         <section v-show="activeTab === 'advanced'" class="panel">
@@ -1413,30 +1455,81 @@ function archiveTime(iso: string): string {
           </section>
         </section>
 
-        <!-- 实验室：early 功能的开关集合。多标签页的会话列表默认关——关掉时侧边栏
-             退回单一会话列表（无 进行中/已完成/工作空间 tabs，归档替代完成）。 -->
         <section v-show="activeTab === 'lab'" class="panel">
           <section class="sec">
-            <h3 class="sec-title">{{ t('settings.tabs.lab') }}</h3>
+            <div class="sec-head lab-sec-head">
+              <div class="lab-sec-heading">
+                <h3 class="sec-title">{{ t('settings.lab.betaGroup') }}</h3>
+                <span class="lab-sec-desc">{{ t('settings.lab.betaGroupHint') }}</span>
+              </div>
+              <Tooltip
+                v-if="betaMasterState !== null"
+                :text="betaMasterLockedByEnv ? t('settings.lab.lockedByEnv', { env: betaMasterState.env }) : null"
+              >
+                <div class="lab-beta-toggle">
+                  <span class="lab-beta-toggle-label">{{ t('settings.lab.enableAll') }}</span>
+                  <Switch
+                    :model-value="betaMasterEnabled"
+                    :disabled="betaMasterLockedByEnv"
+                    :label="t('settings.lab.enableAllBeta')"
+                    @update:model-value="onBetaMasterChange"
+                  />
+                </div>
+              </Tooltip>
+            </div>
             <div class="settings-group">
             <div class="row">
               <span class="rlabel">
-                {{ t('settings.lab.sidebarTabs') }}
-                <span class="hint">{{ t('settings.lab.sidebarTabsHint') }}</span>
+                {{ t('settings.lab.contextInspector') }}
+                <span class="hint">{{ t('settings.lab.contextInspectorHint') }}</span>
+                <span v-if="contextInspectorLockedByEnv && contextInspectorFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: contextInspectorFeature.env }) }}
+                </span>
               </span>
               <Switch
-                :model-value="sidebarTabs"
-                :label="t('settings.lab.sidebarTabs')"
-                @update:model-value="onSidebarTabsChange"
+                :model-value="contextInspectorToggleEnabled"
+                :disabled="contextInspectorLocked"
+                :label="t('settings.lab.contextInspector')"
+                @update:model-value="onContextInspectorChange"
               />
             </div>
             <div class="row">
               <span class="rlabel">
+                {{ t('settings.lab.promptPrediction') }}
+                <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
+                <span v-if="promptPredictionLockedByEnv && promptPredictionFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: promptPredictionFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="promptPredictionEnabled"
+                :disabled="promptPredictionLocked"
+                :label="t('settings.lab.promptPrediction')"
+                @update:model-value="onPromptPredictionChange"
+              />
+            </div>
+            </div>
+          </section>
+
+          <section class="sec">
+            <div class="sec-head lab-sec-head">
+              <div class="lab-sec-heading">
+                <h3 class="sec-title">{{ t('settings.lab.experimentalGroup') }}</h3>
+                <span class="lab-sec-desc">{{ t('settings.lab.experimentalGroupHint') }}</span>
+              </div>
+            </div>
+            <div class="settings-group">
+            <div class="row">
+              <span class="rlabel">
                 {{ t('settings.lab.notifyUser') }}
                 <span class="hint">{{ t('settings.lab.notifyUserHint') }}</span>
+                <span v-if="notifyUserLockedByEnv && notifyUserFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: notifyUserFeature.env }) }}
+                </span>
               </span>
               <Switch
                 :model-value="notifyUserEnabled"
+                :disabled="notifyUserLocked"
                 :label="t('settings.lab.notifyUser')"
                 @update:model-value="onNotifyUserChange"
               />
@@ -1445,22 +1538,48 @@ function archiveTime(iso: string): string {
               <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
+                <span v-if="sessionMentionsLockedByEnv && sessionMentionsFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: sessionMentionsFeature.env }) }}
+                </span>
               </span>
               <Switch
-                :model-value="sessionMentions"
+                :model-value="sessionMentionsToggleEnabled"
+                :disabled="sessionMentionsLocked"
                 :label="t('settings.lab.sessionMentions')"
                 @update:model-value="onSessionMentionsChange"
               />
             </div>
             <div class="row">
               <span class="rlabel">
-                {{ t('settings.lab.contextInspector') }}
-                <span class="hint">{{ t('settings.lab.contextInspectorHint') }}</span>
+                {{ t('settings.sidebarTabs') }}
+                <span class="hint">{{ t('settings.sidebarTabsHint') }}</span>
+                <span v-if="sidebarTabsLockedByEnv && sidebarTabsFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: sidebarTabsFeature.env }) }}
+                </span>
               </span>
               <Switch
-                :model-value="contextInspectorEnabled"
-                :label="t('settings.lab.contextInspector')"
-                @update:model-value="setContextInspectorEnabled"
+                :model-value="sidebarTabsToggleEnabled"
+                :disabled="sidebarTabsLocked"
+                :label="t('settings.sidebarTabs')"
+                @update:model-value="onSidebarTabsChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.tower') }}
+                <span class="hint">{{ t('settings.lab.towerHint') }}</span>
+                <span v-if="towerLockedByEnv && towerFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: towerFeature.env }) }}
+                </span>
+                <span v-else-if="towerPendingRestart" class="hint">
+                  {{ t('settings.lab.towerPendingRestart') }}
+                </span>
+              </span>
+              <Switch
+                :model-value="towerToggleEnabled"
+                :disabled="towerLocked"
+                :label="t('settings.lab.tower')"
+                @update:model-value="onTowerChange"
               />
             </div>
             </div>
@@ -1504,10 +1623,11 @@ function archiveTime(iso: string): string {
 
           <template v-else>
             <div v-if="groupedArchived.length > 0" class="archive-list">
-              <section v-for="g in groupedArchived" :key="g.cwd" class="archive-card">
+              <section v-for="g in groupedArchived" :key="g.id" class="archive-card">
                 <div class="archive-workspace">
                   <Icon name="folder-closed" size="md" />
-                  <span class="path">{{ g.cwd }}</span>
+                  <span class="path">{{ g.label }}</span>
+                  <span v-if="g.path" class="path hint">{{ g.path }}</span>
                   <span class="count">{{ t('settings.archivedSessionsCount', { count: g.items.length }) }}</span>
                 </div>
                 <div class="setting-card">
@@ -1564,7 +1684,7 @@ function archiveTime(iso: string): string {
   </Dialog>
 </template>
 
-<style scoped src="./settings-common.css"></style>
+<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
 
 <style scoped>
 .sd {
@@ -1660,6 +1780,38 @@ function archiveTime(iso: string): string {
 
 .notification-settings { user-select: none; }
 .sec-head .sec-title { margin-bottom: 0; }
+.lab-sec-head {
+  align-items: center;
+  min-height: 24px;
+}
+.lab-sec-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: var(--space-05);
+  min-width: 0;
+}
+.lab-sec-desc {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-text-faint);
+}
+.lab-beta-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding-right: var(--space-4);
+}
+.lab-beta-toggle-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
 
 
 
@@ -1670,23 +1822,6 @@ function archiveTime(iso: string): string {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4);
-}
-.account-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--color-surface-sunken);
-  color: var(--color-text-muted);
-}
-.account-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
 }
 .account-name-row {
   display: flex;
@@ -1794,6 +1929,7 @@ function archiveTime(iso: string): string {
     flex-direction: column;
   }
   .settings-group { margin-inline: 0; }
+  .lab-beta-toggle { padding-right: 0; }
   .select-wrap {
     width: 100%;
     max-width: none;

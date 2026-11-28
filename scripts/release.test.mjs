@@ -6,6 +6,8 @@ import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parse } from 'yaml';
+
 const desktop = true;
 const releaseScript = fileURLToPath(new URL('./release.mjs', import.meta.url));
 const versionScript = fileURLToPath(new URL('./version-release.mjs', import.meta.url));
@@ -30,7 +32,6 @@ function fixture(overrides = {}) {
   writeFileSync(join(dir, '.changeset/README.md'), '# Changesets');
   writeFileSync(join(dir, '.changeset/release-plan.json'), JSON.stringify({ branch, packages: [{ ...pkg, path }] }));
   const state = {
-    runs: [{ id: 1, head_sha: sha, head_branch: branch, event: 'push', status: 'completed', conclusion: 'success' }],
     tags: {}, releases: {}, calls: [], ...overrides,
   };
   writeFileSync(join(dir, 'state.json'), JSON.stringify(state));
@@ -48,8 +49,7 @@ if (args[0] === 'api') {
   if (endpoint === 'graphql') {
     const tag = args.find(x => x.startsWith('tag=')).slice(4);
     done({ data: { repository: { release: state.releases[tag] ? { isDraft: state.releases[tag].draft } : null } } });
-  } else if (endpoint.includes('/actions/workflows/')) done({ workflow_runs: state.runs });
-  else if (endpoint.includes('/git/ref/tags/')) {
+  } else if (endpoint.includes('/git/ref/tags/')) {
     const tag = decodeURIComponent(endpoint.split('/git/ref/tags/')[1]);
     if (!state.tags[tag]) missing();
     done({ object: { type: 'commit', sha: state.tags[tag] } });
@@ -102,6 +102,7 @@ afterEach(() => {
 test('accepts only the tested release commit', () => {
   const f = fixture();
   assert.equal(run(f, 'check').status, 0);
+  assert.equal(run(f, 'check', { GITHUB_SHA: otherSha, RELEASE_SHA: sha }).status, 0);
   for (const invalid of ['', 'main', sha.slice(0, 8)]) {
     assert.match(run(f, 'check', { GITHUB_SHA: invalid }).stderr, /full commit SHA/);
   }
@@ -120,19 +121,14 @@ test('rejects an old plan and unconsumed changesets', () => {
   assert.match(run(next, 'check', { GITHUB_REF: 'refs/heads/release/next', GITHUB_REF_NAME: 'release/next' }).stderr, /version PR/);
 });
 
-test('does not accept PR checks, another SHA, or a superseded green run', () => {
-  for (const override of [{ event: 'pull_request' }, { head_sha: otherSha }, { conclusion: 'failure' }, { status: 'in_progress' }]) {
-    const f = fixture();
-    const state = f.state();
-    state.runs.push({ ...state.runs[0], id: 2, ...override });
-    if (override.event || override.head_sha) state.runs.shift();
-    writeFileSync(join(f.dir, 'state.json'), JSON.stringify(state));
-    assert.match(run(f, 'check').stderr, /CI run/);
-  }
+void test('release plan checks do not depend on a separate CI run', () => {
+  const f = fixture({ tags: { [tag]: sha } });
+  assert.equal(run(f, 'check').status, 0);
+  assert.equal(f.state().calls.some(args => args[1]?.includes('/actions/workflows/')), false);
 });
 
 test('API failure and existing tags on another commit stop publication', () => {
-  assert.match(run(fixture({ apiError: true }), 'check').stderr, /Forbidden/);
+  assert.match(run(fixture({ apiError: true }), 'prepare').stderr, /Forbidden/);
   assert.match(run(fixture({ tags: { [tag]: otherSha } }), 'prepare').stderr, /another commit/);
 });
 
@@ -154,6 +150,111 @@ test('prepares a draft and retries an interrupted release from the same SHA', ()
   assert.match(readFileSync(join(f.dir, 'output'), 'utf8'), /build=false/);
 });
 
+function addCliToPlan(f) {
+  const cli = { name: '@moonshot-ai/kimi-code', path: 'apps/kimi-code', version: '2.0.0', private: false };
+  mkdirSync(join(f.dir, cli.path), { recursive: true });
+  writeFileSync(join(f.dir, cli.path, 'package.json'), JSON.stringify(cli));
+  const planFile = join(f.dir, '.changeset/release-plan.json');
+  const plan = JSON.parse(readFileSync(planFile, 'utf8'));
+  plan.packages.push(cli);
+  writeFileSync(planFile, JSON.stringify(plan));
+  return { cli, plan, planFile };
+}
+
+void test('native asset recovery requires the exact npm version and remote tag, and leaves complete downloads alone', () => {
+  const f = fixture();
+  const { cli, planFile } = addCliToPlan(f);
+  writeFileSync(planFile, JSON.stringify({ branch, packages: [cli] }));
+  const releaseTag = `${cli.name}@${cli.version}`;
+  const files = ['kimi-code-linux-x64.zip', 'manifest.json'];
+  const dist = join(f.dir, 'dist-native-release');
+  mkdirSync(dist);
+  for (const file of [...files, 'manifest-linux-x64.json']) writeFileSync(join(dist, file), file);
+  const assets = files.map(name => ({ name, state: 'uploaded', size: 100 }));
+  const state = f.state();
+  state.tags[releaseTag] = sha;
+  state.releases[releaseTag] = { assets };
+  writeFileSync(join(f.dir, 'bin/npm'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] !== 'view' || args[1] !== process.env.RELEASE_TAG || args[2] !== 'version' || !args.includes('--json')) process.exit(2);
+if (!process.env.TEST_NPM_VERSION) process.exit(1);
+console.log(JSON.stringify(process.env.TEST_NPM_VERSION));
+`, { mode: 0o755 });
+  const check = (extra = {}) => {
+    writeFileSync(f.env.RELEASE_TEST_STATE, JSON.stringify(state));
+    writeFileSync(f.env.GITHUB_OUTPUT, '');
+    return run(f, 'check-cli-retry', { RELEASE_TAG: releaseTag, GITHUB_RUN_ATTEMPT: '1', TEST_NPM_VERSION: cli.version, ...extra });
+  };
+  for (const { remote, complete } of [
+    { remote: [], complete: false },
+    { remote: assets.slice(0, 1), complete: false },
+    { remote: [assets[0], { ...assets[1], state: 'starter' }], complete: false },
+    { remote: assets, complete: true },
+  ]) {
+    state.releases[releaseTag].assets = remote;
+    const result = check();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), `complete=${complete}\n`);
+  }
+  for (const [extra, reason] of [
+    [{ TEST_NPM_VERSION: '2.0.1' }, /npm did not confirm/],
+    [{ TEST_NPM_VERSION: '' }, /npm view/],
+    [{ RELEASE_TAG: `${cli.name}@2.0.1` }, /does not match the release plan/],
+  ]) {
+    const result = check(extra);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, reason);
+    assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), '');
+  }
+  state.tags[releaseTag] = otherSha;
+  assert.match(check().stderr, /another commit/);
+  delete state.tags[releaseTag];
+  assert.match(check().stderr, /Missing tag/);
+});
+
+void test('desktop only defers pnpm cache writes for a new CLI release, not a previously tagged version', () => {
+  const f = fixture();
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: f.dir, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '--quiet');
+  const outputFor = (tag) => `tag=${tag}\ntargets=["darwin-arm64","darwin-x64","linux-arm64","linux-x64","win32-arm64","win32-x64"]\n`;
+  assert.equal(run(f, 'plan-cli').status, 0);
+  assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), outputFor(''));
+
+  const { cli, plan, planFile } = addCliToPlan(f);
+  writeFileSync(f.env.GITHUB_OUTPUT, '');
+  assert.equal(run(f, 'plan-cli').status, 0);
+  assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), outputFor(`${cli.name}@${cli.version}`));
+
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '--quiet', '-m', 'prior release');
+  git('-c', 'tag.gpgSign=false', 'tag', `${cli.name}@${cli.version}`);
+  writeFileSync(f.env.GITHUB_OUTPUT, '');
+  assert.equal(run(f, 'plan-cli').status, 0);
+  assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), outputFor(''));
+
+  writeFileSync(planFile, JSON.stringify({ ...plan, packages: [cli] }));
+  writeFileSync(f.env.GITHUB_OUTPUT, '');
+  assert.equal(run(f, 'plan-cli', { GITHUB_SHA: git('rev-parse', 'HEAD') }).status, 0);
+  assert.equal(readFileSync(f.env.GITHUB_OUTPUT, 'utf8'), outputFor(`${cli.name}@${cli.version}`));
+});
+
+void test('only CLI-only installs opt out of the Electron rebuild', () => {
+  const f = fixture();
+  const marker = join(f.dir, 'electron-rebuilt');
+  const bin = join(f.dir, 'bin', process.platform === 'win32' ? 'electron-rebuild.cmd' : 'electron-rebuild');
+  writeFileSync(bin, process.platform === 'win32' ? '@echo off\r\ntype nul > "%REBUILD_MARKER%"\r\n' : '#!/bin/sh\ntouch "$REBUILD_MARKER"\n', { mode: 0o755 });
+  const script = fileURLToPath(new URL('../apps/desktop/scripts/rebuild-native.mjs', import.meta.url));
+  for (const skip of ['1', '']) {
+    const result = spawnSync(process.execPath, [script], { env: { ...f.env, REBUILD_MARKER: marker, KIMI_SKIP_DESKTOP_PTY_REBUILD: skip } });
+    assert.equal(result.status, 0, result.stderr.toString());
+    if (skip === '1') assert.throws(() => readFileSync(marker), { code: 'ENOENT' });
+    else assert.equal(readFileSync(marker).length, 0);
+  }
+});
+
 void test('workflow release titles use product names and full versions', () => {
   const workflow = (name) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
   const stable = workflow('release.yml');
@@ -165,6 +266,31 @@ void test('workflow release titles use product names and full versions', () => {
   const desktop = workflow('desktop-build.yml');
   assert.match(desktop, /--title "Kimi Code Desktop \$\{version\}"/);
   assert.doesNotMatch(desktop, /--title "Kimi Code Canary/);
+});
+
+void test('release workflow runs candidate tests directly and supports manual SHA reruns', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
+  assert.match(workflow, /workflow_dispatch:[\s\S]*sha:/);
+  assert.match(workflow, /candidate:[\s\S]*workflow_dispatch/);
+  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/e2e\/tui\/[^']+'/);
+  assert.doesNotMatch(workflow, /gh workflow run ci\.yml/);
+  assert.doesNotMatch(workflow, /gh run watch/);
+  assert.doesNotMatch(workflow, /ci-run-id/);
+  assert.match(workflow, /github\.run_attempt > 1/);
+  const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
+  assert.doesNotMatch(ci, /branches:\n\s+- 'release\/\*'/);
+  assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
+});
+
+void test('desktop canary fetches the main base ref when resolving versions on main', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/desktop-build.yml', import.meta.url)), 'utf8'));
+  const steps = workflow.jobs['matrix-source'].steps;
+  const fetchBase = steps.find((step) => step.name === 'Fetch Changesets base branch');
+  assert.ok(fetchBase);
+  assert.equal(fetchBase.run, 'git fetch --no-tags origin main:refs/heads/main');
+  assert.match(fetchBase.if, /startsWith\(github\.ref, 'refs\/heads\/release\/'\)/);
+  assert.match(fetchBase.if, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(fetchBase.if, /inputs\.canary/);
 });
 
 test('version command records the consumed changesets and changed package versions', () => {
@@ -222,17 +348,13 @@ void test('skips desktop publication when the plan has no desktop package', () =
   assert.deepEqual(f.state().releases, {});
 });
 
-test('publishes the triggering commit even when the branch has newer CI runs', () => {
+test('publishes the triggering commit without querying CI runs', () => {
   const f = fixture();
-  const state = f.state();
-  state.runs.push({ ...state.runs[0], id: 2, head_sha: otherSha });
-  writeFileSync(join(f.dir, 'state.json'), JSON.stringify(state));
   for (const command of ['check', 'prepare', 'finish']) {
     const result = run(f, command);
     assert.equal(result.status, 0, result.stderr);
   }
   assert.equal(f.state().tags[tag], sha);
   assert.equal(f.state().releases[tag].draft, false);
-  const query = f.state().calls.find(args => args[1]?.includes('/actions/workflows/'))[1];
-  assert.ok(query.includes(`head_sha=${sha}`));
+  assert.equal(f.state().calls.some(args => args[1]?.includes('/actions/workflows/')), false);
 });

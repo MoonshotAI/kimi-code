@@ -74,7 +74,19 @@ export type WorkspaceScope = 'current' | 'all';
 
 export type ToolStatus = 'ok' | 'running' | 'error' | 'cancelled';
 
+export interface McpAuthRequest {
+  serverName: string;
+  waitId: string;
+  authorizationUrl: string;
+  expiresAt: number;
+}
+
+export type McpAuthCard =
+  | { phase: 'waiting'; serverName: string; request: McpAuthRequest }
+  | { phase: 'approval' | 'preparing' | 'unavailable' | 'reconnecting' | 'connected' | 'failed' | 'cancelled' | 'expired' | 'reconnectFailed'; serverName: string };
+
 export interface ToolCall {
+  mcpAuth?: McpAuthCard;
   id: string;
   name: string;
   arg: string;
@@ -155,6 +167,13 @@ export type ApprovalBlock =
   | { kind: 'browser'; input: Record<string, unknown> }
   | { kind: 'generic'; summary: string };
 
+export interface TurnCompactionError {
+  code: string;
+  message: string;
+  statusCode?: number;
+  requestId?: string;
+}
+
 export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal';
 
 export interface FilePreviewRequest {
@@ -221,6 +240,8 @@ export interface ChatTurn {
   no: number;
   text: string;
   undoTurnId?: string;
+  sourceTurnId?: string;
+  sourceReplyId?: string;
   steered?: boolean;
   steerPhase?: 'sending' | 'accepted' | 'injected';
   promptIds?: readonly string[];
@@ -234,7 +255,7 @@ export interface ChatTurn {
   daemonTurnState?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   attachments?: TurnAttachment[];
   inlineAttachments?: TurnAttachment[];
-  compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number };
+  compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number; error?: TurnCompactionError };
   createdAt?: string;
   endedAt?: string;
   durationMs?: number;
