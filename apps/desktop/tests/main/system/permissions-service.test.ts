@@ -231,7 +231,7 @@ describe('requestSystemPermission', () => {
 
     await mod.requestSystemPermission('notifications', { notificationPermission: 'denied' });
     expect(mocks.openExternal).toHaveBeenCalledWith(
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_Notifications',
+      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
     );
   });
 
@@ -253,6 +253,15 @@ describe('requestSystemPermission', () => {
       expect.any(Function),
     );
   });
+
+  it('logs and propagates KimiCU request-permissions failures instead of reporting success', async () => {
+    mocks.access.mockResolvedValue(undefined);
+    mockCu(new Error('kimi-cu exited with 1'));
+    await expect(mod.requestSystemPermission('cuAccessibility')).rejects.toThrow('kimi-cu exited with 1');
+    expect(mocks.warn).toHaveBeenCalledWith(
+      expect.stringContaining('kimi-cu request-permissions failed: kimi-cu exited with 1'),
+    );
+  });
 });
 
 describe('openSystemPermissionSettings', () => {
@@ -265,7 +274,7 @@ describe('openSystemPermissionSettings', () => {
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_Notifications',
+      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
     ]);
   });

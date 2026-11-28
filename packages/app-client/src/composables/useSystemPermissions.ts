@@ -6,6 +6,7 @@ import type {
   SystemPermissionsSnapshot,
 } from '@moonshot-ai/app-core/system-permissions';
 import { getKimiWebApi } from '../client/deps';
+import { notificationsStore } from '../stores/notifications';
 
 export type {
   SystemPermissionAction,
@@ -38,6 +39,7 @@ interface FocusEventTarget {
 export interface SystemPermissionsControllerOptions {
   bridge?: SystemPermissionsBridge;
   notification?: NotificationPermissionSource;
+  syncNotificationPermission?: () => string;
   computerUseInstalled?: MaybeRefOrGetter<boolean>;
   listPlugins?: () => Promise<ReadonlyArray<{ id: string }>>;
   focusTarget?: FocusEventTarget;
@@ -81,13 +83,13 @@ export function createSystemPermissionsController(
   const loading = ref(false);
   const busyId = ref<SystemPermissionId | null>(null);
   const error = ref<'load-failed' | 'action-failed' | null>(null);
-  let revision = 0;
+  let refreshRevision = 0;
 
   const appItems = computed(() => snapshot.value.items.filter((item) => item.group === 'app'));
   const computerUseItems = computed(() => snapshot.value.items.filter((item) => item.group === 'computerUse'));
 
   async function currentQuery(): Promise<SystemPermissionsQuery> {
-    const notificationPermission = options.notification?.permission;
+    const notificationPermission = options.syncNotificationPermission?.() ?? options.notification?.permission;
     let installed = toValue(options.computerUseInstalled) === true;
     if (!installed && options.listPlugins !== undefined) {
       const plugins = await options.listPlugins().catch(() => []);
@@ -108,38 +110,39 @@ export function createSystemPermissionsController(
   async function refresh(): Promise<void> {
     const bridge = options.bridge;
     if (bridge === undefined) return;
-    const requestId = ++revision;
+    const requestId = ++refreshRevision;
     loading.value = true;
     error.value = null;
     try {
       const next = await bridge.getSystemPermissions(await currentQuery());
-      if (requestId === revision) applySnapshot(next);
+      if (requestId === refreshRevision) applySnapshot(next);
     } catch {
-      if (requestId === revision) error.value = 'load-failed';
+      if (requestId === refreshRevision) error.value = 'load-failed';
     } finally {
-      if (requestId === revision) loading.value = false;
+      if (requestId === refreshRevision) loading.value = false;
     }
   }
 
   async function request(id: SystemPermissionId): Promise<void> {
     const bridge = options.bridge;
     if (bridge === undefined || busyId.value !== null) return;
-    const requestId = ++revision;
     busyId.value = id;
     error.value = null;
     try {
       if (id === 'notifications' && options.notification?.permission === 'default') {
         await options.notification.requestPermission().catch(() => 'denied');
         const next = await bridge.getSystemPermissions(await currentQuery());
-        if (requestId === revision) applySnapshot(next);
+        refreshRevision += 1;
+        applySnapshot(next);
       } else {
         const next = await bridge.requestSystemPermission(id, await currentQuery());
-        if (requestId === revision) applySnapshot(next);
+        refreshRevision += 1;
+        applySnapshot(next);
       }
     } catch {
-      if (requestId === revision) error.value = 'action-failed';
+      if (busyId.value === id) error.value = 'action-failed';
     } finally {
-      if (requestId === revision) busyId.value = null;
+      if (busyId.value === id) busyId.value = null;
     }
   }
 
@@ -151,9 +154,9 @@ export function createSystemPermissionsController(
     try {
       await bridge.openSystemPermissionSettings(id);
     } catch {
-      error.value = 'action-failed';
+      if (busyId.value === id) error.value = 'action-failed';
     } finally {
-      busyId.value = null;
+      if (busyId.value === id) busyId.value = null;
     }
   }
 
@@ -164,7 +167,7 @@ export function createSystemPermissionsController(
     };
     options.focusTarget?.addEventListener('focus', onFocus);
     return () => {
-      revision += 1;
+      refreshRevision += 1;
       options.focusTarget?.removeEventListener('focus', onFocus);
     };
   }
@@ -178,6 +181,7 @@ export function useSystemPermissions(
   const controller = createSystemPermissionsController({
     bridge: options.bridge ?? readBridge(),
     notification: options.notification ?? readNotification(),
+    syncNotificationPermission: options.syncNotificationPermission ?? (() => notificationsStore().syncPermission()),
     computerUseInstalled: options.computerUseInstalled,
     listPlugins: options.listPlugins ?? (() => getKimiWebApi().listPlugins()),
     focusTarget: options.focusTarget ?? (typeof window === 'undefined' ? undefined : window),

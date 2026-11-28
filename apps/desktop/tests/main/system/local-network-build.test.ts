@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const run = vi.hoisted(() => vi.fn(() => ({ status: 0 })));
@@ -54,5 +56,13 @@ describe('native local network build compatibility', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     run.mockReturnValueOnce({ status: 1 });
     await expect(import(build)).rejects.toThrow('xcrun exited with 1');
+  });
+
+  it('avoids underscore digit separators that clang parses as Objective-C++ UDLs', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../native/local-network/macos/probe.mm', import.meta.url)),
+      'utf8',
+    );
+    expect(source).not.toMatch(/\b\d[\d_]*_\d/);
   });
 });

@@ -20,7 +20,7 @@ struct ProbeRequest {
   LocalNetworkProbeResult result;
 };
 
-static void ExecuteProbe(napi_env env, void* data) {
+static void ExecuteProbe(napi_env, void* data) {
   auto* request = static_cast<ProbeRequest*>(data);
   request->result = LocalNetworkProbeResult::Unknown;
   @autoreleasepool {
@@ -143,7 +143,7 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       napi_get_value_int32(env, args[1], &request->port) != napi_ok ||
       napi_get_value_int32(env, args[2], &request->timeoutMs) != napi_ok ||
       request->port < 1 || request->port > 65535 ||
-      request->timeoutMs < 100 || request->timeoutMs > 10_000) {
+      request->timeoutMs < 100 || request->timeoutMs > 10000) {
     delete request;
     napi_throw_type_error(env, nullptr, "Invalid local network probe options");
     return nullptr;

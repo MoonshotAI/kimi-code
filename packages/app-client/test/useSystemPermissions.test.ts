@@ -164,6 +164,45 @@ describe('createSystemPermissionsController', () => {
     expect(controller.busyId.value).toBeNull();
   });
 
+  it('clears busyId when window focus triggers a refresh while a permission request is still pending', async () => {
+    const { bridge } = fakeBridge();
+    const focusTarget = fakeFocusTarget();
+    let finishRequest!: (value: SystemPermissionsSnapshot) => void;
+    vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
+      () => new Promise((resolve) => { finishRequest = resolve; }),
+    );
+    const controller = createSystemPermissionsController({ bridge, focusTarget });
+    const pending = controller.request('camera');
+    expect(controller.busyId.value).toBe('camera');
+    await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(1));
+
+    focusTarget.emit();
+    finishRequest(snapshot({ items: [{ id: 'camera', group: 'app', status: 'granted', action: 'none' }] }));
+    await pending;
+    expect(controller.busyId.value).toBeNull();
+
+    let rejectRequest!: (error: Error) => void;
+    vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectRequest = reject; }),
+    );
+    const failing = controller.request('microphone');
+    await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(2));
+    focusTarget.emit();
+    rejectRequest(new Error('timed out'));
+    await failing;
+    expect(controller.busyId.value).toBeNull();
+    expect(controller.error.value).toBe('action-failed');
+  });
+
+  it('syncs the notifications store on every query so the General notification switch stays current', async () => {
+    const { bridge } = fakeBridge();
+    const syncNotificationPermission = vi.fn(() => 'granted');
+    const controller = createSystemPermissionsController({ bridge, syncNotificationPermission });
+    await controller.refresh();
+    expect(syncNotificationPermission).toHaveBeenCalledOnce();
+    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'granted' });
+  });
+
   it('ignores stale refresh responses after a newer request completes', async () => {
     const { bridge } = fakeBridge();
     let finishOld!: (value: SystemPermissionsSnapshot) => void;

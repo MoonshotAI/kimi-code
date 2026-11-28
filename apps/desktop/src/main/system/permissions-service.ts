@@ -24,7 +24,7 @@ export const MAC_SYSTEM_PERMISSION_SETTINGS_URLS: Record<AppSystemPermissionId, 
   screenRecording: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
-  notifications: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Notifications',
+  notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
   folders: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
 };
 
@@ -175,10 +175,12 @@ export async function getSystemPermissions(query: SystemPermissionsQuery = {}): 
 }
 
 async function requestKimiCuPermissions(): Promise<void> {
-  if (!(await pathExists(KIMI_CU_BIN_PATH))) return;
-  await runKimiCu(KIMI_CU_BIN_PATH, ['request-permissions', '--ax', '--screen'], CU_REQUEST_TIMEOUT_MS).catch(
-    () => undefined,
-  );
+  try {
+    await runKimiCu(KIMI_CU_BIN_PATH, ['request-permissions', '--ax', '--screen'], CU_REQUEST_TIMEOUT_MS);
+  } catch (error) {
+    log.warn(`[permissions] kimi-cu request-permissions failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw error;
+  }
 }
 
 export async function openSystemPermissionSettings(id: SystemPermissionId): Promise<void> {

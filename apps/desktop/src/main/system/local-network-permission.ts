@@ -36,7 +36,7 @@ function loadNativeModule(): LocalNetworkNativeModule | null {
 
 export function randomLinkLocalIpv6Address(bytes: Buffer = randomBytes(8)): string {
   if (bytes.length < 8) throw new Error('randomLinkLocalIpv6Address requires at least 8 bytes');
-  const groups: string[] = ['fe80'];
+  const groups: string[] = ['fe80:'];
   for (let index = 0; index < 8; index += 2) {
     groups.push(bytes.readUInt16BE(index).toString(16));
   }

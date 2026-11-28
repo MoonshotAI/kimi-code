@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { isIPv6 } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,19 +55,20 @@ afterEach(() => {
 });
 
 describe('randomLinkLocalIpv6Address', () => {
-  it('formats eight random bytes as an fe80::/10 link-local IPv6 literal', () => {
-    expect(mod.randomLinkLocalIpv6Address(Buffer.from([0x12, 0x34, 0xab, 0xcd, 0x00, 0x01, 0xff, 0xee]))).toBe(
-      'fe80:1234:abcd:1:ffee',
-    );
-    expect(mod.randomLinkLocalIpv6Address()).toBe('fe80:1234:abcd:1:ffee');
+  it('formats eight random bytes as a valid compressed fe80::/10 IPv6 literal', () => {
+    const address = mod.randomLinkLocalIpv6Address(Buffer.from([0x12, 0x34, 0xab, 0xcd, 0x00, 0x01, 0xff, 0xee]));
+    expect(address).toBe('fe80::1234:abcd:1:ffee');
+    expect(isIPv6(address)).toBe(true);
+    expect(isIPv6(mod.randomLinkLocalIpv6Address())).toBe(true);
   });
 
-  it('derives distinct addresses from distinct entropy within fe80::/10', () => {
+  it('derives distinct valid IPv6 literals from distinct entropy within fe80::/10', () => {
     const first = mod.randomLinkLocalIpv6Address();
-    expect(first).toBe('fe80:1234:abcd:1:ffee');
+    expect(first).toBe('fe80::1234:abcd:1:ffee');
     mocks.randomBytes.mockReturnValueOnce(Buffer.alloc(8, 0xff));
     const second = mod.randomLinkLocalIpv6Address();
-    expect(second).toBe('fe80:ffff:ffff:ffff:ffff');
+    expect(second).toBe('fe80::ffff:ffff:ffff:ffff');
+    expect(isIPv6(second)).toBe(true);
     expect(second).not.toBe(first);
   });
 
@@ -109,7 +111,7 @@ describe('probeLocalNetworkPermission', () => {
     expect(mocks.requireNative).toHaveBeenCalledWith(
       join('/desktop', 'native', 'local-network', 'dist', 'local-network-probe.node'),
     );
-    expect(mocks.probe).toHaveBeenCalledWith('fe80:1234:abcd:1:ffee', 9, 2_500);
+    expect(mocks.probe).toHaveBeenCalledWith('fe80::1234:abcd:1:ffee', 9, 2_500);
     mocks.probe.mockResolvedValueOnce('denied');
     await expect(mod.probeLocalNetworkPermission()).resolves.toBe('denied');
     mocks.probe.mockResolvedValueOnce('not-determined');
