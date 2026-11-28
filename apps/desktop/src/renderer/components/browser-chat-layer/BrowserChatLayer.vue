@@ -144,7 +144,7 @@ function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): v
   if (event.button !== 0) return;
   event.preventDefault();
   capture(event);
-  send({ type: 'resize-start', ...trackPointer(event), handle });
+  send({ type: 'resize-start', ...trackPointer(event), handle: { ...handle } });
 }
 
 function onPointerMove(event: PointerEvent): void {

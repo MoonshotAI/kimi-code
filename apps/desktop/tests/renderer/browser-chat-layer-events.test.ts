@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+
+import type { BrowserChatLayerEvent, BrowserChatLayerViewModel } from '../../src/shared/browser-chat-layer';
+import BrowserChatLayer from '../../src/renderer/components/browser-chat-layer/BrowserChatLayer.vue';
+
+const bridge = vi.hoisted(() => {
+  const state = {
+    sent: [] as unknown[],
+    pushView: (_view: unknown): void => undefined,
+  };
+  Object.assign(window, {
+    kimiChatLayer: {
+      ready: () => undefined,
+      send: (event: unknown) => state.sent.push(structuredClone(event)),
+      onView: (cb: (view: unknown) => void) => {
+        state.pushView = cb;
+        return () => undefined;
+      },
+      onCommand: () => () => undefined,
+    },
+  });
+  return state;
+});
+
+vi.mock('@moonshot-ai/app-client/client', () => ({
+  turnFileContentFetcher: () => async () => null,
+  useKimiWebClient: () => ({
+    activeSessionId: ref(''),
+    status: ref('idle'),
+    planMode: ref(false),
+    working: ref(false),
+    queued: ref([]),
+    pendingQuestionActions: ref([]),
+    pendingApprovalActions: ref([]),
+    loadMoreMessagesError: ref(null),
+    swarmMembersByToolCallId: ref(new Map()),
+    models: ref([]),
+    resolveImageUrl: (url: string) => url,
+    load: () => new Promise(() => undefined),
+  }),
+}));
+
+vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  initServerAuth: () => undefined,
+}));
+
+vi.mock('../../src/renderer/components/chat/ConversationPane.vue', () => ({
+  default: defineComponent({
+    setup(_props, { slots, expose }) {
+      expose({ isComposerEmpty: () => true, hasInsertableComposer: () => true, composerPopupOpen: () => false });
+      return () => h('section', slots.floating?.());
+    },
+  }),
+}));
+
+const VIEW: BrowserChatLayerViewModel = {
+  mode: 'card',
+  state: 'open',
+  title: 'Chat',
+  sessionId: '',
+  session: null,
+  running: false,
+  handles: [{ x: 'right' }, { y: 'bottom' }, { x: 'right', y: 'bottom' }],
+  origin: { x: 286, y: 114 },
+  viewport: { width: 865, height: 560 },
+  size: { width: 420, height: 560 },
+  content: { width: 420, align: 'center' },
+  frame: { left: 0, top: 0, width: 420, height: 560 },
+};
+
+let app: App | undefined;
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+
+async function mountLayer(): Promise<BrowserChatLayerEvent[]> {
+  bridge.sent.length = 0;
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  const el = document.createElement('div');
+  document.body.append(el);
+  app = createApp(BrowserChatLayer);
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, () => ({ render: () => h('svg') }));
+  app.mount(el);
+  bridge.pushView(structuredClone(VIEW));
+  await nextTick();
+  await nextTick();
+  return bridge.sent as BrowserChatLayerEvent[];
+}
+
+describe('browser chat layer events', () => {
+  it('sends a resize start that survives the structured clone of the IPC hop', async () => {
+    const sent = await mountLayer();
+    const edge = document.querySelector('.fcc-resize.at-right:not(.at-bottom)');
+    expect(edge).not.toBeNull();
+    const event = new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 418, clientY: 300 });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    edge!.setPointerCapture = () => undefined;
+    edge!.dispatchEvent(event);
+    expect(sent.filter((item) => item.type === 'resize-start')).toEqual([
+      expect.objectContaining({ type: 'resize-start', handle: { x: 'right' } }),
+    ]);
+  });
+});
