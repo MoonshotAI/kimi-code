@@ -2747,6 +2747,8 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
 
+const PERMISSION_MENU_MAX_WIDTH = 360;
+
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
 const permissionMenuLeft = ref('');
@@ -2811,12 +2813,24 @@ function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
 }
 
 function measureMenuDescriptions(): void {
-  const probe = menuMeasureRef.value?.querySelector<HTMLElement>('.pd-desc');
-  if (!probe) return;
+  const host = menuMeasureRef.value;
+  const row = host?.querySelector<HTMLElement>('.pd-row');
+  const probe = row?.querySelector<HTMLElement>('.pd-desc');
+  if (!host || !row || !probe) return;
   const style = getComputedStyle(probe);
-  const permissionWidth = Math.max(
-    0,
-    ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style)),
+  const rowStyle = getComputedStyle(row);
+  const hostStyle = getComputedStyle(host);
+  const menuChrome = (cssPx(hostStyle.getPropertyValue('--space-1')) + cssPx(hostStyle.getPropertyValue('--p-hairline'))) * 2;
+  const rowChrome =
+    cssPx(rowStyle.paddingLeft) +
+    cssPx(rowStyle.paddingRight) +
+    cssPx(rowStyle.columnGap) * 2 +
+    cssPx(hostStyle.getPropertyValue('--p-ic-md')) +
+    cssPx(hostStyle.getPropertyValue('--p-ic-sm'));
+  const maxDescWidth = Math.max(120, PERMISSION_MENU_MAX_WIDTH - menuChrome - rowChrome);
+  const permissionWidth = Math.min(
+    maxDescWidth,
+    Math.max(0, ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style))),
   );
   permissionDescriptionWidth.value = permissionWidth > 0 ? `${Math.ceil(permissionWidth)}px` : '';
 }
@@ -3152,6 +3166,7 @@ function clampToolbarPopupToViewport(options: {
   menu: HTMLElement | null;
   anchor: HTMLElement | null;
   align: 'left' | 'right' | 'center';
+  maxWidth?: number;
   setOffset: (value: string) => void;
   setMaxWidth: (value: string) => void;
   setMaxHeight: (value: string) => void;
@@ -3172,7 +3187,7 @@ function clampToolbarPopupToViewport(options: {
     const viewportRight = viewportLeft + (vv?.width ?? window.innerWidth);
     const minLeft = Math.min(rect.right, Math.max(rect.left, viewportLeft + margin));
     const maxRight = Math.max(minLeft, Math.min(rect.right, viewportRight - margin));
-    const availableWidth = Math.max(0, Math.floor(maxRight - minLeft));
+    const availableWidth = Math.max(0, Math.floor(Math.min(maxRight - minLeft, options.maxWidth ?? Number.POSITIVE_INFINITY)));
     if (availableWidth > 0) {
       const maxWidthPx = `${availableWidth}px`;
       menu.style.maxWidth = maxWidthPx;
@@ -3228,6 +3243,7 @@ function clampPermissionMenuToViewport(): void {
     menu: menuElement(permDropdownRef.value),
     anchor: permPillRef.value,
     align: 'left',
+    maxWidth: PERMISSION_MENU_MAX_WIDTH,
     setOffset: (value) => { permissionMenuLeft.value = value; },
     setMaxWidth: (value) => { permissionMenuMaxWidth.value = value; },
     setMaxHeight: (value) => { permissionMenuMaxHeight.value = value; },
@@ -3322,7 +3338,7 @@ const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(op
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
 })));
 const nativePermissionMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
+  id: `${nativeMenuId}-permission`, width: 220, maxWidth: PERMISSION_MENU_MAX_WIDTH, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
   onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
@@ -3479,7 +3495,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
       <div ref="toolbarRef" class="toolbar" :inert="composerStatusNote !== undefined || undefined">
         <div ref="menuMeasureRef" class="menu-measure" aria-hidden="true">
-          <span class="pd-desc" />
+          <div class="pd-row"><span class="pd-desc" /></div>
         </div>
 
         <div class="toolbar-left">
@@ -4956,7 +4972,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   z-index: var(--z-dropdown);
   min-width: min(220px, 100%);
   width: max-content;
-  max-width: 100%;
+  max-width: min(360px, 100%);
   box-sizing: border-box;
   padding: var(--space-1);
   gap: 1px;

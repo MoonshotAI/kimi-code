@@ -486,6 +486,25 @@ describe('Composer toolbar popup viewport clamping', () => {
     expect(menu.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
+  it('caps the permission dropdown at 360px on wide desktop toolbars', async () => {
+    isMobileViewport = false;
+    menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 556, permHeight: 195, ctxWidth: 268, ctxHeight: 210 };
+    await mountComposer(1200, 820);
+
+    const toolbar = host.querySelector<HTMLElement>('.toolbar')!;
+    const permPill = host.querySelector<HTMLElement>('.perm-pill')!;
+    mockRect(toolbar, { left: 368, right: 1094, width: 726, top: 761, bottom: 805, height: 44 });
+    mockRect(permPill, { left: 380, right: 480, width: 100, top: 765, bottom: 797, height: 32 });
+
+    permPill.click();
+    await nextTick();
+    await nextTick();
+    await nextTick();
+
+    const menu = host.querySelector<HTMLElement>('.perm-dropdown')!;
+    expect(menu.style.maxWidth).toBe('360px');
+  });
+
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {
     isMobileViewport = true;
     clientState.selectModel.mockClear();
