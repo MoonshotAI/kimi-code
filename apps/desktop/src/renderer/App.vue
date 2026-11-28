@@ -85,6 +85,7 @@ import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { useFloatingChat } from './composables/useFloatingChat';
+import { useBrowserSeeThroughCover } from './composables/browserSeeThroughCover';
 import type { FloatingChatState } from './composables/floatingChatLayout';
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
@@ -1312,41 +1313,6 @@ function onTerminalWindowResize(): void {
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
 
-const chatFloating = computed(() => {
-  const type = panel.activeTab.value?.type;
-  return !isMobile.value
-    && mainView.value === 'chat'
-    && panel.panelExpanded.value
-    && type !== 'btw'
-    && type !== 'browser';
-});
-const panelBodyEl = computed(() => panelTabsRef.value?.bodyEl ?? null);
-const conversationPaneEl = computed<HTMLElement | null>(() => {
-  const el: unknown = conversationPaneRef.value?.$el;
-  return el instanceof HTMLElement ? el : null;
-});
-const {
-  layout: floatingChatLayout,
-  style: floatingChatStyle,
-  dragging: floatingChatDragging,
-  resizing: floatingChatResizing,
-  buttonStyle: floatingChatButtonStyle,
-  resizeHandles: floatingChatResizeHandles,
-  setState: setFloatingChatState,
-  minimize: minimizeFloatingChat,
-  startDrag: startFloatingChatDrag,
-  startButtonDrag: startFloatingChatButtonDrag,
-  onButtonClick: onFloatingChatButtonClick,
-  buttonDragging: floatingChatButtonDragging,
-  startResize: startFloatingChatResize,
-  onPointerMove: onFloatingChatPointerMove,
-  onPointerUp: onFloatingChatPointerUp,
-} = useFloatingChat(chatFloating, panelBodyEl, conversationPaneEl);
-const floatingPaneState = computed(() => {
-  const { state, minimized } = floatingChatLayout.value;
-  return chatFloating.value && !minimized ? state : undefined;
-});
-
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
 }
@@ -1509,14 +1475,14 @@ const browserConfirmUsesNativeSurface = computed(
 );
 const browserOccluded = computed(() => interruptiveOverlayOpen.value);
 
-const browserChatLayerActive = computed(() =>
+const browserChatLayerEnabled = computed(() =>
   client.experimentalFlags.value['browser_chat_layer'] === true
   && !isMobile.value
   && mainView.value === 'chat'
   && panel.panelExpanded.value
-  && panel.activeTab.value?.type === 'browser'
-  && !browserOccluded.value,
+  && panel.activeTab.value?.type === 'browser',
 );
+const browserChatLayerActive = computed(() => browserChatLayerEnabled.value && !browserOccluded.value);
 function activeBrowserViewport(): HTMLElement | null {
   const candidates = panelTabsRef.value?.bodyEl?.querySelectorAll('.pb-viewport') ?? [];
   for (const el of candidates) {
@@ -1524,6 +1490,50 @@ function activeBrowserViewport(): HTMLElement | null {
   }
   return null;
 }
+
+const chatFloating = computed(() => {
+  if (browserChatLayerEnabled.value) return browserOccluded.value;
+  const type = panel.activeTab.value?.type;
+  return !isMobile.value
+    && mainView.value === 'chat'
+    && panel.panelExpanded.value
+    && type !== 'btw'
+    && type !== 'browser';
+});
+const floatingChatArea = computed(() => (browserChatLayerEnabled.value ? activeBrowserViewport() : panelTabsRef.value?.bodyEl ?? null));
+const conversationPaneEl = computed<HTMLElement | null>(() => {
+  const el: unknown = conversationPaneRef.value?.$el;
+  return el instanceof HTMLElement ? el : null;
+});
+const {
+  layout: floatingChatLayout,
+  style: floatingChatStyle,
+  dragging: floatingChatDragging,
+  resizing: floatingChatResizing,
+  buttonStyle: floatingChatButtonStyle,
+  resizeHandles: floatingChatResizeHandles,
+  setState: setFloatingChatState,
+  minimize: minimizeFloatingChat,
+  startDrag: startFloatingChatDrag,
+  startButtonDrag: startFloatingChatButtonDrag,
+  onButtonClick: onFloatingChatButtonClick,
+  buttonDragging: floatingChatButtonDragging,
+  startResize: startFloatingChatResize,
+  onPointerMove: onFloatingChatPointerMove,
+  onPointerUp: onFloatingChatPointerUp,
+} = useFloatingChat(chatFloating, floatingChatArea, conversationPaneEl);
+const floatingPaneState = computed(() => {
+  const { state, minimized } = floatingChatLayout.value;
+  return chatFloating.value && !minimized ? state : undefined;
+});
+const floatingChatRestoreEl = ref<HTMLElement | null>(null);
+useBrowserSeeThroughCover(
+  computed(() => {
+    if (!chatFloating.value || !browserChatLayerEnabled.value) return null;
+    return floatingChatLayout.value.minimized ? floatingChatRestoreEl.value : conversationPaneEl.value;
+  }),
+  () => [floatingChatStyle.value, floatingChatButtonStyle.value],
+);
 const floatingChatSession = useFloatingChatSession(client);
 const {
   remeasure: remeasureBrowserChatLayer,
@@ -2655,6 +2665,7 @@ function openPr(url: string): void {
     <Transition name="floating-chat-restore">
       <button
         v-if="chatFloating && floatingChatLayout.minimized"
+        ref="floatingChatRestoreEl"
         type="button"
         class="floating-chat-restore"
         :class="{ dragging: floatingChatButtonDragging }"

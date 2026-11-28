@@ -2,6 +2,7 @@ import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } fr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
+import { setBrowserSeeThroughCover } from '../../src/renderer/lib/browserSeeThrough';
 
 const native = vi.hoisted(() => ({ bridge: null as unknown }));
 
@@ -93,7 +94,11 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
 }
 
 function hole(): Record<string, string> {
-  return Object.fromEntries(root.properties);
+  return Object.fromEntries([...root.properties].filter(([name]) => name.startsWith('--browser-hole-')));
+}
+
+function cover(): Record<string, string> {
+  return Object.fromEntries([...root.properties].filter(([name]) => name.startsWith('--browser-cover-')));
 }
 
 const VIEWPORT_HOLE = { '--browser-hole-x': '320px', '--browser-hole-y': '48px', '--browser-hole-w': '640px', '--browser-hole-h': '480px' };
@@ -321,6 +326,19 @@ it('waits for the native page to become renderable before punching the hole', as
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
   app.unmount();
+});
+
+it('paints the floating chat back over the hole while it covers the browser', async () => {
+  const { app } = mountTab();
+  await settle();
+  expect(cover()).toEqual({ '--browser-cover-x': '0px', '--browser-cover-y': '0px', '--browser-cover-w': '0px', '--browser-cover-h': '0px' });
+  setBrowserSeeThroughCover({ x: 699, y: 113.5, width: 420, height: 560 });
+  expect(cover()).toEqual({ '--browser-cover-x': '699px', '--browser-cover-y': '113.5px', '--browser-cover-w': '420px', '--browser-cover-h': '560px' });
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+  setBrowserSeeThroughCover(null);
+  expect(cover()['--browser-cover-w']).toBe('0px');
+  app.unmount();
+  expect(root.properties.size).toBe(0);
 });
 
 it('keeps the native page clear of the expanded panel composer', () => {
