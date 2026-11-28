@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
 import { setBrowserSeeThroughCover } from '../../src/renderer/lib/browserSeeThrough';
+import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
 
 const native = vi.hoisted(() => ({ bridge: null as unknown }));
 
@@ -119,6 +120,23 @@ it('keeps the hole over a shown page so the app renderer can rise above it at on
   app.unmount();
   expect(root.classes.has('browser-see-through')).toBe(false);
   expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+});
+
+it('rises above the page while a host menu is open so the menu is not cut off by the page', async () => {
+  const { app, props, bridge, holeAtRaise, release } = mountTab();
+  await settle();
+  const closeMenu = registerExternalMenuSurface();
+  await nextTick();
+  expect(bridge.browserSetOccluded).toHaveBeenCalledExactlyOnceWith('browser-1', true);
+  expect(holeAtRaise).toEqual([VIEWPORT_HOLE]);
+  expect(props.occluded).toBe(false);
+  closeMenu();
+  await nextTick();
+  expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+  release();
+  await settle();
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+  app.unmount();
 });
 
 it('waits two frames before rising when the hole is punched together with the dialog', async () => {
