@@ -156,6 +156,7 @@ import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { requestModelOf } from '#/provider-catalog/requester';
+import { sessionHeaderEntries } from '#/provider-catalog/session-header';
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
 
@@ -529,12 +530,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       maxContextSize: resolved.model.maxContextSize,
       maxInputSize: resolved.model.maxInputSize,
     };
+    const sessionHeaders = sessionHeaderEntries(
+      { ...model.endpoint.headers, ...config.params.endpoint?.headers },
+      this.sessionContext.sessionId,
+    );
     const params: InitializedLlmRequestPart = {
       ...config.params,
       model: {
         ...config.params.model,
         spec,
         ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+      },
+      endpoint: {
+        ...config.params.endpoint,
+        headers: { ...config.params.endpoint?.headers, ...sessionHeaders },
       },
     };
     return this.providerCatalog.createRequester(
