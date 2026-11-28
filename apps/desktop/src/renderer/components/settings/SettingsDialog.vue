@@ -7,7 +7,7 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, SystemPermissionsSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, SystemPermissionsPage, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -742,13 +742,14 @@ async function requestClose(): Promise<void> {
 }
 
 const bodyRef = ref<HTMLElement | null>(null);
-const fontPage = useSettingsSubpage<FontTarget>(() => bodyRef.value);
-const fontPageTarget = fontPage.page;
-const systemPermissionsSettingRef = ref<InstanceType<typeof SystemPermissionsSetting> | null>(null);
-const systemPermissionsOpen = ref(false);
+const generalPage = useSettingsSubpage<FontTarget | 'systemPermissions'>(() => bodyRef.value);
+const activeGeneralPage = generalPage.page;
+const fontPageTarget = computed(() => {
+  const page = generalPage.page.value;
+  return page !== null && page !== 'systemPermissions' ? page : null;
+});
 watch(activeTab, () => {
-  fontPage.reset();
-  systemPermissionsSettingRef.value?.reset();
+  generalPage.reset();
   globalAgentsMdSettingRef.value?.reset();
 });
 
@@ -860,7 +861,7 @@ defineExpose({ confirmDiscard });
 </script>
 
 <template>
-  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="fontPage.fitHeight.value === null ? undefined : { height: `${fontPage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
+  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="generalPage.fitHeight.value === null ? undefined : { height: `${generalPage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
     <div ref="dialogRef" class="sd">
       <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
         <header class="settings-tabs-header">
@@ -891,8 +892,13 @@ defineExpose({ confirmDiscard });
         </header>
         <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <section v-show="activeTab === 'general'" class="panel">
-          <FontSettingsPage v-if="fontPageTarget" :key="fontPageTarget" :target="fontPageTarget" @back="fontPage.back()" />
-          <div v-show="!fontPageTarget && !systemPermissionsOpen" class="panel-sections">
+          <FontSettingsPage v-if="fontPageTarget" :key="fontPageTarget" :target="fontPageTarget" @back="generalPage.back()" />
+          <SystemPermissionsPage
+            v-else-if="isMacosDesktop && activeGeneralPage === 'systemPermissions'"
+            :parent-title="t('settings.tabs.general')"
+            @back="generalPage.back()"
+          />
+          <div v-show="activeGeneralPage === null" class="panel-sections">
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.appearance') }}</h3>
             <div class="settings-group">
@@ -971,10 +977,10 @@ defineExpose({ confirmDiscard });
                 @update:model-value="onFontScale($event as FontScale)"
               />
             </div>
-            <FontSettingsRow target="ui" @open="fontPage.open" />
-            <FontSettingsRow target="transcript" @open="fontPage.open" />
-            <FontSettingsRow target="code" @open="fontPage.open" />
-            <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
+            <FontSettingsRow target="ui" @open="generalPage.open" />
+            <FontSettingsRow target="transcript" @open="generalPage.open" />
+            <FontSettingsRow target="code" @open="generalPage.open" />
+            <FontSettingsRow v-if="desktopBridge" target="terminal" @open="generalPage.open" />
             </div>
           </section>
 
@@ -1053,16 +1059,7 @@ defineExpose({ confirmDiscard });
             </div>
             </div>
           </section>
-          </div>
 
-          <SystemPermissionsSetting
-            v-if="isMacosDesktop"
-            ref="systemPermissionsSettingRef"
-            :scroller="() => bodyRef"
-            @open-change="systemPermissionsOpen = $event"
-          />
-
-          <div v-show="!fontPageTarget && !systemPermissionsOpen">
           <section v-if="openInAppOptions" class="sec">
             <h3 class="sec-title">{{ t('settings.openWith') }}</h3>
             <div class="settings-group">
@@ -1083,9 +1080,23 @@ defineExpose({ confirmDiscard });
             </div>
           </section>
 
-          <section v-if="config" class="sec">
+          <section v-if="config || isMacosDesktop" class="sec">
             <h3 class="sec-title">{{ t('settings.privacy') }}</h3>
             <div class="settings-group">
+            <button
+              v-if="isMacosDesktop"
+              type="button"
+              class="row"
+              data-settings-subpage-origin="systemPermissions"
+              @click="generalPage.open('systemPermissions', $event.currentTarget)"
+            >
+              <span class="rlabel">
+                {{ t('settings.systemPermissions.entry') }}
+                <span class="hint">{{ t('settings.systemPermissions.entryHint') }}</span>
+              </span>
+              <span class="general-subpage-chevron"><Icon name="chevron-right" size="sm" /></span>
+            </button>
+            <template v-if="config">
             <div class="row">
               <span class="rlabel">
                 {{ t('settings.telemetry') }}
@@ -1110,6 +1121,7 @@ defineExpose({ confirmDiscard });
                 @update:model-value="setSessionRatingPrompts"
               />
             </div>
+            </template>
             </div>
           </section>
           </div>
@@ -1892,6 +1904,7 @@ defineExpose({ confirmDiscard });
 
 .sd-check { color: var(--color-success); }
 .hint { font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-faint); }
+.general-subpage-chevron { display: inline-flex; flex: none; color: var(--color-text-faint); }
 
 .body :deep(.ui-seg),
 .body :deep(.ui-select__trigger),

@@ -140,9 +140,9 @@ const mocks = vi.hoisted(() => ({
   sendToRenderer: vi.fn(),
   captureScreenshot: vi.fn(async () => ({ status: 'cancelled' })),
   cancelScreenshotCapture: vi.fn(),
-  getSystemPermissions: vi.fn(async (query: { computerUseInstalled: boolean }) => ({ platform: 'darwin', computerUseInstalled: query.computerUseInstalled, items: [] })),
-  requestSystemPermission: vi.fn(async () => ({ platform: 'darwin', computerUseInstalled: false, items: [] })),
-  openSystemPermissionSettings: vi.fn(async () => ({ platform: 'darwin', computerUseInstalled: false, items: [] })),
+  getSystemPermissions: vi.fn(async () => ({ supported: true, computerUseInstalled: false, items: [] })),
+  requestSystemPermission: vi.fn(async () => ({ supported: true, computerUseInstalled: false, items: [] })),
+  openSystemPermissionSettings: vi.fn(async () => undefined),
 }));
 
 vi.mock('../../../src/main/browser/browser-control', () => ({
@@ -341,15 +341,15 @@ vi.mock('../../../src/main/system/power-save-blocker', () => ({
   isPowerSaveBlockerEnabled: mocks.isPowerSaveBlockerEnabled,
   setPowerSaveBlockerEnabled: mocks.setPowerSaveBlockerEnabled,
 }));
-vi.mock('../../../src/main/system/permissions-service', () => ({
-  getSystemPermissions: mocks.getSystemPermissions,
-  requestSystemPermission: mocks.requestSystemPermission,
-  openSystemPermissionSettings: mocks.openSystemPermissionSettings,
-}));
 vi.mock('../../../src/main/system/prevent-lid-sleep', () => ({
   getPreventSleepState: mocks.getPreventSleepState,
   setSystemSleepPreventionEnabled: mocks.setSystemSleepPreventionEnabled,
   setLidSleepPreventionEnabled: mocks.setLidSleepPreventionEnabled,
+}));
+vi.mock('../../../src/main/system/permissions-service', () => ({
+  getSystemPermissions: mocks.getSystemPermissions,
+  requestSystemPermission: mocks.requestSystemPermission,
+  openSystemPermissionSettings: mocks.openSystemPermissionSettings,
 }));
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   setBrowserAgentControl: mocks.setBrowserAgentControl,
@@ -447,6 +447,32 @@ describe('screenshot sender isolation', () => {
     } finally {
       vi.mocked(getMainWindow).mockReturnValue(null);
     }
+  });
+});
+
+describe('system permissions IPC', () => {
+  it('restricts channels to the live main renderer and validates payloads', async () => {
+    const mainWebContents = {};
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+    const mainEvent = { sender: mainWebContents };
+    const strangerEvent = { sender: {} };
+
+    expect(() => handler(IPC.systemPermissionsGetAll)(strangerEvent, {})).toThrow('unknown sender');
+    expect(() => handler(IPC.systemPermissionsRequest)(strangerEvent, 'localNetwork', {})).toThrow('unknown sender');
+    expect(() => handler(IPC.systemPermissionsOpenSettings)(strangerEvent, 'localNetwork')).toThrow('invalid request');
+    expect(() => handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'invalid' })).toThrow('invalid query');
+    expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, 'accessibility', {})).toThrow('invalid request');
+    expect(() => handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'fullDiskAccess')).toThrow('invalid request');
+    expect(mocks.getSystemPermissions).not.toHaveBeenCalled();
+    expect(mocks.requestSystemPermission).not.toHaveBeenCalled();
+    expect(mocks.openSystemPermissionSettings).not.toHaveBeenCalled();
+
+    await handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'default', computerUseInstalled: true });
+    expect(mocks.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'default', computerUseInstalled: true });
+    await handler(IPC.systemPermissionsRequest)(mainEvent, 'cuScreenRecording', { notificationPermission: 'granted' });
+    expect(mocks.requestSystemPermission).toHaveBeenCalledWith('cuScreenRecording', { notificationPermission: 'granted' });
+    await handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'folders');
+    expect(mocks.openSystemPermissionSettings).toHaveBeenCalledWith('folders');
   });
 });
 
@@ -1740,43 +1766,5 @@ describe('quitConfirmResponse', () => {
     handler(IPC.quitConfirmResponse)({ sender: mainWebContents }, 'quit');
     handler(IPC.quitConfirmResponse)({ sender: {} }, { choice: 'quit', requestId: 1 });
     expect(mocks.resolveQuitConfirmResponse).not.toHaveBeenCalled();
-  });
-});
-
-describe('systemPermissions IPC', () => {
-  it('serves snapshots only to the main renderer and normalizes the query', async () => {
-    const mainSender = {};
-    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainSender });
-    await expect(handler(IPC.systemPermissionsGetAll)({ sender: mainSender }, {
-      computerUseInstalled: true,
-      notificationPermission: 'denied',
-    })).resolves.toEqual({ platform: 'darwin', computerUseInstalled: true, items: [] });
-    expect(mocks.getSystemPermissions).toHaveBeenLastCalledWith({
-      computerUseInstalled: true,
-      notificationPermission: 'denied',
-    });
-    await handler(IPC.systemPermissionsGetAll)({ sender: mainSender }, { computerUseInstalled: 'yes', notificationPermission: 'bad' });
-    expect(mocks.getSystemPermissions).toHaveBeenLastCalledWith({
-      computerUseInstalled: false,
-      notificationPermission: 'default',
-    });
-    expect(() => handler(IPC.systemPermissionsGetAll)({ sender: {} }, {})).toThrow('unknown sender');
-  });
-
-  it('validates permission ids and senders for request and openSettings', async () => {
-    const mainSender = {};
-    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainSender });
-    await handler(IPC.systemPermissionsRequest)({ sender: mainSender }, 'microphone', { computerUseInstalled: false, notificationPermission: 'default' });
-    expect(mocks.requestSystemPermission).toHaveBeenCalledExactlyOnceWith('microphone', {
-      computerUseInstalled: false,
-      notificationPermission: 'default',
-    });
-    await handler(IPC.systemPermissionsOpenSettings)({ sender: mainSender }, 'local-network', null);
-    expect(mocks.openSystemPermissionSettings).toHaveBeenCalledExactlyOnceWith('local-network', {
-      computerUseInstalled: false,
-      notificationPermission: 'default',
-    });
-    expect(() => handler(IPC.systemPermissionsRequest)({ sender: mainSender }, 'full-disk-access', {})).toThrow('invalid permission id');
-    expect(() => handler(IPC.systemPermissionsOpenSettings)({ sender: {} }, 'camera', {})).toThrow('unknown sender');
   });
 });

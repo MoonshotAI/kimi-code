@@ -14,11 +14,11 @@
     "./lib": "./src/lib/index.ts",
     "./preview": "./src/lib/purePreview.ts",
     "./browser-panel-state": "./src/client/browserPanelState.ts",
+    "./system-permissions": "./src/systemPermissions.ts",
     "./native-menu": "./src/nativeMenu.ts",
     "./quick-model-menu": "./src/quickModelMenu.ts",
     "./browser-reference": "./src/browserReference.ts",
-    "./shortcut-keys": "./src/lib/shortcutKeys.ts",
-    "./system-permissions": "./src/lib/systemPermissions.ts"
+    "./shortcut-keys": "./src/lib/shortcutKeys.ts"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",

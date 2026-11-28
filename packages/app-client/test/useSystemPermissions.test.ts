@@ -1,154 +1,184 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createSystemPermissionsController } from '../src/composables/useSystemPermissions';
-import type { SystemPermissionsSnapshot } from '@moonshot-ai/app-core/lib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
+import {
+  createSystemPermissionsController,
+  type SystemPermissionId,
+  type SystemPermissionsBridge,
+  type SystemPermissionsSnapshot,
+} from '../src/composables/useSystemPermissions';
 
 function snapshot(overrides: Partial<SystemPermissionsSnapshot> = {}): SystemPermissionsSnapshot {
   return {
-    platform: 'darwin',
+    supported: true,
     computerUseInstalled: false,
     items: [
-      { id: 'local-network', status: 'not-determined', action: 'request', requiresRestart: false },
-      { id: 'notifications', status: 'not-determined', action: 'request', requiresRestart: false },
+      { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
+      { id: 'notifications', group: 'app', status: 'not-determined', action: 'request' },
     ],
     ...overrides,
   };
 }
 
-function fakeFocusTarget() {
-  const listeners = new Map<string, () => void>();
+function fakeBridge(initial = snapshot()) {
+  let current = initial;
+  const bridge: SystemPermissionsBridge = {
+    getSystemPermissions: vi.fn(async () => current),
+    requestSystemPermission: vi.fn(async (_id: SystemPermissionId) => current),
+    openSystemPermissionSettings: vi.fn(async (_id: SystemPermissionId) => undefined),
+  };
   return {
-    addEventListener: vi.fn((event: string, cb: () => void) => listeners.set(event, cb)),
-    removeEventListener: vi.fn((event: string) => listeners.delete(event)),
-    emit: (event: string) => listeners.get(event)?.(),
-    size: () => listeners.size,
+    bridge,
+    set(next: SystemPermissionsSnapshot): void {
+      current = next;
+    },
   };
 }
 
-describe('createSystemPermissionsController', () => {
-  it('loads host permissions and hides Computer Use rows when the plugin is not installed', async () => {
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot()),
-      requestSystemPermission: vi.fn(),
-      openSystemPermissionSettings: vi.fn(),
-    };
-    const controller = createSystemPermissionsController({
-      bridge,
-      listPlugins: async () => [{ id: 'other-plugin' }],
-      notifications: { syncPermission: () => 'default', requestPermission: async () => 'default' },
-    });
-    await controller.refresh();
-    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ computerUseInstalled: false, notificationPermission: 'default' });
-    expect(controller.hostItems.value.map((item) => item.id)).toEqual(['local-network', 'notifications']);
-    expect(controller.computerUseItems.value).toEqual([]);
-    expect(controller.loading.value).toBe(false);
-    controller.dispose();
-  });
+function fakeFocusTarget() {
+  const listeners = new Set<() => void>();
+  return {
+    addEventListener: (_type: 'focus', listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: 'focus', listener: () => void) => listeners.delete(listener),
+    emit: () => {
+      for (const listener of listeners) listener();
+    },
+    count: () => listeners.size,
+  };
+}
 
-  it('separates Computer Use items when kimi-cu is installed', async () => {
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot({
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('createSystemPermissionsController', () => {
+  it('loads on start, refreshes on window focus, and removes the listener on stop', async () => {
+    const { bridge, set } = fakeBridge();
+    const focusTarget = fakeFocusTarget();
+    const controller = createSystemPermissionsController({ bridge, focusTarget });
+    const stop = controller.start();
+    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
+    expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1);
+    expect(controller.appItems.value).toHaveLength(2);
+
+    set(
+      snapshot({
         computerUseInstalled: true,
         items: [
-          ...snapshot().items,
-          { id: 'cu-accessibility', status: 'granted', action: null, requiresRestart: false },
+          { id: 'localNetwork', group: 'app', status: 'granted', action: 'none' },
+          { id: 'cuAccessibility', group: 'computerUse', status: 'denied', action: 'request' },
         ],
-      })),
-      requestSystemPermission: vi.fn(),
-      openSystemPermissionSettings: vi.fn(),
-    };
-    const controller = createSystemPermissionsController({
-      bridge,
-      listPlugins: async () => [{ id: 'kimi-cu' }],
-      notifications: { syncPermission: () => 'granted', requestPermission: async () => 'granted' },
-    });
-    await controller.refresh();
-    expect(controller.hostItems.value.map((item) => item.id)).toEqual(['local-network', 'notifications']);
-    expect(controller.computerUseItems.value.map((item) => item.id)).toEqual(['cu-accessibility']);
-    controller.dispose();
+      }),
+    );
+    focusTarget.emit();
+    await vi.waitFor(() => expect(controller.computerUseItems.value).toHaveLength(1));
+    expect(controller.appItems.value[0]?.status).toBe('granted');
+
+    stop();
+    expect(focusTarget.count()).toBe(0);
+    focusTarget.emit();
+    expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes on window focus and unsubscribes on dispose', async () => {
-    const focusTarget = fakeFocusTarget();
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot()),
-      requestSystemPermission: vi.fn(),
-      openSystemPermissionSettings: vi.fn(),
-    };
+  it('passes notification permission and installed CU state in queries', async () => {
+    const { bridge } = fakeBridge();
+    const installed = ref(false);
+    const notification = { permission: 'denied', requestPermission: vi.fn(async () => 'denied') };
     const controller = createSystemPermissionsController({
       bridge,
-      focusTarget,
-      listPlugins: async () => [],
-      notifications: { syncPermission: () => 'default', requestPermission: async () => 'default' },
+      notification,
+      computerUseInstalled: installed,
     });
     await controller.refresh();
-    focusTarget.emit('focus');
-    await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2));
-    controller.dispose();
-    expect(focusTarget.size()).toBe(0);
+    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'denied' });
+
+    installed.value = true;
+    await controller.refresh();
+    expect(bridge.getSystemPermissions).toHaveBeenLastCalledWith({
+      notificationPermission: 'denied',
+      computerUseInstalled: true,
+    });
   });
 
-  it('requests notification permission in the renderer before refreshing', async () => {
-    const requestPermission = vi.fn(async () => 'granted');
-    const syncPermission = vi.fn(() => 'granted');
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot({
-        items: [{ id: 'notifications', status: 'granted', action: null, requiresRestart: false }],
-      })),
-      requestSystemPermission: vi.fn(),
-      openSystemPermissionSettings: vi.fn(),
+  it('detects installed Computer Use plugin via listPlugins when not overridden', async () => {
+    const { bridge } = fakeBridge();
+    const listPlugins = vi.fn(async () => [{ id: 'other-plugin' }, { id: 'kimi-cu' }]);
+    const controller = createSystemPermissionsController({ bridge, listPlugins });
+    await controller.refresh();
+    expect(listPlugins).toHaveBeenCalledOnce();
+    expect(controller.computerUseInstalled.value).toBe(true);
+    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ computerUseInstalled: true });
+  });
+
+  it('requests undetermined notifications through Web Notification and re-reads status', async () => {
+    const { bridge, set } = fakeBridge();
+    const notification = {
+      permission: 'default',
+      requestPermission: vi.fn(async () => {
+        notification.permission = 'granted';
+        set(
+          snapshot({
+            items: [{ id: 'notifications', group: 'app', status: 'granted', action: 'none' }],
+          }),
+        );
+        return 'granted';
+      }),
     };
-    const controller = createSystemPermissionsController({
-      bridge,
-      listPlugins: async () => [],
-      notifications: { syncPermission, requestPermission },
-    });
-    await controller.runAction({ id: 'notifications', status: 'not-determined', action: 'request', requiresRestart: false });
-    expect(requestPermission).toHaveBeenCalledOnce();
+    const controller = createSystemPermissionsController({ bridge, notification });
+    await controller.request('notifications');
+    expect(notification.requestPermission).toHaveBeenCalledOnce();
     expect(bridge.requestSystemPermission).not.toHaveBeenCalled();
-    expect(bridge.getSystemPermissions).toHaveBeenCalledOnce();
-    expect(controller.snapshot.value?.items[0]?.status).toBe('granted');
-    controller.dispose();
+    expect(controller.appItems.value[0]?.status).toBe('granted');
   });
 
-  it('routes request and open-settings actions through the bridge and guards concurrent clicks', async () => {
-    const next = snapshot({ items: [{ id: 'local-network', status: 'granted', action: null, requiresRestart: false }] });
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot()),
-      requestSystemPermission: vi.fn(async () => next),
-      openSystemPermissionSettings: vi.fn(async () => next),
-    };
-    const controller = createSystemPermissionsController({
-      bridge,
-      listPlugins: async () => [],
-      notifications: { syncPermission: () => 'default', requestPermission: async () => 'default' },
-    });
-    const item = { id: 'local-network' as const, status: 'not-determined' as const, action: 'request' as const, requiresRestart: false };
-    await Promise.all([controller.runAction(item), controller.runAction(item)]);
-    expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(1);
-    expect(controller.snapshot.value?.items[0]?.status).toBe('granted');
-    await controller.runAction({ ...item, status: 'denied', action: 'open-settings' });
-    expect(bridge.openSystemPermissionSettings).toHaveBeenCalledTimes(1);
-    await controller.runAction({ ...item, status: 'granted', action: null });
-    expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(1);
-    controller.dispose();
-  });
+  it('delegates non-notification requests and settings jumps with busy serialization', async () => {
+    const { bridge, set } = fakeBridge();
+    let finishRequest!: (value: SystemPermissionsSnapshot) => void;
+    vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
+      () => new Promise((resolve) => { finishRequest = resolve; }),
+    );
+    const controller = createSystemPermissionsController({ bridge });
+    const pending = controller.request('localNetwork');
+    expect(controller.busyId.value).toBe('localNetwork');
+    await controller.openSettings('camera');
+    expect(bridge.openSystemPermissionSettings).not.toHaveBeenCalled();
 
-  it('surfaces bridge errors without losing the previous snapshot', async () => {
-    const bridge = {
-      getSystemPermissions: vi.fn(async () => snapshot()),
-      requestSystemPermission: vi.fn(async () => { throw new Error('probe failed'); }),
-      openSystemPermissionSettings: vi.fn(),
-    };
-    const controller = createSystemPermissionsController({
-      bridge,
-      listPlugins: async () => [],
-      notifications: { syncPermission: () => 'default', requestPermission: async () => 'default' },
-    });
-    await controller.refresh();
-    await controller.runAction({ id: 'local-network', status: 'not-determined', action: 'request', requiresRestart: false });
-    expect(controller.error.value).toBe('probe failed');
-    expect(controller.snapshot.value).not.toBeNull();
+    set(snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'denied', action: 'open-settings' }] }));
+    finishRequest(snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'denied', action: 'open-settings' }] }));
+    await pending;
     expect(controller.busyId.value).toBeNull();
-    controller.dispose();
+
+    await controller.openSettings('localNetwork');
+    expect(bridge.openSystemPermissionSettings).toHaveBeenCalledWith('localNetwork');
+  });
+
+  it('records load and action failures without throwing', async () => {
+    const { bridge } = fakeBridge();
+    vi.mocked(bridge.getSystemPermissions).mockRejectedValueOnce(new Error('ipc down'));
+    const controller = createSystemPermissionsController({ bridge });
+    await controller.refresh();
+    expect(controller.error.value).toBe('load-failed');
+
+    vi.mocked(bridge.openSystemPermissionSettings).mockRejectedValueOnce(new Error('blocked'));
+    await controller.openSettings('camera');
+    expect(controller.error.value).toBe('action-failed');
+    expect(controller.busyId.value).toBeNull();
+  });
+
+  it('ignores stale refresh responses after a newer request completes', async () => {
+    const { bridge } = fakeBridge();
+    let finishOld!: (value: SystemPermissionsSnapshot) => void;
+    vi.mocked(bridge.getSystemPermissions).mockImplementationOnce(
+      () => new Promise((resolve) => { finishOld = resolve; }),
+    );
+    vi.mocked(bridge.requestSystemPermission).mockResolvedValueOnce(
+      snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'granted', action: 'none' }] }),
+    );
+    const controller = createSystemPermissionsController({ bridge });
+    const oldRefresh = controller.refresh();
+    await controller.request('localNetwork');
+    expect(controller.appItems.value[0]?.status).toBe('granted');
+    finishOld(snapshot());
+    await oldRefresh;
+    expect(controller.appItems.value[0]?.status).toBe('granted');
   });
 });

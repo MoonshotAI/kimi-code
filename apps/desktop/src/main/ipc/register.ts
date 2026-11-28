@@ -8,6 +8,6 @@ export function registerIpcHandlers(): void {
   registerWindowShellIpc();
   registerReleaseIpc();
   registerSystemTerminalIpc();
-  registerSystemPermissionsIpc();
   registerBrowserIpc();
+  registerSystemPermissionsIpc();
 }

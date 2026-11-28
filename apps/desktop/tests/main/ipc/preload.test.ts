@@ -104,14 +104,12 @@ const WHITELIST = [
   'getBrowserState',
   'getPathForFile',
   'getScreenshotGuidance',
+  'getSystemPermissions',
   'getUpdateAutoDownload',
   'getUpdateStatus',
   'getVibrancy',
   'getPreventSystemSleep',
   'getPreventSleepState',
-  'getSystemPermissions',
-  'requestSystemPermission',
-  'openSystemPermissionSettings',
   'getRuntimeEnvironmentOverrides',
   'getRemoteControlRestoreState',
   'setRemoteControlRestoreState',
@@ -125,6 +123,7 @@ const WHITELIST = [
   'listOpenInApps',
   'log',
   'reportStartupMilestone',
+  'requestSystemPermission',
   'nativeTerminalInput',
   'nativeTerminalResize',
   'onDeepLinkAuth',
@@ -154,6 +153,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openSystemPermissionSettings',
   'setDockIconChoice',
   'setGlobalShortcut',
   'setGlobalShortcutSuspended',
@@ -281,6 +281,47 @@ describe('kimiDesktop preload bridge', () => {
     }
   });
 
+  it('wires system permission methods with query and response validation', async () => {
+    await import('../../../src/main/ipc/preload');
+    const [, exposed] = expose.mock.calls[0]!;
+    const snapshot = {
+      supported: true,
+      computerUseInstalled: true,
+      items: [
+        { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
+        { id: 'cuAccessibility', group: 'computerUse', status: 'denied', action: 'request' },
+      ],
+    };
+    invoke.mockResolvedValueOnce(snapshot);
+    await expect(
+      exposed.getSystemPermissions({ notificationPermission: 'default', computerUseInstalled: true }),
+    ).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', {
+      notificationPermission: 'default',
+      computerUseInstalled: true,
+    });
+
+    invoke.mockResolvedValueOnce(snapshot);
+    await expect(exposed.requestSystemPermission('localNetwork', { notificationPermission: 'granted' })).resolves.toEqual(
+      snapshot,
+    );
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork', {
+      notificationPermission: 'granted',
+    });
+
+    await exposed.openSystemPermissionSettings('camera');
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'camera');
+
+    invoke.mockClear();
+    await expect(exposed.getSystemPermissions({ notificationPermission: 'bad' })).rejects.toThrow('invalid query');
+    await expect(exposed.requestSystemPermission('fullDiskAccess', {})).rejects.toThrow('invalid request');
+    await expect(exposed.openSystemPermissionSettings('accessibility')).rejects.toThrow('invalid permission');
+    expect(invoke).not.toHaveBeenCalled();
+
+    invoke.mockResolvedValueOnce({ supported: true, computerUseInstalled: false, items: [{ id: 'camera', group: 'computerUse', status: 'granted', action: 'none' }] });
+    await expect(exposed.getSystemPermissions()).rejects.toThrow('invalid response');
+  });
+
   it('wires prevent system sleep methods to their IPC channels', async () => {
     await import('../../../src/main/ipc/preload');
     const [, exposed] = expose.mock.calls[0]!;
@@ -314,33 +355,6 @@ describe('kimiDesktop preload bridge', () => {
     await expect(exposed.setPreventLidSleep(true)).resolves.toEqual({ system: 'prevent-app-suspension', lid: true, lidSupported: true });
     expect(invoke).toHaveBeenCalledWith('kimi:set-prevent-lid-sleep', true);
     await expect(exposed.setPreventLidSleep('yes')).resolves.toEqual({ system: 'allow-sleep', lid: false, lidSupported: false });
-  });
-
-  it('wires system permission methods and validates snapshots', async () => {
-    await import('../../../src/main/ipc/preload');
-    const [, exposed] = expose.mock.calls[0]!;
-    const query = { computerUseInstalled: true, notificationPermission: 'denied' };
-    const snapshot = { platform: 'darwin', computerUseInstalled: true, items: [] };
-
-    invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.getSystemPermissions(query)).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', query);
-
-    invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.requestSystemPermission('local-network', query)).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'local-network', query);
-
-    invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.openSystemPermissionSettings('cu-accessibility', query)).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'cu-accessibility', query);
-
-    invoke.mockResolvedValueOnce({ platform: 'darwin', items: [{ id: 'camera', status: 'bogus' }] });
-    await expect(exposed.getSystemPermissions(query)).rejects.toThrow('invalid response');
-    await expect(exposed.getSystemPermissions(null as never)).resolves.toEqual({
-      platform: process.platform,
-      computerUseInstalled: false,
-      items: [],
-    });
   });
 
   it('wires each whitelisted method to the correct ipcRenderer channel', async () => {

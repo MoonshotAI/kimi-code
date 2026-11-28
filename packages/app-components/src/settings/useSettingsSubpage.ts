@@ -66,7 +66,7 @@ export function useSettingsSubpage<T>(scroller?: () => HTMLElement | null | unde
     fitHeight.value = null;
   }
 
-  if (scroller !== undefined && getCurrentInstance()) {
+  if (getCurrentInstance()) {
     provide(SettingsSubpageHostKey, {
       fit: () => void fit(),
       release,

@@ -1,245 +1,272 @@
-import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SystemPermissionsQuery } from '@moonshot-ai/app-core/system-permissions';
 
 const mocks = vi.hoisted(() => ({
-  mediaStatus: new Map<string, string>(),
-  askForMediaAccess: vi.fn(async (_mediaType: string) => true),
-  getSources: vi.fn(async () => [{ id: 'screen:1' }]),
-  openExternal: vi.fn(async (_url: string) => undefined),
-  probeAvailable: vi.fn(() => true),
-  probeLocalNetwork: vi.fn(async (_timeoutMs?: number): Promise<'granted' | 'denied' | 'unavailable'> => 'granted'),
-  triggerPrompt: vi.fn(async () => undefined),
-  probed: false,
-  getProbed: vi.fn((): boolean => mocks.probed),
-  setProbed: vi.fn((value: boolean) => { mocks.probed = value; }),
-  access: vi.fn(async (_path: string) => undefined),
-  execFileAsync: vi.fn(),
+  access: vi.fn(),
+  execFile: vi.fn(),
+  getMediaAccessStatus: vi.fn(),
+  askForMediaAccess: vi.fn(),
+  getSources: vi.fn(),
+  openExternal: vi.fn(),
+  probeLocalNetworkPermission: vi.fn(),
+  triggerLocalNetworkPermissionPrompt: vi.fn(),
+  warn: vi.fn(),
 }));
 
+vi.mock('node:fs/promises', () => ({ access: mocks.access }));
+vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
 vi.mock('electron', () => ({
-  systemPreferences: {
-    getMediaAccessStatus: vi.fn((mediaType: string) => mocks.mediaStatus.get(mediaType) ?? 'granted'),
-    askForMediaAccess: mocks.askForMediaAccess,
-  },
   desktopCapturer: { getSources: mocks.getSources },
   shell: { openExternal: mocks.openExternal },
+  systemPreferences: {
+    getMediaAccessStatus: mocks.getMediaAccessStatus,
+    askForMediaAccess: mocks.askForMediaAccess,
+  },
+}));
+vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: vi.fn(), warn: mocks.warn } }));
+vi.mock('../../../src/main/system/local-network-permission', () => ({
+  probeLocalNetworkPermission: mocks.probeLocalNetworkPermission,
+  triggerLocalNetworkPermissionPrompt: mocks.triggerLocalNetworkPermissionPrompt,
 }));
 
-vi.mock('../../../src/main/system/local-network', () => ({
-  isLocalNetworkProbeAvailable: mocks.probeAvailable,
-  probeLocalNetworkPermission: mocks.probeLocalNetwork,
-  triggerLocalNetworkPrompt: mocks.triggerPrompt,
-}));
+const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+type Module = typeof import('../../../src/main/system/permissions-service');
+let mod: Module;
 
-vi.mock('../../../src/main/app/ui-state', () => ({
-  getLocalNetworkPermissionProbed: mocks.getProbed,
-  setLocalNetworkPermissionProbed: mocks.setProbed,
-}));
+const CU_BIN = '/Applications/KimiCU.app/Contents/MacOS/kimi-cu';
 
-vi.mock('../../../src/main/diagnostics/log', () => ({
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-}));
-
-vi.mock('node:fs/promises', () => ({
-  access: mocks.access,
-}));
-
-vi.mock('node:child_process', () => ({
-  execFile: Object.assign(vi.fn(), { [promisify.custom]: mocks.execFileAsync }),
-}));
-
-const realPlatform = process.platform;
-let service: typeof import('../../../src/main/system/permissions-service');
-
-function setPlatform(platform: string): void {
-  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+function mockMediaStatus(statuses: Record<string, string>): void {
+  mocks.getMediaAccessStatus.mockImplementation((kind: string) => statuses[kind] ?? 'not-determined');
 }
 
-function query(overrides: Partial<SystemPermissionsQuery> = {}): SystemPermissionsQuery {
-  return { computerUseInstalled: false, notificationPermission: 'default', ...overrides };
+function mockCu(stdout: string | Error): void {
+  mocks.execFile.mockImplementation((_file, _args, _options, callback) => {
+    queueMicrotask(() => {
+      if (stdout instanceof Error) callback(stdout, '');
+      else callback(null, stdout, '');
+    });
+    return { kill: vi.fn() };
+  });
 }
 
 beforeEach(async () => {
   vi.resetModules();
-  service = await import('../../../src/main/system/permissions-service');
-  setPlatform('darwin');
-  mocks.mediaStatus.clear();
-  mocks.probeAvailable.mockReturnValue(true);
-  mocks.probeLocalNetwork.mockResolvedValue('granted');
-  mocks.probed = false;
-  mocks.access.mockResolvedValue(undefined);
-  for (const mock of [
-    mocks.askForMediaAccess,
-    mocks.getSources,
-    mocks.openExternal,
-    mocks.probeLocalNetwork,
-    mocks.triggerPrompt,
-    mocks.setProbed,
-    mocks.access,
-    mocks.execFileAsync,
-  ]) {
-    mock.mockClear();
-  }
+  vi.clearAllMocks();
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  mockMediaStatus({ screen: 'not-determined', microphone: 'not-determined', camera: 'not-determined' });
+  mocks.access.mockRejectedValue(new Error('ENOENT'));
+  mocks.askForMediaAccess.mockResolvedValue(true);
+  mocks.getSources.mockResolvedValue([]);
+  mocks.openExternal.mockResolvedValue(undefined);
+  mocks.probeLocalNetworkPermission.mockResolvedValue('granted');
+  mocks.triggerLocalNetworkPermissionPrompt.mockResolvedValue(undefined);
+  mod = await import('../../../src/main/system/permissions-service');
 });
 
 afterEach(() => {
-  setPlatform(realPlatform);
+  Object.defineProperty(process, 'platform', platform);
 });
 
-describe('parseComputerUsePermissions', () => {
-  it('parses both permissions and permissionStatus lines', () => {
-    expect(service.parseComputerUsePermissions('ok permissions: accessibility=true screenRecording=false')).toEqual({
+describe('permission status mapping', () => {
+  it('maps Electron media access statuses to badges and actions', () => {
+    expect(mod.mapMediaAccessStatus('granted')).toEqual({ status: 'granted', action: 'none' });
+    expect(mod.mapMediaAccessStatus('not-determined')).toEqual({ status: 'not-determined', action: 'request' });
+    expect(mod.mapMediaAccessStatus('denied')).toEqual({ status: 'denied', action: 'open-settings' });
+    expect(mod.mapMediaAccessStatus('restricted')).toEqual({ status: 'restricted', action: 'none' });
+    expect(mod.mapMediaAccessStatus('unexpected')).toEqual({ status: 'unknown', action: 'none' });
+  });
+
+  it('maps Web Notification permission without opening settings while undetermined', () => {
+    expect(mod.mapNotificationPermission('granted')).toEqual({ status: 'granted', action: 'none' });
+    expect(mod.mapNotificationPermission('denied')).toEqual({ status: 'denied', action: 'open-settings' });
+    expect(mod.mapNotificationPermission('default')).toEqual({ status: 'not-determined', action: 'request' });
+    expect(mod.mapNotificationPermission(undefined)).toEqual({ status: 'not-determined', action: 'request' });
+  });
+
+  it('maps local network probe states and keeps unprobed state requestable', () => {
+    expect(mod.mapLocalNetworkProbeStatus(null)).toEqual({ status: 'not-determined', action: 'request' });
+    expect(mod.mapLocalNetworkProbeStatus('not-determined')).toEqual({ status: 'not-determined', action: 'request' });
+    expect(mod.mapLocalNetworkProbeStatus('granted')).toEqual({ status: 'granted', action: 'none' });
+    expect(mod.mapLocalNetworkProbeStatus('denied')).toEqual({ status: 'denied', action: 'open-settings' });
+    expect(mod.mapLocalNetworkProbeStatus('unknown')).toEqual({ status: 'unknown', action: 'open-settings' });
+  });
+
+  it('parses kimi-cu xpc-ping output in both formats', () => {
+    expect(mod.parseKimiCuPermissionStatus('ok permissions: accessibility=true screenRecording=false')).toEqual({
       accessibility: true,
       screenRecording: false,
     });
-    expect(service.parseComputerUsePermissions('permissionStatus: accessibility=false screenRecording=true')).toEqual({
+    expect(mod.parseKimiCuPermissionStatus('permissionStatus: accessibility=false screenRecording=true')).toEqual({
       accessibility: false,
       screenRecording: true,
     });
-    expect(service.parseComputerUsePermissions('unexpected output')).toBeNull();
+    expect(mod.parseKimiCuPermissionStatus('unrecognized')).toBeUndefined();
   });
 });
 
 describe('getSystemPermissions', () => {
-  it('returns no items off macOS', async () => {
-    setPlatform('linux');
-    const snapshot = await service.getSystemPermissions(query({ computerUseInstalled: true }));
-    expect(snapshot).toEqual({ platform: 'linux', computerUseInstalled: false, items: [] });
+  it('returns unsupported outside macOS without querying Electron', async () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    await expect(mod.getSystemPermissions()).resolves.toEqual({
+      supported: false,
+      computerUseInstalled: false,
+      items: [],
+    });
+    expect(mocks.getMediaAccessStatus).not.toHaveBeenCalled();
   });
 
-  it('aggregates host permissions without probing local network before an explicit request', async () => {
-    mocks.mediaStatus.set('screen', 'denied');
-    mocks.mediaStatus.set('microphone', 'not-determined');
-    mocks.mediaStatus.set('camera', 'restricted');
-    const snapshot = await service.getSystemPermissions(query({ notificationPermission: 'denied' }));
-    expect(mocks.probeLocalNetwork).not.toHaveBeenCalled();
+  it('aggregates app permissions without probing local network on passive reads', async () => {
+    mockMediaStatus({ screen: 'denied', microphone: 'granted', camera: 'restricted' });
+    const snapshot = await mod.getSystemPermissions({ notificationPermission: 'denied' });
+    expect(snapshot.supported).toBe(true);
+    expect(snapshot.computerUseInstalled).toBe(false);
     expect(snapshot.items).toEqual([
-      { id: 'local-network', status: 'not-determined', action: 'request', requiresRestart: false },
-      { id: 'screen-recording', status: 'denied', action: 'open-settings', requiresRestart: true },
-      { id: 'microphone', status: 'not-determined', action: 'request', requiresRestart: false },
-      { id: 'camera', status: 'restricted', action: null, requiresRestart: false },
-      { id: 'notifications', status: 'denied', action: 'open-settings', requiresRestart: false },
-      { id: 'files-and-folders', status: 'on-demand', action: 'open-settings', requiresRestart: false },
+      { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
+      { id: 'screenRecording', group: 'app', status: 'denied', action: 'open-settings', requiresRestart: true },
+      { id: 'microphone', group: 'app', status: 'granted', action: 'none' },
+      { id: 'camera', group: 'app', status: 'restricted', action: 'none' },
+      { id: 'notifications', group: 'app', status: 'denied', action: 'open-settings' },
+      { id: 'folders', group: 'app', status: 'on-demand', action: 'open-settings' },
+    ]);
+    expect(mocks.probeLocalNetworkPermission).not.toHaveBeenCalled();
+    expect(mocks.triggerLocalNetworkPermissionPrompt).not.toHaveBeenCalled();
+  });
+
+  it('omits Computer Use rows until the plugin or KimiCU binary is installed', async () => {
+    mockCu('permissions: accessibility=true screenRecording=false');
+    expect(mocks.execFile).not.toHaveBeenCalled();
+
+    const withPlugin = await mod.getSystemPermissions({ computerUseInstalled: true });
+    expect(withPlugin.computerUseInstalled).toBe(true);
+    expect(withPlugin.items.filter((item) => item.group === 'computerUse')).toEqual([
+      { id: 'cuAccessibility', group: 'computerUse', status: 'unknown', action: 'none' },
+      { id: 'cuScreenRecording', group: 'computerUse', status: 'unknown', action: 'none' },
+    ]);
+    expect(mocks.execFile).not.toHaveBeenCalled();
+
+    mocks.access.mockResolvedValue(undefined);
+    const withBinary = await mod.getSystemPermissions();
+    expect(withBinary.computerUseInstalled).toBe(true);
+    expect(mocks.execFile).toHaveBeenCalledWith(
+      CU_BIN,
+      ['xpc-ping'],
+      { timeout: 3_000, windowsHide: true },
+      expect.any(Function),
+    );
+    expect(withBinary.items.filter((item) => item.group === 'computerUse')).toEqual([
+      { id: 'cuAccessibility', group: 'computerUse', status: 'granted', action: 'none' },
+      { id: 'cuScreenRecording', group: 'computerUse', status: 'denied', action: 'request' },
     ]);
   });
 
-  it('probes local network passively after a decision was recorded', async () => {
-    mocks.probed = true;
-    mocks.probeLocalNetwork.mockResolvedValue('denied');
-    const snapshot = await service.getSystemPermissions(query());
-    expect(mocks.probeLocalNetwork).toHaveBeenCalledOnce();
-    expect(snapshot.items[0]).toEqual({ id: 'local-network', status: 'denied', action: 'open-settings', requiresRestart: false });
-  });
-
-  it('reports local network as unavailable when the native module is missing', async () => {
-    mocks.probeAvailable.mockReturnValue(false);
-    const snapshot = await service.getSystemPermissions(query());
-    expect(snapshot.items[0]).toEqual({ id: 'local-network', status: 'unavailable', action: null, requiresRestart: false });
-    expect(mocks.probeLocalNetwork).not.toHaveBeenCalled();
-  });
-
-  it('maps notification default and granted states', async () => {
-    expect((await service.getSystemPermissions(query())).items.find((item) => item.id === 'notifications')).toMatchObject({
-      status: 'not-determined',
-      action: 'request',
-    });
-    expect((await service.getSystemPermissions(query({ notificationPermission: 'granted' }))).items.find((item) => item.id === 'notifications')).toMatchObject({
-      status: 'granted',
-      action: null,
-    });
-  });
-
-  it('includes Computer Use permissions only when the plugin is installed', async () => {
-    mocks.execFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-      expect(args).toEqual(['xpc-ping']);
-      return { stdout: 'permissions: accessibility=true screenRecording=false', stderr: '' };
-    });
-    const withoutCu = await service.getSystemPermissions(query());
-    expect(mocks.execFileAsync).not.toHaveBeenCalled();
-    expect(withoutCu.items.some((item) => item.id.startsWith('cu-'))).toBe(false);
-
-    const withCu = await service.getSystemPermissions(query({ computerUseInstalled: true }));
-    expect(withCu.items.slice(-2)).toEqual([
-      { id: 'cu-accessibility', status: 'granted', action: null, requiresRestart: false },
-      { id: 'cu-screen-recording', status: 'not-determined', action: 'request', requiresRestart: false },
+  it('keeps Computer Use rows actionable when xpc-ping fails', async () => {
+    mocks.access.mockResolvedValue(undefined);
+    mockCu(new Error('xpc timeout'));
+    const snapshot = await mod.getSystemPermissions();
+    expect(snapshot.items.filter((item) => item.group === 'computerUse')).toEqual([
+      { id: 'cuAccessibility', group: 'computerUse', status: 'unknown', action: 'request' },
+      { id: 'cuScreenRecording', group: 'computerUse', status: 'unknown', action: 'request' },
     ]);
-  });
-
-  it('degrades Computer Use permissions when the CLI is missing or fails', async () => {
-    mocks.access.mockRejectedValueOnce(new Error('ENOENT'));
-    const missing = await service.getSystemPermissions(query({ computerUseInstalled: true }));
-    expect(missing.items.slice(-2).map((item) => item.status)).toEqual(['unavailable', 'unavailable']);
-
-    mocks.execFileAsync.mockRejectedValueOnce(new Error('xpc timeout'));
-    const failed = await service.getSystemPermissions(query({ computerUseInstalled: true }));
-    expect(failed.items.slice(-2).map((item) => item.status)).toEqual(['unavailable', 'unavailable']);
+    expect(mocks.warn).toHaveBeenCalledOnce();
   });
 });
 
 describe('requestSystemPermission', () => {
-  it('triggers the zero-traffic prompt on local network request and records the decision', async () => {
-    mocks.probeLocalNetwork.mockResolvedValue('granted');
-    const snapshot = await service.requestSystemPermission('local-network', query());
-    expect(mocks.triggerPrompt).toHaveBeenCalledOnce();
-    expect(mocks.probeLocalNetwork).toHaveBeenCalledWith(8_000);
-    expect(mocks.setProbed).toHaveBeenCalledWith(true);
-    expect(snapshot.items[0]).toMatchObject({ id: 'local-network', status: 'granted', action: null });
-    mocks.probeLocalNetwork.mockClear();
-    await service.getSystemPermissions(query());
-    expect(mocks.probeLocalNetwork).toHaveBeenCalledOnce();
+  it('triggers the zero-traffic prompt and probes local network on explicit request and focus refresh', async () => {
+    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('not-determined');
+    const requested = await mod.requestSystemPermission('localNetwork');
+    expect(mocks.triggerLocalNetworkPermissionPrompt).toHaveBeenCalledOnce();
+    expect(mocks.probeLocalNetworkPermission).toHaveBeenCalledOnce();
+    expect(requested.items[0]).toEqual({ id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' });
+
+    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('denied');
+    const refreshed = await mod.getSystemPermissions();
+    expect(mocks.probeLocalNetworkPermission).toHaveBeenCalledTimes(2);
+    expect(refreshed.items[0]).toEqual({ id: 'localNetwork', group: 'app', status: 'denied', action: 'open-settings' });
   });
 
-  it('does not persist local network probe state when the probe is unavailable', async () => {
-    mocks.probeLocalNetwork.mockResolvedValue('unavailable');
-    const snapshot = await service.requestSystemPermission('local-network', query());
-    expect(mocks.setProbed).not.toHaveBeenCalled();
-    expect(snapshot.items[0]).toMatchObject({ id: 'local-network', status: 'unavailable', action: null });
+  it('deduplicates concurrent local network probes', async () => {
+    let resolveProbe!: (status: 'granted') => void;
+    mocks.probeLocalNetworkPermission.mockImplementation(
+      () => new Promise<'granted'>((resolve) => { resolveProbe = resolve; }),
+    );
+    const first = mod.openSystemPermissionSettings('localNetwork');
+    await first;
+    const a = mod.getSystemPermissions();
+    const b = mod.getSystemPermissions();
+    expect(mocks.probeLocalNetworkPermission).toHaveBeenCalledOnce();
+    resolveProbe('granted');
+    const [sa, sb] = await Promise.all([a, b]);
+    expect(sa.items[0]?.status).toBe('granted');
+    expect(sb.items[0]?.status).toBe('granted');
   });
 
-  it('triggers desktopCapturer only when screen recording is not determined', async () => {
-    mocks.mediaStatus.set('screen', 'not-determined');
-    await service.requestSystemPermission('screen-recording', query());
+  it('requests screen recording via desktopCapturer only when undetermined', async () => {
+    await mod.requestSystemPermission('screenRecording');
+    expect(mocks.getSources).toHaveBeenCalledWith({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+
+    mockMediaStatus({ screen: 'denied' });
+    await mod.requestSystemPermission('screenRecording');
     expect(mocks.getSources).toHaveBeenCalledOnce();
-    mocks.getSources.mockClear();
-    mocks.mediaStatus.set('screen', 'denied');
-    await service.requestSystemPermission('screen-recording', query());
-    expect(mocks.getSources).not.toHaveBeenCalled();
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+    );
   });
 
-  it.each(['microphone', 'camera'] as const)('requests %s access only when not determined', async (mediaType) => {
-    mocks.mediaStatus.set(mediaType, 'not-determined');
-    await service.requestSystemPermission(mediaType, query());
-    expect(mocks.askForMediaAccess).toHaveBeenCalledExactlyOnceWith(mediaType);
-    mocks.askForMediaAccess.mockClear();
-    mocks.mediaStatus.set(mediaType, 'granted');
-    await service.requestSystemPermission(mediaType, query());
-    expect(mocks.askForMediaAccess).not.toHaveBeenCalled();
+  it.each(['microphone', 'camera'] as const)('requests %s via askForMediaAccess when undetermined', async (kind) => {
+    await mod.requestSystemPermission(kind);
+    expect(mocks.askForMediaAccess).toHaveBeenCalledWith(kind);
+
+    mockMediaStatus({ [kind]: 'denied' });
+    await mod.requestSystemPermission(kind);
+    expect(mocks.askForMediaAccess).toHaveBeenCalledOnce();
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      `x-apple.systempreferences:com.apple.preference.security?Privacy_${kind === 'camera' ? 'Camera' : 'Microphone'}`,
+    );
   });
 
-  it('invokes the KimiCU native permission guide for Computer Use requests', async () => {
-    mocks.execFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
-      stdout: args[0] === 'xpc-ping' ? 'permissions: accessibility=true screenRecording=true' : '',
-      stderr: '',
-    }));
-    await service.requestSystemPermission('cu-accessibility', query({ computerUseInstalled: true }));
-    expect(mocks.execFileAsync.mock.calls.map((call) => call[1])).toEqual([
+  it('only opens notification settings from request when already denied', async () => {
+    await mod.requestSystemPermission('notifications', { notificationPermission: 'default' });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+
+    await mod.requestSystemPermission('notifications', { notificationPermission: 'denied' });
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Notifications',
+    );
+  });
+
+  it('opens Files and Folders settings for folder access', async () => {
+    await mod.requestSystemPermission('folders');
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+    );
+  });
+
+  it.each(['cuAccessibility', 'cuScreenRecording'] as const)('invokes KimiCU native permission guide for %s', async (id) => {
+    mocks.access.mockResolvedValue(undefined);
+    mockCu('permissions: accessibility=true screenRecording=true');
+    await mod.requestSystemPermission(id);
+    expect(mocks.execFile).toHaveBeenCalledWith(
+      CU_BIN,
       ['request-permissions', '--ax', '--screen'],
-      ['xpc-ping'],
-    ]);
+      { timeout: 15_000, windowsHide: true },
+      expect.any(Function),
+    );
   });
 });
 
 describe('openSystemPermissionSettings', () => {
-  it.each([
-    ['local-network', 'Privacy_LocalNetwork'],
-    ['screen-recording', 'Privacy_ScreenCapture'],
-    ['microphone', 'Privacy_Microphone'],
-    ['camera', 'Privacy_Camera'],
-    ['notifications', 'com.apple.preference.notifications'],
-    ['files-and-folders', 'Privacy_FilesAndFolders'],
-  ] as const)('opens the macOS pane for %s', async (id, pane) => {
-    await service.openSystemPermissionSettings(id, query());
-    expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(pane));
+  it('opens the macOS privacy pane for each app permission', async () => {
+    for (const id of ['localNetwork', 'screenRecording', 'microphone', 'camera', 'notifications', 'folders'] as const) {
+      await mod.openSystemPermissionSettings(id);
+    }
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Notifications',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+    ]);
   });
 });

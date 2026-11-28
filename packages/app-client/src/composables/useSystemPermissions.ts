@@ -1,152 +1,193 @@
-import { computed, getCurrentScope, onBeforeUnmount, onMounted, ref, shallowRef, type Ref } from 'vue';
+import { computed, getCurrentInstance, onMounted, onUnmounted, ref, toValue, type MaybeRefOrGetter, type Ref } from 'vue';
 import type {
   SystemPermissionId,
   SystemPermissionItem,
   SystemPermissionsQuery,
   SystemPermissionsSnapshot,
-} from '@moonshot-ai/app-core/lib';
+} from '@moonshot-ai/app-core/system-permissions';
 import { getKimiWebApi } from '../client/deps';
-import { notificationsStore } from '../stores/notifications';
+
+export type {
+  SystemPermissionAction,
+  SystemPermissionId,
+  SystemPermissionItem,
+  SystemPermissionsQuery,
+  SystemPermissionsSnapshot,
+  SystemPermissionStatus,
+} from '@moonshot-ai/app-core/system-permissions';
 
 export interface SystemPermissionsBridge {
-  getSystemPermissions: (query: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
-  requestSystemPermission: (id: SystemPermissionId, query: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
-  openSystemPermissionSettings: (id: SystemPermissionId, query: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
+  getSystemPermissions: (query?: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
+  requestSystemPermission: (
+    id: SystemPermissionId,
+    query?: SystemPermissionsQuery,
+  ) => Promise<SystemPermissionsSnapshot>;
+  openSystemPermissionSettings: (id: SystemPermissionId) => Promise<void>;
+}
+
+interface NotificationPermissionSource {
+  permission: string;
+  requestPermission: () => Promise<string>;
+}
+
+interface FocusEventTarget {
+  addEventListener: (type: 'focus', listener: () => void) => void;
+  removeEventListener: (type: 'focus', listener: () => void) => void;
 }
 
 export interface SystemPermissionsControllerOptions {
   bridge?: SystemPermissionsBridge;
-  listPlugins?: () => Promise<Array<{ id: string }>>;
-  notifications?: Pick<ReturnType<typeof notificationsStore>, 'syncPermission' | 'requestPermission'>;
-  focusTarget?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
+  notification?: NotificationPermissionSource;
+  computerUseInstalled?: MaybeRefOrGetter<boolean>;
+  listPlugins?: () => Promise<ReadonlyArray<{ id: string }>>;
+  focusTarget?: FocusEventTarget;
 }
 
 export interface SystemPermissionsController {
-  snapshot: Ref<SystemPermissionsSnapshot | null>;
+  snapshot: Ref<SystemPermissionsSnapshot>;
+  computerUseInstalled: Ref<boolean>;
+  appItems: Ref<SystemPermissionItem[]>;
+  computerUseItems: Ref<SystemPermissionItem[]>;
   loading: Ref<boolean>;
   busyId: Ref<SystemPermissionId | null>;
-  error: Ref<string | null>;
-  hostItems: Ref<SystemPermissionItem[]>;
-  computerUseItems: Ref<SystemPermissionItem[]>;
+  error: Ref<'load-failed' | 'action-failed' | null>;
   refresh: () => Promise<void>;
-  runAction: (item: SystemPermissionItem) => Promise<void>;
-  dispose: () => void;
+  request: (id: SystemPermissionId) => Promise<void>;
+  openSettings: (id: SystemPermissionId) => Promise<void>;
+  start: () => () => void;
 }
 
-const COMPUTER_USE_PLUGIN_ID = 'kimi-cu';
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function readBridge(): SystemPermissionsBridge | undefined {
+  const bridge = (globalThis as { kimiDesktop?: Partial<SystemPermissionsBridge> }).kimiDesktop;
+  if (
+    typeof bridge?.getSystemPermissions !== 'function' ||
+    typeof bridge.requestSystemPermission !== 'function' ||
+    typeof bridge.openSystemPermissionSettings !== 'function'
+  ) {
+    return undefined;
+  }
+  return bridge as SystemPermissionsBridge;
 }
 
-export function createSystemPermissionsController(options: SystemPermissionsControllerOptions = {}): SystemPermissionsController {
-  const snapshot = shallowRef<SystemPermissionsSnapshot | null>(null);
+function readNotification(): NotificationPermissionSource | undefined {
+  return typeof Notification === 'undefined' ? undefined : Notification;
+}
+
+export function createSystemPermissionsController(
+  options: SystemPermissionsControllerOptions = {},
+): SystemPermissionsController {
+  const snapshot = ref<SystemPermissionsSnapshot>({ supported: false, computerUseInstalled: false, items: [] });
+  const computerUseInstalled = ref(false);
   const loading = ref(false);
   const busyId = ref<SystemPermissionId | null>(null);
-  const error = ref<string | null>(null);
-  let generation = 0;
-  let computerUseInstalled = false;
-  let pluginsLoaded = false;
-  let disposed = false;
+  const error = ref<'load-failed' | 'action-failed' | null>(null);
+  let revision = 0;
 
-  const bridge = options.bridge ?? (globalThis as { kimiDesktop?: SystemPermissionsBridge }).kimiDesktop;
-  const listPlugins = options.listPlugins ?? (() => getKimiWebApi().listPlugins());
-  const notifications = options.notifications ?? notificationsStore();
+  const appItems = computed(() => snapshot.value.items.filter((item) => item.group === 'app'));
+  const computerUseItems = computed(() => snapshot.value.items.filter((item) => item.group === 'computerUse'));
 
-  async function buildQuery(forcePlugins = false): Promise<SystemPermissionsQuery> {
-    if (forcePlugins || !pluginsLoaded) {
-      try {
-        const plugins = await listPlugins();
-        computerUseInstalled = plugins.some((plugin) => plugin.id === COMPUTER_USE_PLUGIN_ID);
-      } catch {
-        computerUseInstalled = false;
-      }
-      pluginsLoaded = true;
+  async function currentQuery(): Promise<SystemPermissionsQuery> {
+    const notificationPermission = options.notification?.permission;
+    let installed = toValue(options.computerUseInstalled) === true;
+    if (!installed && options.listPlugins !== undefined) {
+      const plugins = await options.listPlugins().catch(() => []);
+      installed = plugins.some((plugin) => plugin.id === 'kimi-cu');
     }
+    computerUseInstalled.value = installed;
     return {
-      computerUseInstalled,
-      notificationPermission: notifications.syncPermission(),
+      ...(notificationPermission !== undefined ? { notificationPermission } : {}),
+      ...(installed ? { computerUseInstalled: true } : {}),
     };
   }
 
+  function applySnapshot(next: SystemPermissionsSnapshot): void {
+    snapshot.value = next;
+    if (next.computerUseInstalled) computerUseInstalled.value = true;
+  }
+
   async function refresh(): Promise<void> {
-    const current = ++generation;
-    if (bridge?.getSystemPermissions === undefined) {
-      error.value = 'system-permissions: unavailable';
-      return;
-    }
+    const bridge = options.bridge;
+    if (bridge === undefined) return;
+    const requestId = ++revision;
     loading.value = true;
     error.value = null;
     try {
-      const query = await buildQuery(true);
-      const next = await bridge.getSystemPermissions(query);
-      if (disposed || current !== generation) return;
-      snapshot.value = next;
-    } catch (cause) {
-      if (!disposed && current === generation) error.value = errorMessage(cause);
+      const next = await bridge.getSystemPermissions(await currentQuery());
+      if (requestId === revision) applySnapshot(next);
+    } catch {
+      if (requestId === revision) error.value = 'load-failed';
     } finally {
-      if (!disposed && current === generation) loading.value = false;
+      if (requestId === revision) loading.value = false;
     }
   }
 
-  async function runAction(item: SystemPermissionItem): Promise<void> {
-    if (busyId.value !== null || item.action === null) return;
-    busyId.value = item.id;
+  async function request(id: SystemPermissionId): Promise<void> {
+    const bridge = options.bridge;
+    if (bridge === undefined || busyId.value !== null) return;
+    const requestId = ++revision;
+    busyId.value = id;
     error.value = null;
-    const current = ++generation;
     try {
-      if (item.id === 'notifications' && item.action === 'request') {
-        await notifications.requestPermission();
-        await refresh();
-        return;
+      if (id === 'notifications' && options.notification?.permission === 'default') {
+        await options.notification.requestPermission().catch(() => 'denied');
+        const next = await bridge.getSystemPermissions(await currentQuery());
+        if (requestId === revision) applySnapshot(next);
+      } else {
+        const next = await bridge.requestSystemPermission(id, await currentQuery());
+        if (requestId === revision) applySnapshot(next);
       }
-      const query = await buildQuery();
-      const next = item.action === 'request'
-        ? await bridge?.requestSystemPermission(item.id, query)
-        : await bridge?.openSystemPermissionSettings(item.id, query);
-      if (disposed || current !== generation) return;
-      if (next !== undefined) snapshot.value = next;
-    } catch (cause) {
-      if (!disposed && current === generation) error.value = errorMessage(cause);
+    } catch {
+      if (requestId === revision) error.value = 'action-failed';
     } finally {
-      if (busyId.value === item.id) busyId.value = null;
+      if (requestId === revision) busyId.value = null;
     }
   }
 
-  const onFocus = (): void => {
+  async function openSettings(id: SystemPermissionId): Promise<void> {
+    const bridge = options.bridge;
+    if (bridge === undefined || busyId.value !== null) return;
+    busyId.value = id;
+    error.value = null;
+    try {
+      await bridge.openSystemPermissionSettings(id);
+    } catch {
+      error.value = 'action-failed';
+    } finally {
+      busyId.value = null;
+    }
+  }
+
+  function start(): () => void {
     void refresh();
-  };
-
-  options.focusTarget?.addEventListener('focus', onFocus);
-
-  function dispose(): void {
-    disposed = true;
-    generation++;
-    options.focusTarget?.removeEventListener('focus', onFocus);
+    const onFocus = (): void => {
+      void refresh();
+    };
+    options.focusTarget?.addEventListener('focus', onFocus);
+    return () => {
+      revision += 1;
+      options.focusTarget?.removeEventListener('focus', onFocus);
+    };
   }
 
-  if (getCurrentScope() !== undefined) {
-    onMounted(() => void refresh());
-    onBeforeUnmount(dispose);
-  }
-
-  return {
-    snapshot,
-    loading,
-    busyId,
-    error,
-    hostItems: computed(() => snapshot.value?.items.filter((item) => !item.id.startsWith('cu-')) ?? []),
-    computerUseItems: computed(() => snapshot.value?.computerUseInstalled
-      ? snapshot.value.items.filter((item) => item.id.startsWith('cu-'))
-      : []),
-    refresh,
-    runAction,
-    dispose,
-  };
+  return { snapshot, computerUseInstalled, appItems, computerUseItems, loading, busyId, error, refresh, request, openSettings, start };
 }
 
-export function useSystemPermissions(): SystemPermissionsController {
-  return createSystemPermissionsController({
-    focusTarget: typeof window === 'undefined' ? undefined : window,
+export function useSystemPermissions(
+  options: SystemPermissionsControllerOptions = {},
+): SystemPermissionsController {
+  const controller = createSystemPermissionsController({
+    bridge: options.bridge ?? readBridge(),
+    notification: options.notification ?? readNotification(),
+    computerUseInstalled: options.computerUseInstalled,
+    listPlugins: options.listPlugins ?? (() => getKimiWebApi().listPlugins()),
+    focusTarget: options.focusTarget ?? (typeof window === 'undefined' ? undefined : window),
   });
+  if (getCurrentInstance()) {
+    let stop: (() => void) | undefined;
+    onMounted(() => {
+      stop = controller.start();
+    });
+    onUnmounted(() => stop?.());
+  }
+  return controller;
 }
