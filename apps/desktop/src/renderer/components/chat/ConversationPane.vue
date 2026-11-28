@@ -1027,7 +1027,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         v-if="!conversationEmpty || floating !== undefined"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
-        :style="chatDockStyle"
+        :style="floating === undefined ? chatDockStyle : undefined"
         :session-plans="sessionPlans"
         :dock-panel="dockPanel"
         :bash-tasks="bashTasks"
@@ -1194,7 +1194,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   --color-bg: var(--color-composer-bg);
   background: var(--color-composer-bg);
   border: var(--p-hairline) solid var(--color-composer-line);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-composer);
+  corner-shape: var(--corner-shape-composer);
   box-shadow: var(--shadow-lg);
   height: auto;
 }

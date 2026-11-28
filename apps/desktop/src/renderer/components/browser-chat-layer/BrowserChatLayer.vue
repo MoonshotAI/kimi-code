@@ -349,7 +349,8 @@ onBeforeUnmount(() => {
 }
 .bcl-card.clipping {
   overflow: hidden;
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-composer);
+  corner-shape: var(--corner-shape-composer);
 }
 .bcl-card.collapsed {
   height: auto !important;
