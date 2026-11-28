@@ -17,9 +17,8 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderStub } from '../reminder/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
@@ -3529,6 +3528,32 @@ describe('AgentTowerService', () => {
       );
     }
 
+    function publishCoreTurnStarted(turnId: number, origin: PromptSubmitted['origin']): void {
+      publishAsMain(
+        ix,
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.started',
+            turnId,
+            trigger: 'notify',
+            message: {
+              role: 'user',
+              content: [{ type: 'text', text: 'wake' }],
+              attributes: { origin },
+            },
+          },
+        }),
+      );
+      publishAsMain(
+        ix,
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+        }),
+      );
+    }
+
     it('cancels the inbox wake turn for user-initiated prompts', async () => {
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
@@ -3553,14 +3578,7 @@ describe('AgentTowerService', () => {
       for (const [index, origin] of origins.entries()) {
         const wakeTurn = loop.startTurn();
         wakeTurnIds.push(wakeTurn.id);
-        publishAsMain(
-          ix,
-          new TurnStarted({
-            agentId: 'main',
-            turnId: wakeTurn.id,
-            origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-          }),
-        );
+        publishCoreTurnStarted(wakeTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
         publishPrompt(`p${String(index + 1)}`, origin);
         await vi.waitFor(() => {
           expect(loop.cancels).toHaveLength(index + 1);
@@ -3576,25 +3594,11 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const cronTurn = loop.startTurn();
-      publishAsMain(
-        ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: cronTurn.id,
-          origin: { kind: 'injection', variant: 'cron' },
-        }),
-      );
+      publishCoreTurnStarted(cronTurn.id, { kind: 'injection', variant: 'cron' });
       publishPrompt('p1', { kind: 'user' });
 
       const wakeTurn = loop.startTurn();
-      publishAsMain(
-        ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: wakeTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-        }),
-      );
+      publishCoreTurnStarted(wakeTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
       publishPrompt('p2', {
         kind: 'task',
         taskId: 'task-1',
@@ -3621,26 +3625,18 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const wakeTurn = loop.startTurn();
+      publishCoreTurnStarted(wakeTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
       publishAsMain(
         ix,
-        new TurnStarted({
+        new CoreLoopEvent({
           agentId: 'main',
-          turnId: wakeTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
+          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
         }),
       );
-      publishAsMain(ix, new TurnEnded({ agentId: 'main', turnId: wakeTurn.id, reason: 'completed' }));
       publishPrompt('p1', { kind: 'user' });
 
       const barrierTurn = loop.startTurn();
-      publishAsMain(
-        ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: barrierTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-        }),
-      );
+      publishCoreTurnStarted(barrierTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
       publishPrompt('barrier', { kind: 'user' });
       await vi.waitFor(() => {
         expect(loop.cancels).not.toEqual([]);
