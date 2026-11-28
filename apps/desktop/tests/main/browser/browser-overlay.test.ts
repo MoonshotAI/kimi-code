@@ -1153,26 +1153,6 @@ it('measures content-sized menus against the window without moving an open menu 
   destroyBrowserOverlay();
 });
 
-it('caps content-sized menus at the requested maxWidth while preserving shorter content widths', () => {
-  destroyBrowserOverlay();
-  mocks.FakeWebContentsView.instances = [];
-  const host = createHost(1120, 800);
-  attachBrowserOverlayWindow(host as never);
-  const menu = { ...request, width: 220, maxWidth: 360, autoWidth: true, placement: 'top-start' as const, anchor: { x: 372, y: 550, width: 100, height: 32 } };
-  expect(asBrowserOverlayMenuRequest(menu)?.maxWidth).toBe(360);
-  openBrowserOverlayMenu(menu);
-  const view = mocks.FakeWebContentsView.instances[0]!;
-  markBrowserOverlayReady(view.webContents as never);
-  expect(view.webContents.send).toHaveBeenCalledWith(
-    IPC.browserOverlayConfig,
-    expect.objectContaining({ width: 360, maxWidth: 360, minWidth: 220, autoWidth: true }),
-  );
-  showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 360, height: 195 });
-  expect(view.bounds.width).toBe(360 + 24);
-  expect(view.bounds.x + 12).toBe(372);
-  destroyBrowserOverlay();
-});
-
 it('retains the complete shadow gutter when a menu fills the available width', () => {
   const bounds = browserOverlayBounds({ contentWidth: 700, contentHeight: 600, config: { ...request, kind: 'menu', requestId: 1, anchor: { x: 0, y: 500, width: 20, height: 20 } }, cardWidth: 676, cardHeight: 120 });
   expect(bounds.x).toBe(0);

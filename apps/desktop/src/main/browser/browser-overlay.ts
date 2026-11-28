@@ -199,7 +199,7 @@ function flushConfig(entry: BrowserOverlayEntry): void {
         entry.view.setBounds({ x: 0, y: 0, width: Math.ceil(provisionalWidth * entry.zoom), height: Math.ceil(provisionalHeight * entry.zoom) });
       }
     } else {
-      const maxWidth = Math.max(1, Math.min(current.maxWidth ?? contentWidth, contentWidth - BROWSER_OVERLAY_GUTTER * 2));
+      const maxWidth = Math.max(1, contentWidth - BROWSER_OVERLAY_GUTTER * 2);
       current.minWidth = Math.min(current.minWidth ?? current.width ?? 220, maxWidth);
       current.width = current.autoWidth === true ? maxWidth : current.minWidth;
       current.maxHeight = Math.max(

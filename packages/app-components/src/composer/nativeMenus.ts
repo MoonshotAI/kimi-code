@@ -17,7 +17,6 @@ export interface ComposerNativeMenuHost {
     modelMenu?(): QuickModelMenuPayload;
     footerStart?(): number;
     width: number;
-    maxWidth?: number;
     maxHeight?: number;
     autoWidth?: boolean;
     placement: 'top-start' | 'top-end';

@@ -42,7 +42,6 @@ const MenuItem = Type.Union([
 const MenuFields = {
   menuId: Id, anchor: BrowserBoundsSchema, placement: Type.Optional(Placement), initialFocus: Type.Optional(InitialFocus),
   offset: Type.Optional(Type.Number({ minimum: -16, maximum: 32 })), width: Type.Optional(Type.Number({ minimum: 180 })),
-  maxWidth: Type.Optional(Type.Number({ minimum: 180, maximum: 4096 })),
   maxHeight: Type.Optional(Type.Integer({ minimum: 1, maximum: 4096 })),
   autoWidth: OptionalFlag, preserveFocus: OptionalFlag, submitOnCtrlEnter: OptionalFlag, items: Type.Array(MenuItem, { minItems: 0, maxItems: 2048 }),
   footerStart: Type.Optional(Type.Integer({ minimum: 0 })), query: Type.Optional(Type.String({ maxLength: 1024 })),
@@ -233,7 +232,6 @@ export function asBrowserOverlayMenuRequest(value: unknown): BrowserOverlayMenuR
     menuId: request.menuId, anchor, items, placement: request.placement ?? 'bottom-end',
     offset: Math.round(request.offset ?? 4), width: Math.round(request.width ?? 220),
     ...(modelMenu === undefined ? {} : { modelMenu }),
-    ...(request.maxWidth === undefined ? {} : { maxWidth: Math.round(request.maxWidth) }),
     ...(request.maxHeight === undefined ? {} : { maxHeight: request.maxHeight }),
     ...(request.refresh === true ? { refresh: true } : {}),
     ...(request.initialFocus === undefined ? {} : { initialFocus: request.initialFocus }),

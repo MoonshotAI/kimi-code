@@ -85,13 +85,25 @@ const menuUsesIconGutter = computed(
     ),
 );
 
+const DESCRIPTION_MENU_MAX_WIDTH = 360;
+
+const menuMaxWidth = computed(() => {
+  const current = config.value;
+  if (current?.kind !== 'menu') return '';
+  const width = current.width ?? 220;
+  const wrapsDescriptions =
+    current.autoWidth === true &&
+    current.items.some((item) => item.kind === 'item' && item.description !== undefined);
+  return `${wrapsDescriptions ? Math.min(width, DESCRIPTION_MENU_MAX_WIDTH) : width}px`;
+});
+
 const menuStyle = computed<Record<string, string>>(() => {
   const placement = resolvedPlacement.value;
   const opensUp = placement.startsWith('top-');
   const alignEnd = placement.endsWith('-end');
   return {
     width: config.value?.kind === 'menu' && config.value.autoWidth ? 'max-content' : `${config.value?.kind === 'menu' ? config.value.width ?? 220 : 220}px`,
-    maxWidth: config.value?.kind === 'menu' ? `${config.value.width ?? 220}px` : '',
+    maxWidth: menuMaxWidth.value,
     minWidth: config.value?.kind === 'menu' ? `${config.value.minWidth ?? 180}px` : '',
     maxHeight: config.value?.kind === 'menu' && config.value.maxHeight !== undefined ? `${config.value.maxHeight}px` : '',
     transformOrigin: `${opensUp ? 'bottom' : 'top'} ${alignEnd ? 'right' : 'left'}`,

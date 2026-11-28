@@ -3338,7 +3338,7 @@ const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(op
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
 })));
 const nativePermissionMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-permission`, width: 220, maxWidth: PERMISSION_MENU_MAX_WIDTH, autoWidth: true, placement: 'top-start',
+  id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
   onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
