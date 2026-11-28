@@ -25,6 +25,7 @@ export interface TranscriptScrollOptions {
   sessionId: () => string | undefined;
   touch?: () => boolean;
   dockFadePx?: number;
+  dockOverlaysContent?: () => boolean;
   controller?: Partial<ScrollOptions>;
 }
 
@@ -119,6 +120,12 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     }
   }
 
+  function padContentForDock(): void {
+    const wrap = scroller.value?.firstElementChild;
+    if (!(wrap instanceof HTMLElement)) return;
+    wrap.style.paddingBottom = options.dockOverlaysContent?.() === false ? '' : `${published.dockHeight + dockFadePx}px`;
+  }
+
   function applyLayout(layout: TranscriptLayout): void {
     inLayout = true;
     queueMicrotask(() => {
@@ -127,8 +134,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     const el = scroller.value;
     if (layout.dockHeight !== published.dockHeight) {
       published.dockHeight = layout.dockHeight;
-      const wrap = el?.firstElementChild;
-      if (wrap instanceof HTMLElement) wrap.style.paddingBottom = `${layout.dockHeight + dockFadePx}px`;
+      padContentForDock();
       schedulePublish();
     }
     if (el) {
@@ -296,6 +302,8 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     snapshots.set(key, snapshot);
     while (snapshots.size > SNAPSHOT_LIMIT) snapshots.delete(snapshots.keys().next().value!);
   }
+
+  if (options.dockOverlaysContent) watch(options.dockOverlaysContent, padContentForDock, { flush: 'post' });
 
   watch(options.sessionId, (next, previous) => {
     const current = controller.value;

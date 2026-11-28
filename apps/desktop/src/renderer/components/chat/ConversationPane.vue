@@ -522,6 +522,7 @@ const {
 } = useTranscriptScrollBinding({
   sessionId: () => props.sessionId,
   mobile: () => props.mobile,
+  dockOverlaysContent: () => props.floating === undefined,
   turns,
   hasMoreMessages,
   loadingMore,
@@ -1070,7 +1071,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         <button
           v-if="showPill && turns.length > 0"
           class="newmsg-pill"
-          :style="{ bottom: `${floating === undefined ? dockHeight + 12 : 12}px` }"
+          :style="{ bottom: `${dockHeight + 12}px` }"
           :aria-label="t('conversation.jumpToLatestAria')"
           @click="scrollToBottom(true)"
         >
