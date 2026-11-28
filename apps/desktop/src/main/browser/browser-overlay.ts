@@ -38,6 +38,7 @@ import { rendererDevBase } from '../app/protocol';
 const PROVISIONAL_HEIGHT = 720;
 const VIEWPORT_MARGIN = 8;
 export const MODEL_OVERLAY_MENU_WIDTH = 240;
+export const MODEL_OVERLAY_MENU_MAX_WIDTH = 360;
 export const MODEL_OVERLAY_MAX_HEIGHT = 480;
 export const MODEL_OVERLAY_ANCHOR_OFFSET = 8;
 export const MODEL_OVERLAY_FLYOUT_RESERVE_X = 244;
@@ -453,6 +454,7 @@ export interface BrowserModelOverlayLayoutInput {
   contentWidth: number;
   contentHeight: number;
   anchor: Rectangle;
+  menuWidth: number;
   menuHeight: number;
 }
 
@@ -465,7 +467,11 @@ export interface BrowserModelOverlayLayout {
 
 export function browserModelOverlayLayout(input: BrowserModelOverlayLayoutInput): BrowserModelOverlayLayout {
   const { contentWidth, contentHeight, anchor } = input;
-  const menuWidth = MODEL_OVERLAY_MENU_WIDTH;
+  const menuWidth = Math.min(
+    Math.max(MODEL_OVERLAY_MENU_WIDTH, Math.ceil(input.menuWidth)),
+    MODEL_OVERLAY_MENU_MAX_WIDTH,
+    Math.max(1, contentWidth - VIEWPORT_MARGIN * 2),
+  );
   const maxHeight = modelOverlayMaxHeight(anchor.y, contentHeight);
   const menuHeight = Math.max(1, Math.min(input.menuHeight, maxHeight));
   const maxMenuX = Math.max(VIEWPORT_MARGIN, contentWidth - VIEWPORT_MARGIN - menuWidth);
@@ -533,6 +539,7 @@ export function showBrowserOverlayRendered(
       contentWidth: (contentSize[0] ?? 0) / zoom,
       contentHeight: (contentSize[1] ?? 0) / zoom,
       anchor: current.anchor,
+      menuWidth: rendered.width,
       menuHeight: rendered.height,
     });
     const { x, y, width, height } = modelLayout.bounds;

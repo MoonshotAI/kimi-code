@@ -77,6 +77,10 @@ function rows(selector = '.mqm .mqm-scroll .mqm-row, .mqm > .mqm-actions .mqm-ro
 beforeEach(() => {
   vi.useFakeTimers();
   HTMLElement.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
   actions = [];
   dismissed = 0;
   host = document.createElement('div');
@@ -88,6 +92,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -421,6 +426,37 @@ describe('ModelQuickMenu states', () => {
     expect(host.querySelector('.mqm-flyout')).not.toBeNull();
     expect(flyout.style.top).toBe('38px');
     expect(menuTop + Number.parseFloat(flyout.style.top) + 292).toBeLessThanOrEqual(892);
+  });
+
+  it('sizes the menu from measured model names with a 240px floor and 360px cap', async () => {
+    mountMenu(initialState());
+    const menu = host.querySelector<HTMLElement>('.mqm')!;
+    await nextTick();
+    expect(menu.style.width).toBe('240px');
+
+    const mediumModel: AppModel = {
+      id: 'free-tokens/medium',
+      provider: 'free-tokens',
+      model: 'medium',
+      displayName: 'Coding Model Pro 1124',
+      maxContextSize: 262144,
+      capabilities: ['thinking', 'tool_use'],
+      supportEfforts: ['high', 'max'],
+    };
+    menuProps.state = initialState({ models: [...kimiModels, mediumModel] });
+    await nextTick();
+    const mediumWidth = Number.parseFloat(menu.style.width);
+    expect(mediumWidth).toBeGreaterThan(240);
+    expect(mediumWidth).toBeLessThan(360);
+
+    const extremeModel: AppModel = {
+      ...mediumModel,
+      id: 'free-tokens/extreme',
+      displayName: 'Coding Model Pro 1124 Experimental Ultra Long Name Extended Edition With Extra Verbose Alias Suffix',
+    };
+    menuProps.state = initialState({ models: [...kimiModels, extremeModel] });
+    await nextTick();
+    expect(menu.style.width).toBe('360px');
   });
 
   it('falls back to a single scrollable upper body when maxHeight cannot fit the fixed chrome', () => {
