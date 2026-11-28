@@ -497,7 +497,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`setPermissionMode() asked for ${name}, but that is already the permission mode.\n${await this.describe()}`);
     }
     await this.press('setPermissionMode()', current, this.modeButton(current));
-    const choice = (await this.menus()).getByRole('menuitemradio', { name: startingWith(name) });
+    const menuPage = await this.menus();
+    const menu = menuPage.locator('.browser-overlay-menu, .perm-dropdown').first();
+    const choice = menuPage.getByRole('menuitemradio', { name: startingWith(name) });
+    await this.wait('the permission menu to stay within 360px', async () => {
+      if (!(await menu.isVisible())) return undefined;
+      const box = await menu.boundingBox();
+      return box !== null && box.width <= 360 ? true : undefined;
+    });
     await this.press('setPermissionMode()', name, choice);
     await this.wait(`the permission mode button to show ${name}`, async () => ((await this.modeButton(name).isVisible()) && !(await choice.isVisible()) ? true : undefined));
   }
