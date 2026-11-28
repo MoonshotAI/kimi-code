@@ -3875,6 +3875,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               :snapshot="ctxSnapshot"
               :ctx-used="status.ctxUsed"
               :ctx-max="status.ctxMax"
+              :loop-control="client.config?.value?.loopControl"
               :loading="ctxLoading"
               :error="ctxError"
               :can-compact="canCompactContext"

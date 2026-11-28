@@ -2,52 +2,57 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, SegmentedControl, Select, Spinner } from '@moonshot-ai/app-ui';
-import { basename, copyTextToClipboard, formatTokenEstimate, formatTokens } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, formatTokens } from '@moonshot-ai/app-core/lib';
 import type {
   SessionContextExchangeDetail,
   SessionContextExchangeSummary,
-  SessionContextLifecycleEvent,
   SessionContextProfilerItem,
 } from '@moonshot-ai/app-core/api';
 import JsonTree from './JsonTree.vue';
 import {
-  formatDurationMs,
   formatSignedTokens,
-  localizeLifecycleEvent,
   presentProfilerItem,
   type InspectableEntity,
   type PresentedProfilerItem,
 } from './contextProfilerHelpers';
 
-const props = defineProps<{
-  tab: 'delta' | 'events' | 'files' | 'wire';
-  detail: SessionContextExchangeDetail;
-  events: SessionContextLifecycleEvent[];
-  exchanges?: SessionContextExchangeSummary[];
-  compareBaseId?: string | null;
-  isCustomCompare?: boolean;
-  compareLoading?: boolean;
-}>();
+const NONE_COMPARE_VALUE = '__none__';
+
+const props = withDefaults(
+  defineProps<{
+    tab?: 'delta' | 'wire';
+    detail: SessionContextExchangeDetail;
+    exchanges?: readonly SessionContextExchangeSummary[];
+    compareBaseId?: string | null;
+    isCustomCompare?: boolean;
+    compareLoading?: boolean;
+    searchQuery?: string;
+  }>(),
+  {
+    tab: 'wire',
+    compareBaseId: null,
+    isCustomCompare: false,
+    compareLoading: false,
+    searchQuery: '',
+  },
+);
 
 const emit = defineEmits<{
-  jumpExchange: [exchangeId: string];
   inspect: [entities: InspectableEntity[], index: number];
+  jumpExchange: [exchangeId: string];
   selectComparePair: [baseId: string | null, targetId: string];
   resetCompareBase: [];
+  'update:searchQuery': [val: string];
 }>();
 
 const { t } = useI18n();
 
-const eventFilter = ref<'all' | 'compaction' | 'injection' | 'skill' | 'tools_model' | 'cache_retry'>('all');
 const wireSide = ref<'request' | 'response'>('request');
 const wireFocus = ref<'all' | 'params' | 'messages' | 'tools'>('all');
 const wireCopyState = ref<'idle' | 'copied'>('idle');
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
-function openDeltaItem(items: readonly SessionContextProfilerItem[], idx: number): void {
-  const entities: InspectableEntity[] = items.map((item) => ({ kind: 'item', item }));
-  emit('inspect', entities, idx);
-}
+const normalizedQuery = computed(() => props.searchQuery.trim().toLowerCase());
 
 function deltaItemLabel(item: SessionContextProfilerItem): PresentedProfilerItem {
   return presentProfilerItem(item, (key, params) =>
@@ -55,10 +60,31 @@ function deltaItemLabel(item: SessionContextProfilerItem): PresentedProfilerItem
   );
 }
 
-function localizedEvent(ev: SessionContextLifecycleEvent): { title: string; detail?: string } {
-  return localizeLifecycleEvent(ev, (key, params) =>
-    typeof params === 'string' ? t(key, params) : t(key, params ?? {}),
+function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number): string {
+  return `${prefix}:${idx}:${item.id}:${item.hash}`;
+}
+
+function openDeltaItem(list: readonly SessionContextProfilerItem[], idx: number): void {
+  emit(
+    'inspect',
+    list.map((item) => ({ kind: 'item' as const, item })),
+    idx,
   );
+}
+
+function matchesDeltaItem(item: SessionContextProfilerItem, q: string): boolean {
+  if (!q) return true;
+  const roleLabel = t(`inspector.role.${item.role}`, item.role).toLowerCase();
+  if (item.role.toLowerCase().includes(q) || roleLabel.includes(q)) return true;
+  if (item.title.toLowerCase().includes(q) || item.preview.toLowerCase().includes(q)) return true;
+  if (item.name && item.name.toLowerCase().includes(q)) return true;
+  if (item.tool_meta?.file_path?.toLowerCase().includes(q)) return true;
+  if (item.tool_meta?.command?.toLowerCase().includes(q)) return true;
+  const pres = deltaItemLabel(item);
+  if (pres.codeLabel?.toLowerCase().includes(q)) return true;
+  if (pres.primaryText?.toLowerCase().includes(q)) return true;
+  if (pres.secondaryText?.toLowerCase().includes(q)) return true;
+  return false;
 }
 
 const systemDeltaTokens = computed(() => {
@@ -86,19 +112,55 @@ const baselineMessagesTokens = computed(() =>
   baselineConversationItems.value.reduce((s, it) => s + it.tokens, 0),
 );
 
-const NONE_COMPARE_VALUE = '__none__';
+const filteredBaselineItems = computed(() => {
+  const q = normalizedQuery.value;
+  if (!q) return baselineConversationItems.value;
+  return baselineConversationItems.value.filter((item) => matchesDeltaItem(item, q));
+});
 
-function formatCompareOptionLabel(ex: SessionContextExchangeSummary): string {
-  if (ex.kind === 'next') return `${t('inspector.profiler.nextPreviewShort')} · ${formatTokens(ex.tokens.input)}`;
-  const seq = ex.seq ?? 1;
-  const tag =
-    ex.turn_id !== undefined && ex.step !== undefined
-      ? `#${seq} · ${t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: ex.step })}`
-      : `#${seq}`;
-  return `${tag} · ${formatTokens(ex.tokens.input)}`;
-}
+const filteredAddedItems = computed(() => {
+  const list = props.detail.delta?.added_items ?? [];
+  const q = normalizedQuery.value;
+  if (!q) return list;
+  return list.filter((item) => matchesDeltaItem(item, q));
+});
+
+const filteredRemovedItems = computed(() => {
+  const list = props.detail.delta?.removed_items ?? [];
+  const q = normalizedQuery.value;
+  if (!q) return list;
+  return list.filter((item) => matchesDeltaItem(item, q));
+});
 
 const exchangeList = computed(() => props.exchanges ?? []);
+
+const turnStepCounts = computed(() => {
+  const counts = new Map<number, number>();
+  for (const ex of exchangeList.value) {
+    if (ex.kind === 'next' || ex.kind === 'compaction' || ex.turn_id === undefined) {
+      continue;
+    }
+    counts.set(ex.turn_id, (counts.get(ex.turn_id) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function formatCompareOptionLabel(ex: SessionContextExchangeSummary): string {
+  if (ex.kind === 'next') {
+    return `${t('inspector.profiler.nextPreviewShort')} · ${formatTokens(ex.tokens.input)}`;
+  }
+  const seq = ex.seq ?? 1;
+  let tag = `#${seq}`;
+  if (ex.turn_id !== undefined) {
+    const turnSteps = turnStepCounts.value.get(ex.turn_id) ?? 1;
+    const loc =
+      turnSteps <= 1 || ex.step === undefined
+        ? t('inspector.profiler.requestTurnOnly', { turn: ex.turn_id })
+        : t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: ex.step });
+    tag = `#${seq} · ${loc}`;
+  }
+  return `${tag} · ${formatTokens(ex.tokens.input)}`;
+}
 
 const targetExchangeIndex = computed(() =>
   exchangeList.value.findIndex((ex) => ex.id === props.detail.exchange.id),
@@ -154,6 +216,27 @@ const compareStepSpan = computed(() => {
   return 1;
 });
 
+const cacheBreakSummaryText = computed(() => {
+  const cb = props.detail.exchange.cache_break;
+  if (!cb) return '';
+  const prevTotal = props.detail.delta?.previous_input_tokens ?? 0;
+  const currTotal = props.detail.exchange.tokens.input;
+  if (prevTotal > 0 && currTotal > 0) {
+    const prevPct = Math.min(100, Math.round((cb.prev_cache_read / prevTotal) * 100));
+    const currPct = Math.min(100, Math.round((cb.curr_cache_read / currTotal) * 100));
+    return t('inspector.profiler.cacheBreakRateSummary', {
+      prevPct,
+      currPct,
+      curr: formatTokens(cb.curr_cache_read),
+      total: formatTokens(currTotal),
+    });
+  }
+  return t('inspector.profiler.cacheBreakSummary', {
+    prev: formatTokens(cb.prev_cache_read),
+    curr: formatTokens(cb.curr_cache_read),
+  });
+});
+
 function handleCompareBaseChange(val: string): void {
   if (val === NONE_COMPARE_VALUE) {
     emit('resetCompareBase');
@@ -194,45 +277,6 @@ function handleCompareTargetChange(val: string): void {
     }
   }
   emit('selectComparePair', null, val);
-}
-
-const eventFilterOptions = computed(() => [
-  { value: 'all', label: t('inspector.profiler.eventAll') },
-  { value: 'compaction', label: t('inspector.profiler.eventCompaction') },
-  { value: 'injection', label: t('inspector.profiler.eventInjection') },
-  { value: 'skill', label: t('inspector.profiler.eventSkill') },
-  { value: 'tools_model', label: t('inspector.profiler.eventToolsModel') },
-  { value: 'cache_retry', label: t('inspector.profiler.eventCacheRetry') },
-]);
-
-const filteredEvents = computed(() => {
-  const f = eventFilter.value;
-  if (f === 'all') return props.events;
-  return props.events.filter((ev) => {
-    if (f === 'compaction') return ev.kind === 'compaction';
-    if (f === 'injection') return ev.kind === 'injection';
-    if (f === 'skill') return ev.kind === 'skill';
-    if (f === 'tools_model') return ev.kind === 'tools_changed' || ev.kind === 'model_switched';
-    return ev.kind === 'cache_break' || ev.kind === 'retry_or_recovery';
-  });
-});
-
-function eventBadgeVariant(kind: SessionContextLifecycleEvent['kind']): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
-  if (kind === 'compaction') return 'success';
-  if (kind === 'cache_break') return 'warning';
-  if (kind === 'retry_or_recovery') return 'danger';
-  if (kind === 'skill') return 'info';
-  return 'neutral';
-}
-
-const maxFileTokens = computed(() =>
-  Math.max(1, ...props.detail.files.map((f) => f.tokens)),
-);
-
-function dirPrefix(filePath: string): string {
-  const base = basename(filePath);
-  if (filePath.length <= base.length) return '';
-  return filePath.slice(0, filePath.length - base.length);
 }
 
 const hasResponseMeta = computed(() => Boolean(props.detail.response_meta));
@@ -291,8 +335,59 @@ const focusedWireValue = computed<unknown>(() => {
   return wb;
 });
 
+function filterJsonNode(node: unknown, q: string): { matched: boolean; value: unknown } {
+  if (node === null || node === undefined) {
+    return { matched: String(node).toLowerCase().includes(q), value: node };
+  }
+  if (typeof node !== 'object') {
+    return { matched: String(node).toLowerCase().includes(q), value: node };
+  }
+  if (Array.isArray(node)) {
+    const indexed: Record<string, unknown> = {};
+    let anyMatch = false;
+    node.forEach((item, idx) => {
+      const keyLabel = `[${idx}]`;
+      if (keyLabel.includes(q)) {
+        indexed[keyLabel] = item;
+        anyMatch = true;
+        return;
+      }
+      const res = filterJsonNode(item, q);
+      if (res.matched) {
+        indexed[keyLabel] = res.value;
+        anyMatch = true;
+      }
+    });
+    return { matched: anyMatch, value: indexed };
+  }
+  const out: Record<string, unknown> = {};
+  let anyMatch = false;
+  for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+    if (key.toLowerCase().includes(q)) {
+      out[key] = val;
+      anyMatch = true;
+      continue;
+    }
+    const res = filterJsonNode(val, q);
+    if (res.matched) {
+      out[key] = res.value;
+      anyMatch = true;
+    }
+  }
+  return { matched: anyMatch, value: out };
+}
+
+const filteredWireResult = computed(() => {
+  const base = focusedWireValue.value;
+  if (!base) return { hasPayload: false, matched: false, value: null as unknown };
+  const q = normalizedQuery.value;
+  if (!q) return { hasPayload: true, matched: true, value: base };
+  const res = filterJsonNode(base, q);
+  return { hasPayload: true, matched: res.matched, value: res.value };
+});
+
 async function copyWireJson(): Promise<void> {
-  const target = focusedWireValue.value;
+  const target = filteredWireResult.value.matched ? filteredWireResult.value.value : focusedWireValue.value;
   if (!target) return;
   const ok = await copyTextToClipboard(JSON.stringify(target, null, 2));
   if (!ok) return;
@@ -301,10 +396,6 @@ async function copyWireJson(): Promise<void> {
   copyTimer = setTimeout(() => {
     wireCopyState.value = 'idle';
   }, 1500);
-}
-
-function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number): string {
-  return `${prefix}-${item.id}-${idx}`;
 }
 
 onBeforeUnmount(() => clearTimeout(copyTimer));
@@ -376,23 +467,23 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
           </div>
         </div>
 
-        <section v-if="baselineConversationItems.length > 0" class="delta-section">
+        <section v-if="filteredBaselineItems.length > 0" class="delta-section">
           <div class="delta-sec-head is-added">
-            <span>{{ t('inspector.profiler.initialItemsTitle', { n: baselineConversationItems.length }) }}</span>
+            <span>{{ t('inspector.profiler.initialItemsTitle', { n: filteredBaselineItems.length }) }}</span>
             <span class="delta-sec-sum">
-              +{{ formatTokens(baselineMessagesTokens) }}
+              +{{ formatTokens(filteredBaselineItems.reduce((s, i) => s + i.tokens, 0)) }}
             </span>
           </div>
           <div class="delta-rows">
             <button
-              v-for="(item, idx) in baselineConversationItems"
+              v-for="(item, idx) in filteredBaselineItems"
               :key="itemKey('init', item, idx)"
               type="button"
               class="delta-item-row"
               :data-context-role="item.role"
-              @click="openDeltaItem(baselineConversationItems, idx)"
+              @click="openDeltaItem(filteredBaselineItems, idx)"
             >
-              <span class="role-dot" />
+              <span class="role-dot" aria-hidden="true" />
               <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
               <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
                 <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
@@ -403,6 +494,17 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
             </button>
           </div>
         </section>
+
+        <div v-else-if="normalizedQuery && baselineConversationItems.length > 0" class="diag-empty">
+          <span>{{ t('inspector.noMatches') }}</span>
+          <button
+            type="button"
+            class="reset-filter-btn"
+            @click="emit('update:searchQuery', '')"
+          >
+            {{ t('inspector.clearFilter') }}
+          </button>
+        </div>
 
         <div v-else class="diag-empty">
           {{ t('inspector.profiler.noDeltaItems') }}
@@ -479,14 +581,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
         <div v-if="detail.exchange.cache_break && !isCustomCompare" class="diag-card cache-break-card">
           <div class="cb-head">
             <Icon name="warning" size="sm" class="cb-icon" />
-            <span>
-              {{
-                t('inspector.profiler.cacheBreakSummary', {
-                  prev: formatTokens(detail.exchange.cache_break.prev_cache_read),
-                  curr: formatTokens(detail.exchange.cache_break.curr_cache_read),
-                })
-              }}
-            </span>
+            <span>{{ cacheBreakSummaryText }}</span>
             <span class="cb-reason">
               · {{ t(`inspector.profiler.cacheBreakReason.${detail.exchange.cache_break.reason}`) }}
             </span>
@@ -532,23 +627,23 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
           </div>
         </div>
 
-        <section v-if="detail.delta.added_items.length > 0" class="delta-section">
+        <section v-if="filteredAddedItems.length > 0" class="delta-section">
           <div class="delta-sec-head is-added">
-            <span>+ {{ t('inspector.profiler.addedItemsTitle', { n: detail.delta.added_items.length }) }}</span>
+            <span>+ {{ t('inspector.profiler.addedItemsTitle', { n: filteredAddedItems.length }) }}</span>
             <span class="delta-sec-sum">
-              +{{ formatTokens(detail.delta.added_items.reduce((s, i) => s + i.tokens, 0)) }}
+              +{{ formatTokens(filteredAddedItems.reduce((s, i) => s + i.tokens, 0)) }}
             </span>
           </div>
           <div class="delta-rows">
             <button
-              v-for="(item, idx) in detail.delta.added_items"
+              v-for="(item, idx) in filteredAddedItems"
               :key="itemKey('add', item, idx)"
               type="button"
               class="delta-item-row"
               :data-context-role="item.role"
-              @click="openDeltaItem(detail.delta.added_items, idx)"
+              @click="openDeltaItem(filteredAddedItems, idx)"
             >
-              <span class="role-dot" />
+              <span class="role-dot" aria-hidden="true" />
               <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
               <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
                 <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
@@ -560,23 +655,23 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
           </div>
         </section>
 
-        <section v-if="detail.delta.removed_items.length > 0" class="delta-section">
+        <section v-if="filteredRemovedItems.length > 0" class="delta-section">
           <div class="delta-sec-head is-removed">
-            <span>− {{ t('inspector.profiler.removedItemsTitle', { n: detail.delta.removed_items.length }) }}</span>
+            <span>− {{ t('inspector.profiler.removedItemsTitle', { n: filteredRemovedItems.length }) }}</span>
             <span class="delta-sec-sum">
-              −{{ formatTokens(detail.delta.removed_items.reduce((s, i) => s + i.tokens, 0)) }}
+              −{{ formatTokens(filteredRemovedItems.reduce((s, i) => s + i.tokens, 0)) }}
             </span>
           </div>
           <div class="delta-rows">
             <button
-              v-for="(item, idx) in detail.delta.removed_items"
+              v-for="(item, idx) in filteredRemovedItems"
               :key="itemKey('rem', item, idx)"
               type="button"
               class="delta-item-row is-removed-row"
               :data-context-role="item.role"
-              @click="openDeltaItem(detail.delta.removed_items, idx)"
+              @click="openDeltaItem(filteredRemovedItems, idx)"
             >
-              <span class="role-dot" />
+              <span class="role-dot" aria-hidden="true" />
               <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
               <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
                 <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
@@ -590,6 +685,25 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 
         <div
           v-if="
+            normalizedQuery &&
+            filteredAddedItems.length === 0 &&
+            filteredRemovedItems.length === 0 &&
+            (detail.delta.added_items.length > 0 || detail.delta.removed_items.length > 0)
+          "
+          class="diag-empty"
+        >
+          <span>{{ t('inspector.noMatches') }}</span>
+          <button
+            type="button"
+            class="reset-filter-btn"
+            @click="emit('update:searchQuery', '')"
+          >
+            {{ t('inspector.clearFilter') }}
+          </button>
+        </div>
+
+        <div
+          v-else-if="
             detail.delta.added_items.length === 0 &&
             detail.delta.removed_items.length === 0 &&
             !detail.delta.system_changed &&
@@ -603,100 +717,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
       </template>
     </template>
 
-    <template v-else-if="tab === 'events'">
-      <div v-if="events.length >= 4" class="events-toolbar">
-        <SegmentedControl v-model="eventFilter" size="xs" :options="eventFilterOptions" />
-      </div>
-
-      <div v-if="filteredEvents.length === 0" class="diag-empty">
-        {{ t('inspector.profiler.noEvents') }}
-      </div>
-
-      <div v-else class="event-list">
-        <button
-          v-for="ev in filteredEvents"
-          :key="ev.id"
-          type="button"
-          class="event-card"
-          :class="{ 'is-current': ev.exchange_id === detail.exchange.id }"
-          @click="emit('jumpExchange', ev.exchange_id)"
-        >
-          <template v-for="loc in [localizedEvent(ev)]" :key="ev.id">
-            <div class="event-top">
-              <Badge size="sm" :variant="eventBadgeVariant(ev.kind)">
-                {{ loc.title }}
-              </Badge>
-              <span v-if="ev.seq !== undefined" class="event-seq">#{{ ev.seq }}</span>
-              <span
-                v-if="ev.tokens_delta !== undefined && ev.tokens_delta !== 0"
-                class="event-delta"
-                :class="{ 'is-neg': ev.tokens_delta < 0 }"
-              >
-                {{ formatSignedTokens(ev.tokens_delta) }}
-              </span>
-            </div>
-            <div v-if="loc.detail" class="event-detail">{{ loc.detail }}</div>
-          </template>
-        </button>
-      </div>
-    </template>
-
-    <template v-else-if="tab === 'files'">
-      <div v-if="detail.files.length === 0 && detail.commands.length === 0" class="diag-empty">
-        {{ t('inspector.profiler.noFilesOrCommands') }}
-      </div>
-
-      <section v-if="detail.files.length > 0" class="leaderboard-sec">
-        <div class="sec-caption">{{ t('inspector.profiler.filesTitle', { n: detail.files.length }) }}</div>
-        <div class="file-list">
-          <div v-for="file in detail.files" :key="file.path" class="file-row">
-            <div class="file-main">
-              <div class="file-name-line">
-                <span class="file-base">{{ basename(file.path) }}</span>
-                <span v-if="dirPrefix(file.path)" class="file-dir">{{ dirPrefix(file.path) }}</span>
-              </div>
-              <div class="file-ops">
-                <span v-if="file.read_count > 0" class="op-tag">{{ t('inspector.profiler.opRead', { n: file.read_count }) }}</span>
-                <span v-if="file.write_count > 0" class="op-tag is-write">{{ t('inspector.profiler.opWrite', { n: file.write_count }) }}</span>
-                <span v-if="file.search_count > 0" class="op-tag">{{ t('inspector.profiler.opSearch', { n: file.search_count }) }}</span>
-                <span class="file-tok">{{ formatTokenEstimate(file.tokens) }}</span>
-              </div>
-            </div>
-            <div class="file-bar-track">
-              <div
-                class="file-bar-fill"
-                :style="{ width: `${Math.max(4, Math.round((file.tokens / maxFileTokens) * 100))}%` }"
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="detail.commands.length > 0" class="leaderboard-sec">
-        <div class="sec-caption">{{ t('inspector.profiler.commandsTitle', { n: detail.commands.length }) }}</div>
-        <div class="cmd-list">
-          <button
-            v-for="(cmd, idx) in detail.commands"
-            :key="`${cmd.exchange_id}-${idx}`"
-            type="button"
-            class="cmd-row"
-            @click="emit('jumpExchange', cmd.exchange_id)"
-          >
-            <code class="cmd-text">{{ cmd.command }}</code>
-            <div class="cmd-meta">
-              <Badge v-if="cmd.is_error" size="sm" variant="danger">
-                {{ t('inspector.profiler.statusError') }}
-              </Badge>
-              <span v-if="cmd.duration_ms !== undefined" class="cmd-dur">{{ formatDurationMs(cmd.duration_ms) }}</span>
-              <span v-if="cmd.seq !== undefined" class="cmd-seq">#{{ cmd.seq }}</span>
-              <span class="cmd-tok">{{ formatTokenEstimate(cmd.tokens) }}</span>
-            </div>
-          </button>
-        </div>
-      </section>
-    </template>
-
-    <template v-else-if="tab === 'wire'">
+    <template v-else>
       <div
         v-if="hasResponseMeta || wireFocusOptions.length > 1 || focusedWireValue"
         class="wire-toolbar"
@@ -708,7 +729,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
           :options="wireSideOptions"
         />
         <SegmentedControl
-          v-else-if="wireFocusOptions.length > 1"
+          v-if="wireSide === 'request' && wireFocusOptions.length > 1"
           v-model="wireFocus"
           size="xs"
           :options="wireFocusOptions"
@@ -724,19 +745,32 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
         </button>
       </div>
 
-      <div v-if="hasResponseMeta && wireSide === 'request' && wireFocusOptions.length > 1" class="wire-subbar">
-        <SegmentedControl v-model="wireFocus" size="xs" :options="wireFocusOptions" />
+      <div v-if="!filteredWireResult.hasPayload" class="diag-empty">
+        <span>
+          {{
+            wireSide === 'request'
+              ? t('inspector.profiler.wireNoBody')
+              : t('inspector.profiler.wireNoResponse')
+          }}
+        </span>
       </div>
-
-      <div v-if="!focusedWireValue" class="diag-empty">
-        {{
-          wireSide === 'request'
-            ? t('inspector.profiler.wireNoBody')
-            : t('inspector.profiler.wireNoResponse')
-        }}
+      <div v-else-if="!filteredWireResult.matched" class="diag-empty">
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button
+          type="button"
+          class="reset-filter-btn"
+          @click="emit('update:searchQuery', '')"
+        >
+          {{ t('inspector.clearFilter') }}
+        </button>
       </div>
       <div v-else class="wire-tree-box">
-        <JsonTree :value="focusedWireValue" root />
+        <JsonTree
+          :value="filteredWireResult.value"
+          :force-open="Boolean(normalizedQuery)"
+          :search-query="searchQuery"
+          root
+        />
       </div>
     </template>
   </div>
@@ -747,7 +781,21 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
+  padding: var(--space-2) var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
+  min-width: 0;
+}
+
+.diag-root button:focus,
+.diag-root button:focus-visible {
+  outline: none;
+}
+
+.wire-copy-btn:focus-visible,
+.reset-filter-btn:focus-visible,
+.compare-reset-btn:focus-visible,
+.prev-jump-btn:focus-visible,
+.delta-item-row:focus-visible {
+  box-shadow: var(--p-focus-ring);
 }
 
 .diag-card {
@@ -763,7 +811,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-3);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-fill-1);
@@ -787,7 +835,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 .compare-select {
   width: auto;
   min-width: 0;
-  max-width: 176px;
+  max-width: 184px;
   flex: 0 1 auto;
   height: 24px;
 }
@@ -799,12 +847,11 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
   background: var(--color-bg);
   font-size: 11.5px;
   font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
 }
 
 .compare-arrow {
   color: var(--color-text-faint);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
 }
 
@@ -878,7 +925,6 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--color-fill-1);
-  font-variant-numeric: tabular-nums;
 }
 
 .eq-label {
@@ -890,7 +936,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 }
 
 .eq-val {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   color: var(--color-text);
@@ -956,7 +1002,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 .diff-chip {
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
 }
 
@@ -994,8 +1040,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 }
 
 .delta-sec-sum {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-ui);
 }
 
 .delta-rows {
@@ -1072,244 +1117,43 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 .delta-tokens {
   margin-left: auto;
   flex: none;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
   color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .diag-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-6) var(--space-3);
   text-align: center;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
 
-.events-toolbar {
-  display: flex;
-  align-items: center;
-}
-
-.event-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.event-card {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
+.reset-filter-btn {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text);
-  font: inherit;
-  text-align: left;
+  font-family: var(--font-ui);
+  font-size: 11px;
   cursor: pointer;
 }
 
-.event-card:hover {
-  background: var(--color-hover);
-}
-
-.event-card.is-current {
-  border-color: var(--color-accent-bd);
-  background: color-mix(in srgb, var(--color-accent-soft) 35%, var(--color-bg));
-}
-
-.event-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.event-seq {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-text-faint);
-}
-
-.event-delta {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.event-delta.is-neg {
-  color: var(--color-success);
-}
-
-.event-detail {
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.leaderboard-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.sec-caption {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-
-.file-list,
-.cmd-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.file-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-2) var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-}
-
-.file-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.file-name-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
-  min-width: 0;
-  flex: 1;
-}
-
-.file-base {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  white-space: nowrap;
-}
-
-.file-dir {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--color-text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-ops {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-variant-numeric: tabular-nums;
-}
-
-.op-tag {
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-2);
-  color: var(--color-text-muted);
-  font-size: 10px;
-}
-
-.op-tag.is-write {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-.file-tok,
-.cmd-tok {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--color-text);
-}
-
-.file-bar-track {
-  height: 3px;
-  border-radius: var(--radius-full);
-  background: var(--color-fill-2);
-  overflow: hidden;
-}
-
-.file-bar-fill {
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-}
-
-.cmd-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.cmd-row:hover {
-  background: var(--color-hover);
-}
-
-.cmd-text {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cmd-meta {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-variant-numeric: tabular-nums;
-}
-
-.cmd-dur,
-.cmd-seq {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--color-text-faint);
+.reset-filter-btn:hover {
+  background: var(--color-fill-1);
 }
 
 .wire-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   flex-wrap: wrap;
-}
-
-.wire-subbar {
-  display: flex;
-  align-items: center;
 }
 
 .wire-copy-btn {

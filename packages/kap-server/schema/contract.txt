@@ -993,11 +993,9 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=4093
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns: operation
 GET /api/v1/sessions/{session_id}/context/exchanges param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/exchanges param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
-GET /api/v1/sessions/{session_id}/context/exchanges param query:include_auxiliary: boolean
 GET /api/v1/sessions/{session_id}/context/exchanges response 200: oneOf
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.agent_id: string minLength=1
-GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.auxiliary_count: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.captured_at: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events: array
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.events[].detail: string optional
@@ -1032,7 +1030,6 @@ GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.ex
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].groups[]: shape 39e44e46
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].kind: enum "compaction"|"next"|"operation"|"prediction"|"turn"
-GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].main_line: boolean
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].model: string optional
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].model_alias: string optional
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].protocol: string optional
@@ -1128,7 +1125,6 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.groups[]: shape 39e44e46
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.id: string minLength=1
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.kind: enum "compaction"|"next"|"operation"|"prediction"|"turn"
-GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.main_line: boolean
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.model: string optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.model_alias: string optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.protocol: string optional

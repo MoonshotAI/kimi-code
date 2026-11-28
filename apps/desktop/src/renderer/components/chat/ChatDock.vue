@@ -78,6 +78,7 @@ const focusComposer = computed(
   () =>
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
+    panelApi.activeTabType() !== 'context' &&
     !panelApi.activeTabPurePreview(),
 );
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);

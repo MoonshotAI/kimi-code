@@ -165,6 +165,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
   private hydratedPromise: Promise<void> | undefined;
   private readonly chunks = new Map<string, unknown>();
   private readonly persistedHashes = new Set<string>();
+  private readonly localExchangeKeys = new Set<string>();
   private completedExchanges: LlmExchangeRecord[] = [];
   private readonly inFlight = new Map<string, LlmExchangeRecord>();
   private nextSeq = 1;
@@ -250,7 +251,13 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
           continue;
         }
         if (raw.type === 'exchange' && typeof raw.id === 'string' && typeof raw.seq === 'number') {
-          maxSeq = Math.max(maxSeq, raw.seq);
+          const localKey = `${raw.startedAt}:${raw.finishedAt ?? ''}:${raw.systemPromptHash}:${raw.messageHashes.join(',')}`;
+          if (this.localExchangeKeys.has(localKey)) {
+            continue;
+          }
+          const effectiveSeq = raw.seq > maxSeq ? raw.seq : maxSeq + 1;
+          const effectiveId = raw.seq > maxSeq ? raw.id : `req-${effectiveSeq}`;
+          maxSeq = effectiveSeq;
           const systemPrompt = (diskChunks.get(raw.systemPromptHash) as string | undefined) ?? '';
           const tools = (diskChunks.get(raw.toolsHash) as readonly LlmExchangeToolEntry[] | undefined) ?? [];
           const messages = raw.messageHashes
@@ -260,8 +267,8 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
             ? undefined
             : hydrateWireBody(raw.wireSkeleton, diskChunks);
           diskExchanges.push({
-            id: raw.id,
-            seq: raw.seq,
+            id: effectiveId,
+            seq: effectiveSeq,
             kind: raw.kind,
             status: raw.status,
             attempt: raw.attempt,
@@ -384,7 +391,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       kind,
       status: 'in_flight',
       attempt: input.attempt,
-      mainLine: kind === 'turn' || kind === 'compaction',
+      mainLine: kind === 'turn',
       ...(input.recoveryProjection === undefined ? {} : { recoveryProjection: input.recoveryProjection }),
       ...(turnId === undefined ? {} : { turnId }),
       ...(step === undefined ? {} : { step }),
@@ -431,7 +438,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       ...(outcome.messageId === undefined ? {} : { messageId: outcome.messageId }),
     };
 
-    this.finalizeAndPersist(active, 'completed', active.kind === 'turn' || active.kind === 'compaction', response);
+    this.finalizeAndPersist(active, 'completed', active.kind === 'turn', response);
   }
 
   failAttempt(
@@ -468,6 +475,8 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       finishedAt,
       response,
     };
+    const localKey = `${finalized.startedAt}:${finishedAt}:${finalized.systemPromptHash}:${finalized.messageHashes.join(',')}`;
+    this.localExchangeKeys.add(localKey);
     this.completedExchanges.push(finalized);
 
     this.persistChunk(finalized.systemPromptHash, finalized.systemPrompt);

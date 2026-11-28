@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, SegmentedControl } from '@moonshot-ai/app-ui';
 import {
   formatTokenEstimate,
-  formatTokenShare,
+  formatTokens,
   modelDisplayName,
 } from '@moonshot-ai/app-core/lib';
 import type {
   AppModel,
+  SessionContextExchangeDetail,
+  SessionContextExchangeSummary,
   SessionContextGroup,
   SessionContextItemSegment,
   SessionContextProfilerItem,
@@ -16,58 +18,59 @@ import type {
   SessionContextToolsAuditSummary,
 } from '@moonshot-ai/app-core/api';
 import {
-  CONTEXT_ROLE_ORDER,
+  formatSignedTokens,
   presentProfilerItem,
   type InspectableEntity,
   type PresentedProfilerItem,
 } from './contextProfilerHelpers';
 
 const props = defineProps<{
-  mode: 'sequence' | 'category';
   items: SessionContextProfilerItem[];
   roleSummaries?: readonly SessionContextGroup[];
   toolsAudit: SessionContextToolsAuditSummary;
   tools: SessionContextToolAuditItem[];
+  delta?: SessionContextExchangeDetail['delta'];
+  cacheBreak?: SessionContextExchangeSummary['cache_break'];
+  isCompacted?: boolean;
   models?: readonly AppModel[];
   showCallCounts?: boolean;
   totalInputTokens: number;
   windowMax?: number;
-  focusedRole?: string | null;
+  selectedRoles: readonly string[];
+  searchQuery: string;
 }>();
 
 const emit = defineEmits<{
-  clearFocusRole: [];
+  'update:selectedRoles': [roles: string[]];
+  'update:searchQuery': [val: string];
   inspect: [entities: InspectableEntity[], index: number];
 }>();
 
 const { t } = useI18n();
-const query = ref('');
-const openRoles = ref<Set<string>>(new Set(['user', 'assistant', 'tool']));
 const seqToolsOpen = ref(false);
+const showRemovedInline = ref(false);
 
 const toolSort = ref<'size' | 'calls' | 'name'>('size');
 const toolSource = ref<'all' | 'mcp' | 'builtin' | 'user'>('all');
 const assistantFilter = ref<'all' | SessionContextItemSegment>('all');
-const roleSort = ref<Record<string, 'order' | 'size'>>({});
 
-watch(
-  () => props.focusedRole,
-  (role) => {
-    if (!role) return;
-    const next = new Set(openRoles.value);
-    next.add(role);
-    openRoles.value = next;
-    emit('clearFocusRole');
-  },
+const normalizedQuery = computed(() => props.searchQuery.trim().toLowerCase());
+
+const isOnlyDefinition = computed(
+  () => props.selectedRoles.length === 1 && props.selectedRoles[0] === 'definition',
 );
 
-const normalizedQuery = computed(() => query.value.trim().toLowerCase());
-
-const shareDenominator = computed(() =>
-  props.windowMax && props.windowMax > 0
-    ? props.windowMax
-    : Math.max(1, props.totalInputTokens),
+const isOnlySystem = computed(
+  () => props.selectedRoles.length === 1 && props.selectedRoles[0] === 'system',
 );
+
+const isOnlyAssistant = computed(
+  () => props.selectedRoles.length === 1 && props.selectedRoles[0] === 'assistant',
+);
+
+function includesRole(role: string): boolean {
+  return props.selectedRoles.length === 0 || props.selectedRoles.includes(role);
+}
 
 function resolveModelLabel(rawModel: string | undefined): string | undefined {
   if (!rawModel) return undefined;
@@ -109,6 +112,37 @@ function matchesTool(tool: SessionContextToolAuditItem, q: string): boolean {
   );
 }
 
+const systemDeltaTokens = computed(() => {
+  const sc = props.delta?.system_changed;
+  if (!sc) return 0;
+  return sc.after_tokens - sc.before_tokens;
+});
+
+const cacheBreakSummaryText = computed(() => {
+  const cb = props.cacheBreak;
+  if (!cb) return '';
+  const prevTotal = props.delta?.previous_input_tokens ?? 0;
+  const currTotal = props.totalInputTokens;
+  if (prevTotal > 0 && currTotal > 0) {
+    const prevPct = Math.min(100, Math.round((cb.prev_cache_read / prevTotal) * 100));
+    const currPct = Math.min(100, Math.round((cb.curr_cache_read / currTotal) * 100));
+    return t('inspector.profiler.cacheBreakRateSummary', {
+      prevPct,
+      currPct,
+      curr: formatTokens(cb.curr_cache_read),
+      total: formatTokens(currTotal),
+    });
+  }
+  return t('inspector.profiler.cacheBreakSummary', {
+    prev: formatTokens(cb.prev_cache_read),
+    curr: formatTokens(cb.curr_cache_read),
+  });
+});
+
+const addedToolNames = computed(
+  () => new Set((props.delta?.tools_added ?? []).map((entry) => entry.name)),
+);
+
 const filteredTools = computed<SessionContextToolAuditItem[]>(() => {
   const q = normalizedQuery.value;
   const list = props.tools.filter((tl) => {
@@ -124,17 +158,47 @@ const filteredTools = computed<SessionContextToolAuditItem[]>(() => {
   return list.toSorted((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
 });
 
-const systemItems = computed(() =>
-  props.items.filter((it) => it.role === 'system' && matchesItem(it, normalizedQuery.value)),
+const allSystemItems = computed(() => props.items.filter((it) => it.role === 'system'));
+
+const hasGlobalToolsSlot = computed(
+  () =>
+    (props.roleSummaries?.some((g) => g.role === 'definition' && g.count > 0) ?? false) ||
+    props.toolsAudit.total_count > 0 ||
+    props.tools.length > 0,
 );
 
-const sequenceStreamItems = computed(() =>
-  props.items.filter(
-    (it) => it.role !== 'system' && it.role !== 'definition' && matchesItem(it, normalizedQuery.value),
+const toolsSequenceIndex = computed(() => allSystemItems.value.length + 1);
+
+const systemItems = computed(() =>
+  allSystemItems.value.filter((it) => matchesItem(it, normalizedQuery.value)),
+);
+
+const visibleSystemItems = computed(() => (includesRole('system') ? systemItems.value : []));
+
+const rawSequenceStreamItems = computed(() =>
+  props.items.filter((it) => it.role !== 'system' && (props.tools.length > 0 || it.role !== 'definition')),
+);
+
+const sequenceIndexById = computed(() => {
+  const map = new Map<string, number>();
+  allSystemItems.value.forEach((it, idx) => {
+    map.set(it.id, idx + 1);
+  });
+  const streamOffset = allSystemItems.value.length + (hasGlobalToolsSlot.value ? 1 : 0);
+  rawSequenceStreamItems.value.forEach((it, idx) => {
+    map.set(it.id, streamOffset + idx + 1);
+  });
+  return map;
+});
+
+const visibleStreamItems = computed(() =>
+  rawSequenceStreamItems.value.filter(
+    (it) => includesRole(it.role) && matchesItem(it, normalizedQuery.value),
   ),
 );
 
 const sequenceToolsSummary = computed(() => {
+  if (!includesRole('definition')) return null;
   const q = normalizedQuery.value;
   const matching = props.tools.filter((tl) => matchesTool(tl, q));
   const summaryGroup = !q ? props.roleSummaries?.find((g) => g.role === 'definition') : undefined;
@@ -145,20 +209,111 @@ const sequenceToolsSummary = computed(() => {
     ? (summaryGroup?.tokens ?? (props.toolsAudit.total_tokens || matching.reduce((s, tl) => s + tl.tokens, 0)))
     : matching.reduce((s, tl) => s + tl.tokens, 0);
   if (count === 0 && matching.length === 0) return null;
+  const countLabel = t('inspector.profiler.itemsUnit', { n: count });
+  const mcpCount = !q
+    ? props.toolsAudit.mcp_count
+    : matching.filter((tl) => tl.source === 'mcp').length;
+  const summaryText =
+    mcpCount > 0
+      ? `${countLabel} · ${t('inspector.profiler.sourceMcp')} ${mcpCount}`
+      : countLabel;
   return {
     count,
     tokens,
-    share: shareDenominator.value > 0 ? formatTokenShare(tokens, shareDenominator.value) : '',
+    summaryText,
     hasExpandableTools: matching.length > 0,
   };
 });
 
-const isSequenceEmpty = computed(
-  () =>
-    systemItems.value.length === 0 &&
-    !sequenceToolsSummary.value &&
-    sequenceStreamItems.value.length === 0,
+const isToolsDrawerOpen = computed(
+  () => (seqToolsOpen.value || Boolean(normalizedQuery.value)) && filteredTools.value.length > 0,
 );
+
+const singleAssistantItems = computed(() => {
+  if (!isOnlyAssistant.value) return [];
+  const q = normalizedQuery.value;
+  let list = props.items.filter((it) => it.role === 'assistant' && matchesItem(it, q));
+  if (assistantFilter.value !== 'all') {
+    list = list.filter((it) => it.segment === assistantFilter.value);
+  }
+  return list;
+});
+
+const assistantFilterOptions = computed(() => {
+  const allAsst = props.items.filter((it) => it.role === 'assistant');
+  const present = new Set(allAsst.map((it) => it.segment).filter(Boolean));
+  if (present.size <= 1) return [];
+  const opts: { value: string; label: string }[] = [{ value: 'all', label: t('inspector.all') }];
+  if (present.has('thinking')) opts.push({ value: 'thinking', label: t('inspector.segment.thinking') });
+  if (present.has('tool_call')) opts.push({ value: 'tool_call', label: t('inspector.segment.tool_call') });
+  if (present.has('reply')) opts.push({ value: 'reply', label: t('inspector.segment.reply') });
+  return opts;
+});
+
+const hasCompactionFold = computed(() =>
+  Boolean(
+    props.isCompacted &&
+      props.delta &&
+      props.delta.removed_items.length > 0 &&
+      !isOnlySystem.value &&
+      !isOnlyDefinition.value &&
+      !isOnlyAssistant.value,
+  ),
+);
+
+const compactionAnchorItemId = computed<string | null>(() => {
+  if (!hasCompactionFold.value) return null;
+  return (
+    visibleStreamItems.value.find((it) => it.role === 'compaction')?.id ??
+    visibleStreamItems.value[0]?.id ??
+    null
+  );
+});
+
+const deltaRemovedItems = computed(() => {
+  const base = props.delta?.removed_items ?? [];
+  const q = normalizedQuery.value;
+  return base.filter((it) => includesRole(it.role) && matchesItem(it, q));
+});
+
+const hasActiveFilters = computed(
+  () => props.selectedRoles.length > 0 || Boolean(normalizedQuery.value),
+);
+
+function resetAllFilters(): void {
+  if (props.searchQuery) emit('update:searchQuery', '');
+  if (props.selectedRoles.length > 0) emit('update:selectedRoles', []);
+}
+
+const hasMcpTools = computed(() => props.tools.some((tl) => tl.source === 'mcp'));
+const hasUserTools = computed(() => props.tools.some((tl) => tl.source === 'user'));
+const hasCallCounts = computed(() => Boolean(props.showCallCounts) || props.tools.some((tl) => tl.call_count > 0));
+
+const toolSortOptions = computed(() => [
+  { value: 'size', label: t('inspector.profiler.sortSize') },
+  ...(hasCallCounts.value ? [{ value: 'calls', label: t('inspector.profiler.sortCalls') }] : []),
+  { value: 'name', label: t('inspector.profiler.sortName') },
+]);
+
+const toolSourceOptions = computed(() => {
+  const opts = [
+    { value: 'all', label: t('inspector.profiler.sourceAll') },
+    { value: 'builtin', label: t('inspector.profiler.sourceBuiltin') },
+  ];
+  if (hasMcpTools.value) opts.push({ value: 'mcp', label: t('inspector.profiler.sourceMcp') });
+  if (hasUserTools.value) opts.push({ value: 'user', label: t('inspector.profiler.sourceUser') });
+  return opts;
+});
+
+function systemRowPreview(sysItem: SessionContextProfilerItem): string {
+  if (sysItem.parts.length > 1) {
+    const names = sysItem.parts
+      .map((p) => p.name?.trim())
+      .filter((name): name is string => Boolean(name));
+    if (names.length > 0) return names.join(' · ');
+  }
+  return sysItem.preview || t('inspector.promptText');
+}
 
 function shouldShowSequenceModel(list: readonly SessionContextProfilerItem[], idx: number): string | undefined {
   const item = list[idx];
@@ -211,182 +366,21 @@ function sequenceKindLabel(item: SessionContextProfilerItem): string {
   if (item.role === 'reminder') return t('inspector.role.reminder');
   if (item.role === 'skill') return t('inspector.role.skill');
   if (item.role === 'compaction') return t('inspector.role.compaction');
+  if (item.role === 'system') return t('inspector.role.system');
+  if (item.role === 'definition') return t('inspector.role.definition');
   return t(`inspector.role.${item.role}`, item.role);
 }
 
-interface RoleGroup {
-  role: string;
-  tokens: number;
-  share: string;
-  count: number;
-  items: SessionContextProfilerItem[];
-}
-
-const groups = computed<RoleGroup[]>(() => {
-  const q = normalizedQuery.value;
-  const denom = shareDenominator.value;
-  const byRole = new Map<string, SessionContextProfilerItem[]>();
-  const summaryByRole = new Map<string, SessionContextGroup>();
-  if (!q && props.roleSummaries) {
-    for (const g of props.roleSummaries) {
-      summaryByRole.set(g.role, g);
-    }
-  }
-
-  for (const item of props.items) {
-    if (item.role === 'definition') continue;
-    if (!matchesItem(item, q)) continue;
-    const bucket = byRole.get(item.role);
-    if (bucket) bucket.push(item);
-    else byRole.set(item.role, [item]);
-  }
-
-  const extraRoles = new Set<string>([
-    ...byRole.keys(),
-    ...summaryByRole.keys(),
-  ]);
-  const orderedRoles = [
-    ...CONTEXT_ROLE_ORDER,
-    ...[...extraRoles].filter((r) => !CONTEXT_ROLE_ORDER.includes(r)),
-  ];
-
-  const out: RoleGroup[] = [];
-  for (const role of orderedRoles) {
-    if (role === 'definition') {
-      const matchingTools = props.tools.filter((tl) => matchesTool(tl, q));
-      const summary = summaryByRole.get(role);
-      const count = !q
-        ? (summary?.count ?? (props.toolsAudit.total_count || matchingTools.length))
-        : matchingTools.length;
-      if (count === 0 && matchingTools.length === 0) continue;
-      const tokens = !q
-        ? (summary?.tokens ?? (props.toolsAudit.total_tokens || matchingTools.reduce((s, tl) => s + tl.tokens, 0)))
-        : matchingTools.reduce((s, tl) => s + tl.tokens, 0);
-      out.push({
-        role,
-        tokens,
-        share: denom > 0 ? formatTokenShare(tokens, denom) : '',
-        count,
-        items: [],
-      });
-      continue;
-    }
-    const list = byRole.get(role) ?? [];
-    const summary = summaryByRole.get(role);
-    if (list.length === 0 && (!summary || summary.count === 0)) continue;
-    const tokens = !q && summary ? summary.tokens : list.reduce((s, it) => s + it.tokens, 0);
-    const count = list.length > 0 ? list.length : (summary?.count ?? 0);
-    out.push({
-      role,
-      tokens,
-      share: denom > 0 ? formatTokenShare(tokens, denom) : '',
-      count,
-      items: list,
-    });
-  }
-  return out;
-});
-
-const hasMcpTools = computed(() => props.tools.some((tl) => tl.source === 'mcp'));
-const hasUserTools = computed(() => props.tools.some((tl) => tl.source === 'user'));
-const hasCallCounts = computed(() => Boolean(props.showCallCounts) || props.tools.some((tl) => tl.call_count > 0));
-
-const toolSortOptions = computed(() => [
-  { value: 'size', label: t('inspector.profiler.sortSize') },
-  ...(hasCallCounts.value ? [{ value: 'calls', label: t('inspector.profiler.sortCalls') }] : []),
-  { value: 'name', label: t('inspector.profiler.sortName') },
-]);
-
-const toolSourceOptions = computed(() => {
-  const opts = [
-    { value: 'all', label: t('inspector.profiler.sourceAll') },
-    { value: 'builtin', label: t('inspector.profiler.sourceBuiltin') },
-  ];
-  if (hasMcpTools.value) opts.push({ value: 'mcp', label: t('inspector.profiler.sourceMcp') });
-  if (hasUserTools.value) opts.push({ value: 'user', label: t('inspector.profiler.sourceUser') });
-  return opts;
-});
-
-function assistantFilterOptionsFor(group: RoleGroup): { value: string; label: string }[] {
-  const present = new Set(group.items.map((it) => it.segment).filter(Boolean));
-  if (present.size <= 1) return [];
-  const opts: { value: string; label: string }[] = [{ value: 'all', label: t('inspector.all') }];
-  if (present.has('thinking')) opts.push({ value: 'thinking', label: t('inspector.segment.thinking') });
-  if (present.has('tool_call')) opts.push({ value: 'tool_call', label: t('inspector.segment.tool_call') });
-  if (present.has('reply')) opts.push({ value: 'reply', label: t('inspector.segment.reply') });
-  return opts;
-}
-
-function shouldShowGroupToolbar(group: RoleGroup): boolean {
-  if (group.role === 'assistant') {
-    return group.items.length >= 6 && assistantFilterOptionsFor(group).length > 0;
-  }
-  return group.items.length >= 8;
-}
-
-const itemSortOptions = computed(() => [
-  { value: 'order', label: t('inspector.profiler.sortOrder') },
-  { value: 'size', label: t('inspector.profiler.sortSize') },
-]);
-
-function isDirectModalGroup(group: RoleGroup): boolean {
-  if (group.role !== 'system') return false;
-  return group.items.length === 1 && group.items[0]!.parts.length <= 1;
-}
-
-function isMultiPartSystemGroup(group: RoleGroup): boolean {
-  return group.role === 'system' && group.items.length === 1 && group.items[0]!.parts.length > 1;
-}
-
-function isRoleOpen(role: string): boolean {
-  if (normalizedQuery.value) return true;
-  return openRoles.value.has(role);
-}
-
-function handleCategoryHeadClick(group: RoleGroup): void {
-  if (isDirectModalGroup(group)) {
-    const sysItem = group.items[0];
-    if (sysItem) {
-      emit('inspect', [{ kind: 'item', item: sysItem }], 0);
-    }
-    return;
-  }
-  const next = new Set(openRoles.value);
-  if (next.has(group.role)) next.delete(group.role);
-  else next.add(group.role);
-  openRoles.value = next;
-}
-
-function getRoleSort(role: string): 'order' | 'size' {
-  return roleSort.value[role] ?? 'order';
-}
-
-function setRoleSort(role: string, val: string): void {
-  roleSort.value = { ...roleSort.value, [role]: val === 'size' ? 'size' : 'order' };
-}
-
-function displayedItemsForGroup(group: RoleGroup): SessionContextProfilerItem[] {
-  let list = group.items;
-  if (group.role === 'assistant' && assistantFilter.value !== 'all') {
-    list = list.filter((it) => it.segment === assistantFilter.value);
-  }
-  if (getRoleSort(group.role) === 'size') {
-    return list.toSorted((a, b) => b.tokens - a.tokens);
-  }
-  return list;
+function openItemFromList(list: readonly SessionContextProfilerItem[], idx: number): void {
+  const entities: InspectableEntity[] = list.map((it) => ({ kind: 'item', item: it }));
+  emit('inspect', entities, idx);
 }
 
 function openSequenceItem(item: SessionContextProfilerItem): void {
-  const all = [...systemItems.value, ...sequenceStreamItems.value];
+  const all = [...visibleSystemItems.value, ...visibleStreamItems.value];
   const entities: InspectableEntity[] = all.map((it) => ({ kind: 'item', item: it }));
   const idx = all.findIndex((it) => it.id === item.id);
   emit('inspect', entities, Math.max(0, idx));
-}
-
-function openGroupItem(group: RoleGroup, idx: number): void {
-  const list = displayedItemsForGroup(group);
-  const entities: InspectableEntity[] = list.map((it) => ({ kind: 'item', item: it }));
-  emit('inspect', entities, idx);
 }
 
 function openSystemPart(item: SessionContextProfilerItem, partIdx: number): void {
@@ -419,139 +413,341 @@ function rowPresentation(item: SessionContextProfilerItem): PresentedProfilerIte
 function formatSeqNum(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
+
+function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number): string {
+  return `${prefix}-${item.id}-${idx}`;
+}
 </script>
 
 <template>
   <div class="browser-root">
-    <label class="ctx-search">
-      <Icon name="search" size="sm" class="ctx-search-icon" />
-      <input
-        v-model="query"
-        type="text"
-        class="ctx-search-input"
-        :placeholder="t('inspector.searchPlaceholder')"
-      />
-      <button
-        v-if="query"
-        type="button"
-        class="ctx-search-clear"
-        :aria-label="t('inspector.clearSearch')"
-        @click.prevent="query = ''"
-      >
-        <Icon name="close" size="sm" />
-      </button>
-    </label>
+    <div v-if="cacheBreak" class="anomaly-bar is-warn">
+      <Icon name="warning" size="sm" class="anomaly-icon" />
+      <span>{{ cacheBreakSummaryText }}</span>
+      <span class="anomaly-muted">
+        · {{ t(`inspector.profiler.cacheBreakReason.${cacheBreak.reason}`) }}
+      </span>
+    </div>
 
-    <template v-if="mode === 'sequence'">
-      <div v-if="isSequenceEmpty" class="browser-empty">
-        {{ t('inspector.noMatches') }}
+    <template v-if="isOnlyDefinition">
+      <div v-if="filteredTools.length === 0" class="browser-empty">
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button v-if="hasActiveFilters" type="button" class="reset-filter-btn" @click="resetAllFilters">
+          {{ t('inspector.clearFilter') }}
+        </button>
+      </div>
+      <div v-else class="category-card" data-context-role="definition">
+        <div v-if="filteredTools.length >= 6 || toolSourceOptions.length > 2" class="sub-toolbar is-standalone">
+          <SegmentedControl
+            v-if="toolSourceOptions.length > 2"
+            v-model="toolSource"
+            size="xs"
+            :options="toolSourceOptions"
+          />
+          <SegmentedControl
+            v-if="filteredTools.length >= 6"
+            v-model="toolSort"
+            size="xs"
+            class="sub-toolbar-right"
+            :options="toolSortOptions"
+          />
+        </div>
+        <div class="item-rows is-padded">
+          <button
+            v-for="(tool, tIdx) in filteredTools"
+            :key="tool.name"
+            type="button"
+            class="item-row tool-row"
+            :class="{ 'is-unused': hasCallCounts && tool.call_count === 0 }"
+            @click="openToolDetail(tIdx)"
+          >
+            <code class="tool-name">{{ tool.name }}</code>
+            <code v-if="addedToolNames.has(tool.name)" class="diff-chip is-added">+</code>
+            <span class="source-pill" :data-source="tool.source">{{ sourceLabel(tool.source) }}</span>
+            <span
+              v-if="hasCallCounts"
+              class="call-pill"
+              :class="{ 'is-active': tool.call_count > 0 }"
+            >
+              {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
+            </span>
+            <span class="row-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="isOnlySystem">
+      <div v-if="systemItems.length === 0" class="browser-empty">
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button v-if="hasActiveFilters" type="button" class="reset-filter-btn" @click="resetAllFilters">
+          {{ t('inspector.clearFilter') }}
+        </button>
+      </div>
+      <div
+        v-else-if="systemItems.length === 1 && systemItems[0]!.parts.length > 1"
+        class="seq-card"
+        data-context-role="system"
+      >
+        <button
+          v-for="(part, pIdx) in systemItems[0]!.parts"
+          :key="pIdx"
+          type="button"
+          class="seq-row"
+          data-context-role="system"
+          @click="openSystemPart(systemItems[0]!, pIdx)"
+        >
+          <span class="seq-index">{{ formatSeqNum(pIdx + 1) }}</span>
+          <span class="item-primary">{{ part.name || t('inspector.promptText') }}</span>
+          <span v-if="part.tokens !== undefined" class="row-tokens">
+            {{ formatTokenEstimate(part.tokens) }}
+          </span>
+        </button>
+      </div>
+      <div v-else class="seq-card" data-context-role="system">
+        <button
+          v-for="(sysItem, sIdx) in systemItems"
+          :key="sysItem.id"
+          type="button"
+          class="seq-row"
+          data-context-role="system"
+          @click="openItemFromList(systemItems, sIdx)"
+        >
+          <span class="seq-kind">{{ t('inspector.role.system') }}</span>
+          <span class="item-primary">{{ sysItem.preview || t('inspector.promptText') }}</span>
+          <span class="row-tokens">{{ formatTokenEstimate(sysItem.tokens) }}</span>
+        </button>
+      </div>
+    </template>
+
+    <template v-else-if="isOnlyAssistant">
+      <div v-if="assistantFilterOptions.length > 0" class="sub-toolbar">
+        <SegmentedControl
+          v-model="assistantFilter"
+          size="xs"
+          :options="assistantFilterOptions"
+        />
       </div>
 
-      <template v-else>
-        <div v-if="systemItems.length > 0 || sequenceToolsSummary" class="prefix-card">
-          <button
-            v-for="sysItem in systemItems"
-            :key="sysItem.id"
-            type="button"
-            class="prefix-row"
-            data-context-role="system"
-            @click="openSequenceItem(sysItem)"
-          >
-            <span class="role-swatch" />
-            <span class="prefix-title">{{ t('inspector.role.system') }}</span>
-            <span v-if="sysItem.parts.length > 1" class="prefix-meta">
+      <div v-if="singleAssistantItems.length === 0" class="browser-empty">
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button v-if="hasActiveFilters" type="button" class="reset-filter-btn" @click="resetAllFilters">
+          {{ t('inspector.clearFilter') }}
+        </button>
+      </div>
+      <div v-else class="seq-card" data-context-role="assistant">
+        <button
+          v-for="(item, idx) in singleAssistantItems"
+          :key="item.id"
+          type="button"
+          class="seq-row item-row"
+          data-context-role="assistant"
+          @click="openItemFromList(singleAssistantItems, idx)"
+        >
+          <span v-if="sequenceIndexById.get(item.id)" class="seq-index">
+            {{ formatSeqNum(sequenceIndexById.get(item.id)!) }}
+          </span>
+          <span v-if="item.segment === 'thinking'" class="seg-tag">
+            {{ t('inspector.segment.thinking') }}
+          </span>
+          <template v-for="pres in [rowPresentation(item)]" :key="item.id">
+            <code v-if="pres.codeLabel" class="item-code">{{ pres.codeLabel }}</code>
+            <span
+              v-if="pres.primaryText"
+              class="item-primary"
+              :class="{ 'is-thinking': item.segment === 'thinking' }"
+            >{{ pres.primaryText }}</span>
+            <span v-if="pres.secondaryText" class="item-sub">{{ pres.secondaryText }}</span>
+          </template>
+
+          <span class="item-right">
+            <Badge v-if="item.is_error" size="sm" variant="danger">
+              {{ t('inspector.profiler.statusError') }}
+            </Badge>
+            <template v-for="catModel in [shouldShowCategoryModel(item)]" :key="item.id">
+              <span v-if="catModel" class="row-model">{{ catModel }}</span>
+            </template>
+            <span class="row-tokens">{{ formatTokenEstimate(item.tokens) }}</span>
+          </span>
+        </button>
+      </div>
+    </template>
+
+    <template v-else>
+      <div
+        v-if="
+          visibleSystemItems.length === 0 &&
+          !sequenceToolsSummary &&
+          visibleStreamItems.length === 0 &&
+          !hasCompactionFold
+        "
+        class="browser-empty"
+      >
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button v-if="hasActiveFilters" type="button" class="reset-filter-btn" @click="resetAllFilters">
+          {{ t('inspector.clearFilter') }}
+        </button>
+      </div>
+
+      <div v-else class="seq-card">
+        <button
+          v-for="sysItem in visibleSystemItems"
+          :key="sysItem.id"
+          type="button"
+          class="seq-row item-row"
+          data-context-role="system"
+          @click="openSequenceItem(sysItem)"
+        >
+          <span class="seq-index">{{ formatSeqNum(sequenceIndexById.get(sysItem.id) ?? 1) }}</span>
+          <span class="seq-kind">{{ t('inspector.role.system') }}</span>
+          <span class="item-primary">{{ systemRowPreview(sysItem) }}</span>
+          <span class="item-right">
+            <code
+              v-if="delta?.system_changed"
+              class="diff-chip"
+              :class="systemDeltaTokens >= 0 ? 'is-added' : 'is-removed'"
+            >
+              {{ formatSignedTokens(systemDeltaTokens) }}
+            </code>
+            <span v-if="sysItem.parts.length > 1" class="line-pill">
               {{ t('inspector.profiler.sectionsCount', { n: sysItem.parts.length }) }}
             </span>
-            <div class="prefix-right">
-              <span class="role-tokens">{{ formatTokenEstimate(sysItem.tokens) }}</span>
-              <span class="role-share">
-                {{ formatTokenShare(sysItem.tokens, shareDenominator) }}
-              </span>
-            </div>
+            <span class="row-tokens">{{ formatTokenEstimate(sysItem.tokens) }}</span>
+          </span>
+        </button>
+
+        <template v-if="sequenceToolsSummary">
+          <button
+            type="button"
+            class="seq-row item-row"
+            data-context-role="definition"
+            :disabled="!sequenceToolsSummary.hasExpandableTools"
+            :aria-expanded="sequenceToolsSummary.hasExpandableTools ? isToolsDrawerOpen : undefined"
+            @click="seqToolsOpen = !seqToolsOpen"
+          >
+            <span class="seq-index">{{ formatSeqNum(toolsSequenceIndex) }}</span>
+            <span class="seq-kind">{{ t('inspector.role.definition') }}</span>
+            <span class="item-primary">{{ sequenceToolsSummary.summaryText }}</span>
+            <span class="item-right">
+              <template v-if="delta && delta.tools_added.length > 0">
+                <template v-if="delta.tools_added.length <= 2">
+                  <code v-for="entry in delta.tools_added" :key="entry.name" class="diff-chip is-added">
+                    +{{ entry.name }}
+                  </code>
+                </template>
+                <code v-else class="diff-chip is-added">+{{ delta.tools_added.length }}</code>
+              </template>
+              <template v-if="delta && delta.tools_removed.length > 0">
+                <template v-if="delta.tools_removed.length <= 2">
+                  <code v-for="entry in delta.tools_removed" :key="entry.name" class="diff-chip is-removed">
+                    −{{ entry.name }}
+                  </code>
+                </template>
+                <code v-else class="diff-chip is-removed">−{{ delta.tools_removed.length }}</code>
+              </template>
+              <span class="row-tokens">{{ formatTokenEstimate(sequenceToolsSummary.tokens) }}</span>
+              <Icon
+                v-if="sequenceToolsSummary.hasExpandableTools"
+                :name="isToolsDrawerOpen ? 'chevron-down' : 'chevron-right'"
+                size="sm"
+                class="seq-chevron"
+              />
+            </span>
           </button>
 
-          <template v-if="sequenceToolsSummary">
-            <button
-              type="button"
-              class="prefix-row"
-              data-context-role="definition"
-              :disabled="!sequenceToolsSummary.hasExpandableTools"
-              @click="seqToolsOpen = !seqToolsOpen"
-            >
-              <span class="role-swatch" />
-              <span class="prefix-title">{{ t('inspector.role.definition') }}</span>
-              <span class="prefix-meta">
-                {{ t('inspector.profiler.itemsUnit', { n: sequenceToolsSummary.count }) }}
-              </span>
-              <div class="prefix-right">
-                <span class="role-tokens">{{ formatTokenEstimate(sequenceToolsSummary.tokens) }}</span>
-                <span v-if="sequenceToolsSummary.share" class="role-share">
-                  {{ sequenceToolsSummary.share }}
-                </span>
-                <Icon
-                  v-if="sequenceToolsSummary.hasExpandableTools"
-                  :name="seqToolsOpen || Boolean(normalizedQuery) ? 'chevron-down' : 'chevron-right'"
-                  size="sm"
-                  class="role-chevron"
-                />
-              </div>
-            </button>
-
-            <div
-              v-if="(seqToolsOpen || Boolean(normalizedQuery)) && filteredTools.length > 0"
-              class="prefix-tools-body"
-              data-context-role="definition"
-            >
-              <div v-if="filteredTools.length >= 6 || toolSourceOptions.length > 2" class="sub-toolbar">
-                <SegmentedControl
-                  v-if="toolSourceOptions.length > 2"
-                  v-model="toolSource"
-                  size="xs"
-                  :options="toolSourceOptions"
-                />
-                <SegmentedControl
-                  v-if="filteredTools.length >= 6"
-                  v-model="toolSort"
-                  size="xs"
-                  class="sub-toolbar-right"
-                  :options="toolSortOptions"
-                />
-              </div>
-              <div class="item-rows">
-                <button
-                  v-for="(tool, tIdx) in filteredTools"
-                  :key="tool.name"
-                  type="button"
-                  class="item-row tool-row"
-                  :class="{ 'is-unused': hasCallCounts && tool.call_count === 0 }"
-                  @click="openToolDetail(tIdx)"
+          <div
+            v-if="isToolsDrawerOpen"
+            class="seq-tools-drawer"
+            data-context-role="definition"
+          >
+            <div v-if="filteredTools.length >= 6 || toolSourceOptions.length > 2" class="sub-toolbar">
+              <SegmentedControl
+                v-if="toolSourceOptions.length > 2"
+                v-model="toolSource"
+                size="xs"
+                :options="toolSourceOptions"
+              />
+              <SegmentedControl
+                v-if="filteredTools.length >= 6"
+                v-model="toolSort"
+                size="xs"
+                class="sub-toolbar-right"
+                :options="toolSortOptions"
+              />
+            </div>
+            <div class="item-rows">
+              <button
+                v-for="(tool, tIdx) in filteredTools"
+                :key="tool.name"
+                type="button"
+                class="item-row tool-row"
+                :class="{ 'is-unused': hasCallCounts && tool.call_count === 0 }"
+                @click="openToolDetail(tIdx)"
+              >
+                <code class="tool-name">{{ tool.name }}</code>
+                <code v-if="addedToolNames.has(tool.name)" class="diff-chip is-added">+</code>
+                <span class="source-pill" :data-source="tool.source">{{ sourceLabel(tool.source) }}</span>
+                <span
+                  v-if="hasCallCounts && tool.call_count > 0"
+                  class="call-pill is-active"
                 >
-                  <code class="tool-name">{{ tool.name }}</code>
-                  <span class="source-pill" :data-source="tool.source">{{ sourceLabel(tool.source) }}</span>
-                  <span
-                    v-if="hasCallCounts && tool.call_count > 0"
-                    class="call-pill is-active"
-                  >
-                    {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
-                  </span>
-                  <span class="row-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
-                </button>
-              </div>
+                  {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
+                </span>
+                <span class="row-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-for="(item, idx) in visibleStreamItems" :key="item.id">
+          <template v-if="hasCompactionFold && delta && compactionAnchorItemId === item.id">
+            <div class="seq-fold-bar">
+              <span class="anomaly-mark" aria-hidden="true">✂</span>
+              <span>
+                {{ t('inspector.profiler.compactedBanner', { n: delta.removed_items.length }) }}
+              </span>
+              <button
+                type="button"
+                class="anomaly-link-btn"
+                @click="showRemovedInline = !showRemovedInline"
+              >
+                {{
+                  showRemovedInline
+                    ? t('inspector.profiler.hideRemovedItems')
+                    : t('inspector.profiler.showRemovedItems', { n: delta.removed_items.length })
+                }}
+              </button>
+            </div>
+            <div v-if="showRemovedInline && deltaRemovedItems.length > 0" class="seq-fold-removed">
+              <button
+                v-for="(remItem, rIdx) in deltaRemovedItems"
+                :key="itemKey('inline-rem', remItem, rIdx)"
+                type="button"
+                class="seq-row item-row is-removed-row"
+                :data-context-role="remItem.role"
+                @click="openItemFromList(deltaRemovedItems, rIdx)"
+              >
+                <span class="seq-index seq-index-removed" aria-hidden="true">−</span>
+                <span class="seq-kind">{{ sequenceKindLabel(remItem) }}</span>
+                <template v-for="pres in [rowPresentation(remItem)]" :key="remItem.id">
+                  <code v-if="pres.codeLabel" class="item-code">{{ pres.codeLabel }}</code>
+                  <span v-if="pres.primaryText" class="item-primary">{{ pres.primaryText }}</span>
+                  <span v-if="pres.secondaryText" class="item-sub">{{ pres.secondaryText }}</span>
+                </template>
+                <span class="item-right">
+                  <span class="delta-row-tok is-removed">−{{ formatTokens(remItem.tokens) }}</span>
+                </span>
+              </button>
             </div>
           </template>
-        </div>
 
-        <div v-if="sequenceStreamItems.length > 0" class="seq-card">
           <button
-            v-for="(item, idx) in sequenceStreamItems"
-            :key="item.id"
             type="button"
-            class="seq-row"
+            class="seq-row item-row"
             :data-context-role="item.role"
             @click="openSequenceItem(item)"
           >
-            <span class="seq-index">{{ formatSeqNum(idx + 1) }}</span>
-            <span class="role-swatch is-small" />
+            <span class="seq-index">{{ formatSeqNum(sequenceIndexById.get(item.id) ?? (idx + 1)) }}</span>
             <span class="seq-kind">{{ sequenceKindLabel(item) }}</span>
 
             <template v-for="pres in [rowPresentation(item)]" :key="item.id">
@@ -568,177 +764,57 @@ function formatSeqNum(n: number): string {
               <Badge v-if="item.is_error" size="sm" variant="danger">
                 {{ t('inspector.profiler.statusError') }}
               </Badge>
-              <template v-for="modelText in [shouldShowSequenceModel(sequenceStreamItems, idx)]" :key="item.id">
+              <template v-for="modelText in [shouldShowSequenceModel(visibleStreamItems, idx)]" :key="item.id">
                 <span v-if="modelText" class="row-model">{{ modelText }}</span>
               </template>
+              <span v-if="item.line_count && item.line_count > 1 && item.role === 'tool'" class="line-pill">
+                {{ t('inspector.profiler.linesCount', { n: item.line_count }) }}
+              </span>
               <span class="row-tokens">{{ formatTokenEstimate(item.tokens) }}</span>
             </span>
           </button>
-        </div>
-      </template>
-    </template>
+        </template>
 
-    <template v-else>
-      <div v-if="groups.length === 0" class="browser-empty">
-        {{ t('inspector.noMatches') }}
-      </div>
-
-      <div v-else class="category-list">
-        <section
-          v-for="group in groups"
-          :key="group.role"
-          class="category-card"
-          :data-context-role="group.role"
-        >
-          <button
-            type="button"
-            class="category-head"
-            :aria-expanded="isDirectModalGroup(group) ? undefined : isRoleOpen(group.role)"
-            @click="handleCategoryHeadClick(group)"
-          >
-            <span class="role-swatch" />
-            <span class="role-title">{{ t(`inspector.role.${group.role}`, group.role) }}</span>
-            <span class="role-count">
-              {{
-                isMultiPartSystemGroup(group)
-                  ? t('inspector.profiler.sectionsCount', { n: group.items[0]!.parts.length })
-                  : t('inspector.profiler.itemsUnit', { n: group.count })
-              }}
+        <template v-if="hasCompactionFold && delta && compactionAnchorItemId === null">
+          <div class="seq-fold-bar">
+            <span class="anomaly-mark" aria-hidden="true">✂</span>
+            <span>
+              {{ t('inspector.profiler.compactedBanner', { n: delta.removed_items.length }) }}
             </span>
-
-            <div class="role-right">
-              <span class="role-tokens">{{ formatTokenEstimate(group.tokens) }}</span>
-              <span v-if="group.share" class="role-share">{{ group.share }}</span>
-              <Icon
-                v-if="!isDirectModalGroup(group)"
-                :name="isRoleOpen(group.role) ? 'chevron-down' : 'chevron-right'"
-                size="sm"
-                class="role-chevron"
-              />
-            </div>
-          </button>
-
-          <div v-if="!isDirectModalGroup(group) && isRoleOpen(group.role)" class="category-body">
-            <template v-if="group.role === 'definition'">
-              <div v-if="filteredTools.length >= 6 || toolSourceOptions.length > 2" class="sub-toolbar">
-                <SegmentedControl
-                  v-if="toolSourceOptions.length > 2"
-                  v-model="toolSource"
-                  size="xs"
-                  :options="toolSourceOptions"
-                />
-                <SegmentedControl
-                  v-if="filteredTools.length >= 6"
-                  v-model="toolSort"
-                  size="xs"
-                  class="sub-toolbar-right"
-                  :options="toolSortOptions"
-                />
-              </div>
-
-              <div class="item-rows">
-                <button
-                  v-for="(tool, tIdx) in filteredTools"
-                  :key="tool.name"
-                  type="button"
-                  class="item-row tool-row"
-                  :class="{ 'is-unused': hasCallCounts && tool.call_count === 0 }"
-                  @click="openToolDetail(tIdx)"
-                >
-                  <code class="tool-name">{{ tool.name }}</code>
-                  <span class="source-pill" :data-source="tool.source">{{ sourceLabel(tool.source) }}</span>
-                  <span
-                    v-if="hasCallCounts"
-                    class="call-pill"
-                    :class="{ 'is-active': tool.call_count > 0 }"
-                  >
-                    {{ t('inspector.profiler.callCount', { n: tool.call_count }) }}
-                  </span>
-                  <span class="row-tokens">{{ formatTokenEstimate(tool.tokens) }}</span>
-                </button>
-              </div>
-            </template>
-
-            <template v-else-if="isMultiPartSystemGroup(group)">
-              <div class="item-rows">
-                <button
-                  v-for="(part, pIdx) in group.items[0]!.parts"
-                  :key="pIdx"
-                  type="button"
-                  class="item-row"
-                  @click="openSystemPart(group.items[0]!, pIdx)"
-                >
-                  <span class="item-primary">
-                    {{ part.name || t('inspector.promptText') }}
-                  </span>
-                  <span v-if="part.tokens !== undefined" class="row-tokens">
-                    {{ formatTokenEstimate(part.tokens) }}
-                  </span>
-                </button>
-              </div>
-            </template>
-
-            <template v-else>
-              <div v-if="shouldShowGroupToolbar(group)" class="sub-toolbar">
-                <SegmentedControl
-                  v-if="group.role === 'assistant' && assistantFilterOptionsFor(group).length > 0"
-                  v-model="assistantFilter"
-                  size="xs"
-                  :options="assistantFilterOptionsFor(group)"
-                />
-                <SegmentedControl
-                  :model-value="getRoleSort(group.role)"
-                  size="xs"
-                  class="sub-toolbar-right"
-                  :options="itemSortOptions"
-                  @update:model-value="(v) => setRoleSort(group.role, v)"
-                />
-              </div>
-
-              <div class="item-rows">
-                <button
-                  v-for="(item, idx) in displayedItemsForGroup(group)"
-                  :key="item.id"
-                  type="button"
-                  class="item-row"
-                  @click="openGroupItem(group, idx)"
-                >
-                  <span v-if="item.segment === 'thinking'" class="seg-tag">
-                    {{ t('inspector.segment.thinking') }}
-                  </span>
-
-                  <template v-for="pres in [rowPresentation(item)]" :key="item.id">
-                    <code v-if="pres.codeLabel" class="item-code">{{ pres.codeLabel }}</code>
-                    <span
-                      v-if="pres.primaryText"
-                      class="item-primary"
-                      :class="{ 'is-thinking': item.segment === 'thinking' }"
-                    >{{ pres.primaryText }}</span>
-                    <span v-if="pres.secondaryText" class="item-sub">{{ pres.secondaryText }}</span>
-                  </template>
-
-                  <span class="item-right">
-                    <Badge
-                      v-if="item.is_error"
-                      size="sm"
-                      variant="danger"
-                    >
-                      {{ t('inspector.profiler.statusError') }}
-                    </Badge>
-                    <template v-for="catModel in [shouldShowCategoryModel(item)]" :key="item.id">
-                      <span v-if="catModel" class="row-model">{{ catModel }}</span>
-                    </template>
-                    <span v-if="item.line_count && item.line_count > 1 && item.role === 'tool'" class="line-pill">
-                      {{ t('inspector.profiler.linesCount', { n: item.line_count }) }}
-                    </span>
-                    <span v-if="item.entered_seq !== undefined" class="seq-pill">#{{ item.entered_seq }}</span>
-                    <span class="row-tokens">{{ formatTokenEstimate(item.tokens) }}</span>
-                  </span>
-                </button>
-              </div>
-            </template>
+            <button
+              type="button"
+              class="anomaly-link-btn"
+              @click="showRemovedInline = !showRemovedInline"
+            >
+              {{
+                showRemovedInline
+                  ? t('inspector.profiler.hideRemovedItems')
+                  : t('inspector.profiler.showRemovedItems', { n: delta.removed_items.length })
+              }}
+            </button>
           </div>
-        </section>
+          <div v-if="showRemovedInline && deltaRemovedItems.length > 0" class="seq-fold-removed">
+            <button
+              v-for="(remItem, rIdx) in deltaRemovedItems"
+              :key="itemKey('inline-rem', remItem, rIdx)"
+              type="button"
+              class="seq-row item-row is-removed-row"
+              :data-context-role="remItem.role"
+              @click="openItemFromList(deltaRemovedItems, rIdx)"
+            >
+              <span class="seq-index seq-index-removed" aria-hidden="true">−</span>
+              <span class="seq-kind">{{ sequenceKindLabel(remItem) }}</span>
+              <template v-for="pres in [rowPresentation(remItem)]" :key="remItem.id">
+                <code v-if="pres.codeLabel" class="item-code">{{ pres.codeLabel }}</code>
+                <span v-if="pres.primaryText" class="item-primary">{{ pres.primaryText }}</span>
+                <span v-if="pres.secondaryText" class="item-sub">{{ pres.secondaryText }}</span>
+              </template>
+              <span class="item-right">
+                <span class="delta-row-tok is-removed">−{{ formatTokens(remItem.tokens) }}</span>
+              </span>
+            </button>
+          </div>
+        </template>
       </div>
     </template>
   </div>
@@ -748,167 +824,144 @@ function formatSeqNum(n: number): string {
 .browser-root {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
+  gap: 8px;
+  padding: var(--space-2) var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
 }
 
-.ctx-search {
+.browser-root button:focus,
+.browser-root button:focus-visible {
+  outline: none;
+}
+
+.browser-root button:focus-visible {
+  box-shadow: inset var(--p-focus-ring);
+}
+
+.anomaly-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-1-5);
-  height: 28px;
-  padding: 0 var(--space-2) 0 var(--space-2);
-  border: var(--p-hairline) solid transparent;
+  padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-sm);
+  border: var(--p-hairline) solid var(--color-line);
   background: var(--color-fill-1);
-  color: var(--color-text-faint);
-  transition:
-    background var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out);
+  font-size: 11px;
+  color: var(--color-text);
 }
 
-.ctx-search:hover {
-  background: var(--color-fill-2);
+.anomaly-bar.is-warn {
+  border-color: var(--color-warning-bd);
+  background: var(--color-warning-soft);
 }
 
-.ctx-search:focus-within {
-  background: var(--color-bg);
-  border-color: var(--color-line-strong);
-}
-
-.ctx-search-icon {
+.anomaly-icon {
+  color: var(--color-warning);
   flex: none;
-  color: var(--color-text-faint);
 }
 
-.ctx-search:focus-within .ctx-search-icon {
+.anomaly-mark {
+  color: var(--insp-ruby, var(--color-done));
+  font-weight: var(--weight-medium);
+}
+
+.anomaly-muted {
   color: var(--color-text-muted);
 }
 
-.ctx-search-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
+.anomaly-link-btn {
+  margin-left: auto;
   border: none;
-  outline: none;
   background: transparent;
-  padding: 0;
+  padding: 0 var(--space-1);
+  color: var(--color-accent);
   font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--color-text);
-}
-
-.ctx-search-input:focus,
-.ctx-search-input:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
-.ctx-search-input::placeholder {
-  color: var(--color-text-faint);
-}
-
-.ctx-search-clear {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--color-text-faint);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
 
-.ctx-search-clear:hover {
-  color: var(--color-text);
-  background: var(--color-hover);
+.anomaly-link-btn:hover {
+  text-decoration: underline;
+}
+
+.diff-chip {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.diff-chip.is-added {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.diff-chip.is-removed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.delta-row-tok {
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.delta-row-tok.is-removed {
+  color: var(--color-danger);
+}
+
+.is-removed-row {
+  opacity: 0.84;
+  background: color-mix(in srgb, var(--color-danger) 3%, transparent);
 }
 
 .browser-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-6) var(--space-3);
   text-align: center;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
 
-.prefix-card,
-.seq-card {
+.reset-filter-btn {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.reset-filter-btn:hover {
+  background: var(--color-fill-1);
+}
+
+.seq-card {
+  border: var(--p-hairline) solid var(--insp-card-bd, var(--color-line));
   border-radius: var(--radius-md);
   background: var(--color-bg);
   overflow: hidden;
 }
 
-.prefix-row {
+.seq-row {
   width: 100%;
   min-height: 32px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
   border: none;
-  border-bottom: var(--p-hairline) solid var(--color-line);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.prefix-row:last-child {
-  border-bottom: none;
-}
-
-.prefix-row:hover:not(:disabled) {
-  background: var(--color-hover);
-}
-
-.prefix-row:disabled {
-  cursor: default;
-}
-
-.prefix-title {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  white-space: nowrap;
-}
-
-.prefix-meta {
-  font-size: 11px;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-}
-
-.prefix-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.prefix-tools-body {
-  padding: var(--space-2);
-  background: var(--color-fill-1);
-  border-top: var(--p-hairline) solid var(--color-line);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.seq-row {
-  width: 100%;
-  min-height: 30px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
   background: transparent;
   color: var(--color-text);
   font: inherit;
@@ -918,120 +971,85 @@ function formatSeqNum(n: number): string {
   min-width: 0;
 }
 
-.seq-row:last-child {
-  border-bottom: none;
+.seq-row:disabled {
+  cursor: default;
 }
 
-.seq-row:hover {
-  background: var(--color-hover);
+.seq-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
 }
 
 .seq-index {
   flex: none;
-  min-width: 18px;
-  font-family: var(--font-mono);
+  width: 20px;
+  font-family: var(--font-ui);
   font-size: 10.5px;
   color: var(--color-text-faint);
-  font-variant-numeric: tabular-nums;
+}
+
+.seq-index-removed {
+  color: var(--color-danger);
 }
 
 .seq-kind {
   flex: none;
-  font-size: 11px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.category-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.category-card {
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-  overflow: hidden;
-}
-
-.category-head {
-  width: 100%;
-  min-height: 34px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-3);
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.category-head:hover {
-  background: var(--color-hover);
-}
-
-.role-swatch {
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-context-segment);
-  background: var(--context-color, var(--color-text-faint));
-}
-
-.role-swatch.is-small {
-  width: 6px;
-  height: 6px;
-}
-
-.role-title {
-  font-size: var(--text-xs);
+  justify-content: center;
+  min-width: 56px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: var(--p-hairline) solid var(--role-bd, var(--insp-card-bd));
+  background: var(--role-fill-soft, var(--color-fill-1));
+  font-size: 10.5px;
   font-weight: var(--weight-medium);
-  color: var(--color-text);
+  color: var(--role-ink, var(--color-text-muted));
   white-space: nowrap;
 }
 
-.role-count {
-  font-size: 11px;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-}
-
-.role-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.role-tokens {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.role-share {
-  min-width: 38px;
-  text-align: right;
-  font-size: var(--text-xs);
-  color: var(--color-text);
-}
-
-.role-chevron {
+.seq-chevron {
   flex: none;
   color: var(--color-text-faint);
 }
 
-.category-body {
-  border-top: var(--p-hairline) solid var(--color-line);
-  padding: var(--space-1-5);
+.seq-tools-drawer {
+  padding: var(--space-1-5) var(--space-2) var(--space-2) calc(var(--space-3) + 20px + var(--space-2));
+  background: color-mix(in srgb, var(--color-fill-1) 55%, var(--color-bg));
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
+}
+
+.seq-fold-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--insp-ruby-bd, var(--color-done-bd));
+  background: var(--insp-ruby-soft, var(--color-done-soft));
+  font-size: 11px;
+  color: var(--color-text);
+}
+
+.seq-fold-removed {
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
+}
+
+.seq-fold-removed > .seq-row:last-child {
+  border-bottom: none;
+}
+
+.seq-card > :last-child {
+  border-bottom: none;
+}
+
+.category-card {
+  border: var(--p-hairline) solid var(--role-bd, var(--insp-card-bd));
+  border-radius: var(--radius-md);
   background: var(--color-bg);
+  overflow: hidden;
 }
 
 .sub-toolbar {
@@ -1042,6 +1060,11 @@ function formatSeqNum(n: number): string {
   padding: var(--space-05) var(--space-1);
 }
 
+.sub-toolbar.is-standalone {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
+}
+
 .sub-toolbar-right {
   margin-left: auto;
 }
@@ -1050,6 +1073,10 @@ function formatSeqNum(n: number): string {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.item-rows.is-padded {
+  padding: var(--space-1-5);
 }
 
 .item-row {
@@ -1070,8 +1097,15 @@ function formatSeqNum(n: number): string {
   min-width: 0;
 }
 
-.item-row:hover {
-  background: var(--color-hover);
+.seq-card > .item-row,
+.seq-fold-removed > .item-row {
+  border-radius: 0;
+  padding: var(--space-1-5) var(--space-3);
+  gap: var(--space-2);
+}
+
+.item-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--role-ink, var(--color-text)) 6%, transparent);
 }
 
 .tool-row.is-unused .tool-name {
@@ -1108,11 +1142,10 @@ function formatSeqNum(n: number): string {
   flex: none;
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-full);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 10.5px;
   color: var(--color-text-faint);
   background: transparent;
-  font-variant-numeric: tabular-nums;
 }
 
 .call-pill.is-active {
@@ -1170,9 +1203,8 @@ function formatSeqNum(n: number): string {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  padding-left: var(--space-1);
-  font-variant-numeric: tabular-nums;
+  gap: var(--space-2);
+  padding-left: var(--space-2);
 }
 
 .row-model {
@@ -1184,9 +1216,8 @@ function formatSeqNum(n: number): string {
   color: var(--color-text-faint);
 }
 
-.line-pill,
-.seq-pill {
-  font-family: var(--font-mono);
+.line-pill {
+  font-family: var(--font-ui);
   font-size: 10.5px;
   color: var(--color-text-faint);
 }
@@ -1194,9 +1225,10 @@ function formatSeqNum(n: number): string {
 .row-tokens {
   margin-left: auto;
   flex: none;
-  font-family: var(--font-mono);
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--font-ui);
   font-size: 11px;
   color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
 }
 </style>

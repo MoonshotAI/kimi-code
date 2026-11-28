@@ -881,15 +881,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async getSessionContextExchanges(
     sessionId: string,
-    query?: { agentId?: string; includeAuxiliary?: boolean },
+    agentId?: string,
     options?: ReadRequestOptions,
   ): Promise<SessionContextExchangesResponse> {
     return this.http.get<SessionContextExchangesResponse>(
       `/sessions/${encodeURIComponent(sessionId)}/context/exchanges`,
-      {
-        agent_id: query?.agentId,
-        include_auxiliary: query?.includeAuxiliary ? 'true' : undefined,
-      },
+      { agent_id: agentId },
       options,
     );
   }

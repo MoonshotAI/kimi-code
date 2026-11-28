@@ -2,7 +2,23 @@
 import { computed, ref } from 'vue';
 import { Button, Icon } from '@moonshot-ai/app-ui';
 
-const props = withDefaults(defineProps<{ value: unknown; name?: string; depth?: number; root?: boolean }>(), { depth: 0, root: false });
+const props = withDefaults(
+  defineProps<{
+    value: unknown;
+    name?: string;
+    depth?: number;
+    root?: boolean;
+    forceOpen?: boolean;
+    searchQuery?: string;
+  }>(),
+  {
+    depth: 0,
+    root: false,
+    forceOpen: false,
+    searchQuery: '',
+  },
+);
+
 const expanded = ref(false);
 const kind = computed(() => {
   if (props.value === null) return 'null';
@@ -14,12 +30,26 @@ const entries = computed<[string, unknown][]>(() => {
   if (props.value && typeof props.value === 'object') return Object.entries(props.value as Record<string, unknown>);
   return [];
 });
-const open = ref(props.root || (props.depth < 1 && entries.value.length <= 8) || (props.depth < 2 && entries.value.length <= 4));
+const manualOpen = ref(
+  props.root ||
+    (props.depth < 1 && entries.value.length <= 8) ||
+    (props.depth < 2 && entries.value.length <= 4),
+);
+const isOpen = computed(() => props.forceOpen || manualOpen.value);
 const isBranch = computed(() => (kind.value === 'object' || kind.value === 'array') && entries.value.length > 0);
 const isLongString = computed(() => typeof props.value === 'string' && (props.value.length > 280 || props.value.includes('\n')));
 const stringText = computed(() => {
   if (typeof props.value !== 'string') return '';
   if (expanded.value || !isLongString.value) return props.value;
+  const q = props.searchQuery.trim().toLowerCase();
+  if (q) {
+    const hitIdx = props.value.toLowerCase().indexOf(q);
+    if (hitIdx > 180) {
+      const start = Math.max(0, hitIdx - 80);
+      const slice = props.value.slice(start, start + 240).replace(/\s+/g, ' ').trim();
+      return `…${slice}${start + 240 < props.value.length ? '…' : ''}`;
+    }
+  }
   return `${props.value.slice(0, 240).replace(/\s+/g, ' ').trim()}…`;
 });
 const summary = computed(() => {
@@ -32,12 +62,33 @@ const summary = computed(() => {
 
 <template>
   <div v-if="root && isBranch" class="json-root">
-    <JsonTree v-for="[key, child] in entries" :key="key" :name="key" :value="child" :depth="depth + 1" />
+    <JsonTree
+      v-for="[key, child] in entries"
+      :key="key"
+      :name="key"
+      :value="child"
+      :depth="depth + 1"
+      :force-open="forceOpen"
+      :search-query="searchQuery"
+    />
   </div>
-  <details v-else-if="isBranch" class="json-branch" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
+  <details
+    v-else-if="isBranch"
+    class="json-branch"
+    :open="isOpen"
+    @toggle="manualOpen = ($event.target as HTMLDetailsElement).open"
+  >
     <summary><Icon class="disclosure" name="chevron-right" size="sm" /><span v-if="name !== undefined" class="key">{{ name }}</span><span class="meta">{{ summary }}</span></summary>
-    <div v-if="open" class="children">
-      <JsonTree v-for="[key, child] in entries" :key="key" :name="key" :value="child" :depth="depth + 1" />
+    <div v-if="isOpen" class="children">
+      <JsonTree
+        v-for="[key, child] in entries"
+        :key="key"
+        :name="key"
+        :value="child"
+        :depth="depth + 1"
+        :force-open="forceOpen"
+        :search-query="searchQuery"
+      />
     </div>
   </details>
   <div v-else class="json-leaf" :class="{ multiline: isLongString && expanded }">

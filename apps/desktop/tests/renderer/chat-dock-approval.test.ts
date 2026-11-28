@@ -37,12 +37,12 @@ vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
 
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
-  return { ...actual, Composer: { render: () => null } };
+  return { ...actual, Composer: { render: () => h('div', { 'data-testid': 'composer-stub' }) } };
 });
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey, type PanelApi, type PanelTabType } from '@moonshot-ai/app-client/panel';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 const FEEDBACK = 'Put it in the README instead';
@@ -136,5 +136,59 @@ describe('ChatDock pending approvals', () => {
     expect(host.querySelector('textarea')).toBeNull();
     pressKey('1');
     expect(decisions[1]).toEqual(['approval-2', { decision: 'approved' }]);
+  });
+
+  it('does not teleport the composer into pfcHost when the context panel is expanded', async () => {
+    const pfcHostEl = document.createElement('div');
+    document.body.append(pfcHostEl);
+    try {
+      const expanded = ref(true);
+      const activeType = ref<PanelTabType | null>('file');
+      const currentApproval = ref<ReturnType<typeof approval> | undefined>(undefined);
+      const panelApi = {
+        isExpanded: () => expanded.value,
+        activeTabType: () => activeType.value,
+        activeTabPurePreview: () => false,
+        pfcHost: () => pfcHostEl,
+      } as unknown as PanelApi;
+
+      app = createApp({
+        setup: () => () => h(ChatDock, {
+          dockPanel: null,
+          bashTasks: [],
+          subagentTasks: [],
+          bashRunning: 0,
+          subagentRunning: 0,
+          todoDoneCount: 0,
+          hasDockWork: false,
+          todos: [],
+          pendingApproval: currentApproval.value,
+        }),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+      app.provide(panelApiKey, panelApi);
+      app.mount(host);
+      await nextTick();
+
+      expect(pfcHostEl.querySelector('[data-testid="composer-stub"]')).not.toBeNull();
+
+      activeType.value = 'context';
+      await nextTick();
+      expect(pfcHostEl.querySelector('[data-testid="composer-stub"]')).toBeNull();
+      expect(host.querySelector('[data-testid="composer-stub"]')).not.toBeNull();
+
+      currentApproval.value = approval('approval-context');
+      await nextTick();
+      expect(pfcHostEl.querySelector('.appr')).not.toBeNull();
+      currentApproval.value = undefined;
+      await nextTick();
+
+      activeType.value = 'diff';
+      await nextTick();
+      expect(pfcHostEl.querySelector('[data-testid="composer-stub"]')).not.toBeNull();
+    } finally {
+      pfcHostEl.remove();
+    }
   });
 });

@@ -39,8 +39,8 @@ import { userMessageOriginOf } from '../services/conversation/conversationItems'
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 
 const PREVIEW_MAX_CHARS = 200;
-const CACHE_BREAK_MIN_DROP_TOKENS = 2000;
-const CACHE_BREAK_DROP_RATIO = 0.9;
+const CACHE_BREAK_MIN_DROP_TOKENS = 4000;
+const CACHE_BREAK_RETENTION_RATIO = 0.7;
 
 interface UnifiedExchangeNode {
   readonly id: string;
@@ -48,7 +48,6 @@ interface UnifiedExchangeNode {
   readonly kind: ContextExchangeKind;
   readonly status: ContextExchangeStatus;
   readonly attempt: number;
-  readonly mainLine: boolean;
   readonly recoveryProjection?: string;
   readonly turnId?: number;
   readonly step?: number;
@@ -74,6 +73,7 @@ interface UnifiedExchangeNode {
 interface CalibratedExchange {
   readonly node: UnifiedExchangeNode;
   readonly summary: ContextExchangeSummary;
+  readonly rawTotalEst: number;
   readonly systemTokens: number;
   readonly toolTokens: readonly number[];
   readonly messageTokens: readonly number[];
@@ -299,6 +299,37 @@ function allocateProportional(estimates: readonly number[], targetTotal: number)
   return raw;
 }
 
+function normalizeContentPartsForHash(parts: readonly ContentPart[]): readonly ContentPart[] {
+  if (parts.length <= 1) return parts;
+  const merged: ContentPart[] = [];
+  for (const part of parts) {
+    const prev = merged.at(-1);
+    if (part.type === 'text' && prev?.type === 'text') {
+      merged[merged.length - 1] = { type: 'text', text: `${prev.text}\n${part.text}` };
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
+function canonicalMessageHash(msg: LlmExchangeMessageEntry): string {
+  const sortedToolCalls =
+    msg.toolCalls !== undefined && msg.toolCalls.length > 1
+      ? msg.toolCalls.toSorted((a, b) => a.id.localeCompare(b.id))
+      : msg.toolCalls;
+  return sha256Json({
+    role: msg.role,
+    content: normalizeContentPartsForHash(msg.content),
+    ...(sortedToolCalls !== undefined && sortedToolCalls.length > 0 ? { toolCalls: sortedToolCalls } : {}),
+    ...(msg.toolCallId === undefined ? {} : { toolCallId: msg.toolCallId }),
+    ...(msg.tools !== undefined && msg.tools.length > 0 ? { tools: msg.tools } : {}),
+    ...(msg.origin === undefined ? {} : { origin: msg.origin }),
+    ...(msg.isError === true ? { isError: true } : {}),
+    ...(msg.note === undefined ? {} : { note: msg.note }),
+  });
+}
+
 function hasPrefixHashes(prev: readonly string[], curr: readonly string[]): boolean {
   if (prev.length > curr.length) return false;
   for (let i = 0; i < prev.length; i++) {
@@ -315,10 +346,20 @@ function detectCacheBreak(
   const prevUsage = prev.node.response?.usage;
   const currUsage = curr.response?.usage;
   if (prevUsage?.inputCacheRead === undefined || currUsage?.inputCacheRead === undefined) return undefined;
+  const prevTotal = inputTotal(prevUsage);
+  const currTotal = inputTotal(currUsage);
+  if (prevTotal === undefined || currTotal === undefined || prevTotal <= 0 || currTotal <= 0) {
+    return undefined;
+  }
   const prevRead = prevUsage.inputCacheRead;
   const currRead = currUsage.inputCacheRead;
-  const drop = prevRead - currRead;
-  if (!(currRead < prevRead * CACHE_BREAK_DROP_RATIO && drop >= CACHE_BREAK_MIN_DROP_TOKENS)) {
+  const expectedCacheable = Math.min(prevRead, currTotal);
+  const missedCacheable = expectedCacheable - currRead;
+  if (
+    expectedCacheable < CACHE_BREAK_MIN_DROP_TOKENS ||
+    missedCacheable < CACHE_BREAK_MIN_DROP_TOKENS ||
+    currRead >= expectedCacheable * CACHE_BREAK_RETENTION_RATIO
+  ) {
     return undefined;
   }
   let reason: ContextCacheBreak['reason'] = 'ttl_or_provider';
@@ -505,17 +546,21 @@ function calibrateNodes(
     const measuredTotal = usage === undefined ? undefined : inputTotal(usage);
     const hasMeasured = measuredTotal !== undefined && measuredTotal > 0;
     const prevCalibrated = lastMainCompletedIdx === undefined ? undefined : results[lastMainCompletedIdx];
-    const sameBaseAndPrefix =
+    const hasSameMessagePrefix =
       prevCalibrated !== undefined &&
       node.kind !== 'compaction' &&
-      prevCalibrated.node.systemPromptHash === node.systemPromptHash &&
-      prevCalibrated.node.toolsHash === node.toolsHash &&
       hasPrefixHashes(prevCalibrated.node.messageHashes, node.messageHashes);
+    const sameBaseAndPrefix =
+      hasSameMessagePrefix &&
+      prevCalibrated.node.systemPromptHash === node.systemPromptHash &&
+      prevCalibrated.node.toolsHash === node.toolsHash;
 
+    const rawTotalEst =
+      rawSysEst + rawToolEsts.reduce((a, b) => a + b, 0) + rawMsgEsts.reduce((a, b) => a + b, 0);
     let systemTokens = rawSysEst;
     let toolTokens: number[] = [...rawToolEsts];
     let messageTokens: number[] = [...rawMsgEsts];
-    let totalInput = rawSysEst + rawToolEsts.reduce((a, b) => a + b, 0) + rawMsgEsts.reduce((a, b) => a + b, 0);
+    let totalInput = rawTotalEst;
 
     if (hasMeasured) {
       totalInput = measuredTotal;
@@ -557,10 +602,31 @@ function calibrateNodes(
         toolTokens = allAllocated.slice(1, 1 + rawToolEsts.length);
         messageTokens = allAllocated.slice(1 + rawToolEsts.length);
       }
-    } else if (sameBaseAndPrefix && prevCalibrated !== undefined) {
+    } else if (hasSameMessagePrefix && prevCalibrated !== undefined) {
+      const calScale =
+        prevCalibrated.rawTotalEst > 0
+          ? prevCalibrated.summary.tokens.input / prevCalibrated.rawTotalEst
+          : 1;
+      systemTokens =
+        prevCalibrated.node.systemPromptHash === node.systemPromptHash
+          ? prevCalibrated.systemTokens
+          : Math.round(rawSysEst * calScale);
+
+      if (prevCalibrated.node.toolsHash === node.toolsHash) {
+        toolTokens = [...prevCalibrated.toolTokens];
+      } else {
+        const prevToolTokByHash = new Map<string, number>();
+        for (let tIdx = 0; tIdx < prevCalibrated.node.tools.length; tIdx++) {
+          const prevTool = prevCalibrated.node.tools[tIdx]!;
+          prevToolTokByHash.set(sha256Json(prevTool), prevCalibrated.toolTokens[tIdx] ?? 0);
+        }
+        toolTokens = node.tools.map((tool, tIdx) => {
+          const matched = prevToolTokByHash.get(sha256Json(tool));
+          return matched ?? Math.round((rawToolEsts[tIdx] ?? 0) * calScale);
+        });
+      }
+
       const prefixLen = prevCalibrated.node.messages.length;
-      systemTokens = prevCalibrated.systemTokens;
-      toolTokens = [...prevCalibrated.toolTokens];
       const prevOutput = prevCalibrated.node.response?.usage?.output ?? 0;
       const tailSlice = node.messages.slice(prefixLen);
       const tailRawEsts = rawMsgEsts.slice(prefixLen);
@@ -592,13 +658,11 @@ function calibrateNodes(
       addGroup(identity.role, messageTokens[mIdx] ?? 0, count);
     }
 
-    const prevForDelta =
-      node.mainLine || node.kind === 'next' ? prevCalibrated : undefined;
     const deltaInput =
-      prevForDelta === undefined ? undefined : totalInput - prevForDelta.summary.tokens.input;
+      prevCalibrated === undefined ? undefined : totalInput - prevCalibrated.summary.tokens.input;
     const maxTokens = node.maxContextTokens ?? fallbackMaxTokens;
     const cacheBreak = detectCacheBreak(prevCalibrated, node);
-    const brief = buildBriefForNode(node, prevForDelta?.node, messageTokens, toolCallLookup);
+    const brief = buildBriefForNode(node, prevCalibrated?.node, messageTokens, toolCallLookup);
     const durationMs =
       node.startedAt !== undefined && node.finishedAt !== undefined && node.finishedAt >= node.startedAt
         ? node.finishedAt - node.startedAt
@@ -622,7 +686,6 @@ function calibrateNodes(
       kind: node.kind,
       status: node.status,
       attempt: node.attempt,
-      main_line: node.mainLine,
       ...(node.recoveryProjection === undefined ? {} : { recovery_projection: node.recoveryProjection }),
       ...(node.turnId === undefined ? {} : { turn_id: node.turnId }),
       ...(node.step === undefined ? {} : { step: node.step }),
@@ -666,16 +729,17 @@ function calibrateNodes(
     const calibratedEntry: CalibratedExchange = {
       node,
       summary,
+      rawTotalEst,
       systemTokens,
       toolTokens,
       messageTokens,
-      ...(prevForDelta !== undefined && lastMainCompletedIdx !== undefined
-        ? { prevMainIndex: lastMainCompletedIdx }
-        : {}),
+      ...(lastMainCompletedIdx === undefined
+        ? {}
+        : { prevMainIndex: lastMainCompletedIdx }),
     };
     results.push(calibratedEntry);
 
-    if (node.mainLine && node.status === 'completed' && node.kind === 'turn') {
+    if (node.status === 'completed' && node.kind === 'turn') {
       lastMainCompletedIdx = idx;
     }
   }
@@ -686,7 +750,6 @@ function calibrateNodes(
 function buildHashFirstSeenMap(calibrated: readonly CalibratedExchange[]): Map<string, HashStamp> {
   const stamps = new Map<string, HashStamp>();
   for (const entry of calibrated) {
-    if (!entry.node.mainLine && entry.node.kind !== 'next') continue;
     const prevMain = entry.prevMainIndex === undefined ? undefined : calibrated[entry.prevMainIndex];
     const producerModel =
       prevMain?.node.modelAlias ?? prevMain?.node.model ?? entry.node.modelAlias ?? entry.node.model;
@@ -979,8 +1042,6 @@ function buildLifecycleEvents(
       });
     }
 
-    if (!node.mainLine && node.kind !== 'next') continue;
-
     if (prevMain !== undefined) {
       if (prevMain.node.model !== node.model && node.model !== undefined && prevMain.node.model !== undefined) {
         events.push({
@@ -1020,13 +1081,19 @@ function buildLifecycleEvents(
         });
       }
 
+      const prevMessageHashSet = new Set(prevMain.node.messageHashes);
+      const hasNewCompactionSummary = node.messages.some(
+        (m, idx) =>
+          m.origin?.kind === 'compaction_summary' &&
+          !prevMessageHashSet.has(node.messageHashes[idx] ?? ''),
+      );
       if (
         node.kind !== 'compaction' &&
         !hasPrefixHashes(prevMain.node.messageHashes, node.messageHashes) &&
-        node.messages.some((m) => m.origin?.kind === 'compaction_summary')
+        hasNewCompactionSummary
       ) {
-        const prevHashes = new Set(node.messageHashes);
-        const removedCount = prevMain.node.messageHashes.filter((h) => !prevHashes.has(h)).length;
+        const currHashes = new Set(node.messageHashes);
+        const removedCount = prevMain.node.messageHashes.filter((h) => !currHashes.has(h)).length;
         events.push({
           id: `ev-compacted-apply-${node.id}`,
           exchange_id: node.id,
@@ -1086,7 +1153,7 @@ function buildLifecycleEvents(
       });
     }
 
-    if (node.mainLine && node.status === 'completed' && node.kind === 'turn') {
+    if (node.status === 'completed' && node.kind === 'turn') {
       prevMain = entry;
     }
   }
@@ -1236,13 +1303,24 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       : loop.previewRequestContent();
     const nextPreview: LlmExchangeNextPreview = exchangeLog.buildNextPreview(previewInput);
 
-    const recordedNodes: UnifiedExchangeNode[] = recorded.map((rec) => ({
+    const mainLineRecords = recorded.filter((rec) => rec.mainLine);
+    const fallbackTurn =
+      mainLineRecords.length === 0
+        ? recorded.filter((rec) => rec.kind === 'turn').at(-1)
+        : undefined;
+    const selectedRecords =
+      mainLineRecords.length > 0
+        ? mainLineRecords
+        : fallbackTurn === undefined
+          ? []
+          : [fallbackTurn];
+
+    const recordedNodes: UnifiedExchangeNode[] = selectedRecords.map((rec, idx) => ({
       id: rec.id,
-      seq: rec.seq,
+      seq: idx + 1,
       kind: rec.kind,
       status: rec.status,
       attempt: rec.attempt,
-      mainLine: rec.mainLine,
       ...(rec.recoveryProjection === undefined ? {} : { recoveryProjection: rec.recoveryProjection }),
       ...(rec.turnId === undefined ? {} : { turnId: rec.turnId }),
       ...(rec.step === undefined ? {} : { step: rec.step }),
@@ -1260,7 +1338,7 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       tools: rec.tools,
       toolsHash: rec.toolsHash,
       messages: rec.messages,
-      messageHashes: rec.messageHashes,
+      messageHashes: rec.messages.map(canonicalMessageHash),
       wireBody: rec.wireBody,
       ...(rec.response === undefined ? {} : { response: rec.response }),
     }));
@@ -1272,17 +1350,18 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       legacyStatus?.model ??
       undefined;
 
+    const lastRecordedMax = recordedNodes.at(-1)?.maxContextTokens;
+    const nextMaxContextTokens = nextPreview.maxContextTokens ?? lastRecordedMax;
     const nextNode: UnifiedExchangeNode = {
       id: 'next',
       kind: 'next',
       status: 'preview',
       attempt: 1,
-      mainLine: true,
       ...(nextPreview.provider === undefined ? {} : { provider: nextPreview.provider }),
       ...(nextPreview.protocol === undefined ? {} : { protocol: nextPreview.protocol }),
       ...(nextModel === undefined || nextModel.length === 0 ? {} : { model: nextModel }),
       ...(nextPreview.modelAlias === undefined ? {} : { modelAlias: nextPreview.modelAlias }),
-      ...(nextPreview.maxContextTokens === undefined ? {} : { maxContextTokens: nextPreview.maxContextTokens }),
+      ...(nextMaxContextTokens === undefined ? {} : { maxContextTokens: nextMaxContextTokens }),
       ...(nextPreview.maxOutputTokens === undefined ? {} : { maxOutputTokens: nextPreview.maxOutputTokens }),
       ...(nextPreview.thinkingEffort === undefined ? {} : { thinkingEffort: nextPreview.thinkingEffort }),
       systemPrompt: nextPreview.systemPrompt,
@@ -1290,15 +1369,17 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       tools: nextPreview.tools,
       toolsHash: nextPreview.toolsHash,
       messages: nextPreview.messages,
-      messageHashes: nextPreview.messageHashes,
+      messageHashes: nextPreview.messages.map(canonicalMessageHash),
       ...(nextPreview.wireBody === undefined ? {} : { wireBody: nextPreview.wireBody }),
     };
 
+    const resolvedFallbackMax =
+      legacyStatus?.maxContextTokens ?? nextPreview.maxContextTokens ?? lastRecordedMax;
     return {
       recordedCount: recorded.length,
       nodes: [...recordedNodes, nextNode],
       tokenCounting,
-      ...(legacyStatus?.maxContextTokens === undefined ? {} : { fallbackMaxTokens: legacyStatus.maxContextTokens }),
+      ...(resolvedFallbackMax === undefined ? {} : { fallbackMaxTokens: resolvedFallbackMax }),
     };
   });
 }
@@ -1307,7 +1388,6 @@ export async function readSessionContextExchanges(
   sessionId: string,
   agentId: string,
   agent: IAgentScopeHandle,
-  includeAuxiliary: boolean,
 ): Promise<ContextExchangesResponse> {
   const { recordedCount, nodes, tokenCounting, fallbackMaxTokens } = await collectAgentNodes(agent);
   const calibrated = calibrateNodes(nodes, tokenCounting, fallbackMaxTokens);
@@ -1315,22 +1395,18 @@ export async function readSessionContextExchanges(
   const events = buildLifecycleEvents(calibrated, firstSeen);
 
   const nextNode = nodes.at(-1);
-  const legacyHistory = recordedCount === 0 && (nextNode?.messages.length ?? 0) > 0;
-  const auxiliaryCount = calibrated.filter((c) => !c.node.mainLine && c.node.kind !== 'next').length;
-  const visible = includeAuxiliary
-    ? calibrated.map((c) => c.summary)
-    : calibrated.filter((c) => c.node.mainLine || c.node.kind === 'next').map((c) => c.summary);
+  const hasConversationHistory = (nextNode?.messages ?? []).some(
+    (msg) => msg.origin?.kind !== 'injection',
+  );
+  const legacyHistory = recordedCount === 0 && hasConversationHistory;
 
   return {
     session_id: sessionId,
     agent_id: agentId,
     captured_at: Date.now(),
     legacy_history: legacyHistory,
-    auxiliary_count: auxiliaryCount,
-    exchanges: visible,
-    events: includeAuxiliary
-      ? events
-      : events.filter((ev) => ev.kind !== 'retry_or_recovery' || visible.some((ex) => ex.id === ev.exchange_id)),
+    exchanges: calibrated.map((c) => c.summary),
+    events,
   };
 }
 
@@ -1356,7 +1432,6 @@ export async function readSessionContextExchangeDetail(
   };
   for (let i = 0; i <= targetIdx; i++) {
     const ex = calibrated[i]!;
-    if (!ex.node.mainLine && i !== targetIdx) continue;
     for (const msg of ex.node.messages) {
       if (msg.role === 'assistant' && msg.toolCalls !== undefined) {
         for (const call of msg.toolCalls) recordCall(call.id, call.name);

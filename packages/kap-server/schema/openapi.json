@@ -18116,14 +18116,6 @@
             }
           },
           {
-            "in": "query",
-            "name": "include_auxiliary",
-            "required": true,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "in": "path",
             "name": "session_id",
             "required": true,
@@ -18154,11 +18146,6 @@
                             "agent_id": {
                               "minLength": 1,
                               "type": "string"
-                            },
-                            "auxiliary_count": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
                             },
                             "captured_at": {
                               "maximum": 9007199254740991,
@@ -18376,9 +18363,6 @@
                                     ],
                                     "type": "string"
                                   },
-                                  "main_line": {
-                                    "type": "boolean"
-                                  },
                                   "model": {
                                     "type": "string"
                                   },
@@ -18507,7 +18491,6 @@
                                   "kind",
                                   "status",
                                   "attempt",
-                                  "main_line",
                                   "tokens",
                                   "groups",
                                   "brief"
@@ -18529,7 +18512,6 @@
                             "agent_id",
                             "captured_at",
                             "legacy_history",
-                            "auxiliary_count",
                             "exchanges",
                             "events"
                           ],
@@ -19395,9 +19377,6 @@
                                   ],
                                   "type": "string"
                                 },
-                                "main_line": {
-                                  "type": "boolean"
-                                },
                                 "model": {
                                   "type": "string"
                                 },
@@ -19526,7 +19505,6 @@
                                 "kind",
                                 "status",
                                 "attempt",
-                                "main_line",
                                 "tokens",
                                 "groups",
                                 "brief"

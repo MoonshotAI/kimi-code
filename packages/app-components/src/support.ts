@@ -13,7 +13,9 @@ export { useDialogFocus } from './composables/useDialogFocus';
 export {
   default as ContextComposition,
   resolveContextUsageParts,
+  resolveContextWindowCapacity,
   type ContextUsageParts,
+  type ContextWindowCapacity,
 } from './composer/ContextComposition.vue';
 export { default as ContextSummaryBody, resolveCompactPhase, type CompactPhase } from './composer/ContextSummaryBody.vue';
 export { default as WorkspaceIcon } from './WorkspaceIcon.vue';

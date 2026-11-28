@@ -81,6 +81,12 @@ function positionMenu(): void {
   if (!trigger || !menu) return;
   menu.style.maxHeight = '';
   const rect = trigger.getBoundingClientRect();
+  let minWidth = 360;
+  if (!hasDescriptions.value) {
+    menu.style.width = 'max-content';
+    minWidth = Math.min(Math.ceil(menu.getBoundingClientRect().width), 320);
+  }
+  menu.style.width = `${Math.round(Math.max(rect.width, minWidth))}px`;
   menuStyle.value = computeSelectMenuLayout({
     anchor: rect,
     menuHeight: menu.offsetHeight,
@@ -88,7 +94,7 @@ function positionMenu(): void {
     viewportHeight: window.innerHeight,
     gap: menuGap,
     margin: viewportMargin,
-    minWidth: hasDescriptions.value ? 360 : 0,
+    minWidth,
   }).style;
 }
 
@@ -417,6 +423,9 @@ onUnmounted(() => {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ui-select__option {
   display: flex;
@@ -432,6 +441,7 @@ onUnmounted(() => {
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 .ui-select__option.is-active { background: var(--color-hover); color: var(--color-text-strong); }

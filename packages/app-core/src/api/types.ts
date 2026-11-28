@@ -1195,7 +1195,7 @@ export interface KimiWebApi {
   ): Promise<SessionContextItemDetail>;
   getSessionContextExchanges(
     sessionId: string,
-    query?: { agentId?: string; includeAuxiliary?: boolean },
+    agentId?: string,
     options?: ReadRequestOptions,
   ): Promise<SessionContextExchangesResponse>;
   getSessionContextExchangeDetail(
@@ -1390,7 +1390,6 @@ export interface SessionContextExchangeSummary {
   kind: SessionContextExchangeKind;
   status: SessionContextExchangeStatus;
   attempt: number;
-  main_line: boolean;
   recovery_projection?: string;
   turn_id?: number;
   step?: number;
@@ -1442,7 +1441,6 @@ export interface SessionContextExchangesResponse {
   agent_id: string;
   captured_at: number;
   legacy_history: boolean;
-  auxiliary_count: number;
   exchanges: SessionContextExchangeSummary[];
   events: SessionContextLifecycleEvent[];
 }

@@ -3,6 +3,7 @@ import {
   Error2,
   ErrorCodes,
   getOrRestoreAgent,
+  IAgentLlmExchangeLogService,
   IAgentLoopService,
   IAgentProfileService,
   ISessionTokenCountingService,
@@ -64,14 +65,6 @@ const exchangeParamsSchema = z.object({
 
 const summaryQuerySchema = z.object({
   agent_id: z.string().min(1).regex(/^[^/\\]+$/).optional(),
-});
-
-const exchangesQuerySchema = z.object({
-  agent_id: z.string().min(1).regex(/^[^/\\]+$/).optional(),
-  include_auxiliary: z.preprocess(
-    (val) => (val === 'true' || val === true ? true : val === 'false' || val === false ? false : val),
-    z.boolean().optional(),
-  ),
 });
 
 const itemsQuerySchema = z.object({
@@ -373,11 +366,21 @@ export function splitSystemPromptParts(systemPrompt: string): ContextItemPart[] 
   return sections.length > 0 ? sections : [{ kind: 'text', text: systemPrompt }];
 }
 
-function readAgentContextSources(agent: IAgentScopeHandle) {
+async function readAgentContextSources(agent: IAgentScopeHandle) {
   const loop = agent.accessor.get(IAgentLoopService);
   const profile = agent.accessor.get(IAgentProfileService);
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService);
   const legacyStatus = readLegacyStatus(agent);
+  let fallbackMaxTokens = legacyStatus?.maxContextTokens;
+  if (fallbackMaxTokens === undefined) {
+    try {
+      const exchangeLog = agent.accessor.get(IAgentLlmExchangeLogService);
+      const recorded = await exchangeLog.readExchanges();
+      fallbackMaxTokens = recorded.at(-1)?.maxContextTokens;
+    } catch {
+      fallbackMaxTokens = undefined;
+    }
+  }
   const request = loop.previewRequestContent();
   const systemPrompt = request.systemPrompt || profile.getSystemPrompt();
   const tools = request.tools.filter((tool) => tool.deferred !== true);
@@ -405,11 +408,11 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
     textTokens: (text: string): number => allocate(tokenCounting.estimateText(text)),
     modelAlias:
       loop.data().modelAlias || profile.data().modelAlias || legacyStatus?.model || undefined,
-    tokens: { used, max: legacyStatus?.maxContextTokens },
+    tokens: { used, max: fallbackMaxTokens },
   };
 }
 
-type ContextSources = ReturnType<typeof readAgentContextSources>;
+type ContextSources = Awaited<ReturnType<typeof readAgentContextSources>>;
 
 function buildContextSummary(sessionId: string, agentId: string, sources: ContextSources): ContextSummary {
   const groups = new Map<string, ContextGroup>();
@@ -547,7 +550,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
       try {
         const { session_id } = req.params;
         const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(agent);
+        const sources = await readAgentContextSources(agent);
         reply.send(okEnvelope(buildContextSummary(session_id, resolvedAgentId, sources), req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -579,7 +582,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
       try {
         const { session_id } = req.params;
         const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(agent);
+        const sources = await readAgentContextSources(agent);
         const requestedRoles = req.query.role === undefined
           ? []
           : Array.isArray(req.query.role)
@@ -636,7 +639,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
       try {
         const { session_id, item_id } = req.params;
         const { agent } = await resolveAgent(core, session_id, req.query.agent_id);
-        const detail = readContextItem(readAgentContextSources(agent), item_id);
+        const detail = readContextItem(await readAgentContextSources(agent), item_id);
         if (detail === undefined) {
           reply.send({
             code: ErrorCode.MESSAGE_NOT_FOUND,
@@ -663,7 +666,7 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
       method: 'GET',
       path: '/sessions/{session_id}/context/exchanges',
       params: sessionParamsSchema,
-      querystring: exchangesQuerySchema,
+      querystring: summaryQuerySchema,
       success: { data: contextExchangesResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
@@ -681,7 +684,6 @@ export function registerContextRoutes(app: ContextRouteHost, core: Scope): void 
           session_id,
           resolvedAgentId,
           agent,
-          req.query.include_auxiliary === true,
         );
         reply.send(okEnvelope(payload, req.id));
       } catch (error) {

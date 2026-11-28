@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;
   ctxUsed?: number;
   ctxMax?: number;
+  loopControl?: unknown;
   canCompact?: boolean;
   compactPhase?: CompactPhase;
 }>(), {
@@ -58,6 +59,7 @@ const usageParts = computed(() =>
       :snapshot="snapshot"
       :ctx-used="ctxUsed"
       :ctx-max="ctxMax"
+      :loop-control="loopControl"
       :loading="loading"
       :error="error"
       :can-compact="canCompact"
@@ -115,7 +117,7 @@ const usageParts = computed(() =>
   flex: none;
   color: var(--color-text-muted);
   font-weight: var(--weight-regular);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   white-space: nowrap;
 }
 .sic-usage-faint {

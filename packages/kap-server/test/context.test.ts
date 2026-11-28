@@ -587,7 +587,36 @@ describe('context routes on restored sessions and dynamic tools', () => {
     );
   });
 
-  it('flags pre-existing unrecorded sessions as legacy_history while serving the next request preview', async () => {
+  it('flags pre-existing unrecorded sessions as legacy_history while keeping untouched new sessions non-legacy', async () => {
+    const freshSid = await createSession();
+    const freshLifecycle = getLiveSessionById(server!.core.accessor, freshSid)!.accessor.get(IAgentLifecycleService);
+    await freshLifecycle.create({ agentId: 'main' });
+    const freshMain = freshLifecycle.handleOf('main')!;
+    const freshLoop = freshMain.accessor.get(IAgentLoopService);
+    await freshLoop.setProfile({
+      modelAlias: 'kimi-code/k3',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: 'You are Kimi Code.',
+    });
+    freshLoop.replaceHistory(
+      [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: '<system-reminder>Workspace ready</system-reminder>' }],
+          attributes: { origin: { kind: 'injection', variant: 'workspace' } },
+        } as never,
+      ],
+      'fork',
+    );
+    await freshMain.accessor.get(IEventDispatcher).flush();
+
+    const freshTimeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${freshSid}/context/exchanges`);
+    expect(freshTimeline.legacy_history).toBe(false);
+    expect(freshTimeline.exchanges.map((entry) => [entry.id, entry.kind, entry.status])).toEqual([
+      ['next', 'next', 'preview'],
+    ]);
+
     const sid = await createSession();
     await seedMainAgent(sid);
 
@@ -762,20 +791,18 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
     const timeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
     expect(timeline.legacy_history).toBe(false);
-    expect(timeline.auxiliary_count).toBe(1);
-    expect(timeline.exchanges.map((entry) => [entry.id, entry.tokens.input, entry.tokens.delta_input])).toEqual([
-      ['req-1', 1500, undefined],
-      ['req-3', 2420, 920],
-      ['req-4', 1100, -1320],
-      ['next', timeline.exchanges[3]!.tokens.input, timeline.exchanges[3]!.tokens.delta_input],
+    expect(timeline.exchanges.map((entry) => [entry.id, entry.seq, entry.tokens.input, entry.tokens.delta_input])).toEqual([
+      ['req-1', 1, 1500, undefined],
+      ['req-3', 2, 2420, 920],
+      ['req-4', 3, 1100, -1320],
+      ['next', undefined, timeline.exchanges[3]!.tokens.input, timeline.exchanges[3]!.tokens.delta_input],
     ]);
-
-    const allExchanges = await getJson<ContextExchangesResponse>(
-      `/api/v1/sessions/${sid}/context/exchanges?include_auxiliary=true`,
-    );
-    expect(allExchanges.exchanges.some((entry) => entry.id === 'req-2' && entry.status === 'failed')).toBe(true);
+    expect(timeline.exchanges.some((entry) => entry.id === 'req-2')).toBe(false);
     expect(timeline.events.some((ev) => ev.kind === 'injection')).toBe(true);
     expect(timeline.events.some((ev) => ev.kind === 'compaction')).toBe(true);
+
+    const skippedRetry = await getEnvelope<null>(`/api/v1/sessions/${sid}/context/exchanges/req-2`);
+    expect(skippedRetry.code).toBe(ErrorCode.MESSAGE_NOT_FOUND);
 
     const step2Detail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/req-3`);
     expect(step2Detail.tools_audit).toMatchObject({
@@ -801,5 +828,345 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
     const missing = await getEnvelope<null>(`/api/v1/sessions/${sid}/context/exchanges/req-999`);
     expect(missing.code).toBe(ErrorCode.MESSAGE_NOT_FOUND);
+  });
+
+  it('preserves measured message calibration on next preview when systemPrompt or tools change', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    await loop.setProfile({
+      modelAlias: 'kimi-code/k3',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: '# Day 1\nYou are Kimi Code.',
+    });
+    const exchangeLog = main.accessor.get(IAgentLlmExchangeLogService);
+    const catalogModel = server!.core.accessor.get(IModelCatalog).get('kimi-code/k3');
+
+    const baseTools = [
+      {
+        name: 'Read',
+        description: 'Read a file from disk',
+        parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
+      },
+    ];
+    const fakeProtocol = {
+      base: {
+        media: { kinds: {} },
+        encode: (mod: { model: { spec: { name: string } }; profile: { systemPrompt?: string; tools?: unknown[] }; content: { messages: unknown[] } }) => ({
+          params: {
+            model: mod.model.spec.name,
+            system: mod.profile.systemPrompt,
+            tools: mod.profile.tools,
+            messages: mod.content.messages,
+          },
+        }),
+      },
+      options: undefined,
+    } as never;
+
+    const msgUser1 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Analyze architecture' }] };
+    const assistant1Recorded = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'Here is the summary.' }],
+      toolCalls: [{ type: 'function' as const, id: 'call_1', name: 'Read', arguments: '{"file_path":"README.md"}' }],
+      attributes: { model: { model: 'k3-256k' } },
+    };
+    const toolResult1 = {
+      role: 'tool' as const,
+      toolCallId: 'call_1',
+      content: [{ type: 'text' as const, text: '# Project' }],
+    };
+    const assistant2Recorded = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'Done.' }],
+      toolCalls: [],
+      attributes: { model: { model: 'k3-256k' } },
+    };
+    const req1Id = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 2 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 256000,
+      attempt: 1,
+      startedAt: 1000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: '# Day 1\nYou are Kimi Code.', tools: baseTools },
+        content: { messages: [msgUser1, assistant1Recorded, toolResult1] as never },
+      } as never,
+    });
+    exchangeLog.completeAttempt(req1Id, {
+      type: 'done',
+      message: assistant2Recorded as never,
+      usage: { inputCacheRead: 40_000, inputCacheCreation: 0, inputOther: 5_000, output: 300 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_cal_1',
+    });
+
+    const assistant1Replayed = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'Here is the summary.' }],
+      toolCalls: [{ type: 'function' as const, id: 'call_1', name: 'Read', arguments: '{"file_path":"README.md"}' }],
+    };
+    const assistant2Replayed = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'Done.' }],
+      toolCalls: [],
+    };
+    const msgUser2 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Follow up question' }] };
+    loop.replaceHistory([msgUser1, assistant1Replayed, toolResult1, assistant2Replayed, msgUser2] as never, 'fork');
+    await loop.setProfile({
+      modelAlias: 'kimi-code/k3',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: '# Day 2\nYou are Kimi Code with updated timestamp.',
+    });
+    await main.accessor.get(IEventDispatcher).flush();
+    await server!.core.accessor.get(IAppendLogStore).flush();
+
+    const timeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    const req1Summary = timeline.exchanges.find((e) => e.id === 'req-1')!;
+    const nextSummary = timeline.exchanges.find((e) => e.id === 'next')!;
+    expect(req1Summary.tokens.input).toBe(45_000);
+    expect(nextSummary.tokens.measured).toBe(false);
+    expect(nextSummary.tokens.input).toBeGreaterThan(40_000);
+
+    const nextDetail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
+    expect(nextDetail.delta?.prefix_intact).toBe(true);
+    expect(nextDetail.delta?.removed_items).toEqual([]);
+  });
+
+  it('serves context summary, items, and exchanges when a historical session model was removed from config.toml', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    await loop.setProfile({
+      modelAlias: 'deleted-provider/kimi-k2.6-300',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: 'You are Kimi Code.',
+    });
+    const exchangeLog = main.accessor.get(IAgentLlmExchangeLogService);
+    const catalogModel = server!.core.accessor.get(IModelCatalog).get('kimi-code/k3');
+    const fakeProtocol = {
+      base: {
+        media: { kinds: {} },
+        encode: (mod: { model: { spec: { name: string } }; profile: { systemPrompt?: string }; content: { messages: unknown[] } }) => ({
+          params: {
+            model: mod.model.spec.name,
+            system: mod.profile.systemPrompt,
+            messages: mod.content.messages,
+          },
+        }),
+      },
+      options: undefined,
+    } as never;
+
+    const msgUser = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Hello before provider removal' }] };
+    const msgReply = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Hi there!' }], toolCalls: [] };
+    const reqId = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 1 },
+      modelAlias: 'deleted-provider/kimi-k2.6-300',
+      protocol: 'openai',
+      maxContextTokens: 262_144,
+      attempt: 1,
+      startedAt: 1000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
+        content: { messages: [msgUser] },
+      } as never,
+    });
+    exchangeLog.completeAttempt(reqId, {
+      type: 'done',
+      message: msgReply as never,
+      usage: { inputCacheRead: 10_000, inputCacheCreation: 0, inputOther: 2_000, output: 120 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_deleted_model_1',
+    });
+    loop.replaceHistory([msgUser, msgReply] as never, 'fork');
+    await main.accessor.get(IEventDispatcher).flush();
+    await server!.core.accessor.get(IAppendLogStore).flush();
+    await closeSessionById(server!.core.accessor, sid);
+
+    const summary = await getJson<{ model?: string; tokens: { used: number; max?: number } }>(
+      `/api/v1/sessions/${sid}/context/summary`,
+    );
+    expect(summary.model).toBe('deleted-provider/kimi-k2.6-300');
+    expect(summary.tokens.max).toBe(262_144);
+
+    const items = await getJson<{ total: number }>(`/api/v1/sessions/${sid}/context/items`);
+    expect(items.total).toBeGreaterThan(0);
+
+    const exchanges = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    expect(exchanges.exchanges.map((e) => e.id)).toEqual(['req-1', 'next']);
+    expect(exchanges.exchanges[1]?.tokens.max).toBe(262_144);
+
+    const nextDetail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
+    expect(nextDetail.exchange.id).toBe('next');
+  });
+
+  it('calibrates cache breaks by cacheable prefix retention and preserves prefix hashes across coalesced tool text parts and prior compaction summaries', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    const exchangeLog = main.accessor.get(IAgentLlmExchangeLogService);
+    const catalogModel = server!.core.accessor.get(IModelCatalog).get('kimi-code/k3');
+    const switchedSpec = { ...catalogModel.spec, name: 'kimi-for-coding' };
+    const fakeProtocol = {
+      base: {
+        media: { kinds: {} },
+        encode: (mod: { model: { spec: { name: string } }; profile: { systemPrompt?: string }; content: { messages: unknown[] } }) => ({
+          params: {
+            model: mod.model.spec.name,
+            system: mod.profile.systemPrompt,
+            messages: mod.content.messages,
+          },
+        }),
+      },
+      options: undefined,
+    } as never;
+
+    const msgUser1 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Initial long session' }] };
+    const msgOldReply = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Detailed analysis' }], toolCalls: [] };
+    const req1 = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 1, step: 1 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 262_144,
+      attempt: 1,
+      startedAt: 1000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
+        content: { messages: [msgUser1] },
+      } as never,
+    });
+    exchangeLog.completeAttempt(req1, {
+      type: 'done',
+      message: msgOldReply as never,
+      usage: { inputCacheRead: 162_500, inputCacheCreation: 0, inputOther: 6_000, output: 300 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_cb_1',
+    });
+
+    const msgSummary = {
+      role: 'user' as const,
+      attributes: { origin: { kind: 'compaction_summary' as const } },
+      content: [{ type: 'text' as const, text: 'Compacted summary checkpoint' }],
+    };
+    const msgCall = {
+      role: 'assistant' as const,
+      content: [],
+      toolCalls: [
+        { id: 'call_2', name: 'Read', arguments: '{"path":"b.ts"}' },
+        { id: 'call_1', name: 'Read', arguments: '{"path":"a.ts"}' },
+      ],
+    };
+    const msgToolSplit = {
+      role: 'tool' as const,
+      toolCallId: 'call_1',
+      content: [
+        { type: 'text' as const, text: 'export const a = 1;' },
+        { type: 'text' as const, text: '<system>1 line read</system>' },
+      ],
+    };
+    const msgTool2 = {
+      role: 'tool' as const,
+      toolCallId: 'call_2',
+      content: [{ type: 'text' as const, text: 'export const b = 2;' }],
+    };
+    const msgReply2 = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Read both files' }], toolCalls: [] };
+    const req2 = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 2, step: 1 },
+      modelAlias: 'kimi-code/k3',
+      protocol: 'openai',
+      maxContextTokens: 262_144,
+      attempt: 1,
+      startedAt: 2000,
+      request: {
+        model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
+        content: { messages: [msgSummary, msgCall, msgToolSplit, msgTool2] },
+      } as never,
+    });
+    exchangeLog.completeAttempt(req2, {
+      type: 'done',
+      message: msgReply2 as never,
+      usage: { inputCacheRead: 73_000, inputCacheCreation: 0, inputOther: 12_400, output: 180 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_cb_2',
+    });
+
+    const msgUser3 = { role: 'user' as const, content: [{ type: 'text' as const, text: 'hi after switching model' }] };
+    const msgReply3 = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'hello!' }], toolCalls: [] };
+    const req3 = exchangeLog.beginAttempt({
+      source: { type: 'turn', turnId: 3, step: 1 },
+      modelAlias: 'kimi-for-coding',
+      protocol: 'openai',
+      maxContextTokens: 1_048_576,
+      attempt: 1,
+      startedAt: 3000,
+      request: {
+        model: { spec: switchedSpec, thinking: { effort: 'high' } },
+        protocol: fakeProtocol,
+        profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
+        content: { messages: [msgSummary, msgCall, msgToolSplit, msgTool2, msgReply2, msgUser3] },
+      } as never,
+    });
+    exchangeLog.completeAttempt(req3, {
+      type: 'done',
+      message: msgReply3 as never,
+      usage: { inputCacheRead: 768, inputCacheCreation: 0, inputOther: 79_560, output: 90 },
+      finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      requestId: 'req_cb_3',
+    });
+
+    const replayedCallReordered = {
+      role: 'assistant' as const,
+      content: [],
+      toolCalls: [
+        { id: 'call_1', name: 'Read', arguments: '{"path":"a.ts"}' },
+        { id: 'call_2', name: 'Read', arguments: '{"path":"b.ts"}' },
+      ],
+    };
+    const replayedToolMerged = {
+      role: 'tool' as const,
+      toolCallId: 'call_1',
+      content: [{ type: 'text' as const, text: 'export const a = 1;\n<system>1 line read</system>' }],
+    };
+    loop.replaceHistory(
+      [msgSummary, replayedCallReordered, replayedToolMerged, msgTool2, msgReply2, msgUser3, msgReply3] as never,
+      'fork',
+    );
+    await main.accessor.get(IEventDispatcher).flush();
+    await server!.core.accessor.get(IAppendLogStore).flush();
+
+    const exchanges = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    const byId = new Map(exchanges.exchanges.map((e) => [e.id, e]));
+    expect(byId.get('req-2')?.cache_break).toBeUndefined();
+    expect(byId.get('req-3')?.cache_break).toEqual({
+      reason: 'model_changed',
+      prev_cache_read: 73_000,
+      curr_cache_read: 768,
+    });
+
+    const compactionEvents = exchanges.events.filter((ev) => ev.kind === 'compaction');
+    expect(compactionEvents.map((ev) => ev.exchange_id)).toEqual(['req-2']);
+
+    const nextDetail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
+    expect(nextDetail.delta?.prefix_intact).toBe(true);
+    expect(nextDetail.delta?.removed_items).toEqual([]);
   });
 });

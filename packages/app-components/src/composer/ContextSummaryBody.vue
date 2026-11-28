@@ -14,14 +14,22 @@ export function resolveCompactPhase(
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Skeleton } from '@moonshot-ai/app-ui';
 import type { SessionContextSummary } from '@moonshot-ai/app-core/api';
 import ContextComposition from './ContextComposition.vue';
+
+const SKELETON_ROWS = [
+  { label: '48%', value: '44px' },
+  { label: '36%', value: '40px' },
+  { label: '42%', value: '46px' },
+  { label: '32%', value: '38px' },
+] as const;
 
 const props = withDefaults(defineProps<{
   snapshot: SessionContextSummary | null;
   ctxUsed?: number;
   ctxMax?: number;
+  loopControl?: unknown;
   loading?: boolean;
   error?: string;
   canCompact?: boolean;
@@ -55,17 +63,27 @@ const compactLabel = computed(() => {
 <template>
   <div class="ctx-summary">
     <div class="ctx-summary-body" :class="{ 'is-refreshing': loading && snapshot }">
-      <ContextComposition :snapshot="snapshot" :ctx-used="ctxUsed" :ctx-max="ctxMax" />
-      <div v-if="loading && !snapshot" class="ctx-summary-loading">
-        <Spinner size="sm" />
+      <ContextComposition
+        :snapshot="snapshot"
+        :ctx-used="ctxUsed"
+        :ctx-max="ctxMax"
+        :loop-control="loopControl"
+      />
+      <div v-if="loading && !snapshot" class="ctx-summary-loading" role="status">
+        <Skeleton height="6px" />
+        <div class="ctx-summary-skeleton-list">
+          <div v-for="(row, idx) in SKELETON_ROWS" :key="idx" class="ctx-summary-skeleton-row">
+            <Skeleton width="8px" height="8px" class="ctx-summary-skeleton-dot" />
+            <Skeleton :width="row.label" height="6px" />
+            <span class="ctx-summary-skeleton-spacer" />
+            <Skeleton :width="row.value" height="6px" />
+          </div>
+        </div>
       </div>
       <div v-else-if="error && !snapshot" class="ctx-summary-error" role="alert">
         {{ error }}
       </div>
       <span v-else-if="!hasContent" class="ctx-empty-text">{{ t('inspector.noContext') }}</span>
-      <div v-if="error && snapshot" class="ctx-summary-stale" role="status">
-        {{ t('inspector.staleSummary') }}
-      </div>
     </div>
 
     <div v-if="showDivider" class="ctx-summary-divider" />
@@ -81,7 +99,7 @@ const compactLabel = computed(() => {
         }"
         :loading="compactPhase === 'compacting'"
         :icon="compactPhase === 'queued' ? 'clock' : ''"
-        :disabled="compactPhase !== 'idle' || !canCompact"
+        :disabled="compactPhase !== 'idle' || !canCompact || (loading && !snapshot)"
         @click="emit('compact')"
       >
         {{ compactLabel }}
@@ -116,18 +134,35 @@ const compactLabel = computed(() => {
 }
 .ctx-summary-loading {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-05) 0;
+}
+.ctx-summary-loading :deep(.ui-skeleton) {
+  background: var(--color-fill-2);
+}
+.ctx-summary-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.ctx-summary-skeleton-row {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  padding: var(--space-2) 0;
+  gap: var(--space-1-5);
+  min-height: 16px;
+}
+.ctx-summary-skeleton-dot {
+  flex: none;
+  border-radius: var(--radius-context-segment);
+}
+.ctx-summary-skeleton-spacer {
+  flex: 1;
 }
 .ctx-summary-error {
   font-size: var(--text-xs);
   color: var(--color-danger);
   overflow-wrap: anywhere;
-}
-.ctx-summary-stale {
-  font-size: var(--text-xs);
-  color: var(--color-warning);
 }
 .ctx-empty-text {
   font-size: var(--text-xs);

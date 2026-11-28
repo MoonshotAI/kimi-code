@@ -124,7 +124,6 @@ export const contextExchangeSummarySchema = z.object({
   kind: contextExchangeKindSchema,
   status: contextExchangeStatusSchema,
   attempt: z.number().int().positive(),
-  main_line: z.boolean(),
   recovery_projection: z.string().optional(),
   turn_id: z.number().int().nonnegative().optional(),
   step: z.number().int().nonnegative().optional(),
@@ -180,7 +179,6 @@ export const contextExchangesResponseSchema = z.object({
   agent_id: z.string().min(1),
   captured_at: z.number().int().nonnegative(),
   legacy_history: z.boolean(),
-  auxiliary_count: z.number().int().nonnegative(),
   exchanges: z.array(contextExchangeSummarySchema),
   events: z.array(contextLifecycleEventSchema),
 });

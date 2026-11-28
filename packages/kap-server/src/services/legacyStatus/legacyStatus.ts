@@ -32,18 +32,30 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   const context = agentContextOf(agent);
   const usage = usageService.status(context);
   const contextTokens = tokenCounting.statusSize(context);
-  const modelSpec = profile.getModel() === '' ? undefined : profile.resolveModelContext().model;
+  const model = profile.getModel();
+  const modelSpec = resolveConfiguredModelSpec(profile, model);
   let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
-  if (maxContextTokens === 0 && profile.getModel() === '') {
+  if (maxContextTokens === 0 && model === '') {
     maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
-  const model = profile.getModel();
   return {
     usage,
     contextTokens,
     maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     model,
   };
+}
+
+function resolveConfiguredModelSpec(
+  profile: IAgentLoopService,
+  model: string,
+): ReturnType<IAgentLoopService['resolveModelContext']>['model'] | undefined {
+  if (model === '') return undefined;
+  try {
+    return profile.resolveModelContext().model;
+  } catch {
+    return undefined;
+  }
 }
 
 function defaultModelContextTokens(agent: IAgentScopeHandle): number | undefined {

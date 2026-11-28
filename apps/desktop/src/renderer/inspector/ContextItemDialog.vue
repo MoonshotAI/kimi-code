@@ -10,6 +10,7 @@ import {
   IconButton,
   ScrollArea,
   SegmentedControl,
+  Skeleton,
   Spinner,
 } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
@@ -396,8 +397,11 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
       </div>
 
       <ScrollArea v-if="effectiveMode === 'readable'" ref="bodyScrollRef" class="message-body">
-        <div v-if="isAwaitingSystemHydration" class="dialog-hydrating">
-          <Spinner size="sm" />
+        <div v-if="isAwaitingSystemHydration" class="dialog-hydrating" role="status">
+          <Skeleton width="92%" height="8px" />
+          <Skeleton width="100%" height="8px" />
+          <Skeleton width="84%" height="8px" />
+          <Skeleton width="60%" height="8px" />
         </div>
 
         <div v-else-if="entity.kind === 'tool'" class="tool-view">
@@ -490,6 +494,7 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
   min-width: 0;
   min-height: 0;
   font-family: var(--font-ui);
+  font-variant-numeric: proportional-nums;
   font-size: var(--text-xs);
   color: var(--color-text);
 }
@@ -528,7 +533,6 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
 .message-position {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .message-toolbar {
@@ -548,7 +552,6 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-left: auto;
-  font-variant-numeric: tabular-nums;
 }
 
 .meta-jump-btn {
@@ -557,7 +560,7 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
   border-radius: var(--radius-xs);
   background: var(--color-bg);
   color: var(--color-text-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
   cursor: pointer;
 }
@@ -579,7 +582,7 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
 
 .message-tokens {
   color: var(--color-text-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 11px;
 }
 
@@ -590,10 +593,13 @@ function sourceLabel(source: 'builtin' | 'mcp' | 'user'): string {
 
 .dialog-hydrating {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 220px;
-  padding: var(--space-6);
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+}
+
+.dialog-hydrating :deep(.ui-skeleton) {
+  background: var(--color-fill-2);
 }
 
 .part-list,
