@@ -3461,7 +3461,7 @@ describe('AgentTowerService', () => {
       await realTower.enter();
       await realCtx.restorePersisted();
       const realLoop = realCtx.get(IAgentLoopService);
-      const wakeTurns = () => realCtx.allEvents.filter((entry) => entry.type === '[rpc]' && entry.event === 'turn.started');
+      const wakeTurns = () => realCtx.allEvents.filter((entry) => entry.type === '[wire]' && entry.event === 'turn.prompt');
       try {
         realCtx.mockNextResponse({ type: 'text', text: 'wake done' });
         realCtx.get(ISessionEventBus).publish(new TowerInboxSent({ from: 'w1', to: 'tower', subject: 'need wider scope' }));

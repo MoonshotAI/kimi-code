@@ -11,7 +11,7 @@ import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
 import { isError2 } from '#/errors';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
-import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -25,14 +25,14 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IWireService } from '#/wire/wire';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import {
-  TurnStarted,
-  TurnStepCompleted,
-  TurnStepRetrying,
-  TurnStepStarted,
-  TurnStepStreamReset,
+import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import type {
+  TurnStepCompletedPayload,
+  TurnStepRetryingPayload,
+  TurnStepStartedPayload,
+  TurnStepStreamResetPayload,
 } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { ExecutableTool } from '#/tool/toolContract';
 import type { ProcessTaskInfo } from '#/agent/task/types';
@@ -82,12 +82,15 @@ describe('core LoopService integration', () => {
     expect(JSON.stringify(ctx.llmCalls[0])).toContain('"Hello"');
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({
-        event: 'turn.step.completed',
-        args: expect.objectContaining({ llmFirstTokenLatencyMs: expect.any(Number) }),
+        type: '[wire]',
+        event: 'context.append_loop_event',
+        args: expect.objectContaining({
+          event: expect.objectContaining({ type: 'step.end', llmFirstTokenLatencyMs: expect.any(Number) }),
+        }),
       }),
     );
     expect(ctx.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+      expect.objectContaining({ type: '[wire]', event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
 
     loop.update({ activeToolNames: [] });
@@ -306,10 +309,14 @@ describe('core LoopService integration', () => {
   it('serializes queued prompts in FIFO order with one active turn', async () => {
     const loop = ctx.get(IAgentLoopService);
     const events: string[] = [];
-    const subscription = ctx.get(IEventBus).subscribe((event) => {
-      if (event instanceof TurnStarted || event instanceof TurnEnded) {
-        events.push(`${event.type}:${event.turnId}`);
-      }
+    const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+      onEvent: (event) => {
+        if (event.type === 'turn.started' || event.type === 'turn.ended') {
+          events.push(`${event.type}:${event.turnId}`);
+        }
+      },
     });
     ctx.mockNextResponse({ type: 'text', text: 'one' });
     ctx.mockNextResponse({ type: 'text', text: 'two' });
@@ -460,13 +467,15 @@ describe('core LoopService integration', () => {
 
     expect(ctx.llmCalls).toHaveLength(4);
     const bypassSteps = ctx.allEvents
-      .filter((event) => event.type === '[rpc]' && event.event === 'turn.step.started')
-      .map((event) => event.args as { turnId: number; step: number })
-      .filter((event) => event.turnId === 2)
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as unknown as CoreLoopEvent).event)
+      .filter((event): event is Extract<LoopEmitted, { type: 'step.started' }> =>
+        event.type === 'step.started' && event.turnId === 2,
+      )
       .map((event) => event.step);
     expect(bypassSteps).toEqual([1, 2]);
     expect(ctx.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ turnId: 2, reason: 'completed' }) }),
+      expect.objectContaining({ type: '[wire]', event: 'turn.ended', args: expect.objectContaining({ turnId: 2, reason: 'completed' }) }),
     );
   });
 
@@ -484,7 +493,7 @@ describe('core LoopService integration', () => {
     const lifecycle: string[] = [];
     const subscriptions = [
       ctx.get(IEventBus).subscribe(PromptCompleted, (event) => lifecycle.push(event.type)),
-      ctx.get(IEventBus).subscribe(TurnEnded, (event) => lifecycle.push(event.type)),
+      onCoreLoopEvent(ctx.get(IEventBus), 'turn.ended', (event) => lifecycle.push(event.type)),
     ];
     let handle: ReturnType<IAgentLoopService['promptHandle']>;
     await vi.waitFor(() => {
@@ -573,7 +582,7 @@ describe('core LoopService integration', () => {
     await ctx.untilTurnEnd();
 
     const started = ctx.allEvents.filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.started',
+      (event) => event.type === '[wire]' && event.event === 'turn.prompt',
     );
     expect(started.map((event) => (event.args as { turnId: number }).turnId)).toEqual([0, 1, 2]);
     expect(ctx.context.history().some((message) => message.content.some((part) => part.type === 'text' && part.text === 'second'))).toBe(false);
@@ -727,12 +736,19 @@ describe('core LoopService integration', () => {
     await resumed.rpc.prompt({ input: [{ type: 'text', text: 'fresh prompt' }] });
     await resumed.untilTurnEnd();
 
-    const started = resumed.allEvents.filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.started',
-    );
-    expect(started.map((event) => (event.args as { turnId: number }).turnId)).toEqual([1]);
+    const started = resumed.allEvents
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as unknown as CoreLoopEvent).event)
+      .filter((event) => event.type === 'turn.started');
+    expect(started.map((event) => event.turnId)).toEqual([1]);
     expect(resumed.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ turnId: 1, reason: 'completed' }) }),
+      expect.objectContaining({
+        type: '[rpc]',
+        event: 'core.loop.event',
+        args: expect.objectContaining({
+          committed: expect.objectContaining({ turnId: 1, reason: 'completed' }),
+        }),
+      }),
     );
     await original.dispose();
   });
@@ -1424,12 +1440,12 @@ testkitTest(
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
-    const v2Ends: TurnEnded[] = [];
+    const v2Ends: TurnEndedPayload[] = [];
     bus.subscribe(CoreLoopEvent, (envelope) => {
       if (envelope.event.type === 'step.ended') coreSteps.push(envelope.event);
       if (envelope.event.type === 'turn.ended') coreEnds.push(envelope.event);
+      if (envelope.committed !== undefined) v2Ends.push(envelope.committed);
     });
-    bus.subscribe(TurnEnded, (event) => v2Ends.push(event));
     try {
       const failed = submitPromptTurn(loop, { role: 'user', content: [{ type: 'text', text: 'fail before step' }] }).turn;
       await expect(failed.result).resolves.toEqual({ type: 'failed', steps: 1, error: hookError });
@@ -1481,12 +1497,12 @@ testkitTest(
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
-    const v2Ends: TurnEnded[] = [];
+    const v2Ends: TurnEndedPayload[] = [];
     bus.subscribe(CoreLoopEvent, (envelope) => {
       if (envelope.event.type === 'step.ended') coreSteps.push(envelope.event);
       if (envelope.event.type === 'turn.ended') coreEnds.push(envelope.event);
+      if (envelope.committed !== undefined) v2Ends.push(envelope.committed);
     });
-    bus.subscribe(TurnEnded, (event) => v2Ends.push(event));
     try {
       model.script(finishWith('filtered', say('partial')));
       const failed = submitPromptTurn(loop, { role: 'user', content: [{ type: 'text', text: 'fail after step' }] }).turn;
@@ -1538,11 +1554,11 @@ testkitTest(
       },
     });
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
-    const v2Ends: TurnEnded[] = [];
+    const v2Ends: TurnEndedPayload[] = [];
     bus.subscribe(CoreLoopEvent, (envelope) => {
       if (envelope.event.type === 'turn.ended') coreEnds.push(envelope.event);
+      if (envelope.committed !== undefined) v2Ends.push(envelope.committed);
     });
-    bus.subscribe(TurnEnded, (event) => v2Ends.push(event));
     try {
       model.script(httpError(400, { message: 'bad request one' }), httpError(400, { message: 'bad request two' }));
       const failed = submitPromptTurn(loop, { role: 'user', content: [{ type: 'text', text: 'fail recovery' }] }).turn;
@@ -1676,15 +1692,20 @@ testkitTest(
   async ({ agent, model }) => {
     const bus = agent.get(IEventBus);
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.started' }>> = [];
-    const projectionSteps: TurnStepStarted[] = [];
-    const resets: TurnStepStreamReset[] = [];
-    const retries: TurnStepRetrying[] = [];
-    const completed: TurnStepCompleted[] = [];
+    const projectionSteps: TurnStepStartedPayload[] = [];
+    const resets: TurnStepStreamResetPayload[] = [];
+    const retries: TurnStepRetryingPayload[] = [];
+    const completed: TurnStepCompletedPayload[] = [];
     onCoreLoopEvent(bus, 'step.started', (event) => coreSteps.push(event));
-    bus.subscribe(TurnStepStarted, (event) => projectionSteps.push(event));
-    bus.subscribe(TurnStepStreamReset, (event) => resets.push(event));
-    bus.subscribe(TurnStepRetrying, (event) => retries.push(event));
-    bus.subscribe(TurnStepCompleted, (event) => completed.push(event));
+    subscribeLegacyTurnEvents(bus, {
+      agentId: 'main',
+      onEvent: (event) => {
+        if (event.type === 'turn.step.started') projectionSteps.push(event);
+        if (event.type === 'turn.step.stream_reset') resets.push(event);
+        if (event.type === 'turn.step.retrying') retries.push(event);
+        if (event.type === 'turn.step.completed') completed.push(event);
+      },
+    });
 
     model.script(
       streamError(say('partial-429'), { status: 429, message: 'rate limited', retryAfterMs: 1 }),

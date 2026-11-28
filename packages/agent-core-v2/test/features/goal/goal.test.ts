@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
 import { isUserCancellation } from '#/_base/utils/abort';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 
@@ -565,18 +563,24 @@ describe('AgentGoalService', () => {
       const continuationTurnIds: number[] = [];
       const promptLifecycle: string[] = [];
       const eventBus = ctx.get(IEventBus);
-      eventBus.subscribe(TurnEnded, (event) => {
-        endedTurnIds.push(event.turnId);
-        endedTurnReasons.push(event.reason);
-      });
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (
-          event.origin.kind === 'system_trigger' &&
-          event.origin.name === 'goal_continuation'
-        ) {
-          continuationTurnIds.push(event.turnId);
-        }
-      });
+      onCoreTurnLifecycle(
+        eventBus,
+        {
+          onStarted: (turnId, _envelope, started) => {
+            if (
+              started.origin.kind === 'system_trigger' &&
+              started.origin.name === 'goal_continuation'
+            ) {
+              continuationTurnIds.push(turnId);
+            }
+          },
+          onEnded: (event) => {
+            endedTurnIds.push(event.turnId);
+            endedTurnReasons.push(turnOutcomeResult(event.outcome).reason);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(ctx.get(IAgentLoopService).rawHistory()) },
+      );
       eventBus.subscribe(PromptSubmitted, (event) => promptLifecycle.push(`submitted:${event.promptId}`));
       eventBus.subscribe(PromptStarted, (event) => promptLifecycle.push(`started:${event.promptId}`));
       eventBus.subscribe(PromptSteered, (event) => promptLifecycle.push(`steered:${event.activePromptId}`));
@@ -2257,8 +2261,11 @@ describe('AgentGoalService hard wall-clock deadline', () => {
       const events = await ctx.untilTurnEnd();
       expect(events).toContainEqual(
         expect.objectContaining({
-          event: 'turn.ended',
-          args: expect.objectContaining({ reason: 'cancelled' }),
+          type: '[rpc]',
+          event: 'core.loop.event',
+          args: expect.objectContaining({
+            committed: expect.objectContaining({ reason: 'cancelled' }),
+          }),
         }),
       );
       expect((await ctx.rpc.getGoal({})).goal).toMatchObject({
@@ -2317,8 +2324,11 @@ describe('AgentGoalService hard wall-clock deadline', () => {
       const events = await ctx.untilTurnEnd();
       expect(events).toContainEqual(
         expect.objectContaining({
-          event: 'turn.ended',
-          args: expect.objectContaining({ reason: 'cancelled' }),
+          type: '[rpc]',
+          event: 'core.loop.event',
+          args: expect.objectContaining({
+            committed: expect.objectContaining({ reason: 'cancelled' }),
+          }),
         }),
       );
       expect((await ctx.rpc.getGoal({})).goal).toMatchObject({
@@ -2386,12 +2396,14 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'failed' }),
         }),
@@ -2441,12 +2453,14 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'cancelled' }),
         }),
@@ -2491,6 +2505,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2571,6 +2586,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(1);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2585,7 +2601,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       ).not.toContain('goal_continued');
       expect(
         ctx.allEvents.filter(
-          (entry) => entry.type === '[rpc]' && entry.event === 'turn.started',
+          (entry) => entry.type === '[wire]' && entry.event === 'turn.prompt',
         ),
       ).toHaveLength(1);
     } finally {
@@ -2614,8 +2630,10 @@ describe('AgentGoalService goal outcome tool result flow', () => {
 
       const turnEnd = ctx.untilTurnEnd();
       const startedTurnIds: number[] = [];
-      ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        startedTurnIds.push(event.turnId);
+      onCoreTurnLifecycle(ctx.get(IEventBus), {
+        onStarted: (turnId) => {
+          startedTurnIds.push(turnId);
+        },
       });
       await goals.resumeGoal({ continueIfBlocked: true });
       const events = await turnEnd;
@@ -2625,6 +2643,7 @@ describe('AgentGoalService goal outcome tool result flow', () => {
       expect(startedTurnIds).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2660,12 +2679,14 @@ describe('AgentGoalService goal outcome tool result flow', () => {
       expect(ctx.llmCalls).toHaveLength(1);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'failed' }),
         }),
@@ -2769,10 +2790,12 @@ describe('AgentGoalService WaitFor regression', () => {
       await ctx.rpc.createGoal({ objective: 'finish bounded work' });
 
       const continuationTurnIds: number[] = [];
-      ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-          continuationTurnIds.push(event.turnId);
-        }
+      onCoreTurnLifecycle(ctx.get(IEventBus), {
+        onStarted: (turnId, _envelope, started) => {
+          if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+            continuationTurnIds.push(turnId);
+          }
+        },
       });
 
       ctx.mockNextResponse({
@@ -2862,14 +2885,15 @@ describe('AgentGoalService WaitFor background scenarios', () => {
   } {
     const continuationTurnIds: number[] = [];
     const endedReasons: string[] = [];
-    const eventBus = ctx.get(IEventBus);
-    eventBus.subscribe(TurnStarted, (event) => {
-      if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-        continuationTurnIds.push(event.turnId);
-      }
-    });
-    eventBus.subscribe(TurnEnded, (event) => {
-      endedReasons.push(event.reason);
+    onCoreTurnLifecycle(ctx.get(IEventBus), {
+      onStarted: (turnId, _envelope, started) => {
+        if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+          continuationTurnIds.push(turnId);
+        }
+      },
+      onEnded: (event) => {
+        endedReasons.push(turnOutcomeResult(event.outcome).reason);
+      },
     });
     return { continuationTurnIds, endedReasons };
   }

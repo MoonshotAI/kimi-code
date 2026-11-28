@@ -4,10 +4,9 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { AsyncEmitter, Emitter } from '#/_base/event';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { AgentPluginService } from '#/agent/plugin/agentPluginService';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IPluginService } from '#/app/plugin/plugin';
 import type {
   EnabledPluginSessionStart,
@@ -115,7 +114,15 @@ describe('AgentPluginService plugin session-start wiring', () => {
 
     await runInjectionBoundary(ctx);
     ctx.get(IEventBus).publish(
-      new TurnStarted({ agentId: 'main', turnId: 2, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'step.started',
+          turnId: 2,
+          step: 1,
+          stepId: 'step-2',
+        },
+      }),
     );
     await runInjectionBoundary(ctx);
 

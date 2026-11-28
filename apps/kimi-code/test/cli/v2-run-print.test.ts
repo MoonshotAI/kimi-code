@@ -6,6 +6,7 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -198,9 +199,23 @@ function makeFakeHarness(toolUpdates = false) {
     [
       IEventBus,
       {
-        subscribe: vi.fn((handler: (event: Event2<any>) => void) => {
-          eventListeners.add(handler);
-          return { dispose: () => eventListeners.delete(handler) };
+        subscribe: vi.fn((
+          typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
+          maybeHandler?: (event: Event2<any>) => void,
+        ) => {
+          const type = typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? undefined
+            : typeof typeOrHandler === 'string'
+              ? typeOrHandler
+              : typeOrHandler.type;
+          const handler = (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? typeOrHandler
+            : maybeHandler) as (event: Event2<any>) => void;
+          const wrapped = (event: Event2<any>): void => {
+            if (type === undefined || event.type === type) handler(event);
+          };
+          eventListeners.add(wrapped);
+          return { dispose: () => eventListeners.delete(wrapped) };
         }),
       },
     ],
@@ -213,6 +228,7 @@ function makeFakeHarness(toolUpdates = false) {
       {
         setModel: vi.fn(async () => ({ model: 'k2' })),
         getModel: () => 'k2',
+        rawHistory: () => [],
         data: () => ({ profileName: profileState.profileName }),
         submit: vi.fn(() => {
           for (const listener of [...eventListeners]) {
@@ -229,7 +245,20 @@ function makeFakeHarness(toolUpdates = false) {
               listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
               listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
             }
-            listener({ type: 'assistant.delta', turnId: 1, delta: 'hello world' } as unknown as Event2<any>);
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+            }));
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'llm.delta.part',
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              },
+            }));
           }
           return { id: 'p1' };
         }),

@@ -18,7 +18,7 @@ import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { createAssistantMessage, createUserMessage, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
-import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { PromptCompleted } from '#/agent/prompt/promptEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
@@ -647,12 +647,18 @@ describe('loop journal terminal records', () => {
         corePublications += 1;
         expect(enqueued).toEqual(['turn.prompt', 'turn.ended']);
         expect(flushes).toBe(0);
-        order.push('core:turn.ended');
+        expect(envelope.committed).toMatchObject({
+          turnId: 0,
+          reason: 'completed',
+          durationMs: 42,
+          stopReason: 'guard_stop',
+          requestId: 'req-1',
+          replyModel: { provider: 'test', model: 'test-model' },
+          modelSteps,
+          continuation: 'none',
+        });
+        order.push(`core:turn.ended:${envelope.committed?.reason ?? 'missing'}`);
         void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 0, target: 'active', reason: 'aborted' }));
-      });
-      bus.subscribe(TurnEnded, (event) => {
-        order.push(`v2:TurnEnded:${event.reason}`);
-        void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 1, target: 'active', reason: 'aborted' }));
       });
       bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
 
@@ -686,9 +692,7 @@ describe('loop journal terminal records', () => {
       expect(order).toEqual([
         'wire:turn.prompt',
         'wire:turn.ended',
-        'core:turn.ended',
-        'v2:TurnEnded:completed',
-        'wire:turn.cancel',
+        'core:turn.ended:completed',
         'wire:turn.cancel',
         'wire:prompt.completed',
         'v2:PromptCompleted',

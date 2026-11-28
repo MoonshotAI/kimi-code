@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createMaxStepsExceededError } from '@moonshot-ai/core/loop/index';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
@@ -14,6 +15,12 @@ import {
   turnOutcomeResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
+import {
+  subscribeLegacyTurnEvents,
+  type LegacyTurnEventProjectorOptions,
+  type ProjectedTurnEvent,
+} from '#/agent/loop/legacyTurnEventProjector';
+import type { AgentActivityTurnSnapshot, LoopSnapshot } from '#/agent/loop/loop';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ErrorCodes } from '#/errors';
@@ -452,5 +459,301 @@ describe('onCoreTurnLifecycle prompt and origin resolution', () => {
       subscription.dispose();
       bus.dispose();
     }
+  });
+});
+
+describe('subscribeLegacyTurnEvents', () => {
+  function activeSnapshot(turn: AgentActivityTurnSnapshot): LoopSnapshot {
+    return {
+      state: 'running',
+      activeTurnId: turn.turnId,
+      queue: [],
+      notificationCount: 0,
+      paused: false,
+      hasPendingRequests: true,
+      turn,
+    };
+  }
+
+  function setupProjector(
+    options: Partial<LegacyTurnEventProjectorOptions> = {},
+    fallbackMessage?: UserMessage,
+  ) {
+    const bus = new EventBusService();
+    const agent = stubAgentContext('main');
+    bus.activateAgent(agent);
+    const events: ProjectedTurnEvent[] = [];
+    const subscription = subscribeLegacyTurnEvents(bus, {
+      agentId: 'main',
+      fallbackMessage: () => fallbackMessage,
+      ...options,
+      onEvent: (event) => events.push(event),
+    });
+    const emit = (event: LoopEmitted, time = 100): void => {
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event }, time), agent);
+    };
+    return {
+      bus,
+      events,
+      emit,
+      dispose: () => {
+        subscription.dispose();
+        bus.dispose();
+      },
+    };
+  }
+
+  it('emits turn.prompt before turn.started for promptOnly and continue turns but never on turn.resumed', () => {
+    const fallback: UserMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'earlier prompt' }],
+      attributes: { promptId: 'fallback-id', origin: { kind: 'user' } },
+    };
+    const queued: UserMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'queued prompt' }],
+      attributes: { promptId: 'queued-id', origin: { kind: 'user' } },
+    };
+    const projector = setupProjector({}, fallback);
+    try {
+      projector.emit({ type: 'turn.resumed', turnId: 4, step: 2 });
+      projector.emit({ type: 'step.started', turnId: 4, step: 2, stepId: 's4-2' });
+      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' } });
+
+      projector.emit({ type: 'turn.started', turnId: 5, trigger: 'normal', promptOnly: true, message: queued });
+      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' } });
+
+      projector.emit({ type: 'turn.started', turnId: 6, trigger: 'continue' });
+      projector.emit({ type: 'step.started', turnId: 6, step: 1, stepId: 's6-1' });
+      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' } });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(
+      projector.events.map((event) =>
+        event.type === 'turn.step.started' ? `${event.type}:${String(event.turnId)}:${String(event.step)}` : `${event.type}:${String(event.turnId)}`,
+      ),
+    ).toEqual([
+      'turn.started:4',
+      'turn.step.started:4:2',
+      'turn.ended:4',
+      'turn.prompt:5',
+      'turn.started:5',
+      'turn.ended:5',
+      'turn.prompt:6',
+      'turn.started:6',
+      'turn.step.started:6:1',
+      'turn.ended:6',
+    ]);
+    expect(projector.events.filter((event) => event.type === 'turn.prompt')).toEqual([
+      {
+        type: 'turn.prompt',
+        time: 100,
+        agentId: 'main',
+        turnId: 5,
+        promptId: 'queued-id',
+        origin: { kind: 'user' },
+        input: [{ type: 'text', text: 'queued prompt' }],
+        trigger: 'normal',
+      },
+      {
+        type: 'turn.prompt',
+        time: 100,
+        agentId: 'main',
+        turnId: 6,
+        origin: { kind: 'user' },
+        input: [],
+        trigger: 'continue',
+      },
+    ]);
+    expect(projector.events[0]).toMatchObject({
+      type: 'turn.started',
+      turnId: 4,
+      promptId: 'fallback-id',
+      prompt: 'earlier prompt',
+    });
+    expect(projector.events[7]).toMatchObject({
+      type: 'turn.started',
+      turnId: 6,
+      promptId: 'fallback-id',
+      prompt: 'earlier prompt',
+    });
+  });
+
+  it('seeds a mid-turn streaming subscription so deltas and later steps flow without turn.prompt or turn.started', () => {
+    const projector = setupProjector({
+      snapshot: () =>
+        activeSnapshot({
+          turnId: 9,
+          phase: 'running',
+          step: 1,
+          stepId: 's9-1',
+          ending: false,
+          activeToolCalls: [],
+        }),
+    });
+    try {
+      expect(projector.events).toEqual([]);
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 9,
+        step: 1,
+        block: 0,
+        part: { type: 'think', think: 'planning' },
+      });
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 9,
+        step: 1,
+        block: 1,
+        part: { type: 'text', text: 'working' },
+      });
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 9,
+        step: 1,
+        part: { type: 'function', id: 'call-1', name: 'Glob', arguments: '{"pattern":', _streamIndex: 0 },
+      });
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 9,
+        step: 1,
+        part: { type: 'tool_call_part', index: 0, argumentsPart: '"*.ts"}' },
+      });
+      projector.emit({ type: 'step.started', turnId: 9, step: 2, stepId: 's9-2' });
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 9,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'done' },
+      });
+      projector.emit({ type: 'turn.ended', turnId: 9, outcome: { type: 'done' } });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events.map((event) => event.type)).toEqual([
+      'thinking.delta',
+      'assistant.delta',
+      'tool.call.delta',
+      'tool.call.delta',
+      'turn.step.started',
+      'assistant.delta',
+      'turn.ended',
+    ]);
+    expect(projector.events[0]).toMatchObject({ turnId: 9, delta: 'planning', block: 0 });
+    expect(projector.events[1]).toMatchObject({ turnId: 9, delta: 'working', block: 1 });
+    expect(projector.events[2]).toMatchObject({ toolCallId: 'call-1', name: 'Glob', argumentsPart: '{"pattern":' });
+    expect(projector.events[3]).toMatchObject({ toolCallId: 'call-1', argumentsPart: '"*.ts"}' });
+    expect(projector.events[4]).toMatchObject({ turnId: 9, step: 2, stepId: 's9-2' });
+    expect(projector.events[6]).toMatchObject({ turnId: 9, reason: 'completed' });
+  });
+
+  it('seeds a retrying turn so the retry llm.requested reuses the stepId without a spurious turn.started', () => {
+    const projector = setupProjector({
+      snapshot: () =>
+        activeSnapshot({
+          turnId: 3,
+          phase: 'retrying',
+          step: 2,
+          stepId: 's3-2',
+          ending: false,
+          retry: { failedAttempt: 1, nextAttempt: 2, maxAttempts: 3, delayMs: 5 },
+          activeToolCalls: [],
+        }),
+    });
+    try {
+      projector.emit({
+        type: 'llm.requested',
+        turnId: 3,
+        step: 2,
+        provider: 'openai',
+        model: 'mock-model',
+        systemPromptHash: 'sys',
+        toolsHash: 'tools',
+        messageCount: 2,
+      });
+      projector.emit({
+        type: 'llm.delta.part',
+        turnId: 3,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'recovered' },
+      });
+      projector.emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events.map((event) => event.type)).toEqual([
+      'turn.step.started',
+      'assistant.delta',
+      'turn.ended',
+    ]);
+    expect(projector.events[0]).toMatchObject({ turnId: 3, step: 2, stepId: 's3-2' });
+    expect(projector.events[1]).toMatchObject({ turnId: 3, delta: 'recovered' });
+  });
+
+  it('seeds step usage, timing, and finish reasons from the attach snapshot for an in-flight tool step', () => {
+    const usage = { inputOther: 120, output: 34, inputCacheRead: 56, inputCacheCreation: 8 };
+    const projector = setupProjector({
+      snapshot: () =>
+        activeSnapshot({
+          turnId: 5,
+          phase: 'tool_call',
+          step: 1,
+          stepId: 's5-1',
+          ending: false,
+          activeToolCalls: [{ toolCallId: 'call-1', name: 'Bash' }],
+          usage,
+          timing: {
+            firstTokenLatencyMs: 42,
+            streamDurationMs: 150,
+            serverDecodeMs: 90,
+            clientConsumeMs: 12,
+          },
+          providerFinishReason: 'tool_calls',
+          rawFinishReason: 'tool_calls',
+        }),
+    });
+    try {
+      projector.emit({
+        type: 'tool.ended',
+        turnId: 5,
+        step: 1,
+        toolCallId: 'call-1',
+        outcome: {
+          type: 'succeeded',
+          message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'ok' }] },
+        },
+        detached: false,
+      });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events).toEqual([
+      {
+        type: 'turn.step.completed',
+        time: 100,
+        agentId: 'main',
+        turnId: 5,
+        step: 1,
+        stepId: 's5-1',
+        usage,
+        finishReason: 'tool_use',
+        llmFirstTokenLatencyMs: 42,
+        llmStreamDurationMs: 150,
+        llmRequestBuildMs: undefined,
+        llmServerFirstTokenMs: undefined,
+        llmServerDecodeMs: 90,
+        llmClientConsumeMs: 12,
+        llmClientBlockedMs: undefined,
+        providerFinishReason: 'tool_calls',
+        rawFinishReason: 'tool_calls',
+      },
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import {
   InteractionRequestEvent,
   InteractionResolvedEvent,
   PromptCompleted,
+  retryErrorFields,
   SubagentSpawned,
   onCoreLoopEvent,
   type DurableAgentRuntimeParticipant,
@@ -26,17 +27,13 @@ import {
   ContextApplyCompaction,
   ContextClear,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import {
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStarted,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import type {
   AssistantMessageItem,
@@ -48,6 +45,7 @@ import type {
   Media,
   Notice,
   ReasoningItem,
+  RetryState,
   ToolCallItem,
   TurnsFailedMessage,
   TurnsMessage,
@@ -57,12 +55,13 @@ import {
   createConversationState,
   settleOrphanTurns,
   undoConversationTurns,
+  withConversationRetry,
   type ConversationFork,
   type ConversationState,
   type FeedbackTurnAttribution,
   type RunningWork,
 } from './conversationFold';
-import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf } from './conversationItems';
+import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf, retryStateOf } from './conversationItems';
 
 const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
 
@@ -90,6 +89,7 @@ interface RetryReset {
   readonly turnId: number;
   readonly step: number;
   readonly stepId?: string;
+  readonly retry?: RetryState;
 }
 
 const RECORD_EVENTS = [
@@ -98,9 +98,6 @@ const RECORD_EVENTS = [
   ContextAppendLoopEvent,
   TurnSteer,
   TurnCancel,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStarted,
   TurnEnded,
   PromptCompleted,
   InteractionRequestEvent,
@@ -267,7 +264,7 @@ export class ConversationFeed implements IDisposable {
         this.onToolUpdated(event);
       }),
       onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.onLlmRetry(event.turnId, event.step);
+        this.onLlmRetry(event);
       }),
       onCoreLoopEvent(bus, 'llm.requested', (event) => {
         this.clearRetryReset(event.turnId, event.step);
@@ -372,6 +369,10 @@ export class ConversationFeed implements IDisposable {
     this.retryReset = undefined;
     this.flushPending();
     if (reset.stepId !== undefined) this.dropLive((entry) => entry.stepId === reset.stepId);
+    if (reset.retry === undefined) return;
+    const withRetry = withConversationRetry(this.state, reset.turnId, reset.retry);
+    if (withRetry === this.state) return;
+    this.commit(withRetry);
   }
 
   private flush(): void {
@@ -488,15 +489,34 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private onLlmRetry(turnNumber: number, step: number): void {
-    this.streamToolIds.delete(stepKey(turnNumber, step));
-    this.clearRetryReset(turnNumber, step);
+  private onLlmRetry(event: Extract<LoopEmitted, { type: 'llm.retry' }>): void {
+    const { turnId, step } = event;
+    this.streamToolIds.delete(stepKey(turnId, step));
+    this.clearRetryReset(turnId, step);
     if (this.beforeReplay !== undefined || !this.started) return;
-    const target = this.liveTarget(turnNumber);
+    const target = this.liveTarget(turnId);
+    if (event.reason === 'recovery') {
+      this.retryReset = {
+        turnId,
+        step,
+        stepId: target?.stepIndex === step ? target.stepId : undefined,
+      };
+      return;
+    }
+    const fields = retryErrorFields(event.error);
     this.retryReset = {
-      turnId: turnNumber,
+      turnId,
       step,
       stepId: target?.stepIndex === step ? target.stepId : undefined,
+      retry: retryStateOf({
+        attempt: event.failedAttempt,
+        nextAttempt: event.nextAttempt,
+        maxAttempts: event.maxAttempts,
+        delayMs: event.delayMs,
+        errorName: fields.errorName,
+        errorMessage: fields.errorMessage,
+        statusCode: fields.statusCode,
+      }),
     };
   }
 

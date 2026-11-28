@@ -11,10 +11,12 @@ import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, toKimiErrorPayload } from '#/errors';
 
 import { turnPromptText, type TurnEndReason } from './turnEvents';
+import type { TurnEndedPayload } from './turnOps';
 
 export interface CoreLoopEventPayload {
   readonly agentId: string;
   readonly event: LoopEmitted;
+  readonly committed?: TurnEndedPayload;
 }
 
 export class CoreLoopEvent extends AgentEvent2<CoreLoopEventPayload> {
@@ -37,6 +39,7 @@ export function onCoreLoopEvent<T extends LoopEmitted['type']>(
 
 export interface CoreTurnStart {
   readonly turnId: number;
+  readonly promptId?: string;
   readonly origin: PromptOrigin;
   readonly prompt?: string;
 }
@@ -108,12 +111,14 @@ export function onCoreTurnLifecycle(
 
 export function coreTurnStart(turnId: number, message?: UserMessage): CoreTurnStart {
   const origin = (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
-  if (message === undefined) return { turnId, origin };
+  const promptId = message?.attributes?.promptId;
+  const base = promptId === undefined ? { turnId, origin } : { turnId, promptId, origin };
+  if (message === undefined) return base;
   const prompt = turnPromptText(
     message.content.filter((part) => !isUserPromptSubmitHookPart(part)),
     origin,
   );
-  return prompt === undefined ? { turnId, origin } : { turnId, origin, prompt };
+  return prompt === undefined ? base : { ...base, prompt };
 }
 
 export function lastUserMessage(messages: readonly Message[]): UserMessage | undefined {

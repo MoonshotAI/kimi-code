@@ -10,8 +10,11 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnPrompt } from '#/agent/loop/turnOps';
+import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import {
+  subscribeLegacyTurnEvents,
+  type ProjectedTurnEvent,
+} from '#/agent/loop/legacyTurnEventProjector';
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
@@ -109,13 +112,22 @@ describe('task notification → main agent (real Agent instance)', () => {
       const run = pendingResult('background agent finished its job');
       mockSubagentRuns(ctx, new Map([['idle-state repro', run.done]]));
 
-      const turnStarted: TurnStarted[] = [];
-      const turnPrompts: TurnPrompt[] = [];
-      const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        turnStarted.push(event);
-      });
-      const promptSubscription = ctx.get(IEventBus).subscribe(TurnPrompt, (event) => {
-        turnPrompts.push(event);
+      const turnStarted: CoreTurnStart[] = [];
+      const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
+      const subscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (_turnId, _envelope, started) => {
+            turnStarted.push(started);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+      );
+      const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+        agentId: 'main',
+        onEvent: (event) => {
+          if (event.type === 'turn.prompt') turnPrompts.push(event);
+        },
       });
       const turnEnd = ctx.untilTurnEnd();
       const { handler } = await startControlledAgent(ctx, 'idle-state repro');
@@ -371,10 +383,16 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
-      const launches: TurnStarted[] = [];
-      const launchSubscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        launches.push(event);
-      });
+      const launches: CoreTurnStart[] = [];
+      const launchSubscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (_turnId, _envelope, started) => {
+            launches.push(started);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+      );
 
       await restoreTaskHistory(ctx, previousTasks);
       await loop.settled();

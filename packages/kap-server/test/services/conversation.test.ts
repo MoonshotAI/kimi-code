@@ -13,7 +13,6 @@ import {
 import type { CollectionView } from '@moonshot-ai/agent-core-v2/_base/di/collection';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
-import { TurnStepRetrying, TurnStepStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
@@ -1163,21 +1162,6 @@ const retryAttempt = (
     });
   }
   void h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: options.fromUuid, turnId: String(turnId), step, finishReason: 'error' }));
-  if (options.reason !== 'recovery') {
-    void h.dispatcher.dispatch(new TurnStepRetrying({
-      agentId: 'main',
-      turnId,
-      step,
-      stepId: options.fromUuid,
-      failedAttempt: 1,
-      nextAttempt: 2,
-      maxAttempts: 10,
-      delayMs: 1,
-      errorName: 'status',
-      errorMessage: 'rate limited',
-      statusCode: 429,
-    }));
-  }
 };
 
 const beginAttempt = (
@@ -1198,7 +1182,6 @@ const beginAttempt = (
     messageCount: 1,
     attempt: '2',
   });
-  void h.dispatcher.dispatch(new TurnStepStarted({ agentId: 'main', turnId, step, stepId: uuid }));
   void h.dispatcher.dispatch(loopEvent({ type: 'step.begin', uuid, turnId: String(turnId), step }));
 };
 
