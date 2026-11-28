@@ -28,6 +28,7 @@ function model(origin: { x: number; y: number }, viewport: { width: number; heig
     handles: [],
     origin,
     viewport,
+    size: viewport,
     content: { width: 420, align: 'right' },
     frame: { ...frame, width: 420, height: 560 },
   };
@@ -55,10 +56,10 @@ describe('browser chat layer placement', () => {
     const { view, placement } = mount(CARD);
     view.value = OVERLAY;
     await nextTick();
-    expect(placement.value).toEqual({ origin: CARD.origin, frame: CARD.frame });
+    expect(placement.value).toEqual({ origin: CARD.origin, frame: CARD.frame, size: CARD.size });
     setViewport(915, 819);
     window.dispatchEvent(new Event('resize'));
-    expect(placement.value).toEqual({ origin: OVERLAY.origin, frame: OVERLAY.frame });
+    expect(placement.value).toEqual({ origin: OVERLAY.origin, frame: OVERLAY.frame, size: OVERLAY.size });
   });
 
   it('keeps the overlay placement until the view has shrunk back to the card', async () => {

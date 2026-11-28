@@ -73,7 +73,7 @@ export interface BrowserChatLayerUpdateInput {
   area: FloatingChatRect | null;
   overlay: boolean;
   layoutWidth: number;
-  view: Omit<BrowserChatLayerUpdate['view'], 'frame' | 'origin' | 'viewport'>;
+  view: Omit<BrowserChatLayerUpdate['view'], 'frame' | 'origin' | 'viewport' | 'size'>;
 }
 
 function roundedRect(rect: FloatingChatRect): FloatingChatRect {
@@ -89,7 +89,7 @@ function roundedRect(rect: FloatingChatRect): FloatingChatRect {
 
 export function browserChatLayerUpdate({ active, card, area, overlay, layoutWidth, view }: BrowserChatLayerUpdateInput): BrowserChatLayerUpdate {
   if (!active || card === null) {
-    return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, viewport: { width: 1, height: 1 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
+    return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, viewport: { width: 1, height: 1 }, size: { width: 1, height: 1 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
   }
   const cardRect = roundedRect(card);
   const host = overlay && area !== null ? roundedRect(area) : cardRect;
@@ -100,6 +100,7 @@ export function browserChatLayerUpdate({ active, card, area, overlay, layoutWidt
       ...view,
       origin: { x: host.left, y: host.top },
       viewport: { width: Math.max(host.width, Math.round(layoutWidth)), height: host.height },
+      size: { width: host.width, height: host.height },
       frame: { left: cardRect.left - host.left, top: cardRect.top - host.top, width: cardRect.width, height: cardRect.height },
     },
   };
@@ -179,9 +180,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const dragRect = ref<FloatingChatRect | null>(null);
   const animated = ref<FloatingChatRect | null>(null);
   const holdCard = ref(false);
-  const menuOverlay = ref(false);
-  const popupOverlay = ref(false);
-  const pointerOverlay = ref(false);
+  const resizeOverlay = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
   let animation: Animation | null = null;
@@ -273,6 +272,10 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     animateTo(from, onDone);
   }
 
+  function openForPopup(): void {
+    if (layout.value.state === 'collapsed' && !layout.value.minimized) setState('open');
+  }
+
   function handle(event: BrowserChatLayerEvent): void {
     const a = area.value;
     switch (event.type) {
@@ -280,7 +283,6 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         const start = displayed.value;
         if (start === null) return;
         cancelAnimation();
-        pointerOverlay.value = true;
         drag = { startX: event.x, startY: event.y, startRect: start, offsetX: event.offsetX, offsetY: event.offsetY };
         return;
       }
@@ -288,7 +290,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         const start = target.value;
         if (start === null || layout.value.state !== 'open' || layout.value.minimized) return;
         cancelAnimation();
-        pointerOverlay.value = true;
+        resizeOverlay.value = true;
         resize = { startX: event.x, startY: event.y, startSize: { width: start.width, height: start.height }, handle: event.handle };
         return;
       }
@@ -309,7 +311,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       }
       case 'pointer-end': {
         const session = drag;
-        pointerOverlay.value = false;
+        resizeOverlay.value = false;
         drag = null;
         resize = null;
         const moved = dragRect.value;
@@ -344,7 +346,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         if (active.value) onPaneAction(event.name, event.args);
         return;
       case 'pane-state':
-        popupOverlay.value = event.popupOpen;
+        if (event.popupOpen) openForPopup();
         onPaneState({ composerEmpty: event.composerEmpty, insertable: event.insertable, popupOpen: event.popupOpen });
         return;
       case 'session-action':
@@ -353,8 +355,8 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       case 'session-rename':
         if (active.value) onSessionRename(event.title);
         return;
-      case 'overlay':
-        menuOverlay.value = event.open;
+      case 'menu-open':
+        if (event.open) openForPopup();
         return;
     }
   }
@@ -362,10 +364,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const stopEvents = bridge?.onBrowserChatLayerEvent(handle) ?? null;
 
   watch(active, (on) => {
-    if (on) return;
-    menuOverlay.value = false;
-    popupOverlay.value = false;
-    pointerOverlay.value = false;
+    if (!on) resizeOverlay.value = false;
   });
 
   watch(
@@ -373,7 +372,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       active: active.value,
       card: displayed.value,
       area: area.value,
-      overlay: menuOverlay.value || popupOverlay.value || pointerOverlay.value,
+      overlay: resizeOverlay.value,
       layoutWidth: layoutWidth.value,
       view: {
         mode: layout.value.minimized && !holdCard.value ? 'button' : 'card',
@@ -415,6 +414,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         content: { width: 1, align: 'left' },
         origin: { x: 0, y: 0 },
         viewport: { width: 1, height: 1 },
+        size: { width: 1, height: 1 },
         frame: { left: 0, top: 0, width: 1, height: 1 },
       },
     });

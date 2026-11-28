@@ -51,6 +51,7 @@ const ViewModel = Type.Object(
     handles: Type.Array(Handle, { maxItems: 6 }),
     origin: Type.Object({ x: Coordinate, y: Coordinate }, { additionalProperties: false }),
     viewport: Type.Object({ width: Coordinate, height: Coordinate }, { additionalProperties: false }),
+    size: Type.Object({ width: Coordinate, height: Coordinate }, { additionalProperties: false }),
     content: Type.Object(
       { width: Coordinate, align: Type.Enum(['left', 'center', 'right']) },
       { additionalProperties: false },
@@ -149,7 +150,7 @@ const Event = Type.Union([
     { additionalProperties: false },
   ),
   Type.Object({ type: Type.Literal('session-rename'), title: Title }, { additionalProperties: false }),
-  Type.Object({ type: Type.Literal('overlay'), open: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('menu-open'), open: Type.Boolean() }, { additionalProperties: false }),
   Type.Object(
     { type: Type.Literal('pane-state'), composerEmpty: Type.Boolean(), insertable: Type.Boolean(), popupOpen: Type.Boolean() },
     { additionalProperties: false },

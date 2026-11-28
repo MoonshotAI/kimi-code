@@ -25,6 +25,7 @@ import type {
 import type { FloatingChatResizeHandle } from '../../composables/floatingChatLayout';
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
 import { useBrowserChatLayerPlacement } from '../../composables/browserChatLayerPlacement';
+import { confineViewport } from '../../lib/visibleViewport';
 import ConversationPane from '../chat/ConversationPane.vue';
 import FloatingChatChrome from '../chat/FloatingChatChrome.vue';
 
@@ -51,6 +52,8 @@ const {
 } = client;
 const view = ref<BrowserChatLayerViewModel | null>(null);
 const placement = useBrowserChatLayerPlacement(view);
+const setVisibleViewport = confineViewport();
+watch(placement, (next) => setVisibleViewport(next?.size ?? null), { immediate: true });
 const cardEl = ref<HTMLElement | null>(null);
 const paneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const loaded = ref(false);
@@ -105,9 +108,19 @@ function capture(event: PointerEvent): void {
   if (target instanceof HTMLElement) target.setPointerCapture(event.pointerId);
 }
 
+let screenToHost: { x: number; y: number } | null = null;
+
 function hostPoint(event: PointerEvent): { x: number; y: number } {
+  if (screenToHost !== null) return { x: event.screenX + screenToHost.x, y: event.screenY + screenToHost.y };
   const origin = placement.value?.origin ?? { x: 0, y: 0 };
   return { x: origin.x + event.clientX, y: origin.y + event.clientY };
+}
+
+function trackPointer(event: PointerEvent): { x: number; y: number } {
+  screenToHost = null;
+  const point = hostPoint(event);
+  screenToHost = { x: point.x - event.screenX, y: point.y - event.screenY };
+  return point;
 }
 
 function onDragStart(event: PointerEvent): void {
@@ -117,7 +130,7 @@ function onDragStart(event: PointerEvent): void {
   const frame = placement.value?.frame;
   send({
     type: 'drag-start',
-    ...hostPoint(event),
+    ...trackPointer(event),
     offsetX: event.clientX - (frame?.left ?? 0),
     offsetY: event.clientY - (frame?.top ?? 0),
   });
@@ -131,7 +144,7 @@ function onResizeStart(event: PointerEvent, handle: FloatingChatResizeHandle): v
   if (event.button !== 0) return;
   event.preventDefault();
   capture(event);
-  send({ type: 'resize-start', ...hostPoint(event), handle });
+  send({ type: 'resize-start', ...trackPointer(event), handle });
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -140,6 +153,7 @@ function onPointerMove(event: PointerEvent): void {
 
 function onPointerUp(event: PointerEvent): void {
   send({ type: 'pointer-end', ...hostPoint(event), cancelled: event.type !== 'pointerup' });
+  screenToHost = null;
 }
 
 function onSessionAction(action: BrowserChatLayerSessionAction): void {
@@ -151,7 +165,7 @@ function onSessionRename(title: string): void {
 }
 
 function onMenuOpen(open: boolean): void {
-  send({ type: 'overlay', open });
+  send({ type: 'menu-open', open });
 }
 
 const frameStyle = computed(() => {
@@ -231,7 +245,6 @@ onMounted(() => {
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
   bridge?.ready();
-  send({ type: 'overlay', open: false });
   void client.load().then(() => { loaded.value = true; });
 });
 

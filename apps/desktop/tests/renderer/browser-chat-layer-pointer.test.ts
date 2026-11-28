@@ -96,21 +96,63 @@ describe('browser chat layer pointer handling', () => {
     expect(layout.value).toMatchObject({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'left' } });
   });
 
-  it('holds the view over the whole browser area while the card is dragged, so pointer positions stay in one frame', async () => {
+  it('moves the card-sized view with the card while it is dragged and never resizes it', async () => {
     await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
     const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
-    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number }; view: { origin: { x: number; y: number } } };
+    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number; width: number; height: number }; view: { origin: { x: number; y: number } } };
+    const size = { width: last().bounds.width, height: last().bounds.height };
     expect(last().bounds).toMatchObject({ x: 236, y: 114 });
     press(436, 134);
     await nextTick();
-    expect(last()).toMatchObject({ bounds: { x: 220, y: 98, width: 915, height: 819 }, view: { origin: { x: 220, y: 98 } } });
-    emit({ type: 'pointer-move', x: 600, y: 400 });
+    expect(last().bounds).toMatchObject({ x: 236, y: 114, ...size });
+    emit({ type: 'pointer-move', x: 600, y: 300 });
     await nextTick();
-    expect(last().bounds).toMatchObject({ x: 220, y: 98 });
-    release(600, 400);
+    expect(last()).toMatchObject({ bounds: { x: 400, y: 280, ...size }, view: { origin: { x: 400, y: 280 } } });
+    release(600, 300);
     await nextTick();
     expect(last().view.origin).toEqual({ x: last().bounds.x, y: last().bounds.y });
-    expect(last().bounds).not.toMatchObject({ width: 915, height: 819 });
+    expect(set.mock.calls.every(([update]) => {
+      const { width, height } = (update as { bounds: { width: number; height: number } }).bounds;
+      return width === size.width && height === size.height;
+    })).toBe(true);
+  });
+
+  it('covers the browser area only while the card is being resized', async () => {
+    await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
+    const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
+    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number; width: number; height: number } };
+    emit({ type: 'resize-start', x: 656, y: 400, handle: { x: 'right' } });
+    await nextTick();
+    expect(last().bounds).toEqual({ x: 220, y: 98, width: 915, height: 819 });
+    release(700, 400);
+    await nextTick();
+    expect(last().bounds).toMatchObject({ x: 236, y: 114 });
+    expect(last().bounds.width).not.toBe(915);
+  });
+
+  it('opens a collapsed card instead of growing the view when a menu or composer popup opens', async () => {
+    for (const event of [{ type: 'menu-open', open: true }, { type: 'pane-state', composerEmpty: true, insertable: true, popupOpen: true }] as const) {
+      const layout = await mountLayer({ state: 'collapsed', anchor: { vertical: 'bottom', horizontal: 'left' } });
+      const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
+      set.mockClear();
+      emit(event);
+      await nextTick();
+      expect(layout.value.state).toBe('open');
+      for (const [update] of set.mock.calls) expect((update as { bounds: { width: number } }).bounds.width).toBe(420);
+      app?.unmount();
+      app = undefined;
+    }
+  });
+
+  it('leaves an open card and its view alone when a menu opens', async () => {
+    const layout = await mountLayer({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'left' } });
+    const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
+    set.mockClear();
+    emit({ type: 'menu-open', open: true });
+    emit({ type: 'pane-state', composerEmpty: true, insertable: true, popupOpen: true });
+    await nextTick();
+    expect(layout.value.state).toBe('open');
+    expect(set).not.toHaveBeenCalled();
   });
 
   it('restores the minimized button on a click and moves it on a drag', async () => {

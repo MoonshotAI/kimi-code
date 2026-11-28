@@ -99,6 +99,7 @@ const view: BrowserChatLayerUpdate['view'] = {
   handles: [{ y: 'top' }],
   origin: { x: 0, y: 0 },
   viewport: { width: 400, height: 500 },
+  size: { width: 400, height: 500 },
   content: { width: 400, align: 'right' },
   frame: { left: 0, top: 0, width: 400, height: 500 },
 };

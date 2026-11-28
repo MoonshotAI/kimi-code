@@ -43,7 +43,7 @@ describe('browser chat layer preload', () => {
     bridge.send({ type: 'session-action', action: 'pin' });
     bridge.send({ type: 'session-action', action: 'rename' });
     bridge.send({ type: 'session-rename', title: 'Renamed' });
-    bridge.send({ type: 'overlay', open: true });
+    bridge.send({ type: 'menu-open', open: true });
     expect(mocks.send.mock.calls).toEqual([
       ['kimi:browser-chat-layer-ready'],
       ['kimi:browser-chat-layer-event', { type: 'minimize' }],
@@ -51,7 +51,7 @@ describe('browser chat layer preload', () => {
       ['kimi:browser-chat-layer-event', { type: 'resize-start', x: 1, y: 2, handle: { x: 'left' } }],
       ['kimi:browser-chat-layer-event', { type: 'session-action', action: 'pin' }],
       ['kimi:browser-chat-layer-event', { type: 'session-rename', title: 'Renamed' }],
-      ['kimi:browser-chat-layer-event', { type: 'overlay', open: true }],
+      ['kimi:browser-chat-layer-event', { type: 'menu-open', open: true }],
     ]);
   });
 
@@ -71,6 +71,7 @@ describe('browser chat layer preload', () => {
       handles: [{ x: 'left', y: 'top' }],
       origin: { x: 0, y: 0 },
       viewport: { width: 400, height: 500 },
+      size: { width: 400, height: 500 },
       content: { width: 400, align: 'right' },
       frame: { left: 0, top: 0, width: 400, height: 500 },
     };

@@ -57,15 +57,15 @@ describe('browser chat layer bounds', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, layoutWidth: 0, view })).toEqual({
         visible: true,
         bounds: { x: 620, y: 61, width: 420, height: 560 },
-        view: { ...view, origin: { x: 620, y: 61 }, viewport: { width: 420, height: 560 }, frame: { left: 0, top: 0, width: 420, height: 560 } },
+        view: { ...view, origin: { x: 620, y: 61 }, viewport: { width: 420, height: 560 }, size: { width: 420, height: 560 }, frame: { left: 0, top: 0, width: 420, height: 560 } },
       });
     });
 
-    it('covers the whole browser viewport while a menu is open, keeping the card where it was', () => {
+    it('covers the whole browser viewport while the card is resized, keeping the card where it was', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 0, view })).toEqual({
         visible: true,
         bounds: { x: 600, y: 40, width: 800, height: 700 },
-        view: { ...view, origin: { x: 600, y: 40 }, viewport: { width: 800, height: 700 }, frame: { left: 20, top: 21, width: 420, height: 560 } },
+        view: { ...view, origin: { x: 600, y: 40 }, viewport: { width: 800, height: 700 }, size: { width: 800, height: 700 }, frame: { left: 20, top: 21, width: 420, height: 560 } },
       });
     });
 
