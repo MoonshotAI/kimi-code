@@ -57,7 +57,6 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
   <div class="fcc">
     <div
       class="fcc-bar"
-      :title="props.state === 'collapsed' ? t('layout.floatingChatHeaderCollapsed') : t('layout.floatingChatHeaderOpen')"
       @pointerdown="onBarPointerDown"
       @pointermove="emit('pointerMove', $event)"
       @pointerup="emit('pointerUp', $event)"
@@ -80,7 +79,7 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
         <span class="fcc-title">{{ props.title }}</span>
       </span>
       <StatusDot v-if="props.running" class="fcc-running" status="running" />
-      <span class="fcc-spacer" />
+      <span class="fcc-spacer" :title="props.state === 'collapsed' ? t('layout.floatingChatHeaderCollapsed') : t('layout.floatingChatHeaderOpen')" />
       <IconButton
         size="sm"
         :label="t('layout.floatingChatMinimize')"

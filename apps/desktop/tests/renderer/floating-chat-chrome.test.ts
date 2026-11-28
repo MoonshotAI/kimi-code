@@ -39,10 +39,13 @@ function pointer(target: Element, type: string): void {
 }
 
 describe('floating chat header', () => {
-  it('says what a click and a drag do', () => {
-    expect(mountChrome('collapsed').bar.title).toBe('Click to expand, drag to move');
+  it('says what a click and a drag do on the empty part of the header only', () => {
+    expect(mountChrome('collapsed').el.querySelector<HTMLElement>('.fcc-spacer')!.title).toBe('Click to expand, drag to move');
     app?.unmount();
-    expect(mountChrome('open').bar.title).toBe('Click to collapse, drag to move');
+    const { el } = mountChrome('open', SESSION);
+    expect(el.querySelector<HTMLElement>('.fcc-spacer')!.title).toBe('Click to collapse, drag to move');
+    const minimize = [...el.querySelectorAll('button')].at(-1)!;
+    expect(minimize.parentElement!.closest('[title]')).toBeNull();
   });
 
   it('hands every press on the header to the drag controller, which tells a click from a drag', () => {
