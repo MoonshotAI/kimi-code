@@ -435,10 +435,10 @@ describe('ModelQuickMenu states', () => {
     expect(menu.style.width).toBe('240px');
 
     const mediumModel: AppModel = {
-      id: 'free-tokens/medium',
-      provider: 'free-tokens',
+      id: 'example-provider/medium',
+      provider: 'example-provider',
       model: 'medium',
-      displayName: 'Coding Model Pro 1124',
+      displayName: 'Example Model Pro 1124',
       maxContextSize: 262144,
       capabilities: ['thinking', 'tool_use'],
       supportEfforts: ['high', 'max'],
@@ -451,8 +451,8 @@ describe('ModelQuickMenu states', () => {
 
     const extremeModel: AppModel = {
       ...mediumModel,
-      id: 'free-tokens/extreme',
-      displayName: 'Coding Model Pro 1124 Experimental Ultra Long Name Extended Edition With Extra Verbose Alias Suffix',
+      id: 'example-provider/extreme',
+      displayName: 'Example Frontier Model 2026 Experimental Ultra Long Name Extended Edition With Extra Verbose Alias Suffix',
     };
     menuProps.state = initialState({ models: [...kimiModels, extremeModel] });
     await nextTick();
