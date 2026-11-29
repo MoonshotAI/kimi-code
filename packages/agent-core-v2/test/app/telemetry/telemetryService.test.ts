@@ -472,11 +472,7 @@ describe('TelemetryService (layered ambient)', () => {
       model: 'resumed-model',
     });
     first.dispose();
-    second.telemetry.track2('session_started', {
-      resumed: true,
-      experimental_flags: '',
-      experimental_beta: false,
-    });
+    second.telemetry.track2('session_started', { resumed: true, experimental_flags: '', experimental_beta: false });
     expect(appender.records[0]?.properties).toEqual({
       sessionId: 's1',
       model: 'resumed-model',
@@ -485,16 +481,8 @@ describe('TelemetryService (layered ambient)', () => {
       experimental_beta: false,
     });
     second.dispose();
-    second.telemetry.track2('session_started', {
-      resumed: true,
-      experimental_flags: '',
-      experimental_beta: false,
-    });
-    expect(appender.records[1]?.properties).toEqual({
-      resumed: true,
-      experimental_flags: '',
-      experimental_beta: false,
-    });
+    second.telemetry.track2('session_started', { resumed: true, experimental_flags: '', experimental_beta: false });
+    expect(appender.records[1]?.properties).toEqual({ resumed: true, experimental_flags: '', experimental_beta: false });
   });
 
   it('context writes on one binding do not leak into a sibling binding', () => {
