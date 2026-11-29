@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { app, type BrowserWindow } from 'electron';
 import { log } from '../diagnostics/log';
 
-let native: { configure: (handle: Buffer) => string; configurePin: (handle: Buffer) => void } | undefined;
+let native: { configure: (handle: Buffer) => string; configurePin: (handle: Buffer) => void; preventMain: (handle: Buffer) => void } | undefined;
 interface NativeScreenshotFrame { displayId: string; png: Buffer; width: number; height: number }
 let captureNative: { capture: (mode: number) => Promise<NativeScreenshotFrame[]> } | undefined;
 
@@ -60,4 +60,13 @@ function windowNative(): NonNullable<typeof native> {
 
 export function configurePinnedScreenshot(window: BrowserWindow): void {
   if (process.platform === 'darwin') windowNative().configurePin(window.getNativeWindowHandle());
+}
+
+export function preventMainWindow(window: BrowserWindow): void {
+  if (process.platform !== 'darwin') return;
+  try {
+    windowNative().preventMain(window.getNativeWindowHandle());
+  } catch (error) {
+    log.warn(`[kimi-desktop] window cannot be kept from becoming main: ${String(error)}`);
+  }
 }

@@ -63,7 +63,7 @@ const mocks = vi.hoisted(() => {
     once(event: string, cb: (...args: unknown[]) => void): void { this.on(event, cb); }
   }
 
-  return { FakeLayerWindow, FakeHost, cursor: { x: 0, y: 0 }, registerAppWebContents: vi.fn() };
+  return { FakeLayerWindow, FakeHost, cursor: { x: 0, y: 0 }, registerAppWebContents: vi.fn(), preventMainWindow: vi.fn() };
 });
 
 vi.mock('electron', () => ({
@@ -74,6 +74,7 @@ vi.mock('electron', () => ({
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: vi.fn() } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: () => undefined }));
 vi.mock('../../../src/main/server/server-auth', () => ({ registerAppWebContents: mocks.registerAppWebContents }));
+vi.mock('../../../src/main/screenshot/screenshot-native', () => ({ preventMainWindow: mocks.preventMainWindow }));
 
 import type { BrowserChatLayerUpdate } from '../../../src/shared/browser-chat-layer';
 import type { MainWindow } from '../../../src/main/window/main-window';
@@ -135,6 +136,14 @@ describe('browser chat layer view', () => {
     expect(created.visible).toBe(true);
     expect(created.bounds).toEqual({ x: 300, y: 180, width: 400, height: 500 });
     expect(created.webContents.send).toHaveBeenLastCalledWith('kimi:browser-chat-layer-view', view);
+  });
+
+  it('keeps the host as the main window so its title bar stays active while the layer takes keyboard focus', async () => {
+    const { layer } = await setup();
+    layer.setBrowserChatLayer(update(true));
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    expect(mocks.preventMainWindow).toHaveBeenCalledWith(created);
+    expect(created.options).not.toHaveProperty('type');
   });
 
   it('follows the host window when it moves', async () => {

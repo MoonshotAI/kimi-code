@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
 import { rendererDevBase } from '../app/protocol';
 import { log } from '../diagnostics/log';
+import { preventMainWindow } from '../screenshot/screenshot-native';
 import { registerAppWebContents } from '../server/server-auth';
 import { IPC } from '../ipc/ipc-channels';
 import type { MainWindow } from '../window/main-window';
@@ -113,6 +114,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   });
   registerAppWebContents(layerWindow.webContents);
   layerWindow.setIgnoreMouseEvents(true);
+  preventMainWindow(layerWindow);
   const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, card: null, layout: null };
   entry = created;
   const initialUrl = layerUrl();
