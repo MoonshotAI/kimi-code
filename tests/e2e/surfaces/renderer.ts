@@ -509,20 +509,27 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${await this.describe()}`);
     }
     const maxWidth = expectation.maxWidth ?? 416;
-    await this.checkPermissionMenuGeometry(verb, maxWidth, false);
-    if (!expectation.includeChinese) return;
+    const singleLineHeight = expectation.includeChinese
+      ? await this.checkPermissionMenuGeometry(verb, Math.max(416, maxWidth), { requireWrapping: true })
+      : undefined;
+    await this.checkPermissionMenuGeometry(verb, maxWidth);
+    if (singleLineHeight === undefined) return;
 
     await this.setUiLanguage(verb, 'zh');
     try {
       for (let index = 0; index < 3; index += 1) {
-        await this.checkPermissionMenuGeometry(verb, maxWidth, true, index);
+        await this.checkPermissionMenuGeometry(verb, maxWidth, { singleLineHeight, selectIndex: index });
       }
     } finally {
       await this.setUiLanguage(verb, 'en');
     }
   }
 
-  private async checkPermissionMenuGeometry(verb: string, maxWidth: number, singleLine: boolean, selectIndex?: number): Promise<void> {
+  private async checkPermissionMenuGeometry(
+    verb: string,
+    maxWidth: number,
+    options: { readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectIndex?: number } = {},
+  ): Promise<number> {
     const pill = this.page.locator('.perm-pill').first();
     await this.press(verb, 'the permission mode button', pill);
     const menuPage = await this.menus();
@@ -532,7 +539,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const samePage = menuPage === this.page;
     let previous = '';
     let stablePolls = 0;
-    const { problem } = await this.wait(`the permission menu geometry to settle within ${maxWidth}px`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+    const { problem, firstHeight } = await this.wait(`the permission menu geometry to settle within ${maxWidth}px`, async (): Promise<{ readonly problem: string | null; readonly firstHeight?: number } | undefined> => {
       if (!(await menu.isVisible())) return undefined;
       const pillBox = await pill.boundingBox();
       const menuBox = await menu.boundingBox();
@@ -563,28 +570,31 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
           return { problem: `${verb} expected descriptions to stay inside the menu horizontally without clipping (${reading}).` };
         }
       }
-      if (singleLine && descBoxes.length > 1) {
-        const heights = descBoxes.map((box) => box.height);
-        const shortest = Math.min(...heights);
-        const tallest = Math.max(...heights);
-        if (tallest > shortest * 1.5) {
-          return { problem: `${verb} expected single-line descriptions, got heights ${heights.join(', ')}px (${reading}).` };
-        }
+      if (descBoxes.length === 0) {
+        return { problem: `${verb} expected permission descriptions in the open menu (${reading}).` };
       }
-      return { problem: null };
+      const heights = descBoxes.map((box) => box.height);
+      if (options.requireWrapping === true && !(heights[0]! > 0 && Math.max(...heights) > heights[0]! * 1.5)) {
+        return { problem: `${verb} expected the first English description on one line and longer ones wrapped (${reading}).` };
+      }
+      if (options.singleLineHeight !== undefined && heights.some((height) => height > options.singleLineHeight! + 1)) {
+        return { problem: `${verb} expected every Chinese description to stay on one line (<= ${options.singleLineHeight + 1}px), got heights ${heights.join(', ')}px (${reading}).` };
+      }
+      return { problem: null, firstHeight: heights[0]! };
     });
-    if (problem !== null) {
+    if (problem !== null || firstHeight === undefined) {
       await pill.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
-      throw new Error(problem);
+      throw new Error(problem ?? `${verb} found no description height.`);
     }
-    if (selectIndex !== undefined) {
+    if (options.selectIndex !== undefined) {
       const rows = menu.locator('.overlay-menu-row, .pd-row');
-      await this.press(verb, `permission option ${selectIndex + 1}`, rows.nth(selectIndex));
+      await this.press(verb, `permission option ${options.selectIndex + 1}`, rows.nth(options.selectIndex));
       await this.wait('the permission menu to close after choosing an option', async () => (!(await menu.isVisible()) ? true : undefined));
-      return;
+      return firstHeight;
     }
     await this.press(verb, 'the permission mode button to close the menu', pill);
     await this.wait('the permission menu to close', async () => (!(await menu.isVisible()) ? true : undefined));
+    return firstHeight;
   }
 
   private async setUiLanguage(verb: string, locale: 'en' | 'zh'): Promise<void> {
