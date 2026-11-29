@@ -22,5 +22,5 @@ export default {
   stale: '无法定位原元素，网页可能已发生变化。',
   named: '{kind}：{name}',
   numbered: '{kind} · {number}',
-  kind: { button: '按钮', input: '输入框', image: '图片', link: '链接', heading: '标题', element: '元素', region: '区域' },
+  kind: { button: '按钮', input: '输入框', image: '网页图片', link: '链接', heading: '标题', element: '元素', region: '区域' },
 };
