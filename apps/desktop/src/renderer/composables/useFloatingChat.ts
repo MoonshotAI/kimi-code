@@ -4,8 +4,8 @@ import {
   clampFloatingChatRect,
   floatingChatAnchorLeft,
   floatingChatAnchorRect,
+  floatingChatDropAnchor,
   floatingChatResizeHandles,
-  nearestFloatingChatAnchor,
   parseFloatingChatLayout,
   resizeFloatingChat,
   type FloatingChatAnchor,
@@ -338,7 +338,7 @@ export function useFloatingChat(
       void animateBetween(() => {
         dragRect.value = null;
         dragTarget.value = null;
-        layout.value = { ...layout.value, anchor: nearestFloatingChatAnchor({ x: event.clientX, y: event.clientY }, a) };
+        layout.value = { ...layout.value, anchor: floatingChatDropAnchor(moved, { x: event.clientX, y: event.clientY }, a) };
       }, 'move', el);
     }
     if (resize !== null && event.pointerId === resize.pointerId) {

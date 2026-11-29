@@ -55,7 +55,11 @@ function mount(layout: unknown) {
   }));
   app.mount(document.createElement('div'));
   const card = () => cardEl.value!;
-  return { card };
+  return { chat: chat!, card };
+}
+
+function pointer(handle: HTMLElement, x: number, y: number): PointerEvent {
+  return { button: 0, pointerId: 1, clientX: x, clientY: y, type: 'pointerup', currentTarget: handle, preventDefault() {} } as unknown as PointerEvent;
 }
 
 describe('floating chat over a panel', () => {
@@ -66,4 +70,25 @@ describe('floating chat over a panel', () => {
     expect(card().style.top).toBe(`${50 + 48 + 16}px`);
   });
 
+
+  it('snaps a tall card to the bottom spot when it is dragged down, though the pointer stays in the upper half', async () => {
+    const { chat, card } = mount({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' }, size: { width: 400, height: 660 } });
+    await nextTick();
+    await nextTick();
+    const top = 50 + 48 + 16;
+    expect(card().style.top).toBe(`${top}px`);
+    card().getBoundingClientRect = () => ({ left: 116, top, width: 400, height: 660, right: 516, bottom: top + 660, x: 116, y: top, toJSON: () => ({}) }) as DOMRect;
+    const handle = document.createElement('div');
+    handle.setPointerCapture = () => {};
+    chat.startDrag(pointer(handle, 300, top + 10));
+    chat.onPointerMove(pointer(handle, 300, top + 70));
+    await nextTick();
+    chat.onPointerUp(pointer(handle, 300, top + 70));
+    await nextTick();
+    await nextTick();
+    expect(top + 70).toBeLessThan(50 + 48 + 752 / 2);
+    expect(card().style.top).toBe('');
+    expect(card().style.bottom).toBe(`${900 - (50 + 800) + 16}px`);
+    expect(card().style.left).toBe('116px');
+  });
 });

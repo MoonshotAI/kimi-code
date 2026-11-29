@@ -90,6 +90,25 @@ export function nearestFloatingChatAnchor(
   return { vertical: relY > 0.5 ? 'bottom' : 'top', horizontal };
 }
 
+function travelFraction(position: number, start: number, extent: number, size: number): number | null {
+  const travel = extent - size;
+  return travel < 1 ? null : (position - start) / travel;
+}
+
+export function floatingChatDropAnchor(
+  card: FloatingChatRect,
+  pointer: { x: number; y: number },
+  area: FloatingChatRect,
+): FloatingChatAnchor {
+  const byPointer = nearestFloatingChatAnchor(pointer, area);
+  const x = travelFraction(card.left, area.left, area.width, card.width);
+  const y = travelFraction(card.top, area.top, area.height, card.height);
+  return {
+    vertical: y === null ? byPointer.vertical : y > 0.5 ? 'bottom' : 'top',
+    horizontal: x === null ? byPointer.horizontal : x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center',
+  };
+}
+
 export function clampFloatingChatRect(rect: FloatingChatRect, area: FloatingChatRect): FloatingChatRect {
   const maxLeft = Math.max(area.left, area.left + area.width - rect.width);
   const maxTop = Math.max(area.top, area.top + area.height - rect.height);

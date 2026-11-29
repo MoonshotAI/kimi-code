@@ -12,8 +12,8 @@ import {
   clampFloatingChatRect,
   floatingChatAnchorLeft,
   floatingChatAnchorRect,
+  floatingChatDropAnchor,
   floatingChatResizeHandles,
-  nearestFloatingChatAnchor,
   resizeFloatingChat,
   FLOATING_CHAT_MARGIN,
   type FloatingChatAnchor,
@@ -127,11 +127,6 @@ export interface DragSession {
   offsetY: number;
 }
 
-function travelFraction(position: number, start: number, extent: number, size: number): number | null {
-  const travel = extent - size;
-  return travel < 1 ? null : (position - start) / travel;
-}
-
 export function browserChatLayerDropAnchor(
   drag: DragSession,
   pointer: { x: number; y: number },
@@ -139,17 +134,8 @@ export function browserChatLayerDropAnchor(
 ): FloatingChatAnchor {
   const dx = pointer.x - drag.startX;
   const dy = pointer.y - drag.startY;
-  const byPointer = nearestFloatingChatAnchor(
-    { x: drag.startRect.left + drag.offsetX + dx, y: drag.startRect.top + drag.offsetY + dy },
-    area,
-  );
   const card = clampFloatingChatRect({ ...drag.startRect, left: drag.startRect.left + dx, top: drag.startRect.top + dy }, area);
-  const x = travelFraction(card.left, area.left, area.width, card.width);
-  const y = travelFraction(card.top, area.top, area.height, card.height);
-  return {
-    vertical: y === null ? byPointer.vertical : y > 0.5 ? 'bottom' : 'top',
-    horizontal: x === null ? byPointer.horizontal : x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center',
-  };
+  return floatingChatDropAnchor(card, { x: drag.startRect.left + drag.offsetX + dx, y: drag.startRect.top + drag.offsetY + dy }, area);
 }
 
 interface ResizeSession {
