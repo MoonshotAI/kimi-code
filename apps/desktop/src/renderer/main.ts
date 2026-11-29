@@ -1,4 +1,4 @@
-import { createApp } from 'vue';
+import { createApp, type Component } from 'vue';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
 import App from './App.vue';
@@ -92,7 +92,7 @@ setKimiClientDeps({
   onPluginsShelfEvent: (event) => handlePluginsShelfEvent(event as never),
 });
 
-const app = createApp(App).use(i18n);
+const app = createApp(App as Component).use(i18n);
 app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
 app.use(clientPinia);
 const kimiI18n: KimiI18nApi = {
@@ -100,8 +100,8 @@ const kimiI18n: KimiI18nApi = {
 };
 app.provide(KimiI18nKey, kimiI18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-app.provide(FontPreviewBrandKey, BrandLogo);
-app.use(createKimiToast(AppToasts));
+app.provide(FontPreviewBrandKey, BrandLogo as Component);
+app.use(createKimiToast(AppToasts as Component));
 
 if (isMacosDesktop) {
   document.documentElement.classList.add('macos-desktop');

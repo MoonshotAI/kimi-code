@@ -732,9 +732,6 @@
   "typescript/no-unsafe-argument": {
     "apps/desktop/src/main/ipc/register.ts": 1,
     "apps/desktop/src/renderer/api/config.ts": 2,
-    "apps/desktop/src/renderer/browser-control.ts": 1,
-    "apps/desktop/src/renderer/browser-overlay.ts": 1,
-    "apps/desktop/src/renderer/main.ts": 3,
     "apps/desktop/src/renderer/pin/main.ts": 1,
     "apps/desktop/src/renderer/screenshot/main.ts": 1,
     "apps/desktop/src/shared/terminal-activity.ts": 1,
