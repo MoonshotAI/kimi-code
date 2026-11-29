@@ -1364,6 +1364,28 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     );
   });
 
+  it("recovers after a streamed response hangs indefinitely once the next prompt arrives", async () => {
+    const rig = await createRuntimeRig();
+    const blocked = scriptBlockedReply(rig);
+    const session = await openRuntimeSession(rig);
+    const first = session.prompt("first request");
+    await blocked.started;
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.advanceTimersByTime(300_001);
+      rig.replies.script(say("recovered"));
+
+      const second = session.prompt("second request");
+
+      await expect(first).resolves.toEqual({ status: "cancelled" });
+      await expect(second).resolves.toEqual({ status: "finished" });
+      expect(session.isBusy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("accepts a new prompt after a provider 400 ends the previous turn", async () => {
     const rig = await createRuntimeRig();
     scriptRejectedRequest(rig);

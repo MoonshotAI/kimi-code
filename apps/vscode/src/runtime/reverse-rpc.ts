@@ -20,6 +20,10 @@ export class ReverseRpcController {
 
   constructor(private readonly emit: (event: ReverseRpcEvent) => void) {}
 
+  get hasPendingInteractions(): boolean {
+    return this.approvals.size > 0 || this.questions.size > 0;
+  }
+
   requestApproval(request: ApprovalRequest): Promise<CoreApprovalResponse> {
     const id = randomUUID();
     return new Promise((resolve) => {

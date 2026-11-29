@@ -41,12 +41,16 @@ export interface SessionRuntimeOptions {
 
 interface ActivePrompt {
   readonly input: LegacyContentPart[] | string;
+  readonly completion: Promise<PromptResult>;
   started: boolean;
   settled: boolean;
+  terminated: boolean;
   resolve: (result: PromptResult) => void;
 }
 
 const ALREADY_GENERATING_MESSAGE = "A response is already being generated for this session.";
+const STALLED_TURN_IDLE_TIMEOUT_MS = 300_000;
+const STALLED_TURN_CANCEL_TIMEOUT_MS = 5_000;
 
 export interface PromptResult {
   readonly status: "finished" | "cancelled" | "failed";
@@ -74,6 +78,9 @@ export class SessionRuntime {
   private readonly unsubscribe: () => void;
   private adapterState: EventAdapterState = createEventAdapterState();
   private activePrompt: ActivePrompt | undefined;
+  private lastSdkEventAt = 0;
+  private reclaimingStalledTurn = false;
+  private cancellationEpoch = 0;
   private hostActionActive = false;
   private hostActionSequence = 0;
   private activeHostActionId: number | undefined;
@@ -112,7 +119,7 @@ export class SessionRuntime {
   }
 
   get isBusy(): boolean {
-    return this.hasActiveWork || this.exclusiveActionActive;
+    return this.hasActiveWork || this.exclusiveActionActive || this.reclaimingStalledTurn;
   }
 
   get legacyApprovalFlags(): LegacyApprovalFlags {
@@ -169,12 +176,58 @@ export class SessionRuntime {
   ): Promise<PromptResult> {
     this.ensureOpen();
     if (this.isBusy) {
-      this.emitError(
-        new Error(ALREADY_GENERATING_MESSAGE),
-        "runtime",
-        { terminal: this.hasActiveWork ? false : undefined },
-      );
-      return { status: "failed" };
+      const orphaned = this.activePrompt;
+      const stalled =
+        !this.reclaimingStalledTurn &&
+        orphaned !== undefined &&
+        orphaned.started &&
+        !this.hostActionActive &&
+        !this.exclusiveActionActive &&
+        !this.reverseRpc.hasPendingInteractions &&
+        Date.now() - this.lastSdkEventAt > STALLED_TURN_IDLE_TIMEOUT_MS;
+      if (!stalled) {
+        this.emitError(
+          new Error(ALREADY_GENERATING_MESSAGE),
+          "runtime",
+          { terminal: this.hasActiveWork ? false : undefined },
+        );
+        return { status: "failed" };
+      }
+      this.reclaimingStalledTurn = true;
+      const reclaimEpoch = this.cancellationEpoch;
+      try {
+        this.log("Cancelling a stalled turn with no recent SDK events before accepting a new prompt");
+        const cancelled = await Promise.race([
+          this.session.cancel().then(
+            () => true,
+            (error: unknown) => {
+              this.log("Failed to cancel the stalled turn", error);
+              return false;
+            },
+          ),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), STALLED_TURN_CANCEL_TIMEOUT_MS)),
+        ]);
+        const settled =
+          cancelled &&
+          (await Promise.race([
+            orphaned.completion.then(() => true),
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), STALLED_TURN_CANCEL_TIMEOUT_MS)),
+          ]));
+        const terminated = settled && orphaned.terminated;
+        if (!terminated) {
+          this.emitError(
+            new Error("The stalled turn did not stop; the new message was not sent."),
+            "runtime",
+            { terminal: this.hasActiveWork ? false : undefined },
+          );
+          return { status: "failed" };
+        }
+        if (this.closed || this.cancellationEpoch !== reclaimEpoch || this.exclusiveActionActive) {
+          return { status: "cancelled" };
+        }
+      } finally {
+        this.reclaimingStalledTurn = false;
+      }
     }
 
     let resolveCompletion!: (result: PromptResult) => void;
@@ -183,18 +236,26 @@ export class SessionRuntime {
     });
     const active: ActivePrompt = {
       input,
+      completion,
       started: false,
       settled: false,
+      terminated: false,
       resolve: resolveCompletion,
     };
     this.activePrompt = active;
+    this.lastSdkEventAt = Date.now();
 
     try {
-      await action();
+      void action().catch((error: unknown) => {
+        if (!active.settled) {
+          this.emitError(error, active.started ? "runtime" : "preflight");
+          this.settlePrompt({ status: "failed" }, active, !active.started || active.terminated);
+        }
+      });
     } catch (error) {
       if (!active.settled) {
         this.emitError(error, active.started ? "runtime" : "preflight");
-        this.settlePrompt({ status: "failed" });
+        this.settlePrompt({ status: "failed" }, active, !active.started || active.terminated);
       }
     }
 
@@ -307,6 +368,7 @@ export class SessionRuntime {
 
   async cancel(): Promise<void> {
     if (this.closed) return;
+    this.cancellationEpoch += 1;
     this.reverseRpc.cancelAll("Turn cancelled");
     const cancellingHostAction = this.hostActionActive;
     const hostActionId = this.activeHostActionId;
@@ -404,6 +466,7 @@ export class SessionRuntime {
 
   private onSdkEvent(event: Event): void {
     if (this.closed) return;
+    if (event.type !== "agent.status.updated") this.lastSdkEventAt = Date.now();
 
     if (event.type === "compaction.completed" || event.type === "compaction.cancelled") {
       const pending = this.pendingHostCompaction;
@@ -478,10 +541,13 @@ export class SessionRuntime {
     if (this.terminalKeys.has(terminal.key)) return;
     this.terminalKeys.add(terminal.key);
     const outcome = turnOutcomeEvent(terminal, terminal.sessionId);
+    const active = this.activePrompt;
+    if (active !== undefined) active.terminated = true;
 
     if (outcome.type === "stream_complete") {
       if (terminal.reason === "cancelled") this.reverseRpc.cancelAll("Turn cancelled");
-      this.emitStreamEvent(outcome);
+      const wireOutcome = this.reclaimingStalledTurn ? { ...outcome, _reclaimed: true as const } : outcome;
+      this.emitStreamEvent(wireOutcome);
       this.settlePrompt({ status: terminal.reason === "cancelled" ? "cancelled" : "finished" });
       return;
     }
@@ -523,13 +589,16 @@ export class SessionRuntime {
     }
   }
 
-  private settlePrompt(result: PromptResult): void {
-    const active = this.activePrompt;
-    if (active === undefined || active.settled) return;
-    active.settled = true;
-    this.activePrompt = undefined;
-    active.resolve(result);
-    this.notifyActiveWorkSettled();
+  private settlePrompt(result: PromptResult, active = this.activePrompt, release = true): void {
+    if (active === undefined) return;
+    if (!active.settled) {
+      active.settled = true;
+      active.resolve(result);
+    }
+    if (release && this.activePrompt === active) {
+      this.activePrompt = undefined;
+      this.notifyActiveWorkSettled();
+    }
   }
 
   private get hasActiveWork(): boolean {
