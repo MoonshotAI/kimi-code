@@ -51,6 +51,7 @@ export {
   trackMenuSurface,
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
+export { TooltipBoundaryKey } from './composables/tooltipBoundary';
 export { useImeComposition } from './composables/useImeComposition';
 export { IconResolverKey, SIZE_PX, type IconSize } from './icons';
 

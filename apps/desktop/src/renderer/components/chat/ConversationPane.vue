@@ -24,7 +24,7 @@ import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { Icon, Spinner, Tooltip, trackMenuSurface, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, Spinner, Tooltip, TooltipBoundaryKey, trackMenuSurface, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -166,6 +166,7 @@ const showTrustDialog = computed(
 );
 
 const conversationRootRef = ref<HTMLElement | null>(null);
+provide(TooltipBoundaryKey, computed(() => (props.floating === undefined ? null : conversationRootRef.value)));
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
   !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,

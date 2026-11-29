@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { anyMenuOpen, isInOpenMenuSurface } from '../../composables/menuStack';
 import { ensurePointerTracking, isSyntheticPointerMove } from '../../composables/pointerMovement';
+import { TooltipBoundaryKey } from '../../composables/tooltipBoundary';
 import { subscribeViewportChange } from '../../composables/viewportDismiss';
 import Kbd from './Kbd.vue';
 
@@ -48,20 +49,33 @@ function anchor(): HTMLElement | null {
   return (shell.firstElementChild as HTMLElement | null) ?? shell;
 }
 
+const boundary = inject(TooltipBoundaryKey, null);
+
+function tooltipArea(): { left: number; top: number; right: number; bottom: number } {
+  const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const box = boundary?.value?.getBoundingClientRect();
+  if (!box) return viewport;
+  return {
+    left: Math.max(viewport.left, box.left),
+    top: Math.max(viewport.top, box.top),
+    right: Math.min(viewport.right, box.right),
+    bottom: Math.min(viewport.bottom, box.bottom),
+  };
+}
+
 function position(anchorEl: HTMLElement): void {
   const bub = bubble.value;
   if (!bub) return;
   const r = anchorEl.getBoundingClientRect();
   const bw = bub.offsetWidth;
   const bh = bub.offsetHeight;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const area = tooltipArea();
 
   let place = props.placement;
-  if (place === 'top' && r.top - GAP - bh < MARGIN) place = 'bottom';
-  else if (place === 'bottom' && r.bottom + GAP + bh > vh - MARGIN) place = 'top';
-  else if (place === 'left' && r.left - GAP - bw < MARGIN) place = 'right';
-  else if (place === 'right' && r.right + GAP + bw > vw - MARGIN) place = 'left';
+  if (place === 'top' && r.top - GAP - bh < area.top + MARGIN) place = 'bottom';
+  else if (place === 'bottom' && r.bottom + GAP + bh > area.bottom - MARGIN) place = 'top';
+  else if (place === 'left' && r.left - GAP - bw < area.left + MARGIN) place = 'right';
+  else if (place === 'right' && r.right + GAP + bw > area.right - MARGIN) place = 'left';
 
   let top = 0;
   let left = 0;
@@ -79,8 +93,8 @@ function position(anchorEl: HTMLElement): void {
     left = r.right + GAP;
   }
 
-  left = Math.min(Math.max(left, MARGIN), vw - MARGIN - bw);
-  top = Math.min(Math.max(top, MARGIN), vh - MARGIN - bh);
+  left = Math.min(Math.max(left, area.left + MARGIN), area.right - MARGIN - bw);
+  top = Math.min(Math.max(top, area.top + MARGIN), area.bottom - MARGIN - bh);
 
   bubbleStyle.value = {
     maxWidth: `${props.maxWidth}px`,
