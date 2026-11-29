@@ -315,3 +315,141 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
 });
+
+describe('a turn that ends with continuation: "turn"', () => {
+  function continuationSession() {
+    const cancels: unknown[] = [];
+    const updates: SessionNotification[] = [];
+    let launch: ((launched: { readonly turn_id: number }) => void) | undefined;
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const session = Object.create(AcpSession.prototype) as AcpSession;
+    const internals = session as unknown as {
+      driver?: { turnId?: number };
+      agentStartedTurnId?: number;
+      onTurnEnded(event: unknown): void;
+      dispatchTurnEvent(turnId: number, dispatch: () => void): void;
+      onAssistantDelta(event: unknown): void;
+    };
+    const emitEvent = (name: string, payload: unknown): void => {
+      for (const listener of listeners.get(name) ?? []) listener(payload);
+    };
+    Object.assign(session as unknown as Record<string, unknown>, {
+      sessionId: 'session-cont',
+      skills: [],
+      hostCommands: [],
+      pendingPromptAborts: new Set(),
+      terminalsAwaitingCall: [],
+      subscriptions: [],
+      modeChangesInFlight: 0,
+      currentModelId: '',
+      currentThinkingLevel: 'off',
+      currentModeId: 'default',
+      conn: {
+        sessionUpdate: async (notification: SessionNotification) => {
+          updates.push(notification);
+        },
+      },
+      klient: { global: { kosong: { listModels: async () => [] } } },
+      acpConnection: { onTerminalCreated: () => () => {} },
+      session: {
+        events: { on: () => ({ dispose: () => {} }) },
+        skills: { list: async () => [] },
+      },
+      agent: {
+        events: {
+          on: (name: string, listener: (event: unknown) => void) => {
+            const list = listeners.get(name) ?? [];
+            list.push(listener);
+            listeners.set(name, list);
+            return { dispose: () => {} };
+          },
+        },
+        getModel: async () => 'fake',
+        getThinking: async () => 'off',
+        prompt: () =>
+          new Promise<{ readonly turn_id: number }>((resolve) => {
+            launch = resolve;
+          }),
+        cancel: async (target?: unknown) => {
+          cancels.push(target);
+        },
+      },
+    });
+    return {
+      session,
+      cancels,
+      updates,
+      internals,
+      emitEvent,
+      promptSent: () => launch !== undefined,
+      launch: (launched: { readonly turn_id: number }) => {
+        if (launch === undefined) throw new Error('the session has not launched a turn yet');
+        launch(launched);
+      },
+    };
+  }
+
+  test('keeps session/prompt open across continuation: "turn" and streams the continuation turn under the same prompt', async () => {
+    const editor = continuationSession();
+    await editor.session.init();
+
+    let settled = false;
+    const answer = editor.session.prompt([{ type: 'text', text: 'Run background task.' }]).then((res) => {
+      settled = true;
+      return res;
+    });
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    editor.launch({ turn_id: 1 });
+    await vi.waitFor(() => {
+      expect(editor.internals.driver?.turnId).toBe(1);
+    });
+
+    editor.emitEvent('assistant.delta', { turnId: 1, delta: 'Part 1. ' });
+    editor.emitEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'turn' });
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    editor.emitEvent('turn.started', { turnId: 2, origin: { kind: 'task' } });
+    expect(editor.internals.agentStartedTurnId).toBeUndefined();
+    expect(editor.internals.driver?.turnId).toBe(2);
+
+    editor.emitEvent('assistant.delta', { turnId: 2, delta: 'Part 2.' });
+    editor.emitEvent('turn.ended', { turnId: 2, reason: 'completed', continuation: 'none' });
+
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    const text = editor.updates
+      .filter((u) => u.update.sessionUpdate === 'agent_message_chunk')
+      .map((u) => (u.update as { content?: { text?: string } }).content?.text ?? '')
+      .join('');
+    expect(text).toBe('Part 1. Part 2.');
+  });
+
+  test('cancels the continuation turn when cancel arrives during handoff', async () => {
+    const editor = continuationSession();
+    await editor.session.init();
+
+    const answer = editor.session.prompt([{ type: 'text', text: 'Run background task.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    editor.launch({ turn_id: 1 });
+    await vi.waitFor(() => {
+      expect(editor.internals.driver?.turnId).toBe(1);
+    });
+
+    editor.emitEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'turn' });
+    editor.session.cancel();
+    editor.emitEvent('turn.started', { turnId: 2, origin: { kind: 'task' } });
+    expect(editor.cancels).toContainEqual({ turnId: 2 });
+
+    editor.emitEvent('turn.ended', {
+      turnId: 2,
+      reason: 'failed',
+      error: { code: 'turn.cancelled', message: 'Cancelled.' },
+    });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+});
