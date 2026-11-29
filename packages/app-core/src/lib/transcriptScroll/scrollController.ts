@@ -1,4 +1,4 @@
-import { nextJumpPillVisible } from '../followScroll';
+import { halfViewportJumpPillDistance, nextJumpPillVisible } from '../followScroll';
 import { createDomAnchors, resolvedExactly, ROW_KEY_ATTRIBUTE, type AnchorCandidate, type AnchorPath, type PickOptions } from './anchor';
 import { isUnexpectedScroll, readScrollIntent } from './intent';
 import type { LayoutModel } from './layoutModel';
@@ -90,6 +90,7 @@ export interface ScrollOptions {
   reducedMotion: () => boolean;
   fontScale: () => string;
   supportsScrollEnd: boolean;
+  jumpShowDistance: (viewportHeight: number) => number;
   onWrite?: (top: number, reason: ScrollWriteReason) => void;
   onChange?: (state: Readonly<ScrollState>) => void;
 }
@@ -160,6 +161,7 @@ function defaultOptions(): ScrollOptions {
     reducedMotion: () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
     fontScale: () => (typeof document === 'undefined' ? undefined : document.documentElement.dataset['fontScale']) ?? 'medium',
     supportsScrollEnd: typeof window !== 'undefined' && 'onscrollend' in window,
+    jumpShowDistance: halfViewportJumpPillDistance,
   };
 }
 
@@ -244,7 +246,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function updateIndicators(): void {
-    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - scroller.scrollTop, scroller.clientHeight);
+    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - scroller.scrollTop, options.jumpShowDistance(scroller.clientHeight));
     const middle = adapter.pickAnchor(viewTop() + scroller.clientHeight / 2, { rowOnly: true });
     state.activeRowKey = middle?.path.row ?? null;
   }

@@ -7,6 +7,7 @@ export interface TranscriptScrollBindingOptions {
   sessionId: () => string | undefined;
   mobile: () => boolean | undefined;
   dockOverlaysContent: () => boolean;
+  jumpShowDistance: (viewportHeight: number) => number;
   turns: Readonly<Ref<readonly ChatTurn[]>>;
   hasMoreMessages: Readonly<Ref<boolean>>;
   loadingMore: Readonly<Ref<boolean>>;
@@ -27,6 +28,7 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     sessionId,
     mobile,
     dockOverlaysContent,
+    jumpShowDistance,
     turns,
     hasMoreMessages,
     loadingMore,
@@ -36,7 +38,7 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     keyScrollBlocked,
   } = options;
 
-  const scroll = useTranscriptScroll({ sessionId, touch: () => mobile() === true, dockOverlaysContent });
+  const scroll = useTranscriptScroll({ sessionId, touch: () => mobile() === true, dockOverlaysContent, controller: { jumpShowDistance } });
   const loadingOlder = new Set<string>();
 
   const contentWrapStyle = computed(() => ({ paddingBottom: `${scroll.dockHeight.value + TRANSCRIPT_DOCK_FADE_PX}px` }));

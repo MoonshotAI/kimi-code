@@ -32,6 +32,7 @@ import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShor
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { closestRegion, isEditableTarget, isSelectAllKeyEvent, selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { isFindKeyEvent } from '@moonshot-ai/app-core/lib';
+import { halfViewportJumpPillDistance, JUMP_PILL_HIDE_DISTANCE } from '@moonshot-ai/app-core/lib';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -496,6 +497,7 @@ watch(
     if (empty && transcriptSearchOpen.value) closeTranscriptSearch();
   },
 );
+const FLOATING_JUMP_PILL_SHOW_DISTANCE = JUMP_PILL_HIDE_DISTANCE + 40;
 const {
   panesRef,
   dockRef,
@@ -523,6 +525,7 @@ const {
   sessionId: () => props.sessionId,
   mobile: () => props.mobile,
   dockOverlaysContent: () => props.floating === undefined,
+  jumpShowDistance: (viewportHeight) => (props.floating === undefined ? halfViewportJumpPillDistance(viewportHeight) : FLOATING_JUMP_PILL_SHOW_DISTANCE),
   turns,
   hasMoreMessages,
   loadingMore,
