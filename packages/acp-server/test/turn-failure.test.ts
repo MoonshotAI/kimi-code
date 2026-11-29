@@ -199,6 +199,42 @@ test('streams the turn a blocking Stop hook continues between editor prompts', {
   });
 });
 
+test('keeps session/prompt open when a background task finishes mid-turn and steers into a continuation turn', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const finished = 'The background count finished mid-turn: 42 files.';
+  const notes = join(testHome.workspace, 'notes.txt');
+  await writeFile(notes, 'Mid-turn notes.\n');
+  model.script(
+    agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+    held('mid-turn-step', read(notes)),
+    held('continuation-reply', say(finished)),
+  );
+  model.lane('subagent').script(held('bg-count', say('42 files')));
+
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    let settled = false;
+    const firstPrompt = promptAnswer(client, sessionId, 'Count files in background and read notes.').then((res) => {
+      settled = true;
+      return res;
+    });
+
+    await model.hold('mid-turn-step').reached();
+    await model.hold('bg-count').reached();
+    model.hold('bg-count').release();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    model.hold('mid-turn-step').release();
+
+    await model.hold('continuation-reply').reached();
+    expect(settled).toBe(false);
+    expect(await promptAnswer(client, sessionId, 'Overlapping prompt.')).toMatchObject({
+      error: { code: -32600, data: { code: 'turn.agent_busy' } },
+    });
+
+    model.hold('continuation-reply').release();
+    expect(await firstPrompt).toEqual({ result: { stopReason: 'end_turn' } });
+    expect(agentText(client, sessionId)).toBe(finished);
+  });
+});
+
 describe('a turn that fails after the editor asked to cancel it', () => {
   interface Launched {
     readonly turn_id: number;
