@@ -185,7 +185,10 @@ function reportHit(next: boolean): void {
 }
 
 function onWindowPointer(event: PointerEvent): void {
-  if (event.type === 'pointerdown') pressed = true;
+  if (event.type === 'pointerdown') {
+    pressed = true;
+    if (interactive(event.target)) send({ type: 'press' });
+  }
   else if (event.type === 'pointerup' || event.type === 'pointercancel') pressed = false;
   lastPointer = { x: event.clientX, y: event.clientY };
   reportHit(pressed || interactive(event.target));

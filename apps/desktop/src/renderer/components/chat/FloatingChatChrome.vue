@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, openMenuCount, StatusDot } from '@moonshot-ai/app-ui';
 import { SessionTitleMenu } from '@moonshot-ai/app-components';
 import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
 import type { FloatingChatSessionAction, FloatingChatSessionView } from '../../composables/floatingChatSession';
@@ -35,7 +35,7 @@ function onMenuOpen(open: boolean): void {
 }
 
 function notePress(): void {
-  pressClosesMenu = menuOpen;
+  pressClosesMenu = menuOpen || openMenuCount.value > 0;
 }
 
 onMounted(() => window.addEventListener('pointerdown', notePress, true));

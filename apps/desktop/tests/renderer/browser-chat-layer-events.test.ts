@@ -122,4 +122,16 @@ describe('browser chat layer events', () => {
     move(document.querySelector('.bcl-stage')!);
     expect(hits().at(-1)).toEqual({ type: 'pointer-hit', hit: false });
   });
+
+  it('tells the host about a press on the card, so the host can close its own menus', async () => {
+    const sent = await mountLayer();
+    const press = (target: Element) => target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    press(document.querySelector('.bcl-stage')!);
+    expect(sent.filter((item) => item.type === 'press')).toHaveLength(0);
+    const bar = document.querySelector<HTMLElement>('.bcl-card .fcc-bar')!;
+    bar.setPointerCapture = () => undefined;
+    press(bar);
+    expect(sent.filter((item) => item.type === 'press')).toHaveLength(1);
+  });
+
 });

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey, openMenuCount } from '@moonshot-ai/app-ui';
 
 import FloatingChatChrome from '../../src/renderer/components/chat/FloatingChatChrome.vue';
 import type { FloatingChatState } from '../../src/renderer/composables/floatingChatLayout';
@@ -94,6 +94,19 @@ describe('floating chat header', () => {
     await nextTick();
     expect(onDragStart).not.toHaveBeenCalled();
     expect(chip.getAttribute('aria-expanded')).toBe('false');
+    pointer(bar, 'pointerdown');
+    expect(onDragStart).toHaveBeenCalledOnce();
+  });
+
+  it('does not start a drag when a header press only closes a menu outside the card', () => {
+    const { bar, onDragStart } = mountChrome('collapsed', SESSION);
+    openMenuCount.value = 1;
+    try {
+      pointer(bar, 'pointerdown');
+      expect(onDragStart).not.toHaveBeenCalled();
+    } finally {
+      openMenuCount.value = 0;
+    }
     pointer(bar, 'pointerdown');
     expect(onDragStart).toHaveBeenCalledOnce();
   });

@@ -23,6 +23,7 @@ import {
   type FloatingChatSize,
   type FloatingChatState,
 } from './floatingChatLayout';
+import { dismissMenusByOutsidePress } from './outsidePress';
 import { FLOATING_CHAT_BUTTON_SIZE } from './useFloatingChat';
 
 export interface BrowserChatLayerBridge {
@@ -180,6 +181,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const holdOpen = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
+  let pressDismissedMenu = false;
   let animation: Animation | null = null;
   let observer: ResizeObserver | null = null;
   let observed: HTMLElement | null = null;
@@ -277,9 +279,12 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   function handle(event: BrowserChatLayerEvent): void {
     const a = area.value;
     switch (event.type) {
+      case 'press':
+        pressDismissedMenu = dismissMenusByOutsidePress();
+        return;
       case 'drag-start': {
         const start = displayed.value;
-        if (start === null) return;
+        if (start === null || pressDismissedMenu) return;
         cancelAnimation();
         drag = { startX: event.x, startY: event.y, startRect: start, offsetX: event.offsetX, offsetY: event.offsetY };
         return;
@@ -307,6 +312,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         return;
       }
       case 'pointer-end': {
+        pressDismissedMenu = false;
         const session = drag;
         drag = null;
         resize = null;

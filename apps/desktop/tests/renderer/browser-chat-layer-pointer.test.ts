@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, ref, type App, type Ref } from 'vue';
+import { openMenuCount } from '@moonshot-ai/app-ui';
 
 import type { BrowserChatLayerEvent } from '../../src/shared/browser-chat-layer';
 import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
@@ -85,6 +86,29 @@ describe('browser chat layer pointer handling', () => {
     emit({ type: 'pointer-move', x: 438, y: 135 });
     release(438, 135);
     expect(layout.value.state).toBe('open');
+  });
+
+  it('closes open host menus when the card is pressed, without folding the card on that press', async () => {
+    const layout = await mountLayer({ state: 'open' });
+    const outsidePresses = vi.fn();
+    document.addEventListener('mousedown', outsidePresses);
+    openMenuCount.value = 1;
+    try {
+      emit({ type: 'press' });
+      press(436, 134);
+      release(436, 134);
+      expect(outsidePresses).toHaveBeenCalledOnce();
+      expect(layout.value.state).toBe('open');
+      openMenuCount.value = 0;
+      emit({ type: 'press' });
+      press(436, 134);
+      release(436, 134);
+      expect(outsidePresses).toHaveBeenCalledOnce();
+      expect(layout.value.state).toBe('collapsed');
+    } finally {
+      openMenuCount.value = 0;
+      document.removeEventListener('mousedown', outsidePresses);
+    }
   });
 
   it('does not toggle after a drag or a cancelled pointer', async () => {

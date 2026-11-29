@@ -134,6 +134,7 @@ const Event = Type.Union([
   Type.Object({ type: Type.Literal('resize-start'), ...Point, handle: Handle }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('pointer-move'), ...Point }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('pointer-hit'), hit: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('press') }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('pointer-end'), ...Point, cancelled: Type.Boolean() }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('set-state'), state: State }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('minimize') }, { additionalProperties: false }),
