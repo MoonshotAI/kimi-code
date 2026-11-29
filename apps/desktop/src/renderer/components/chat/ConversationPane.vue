@@ -1209,6 +1209,45 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .con.floating.transcript-hidden .chat-layout {
   flex: none;
 }
+.con.floating .chat-scroll::before,
+.con.floating .chat-scroll::after {
+  --edge: 16px;
+  content: "";
+  flex: none;
+  position: sticky;
+  z-index: 1;
+  height: var(--edge);
+  pointer-events: none;
+  opacity: 0;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(nearest block);
+}
+.con.floating .chat-scroll::before {
+  top: 0;
+  margin-bottom: calc(-1 * var(--edge));
+  background: linear-gradient(to bottom, var(--color-chat-scroll-edge), transparent);
+  animation-name: chat-scroll-edge-in;
+  animation-range: 0 var(--edge);
+}
+.con.floating .chat-scroll::after {
+  bottom: 0;
+  margin-top: calc(-1 * var(--edge));
+  background: linear-gradient(to top, var(--color-chat-scroll-edge), transparent);
+  animation-name: chat-scroll-edge-out;
+  animation-range: calc(100% - var(--edge)) 100%;
+}
+@keyframes chat-scroll-edge-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes chat-scroll-edge-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.con.floating {
+  --color-chat-scroll-edge: light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 60%));
+}
 .con.floating :deep(.chat-dock) {
   position: relative;
   inset: auto;
