@@ -12,14 +12,12 @@ import {
   clampFloatingChatRect,
   floatingChatAnchorLeft,
   floatingChatAnchorRect,
-  floatingChatAnchorTop,
-  floatingChatDropPlacement,
   floatingChatResizeHandles,
+  nearestFloatingChatAnchor,
   resizeFloatingChat,
   FLOATING_CHAT_MARGIN,
   type FloatingChatAnchor,
   type FloatingChatLayout,
-  type FloatingChatOffset,
   type FloatingChatRect,
   type FloatingChatResizeHandle,
   type FloatingChatSize,
@@ -53,20 +51,19 @@ export interface BrowserChatLayerTarget {
 }
 
 export function browserChatLayerRect({ layout, area, collapsedHeight }: BrowserChatLayerTarget): FloatingChatRect {
-  const { anchor, offset } = layout;
   if (layout.minimized) {
     const size = FLOATING_CHAT_BUTTON_SIZE;
-    return {
-      left: floatingChatAnchorLeft(anchor.horizontal, size, area, offset.x),
-      top: floatingChatAnchorTop(anchor.vertical, size, area, offset.y),
-      width: size,
-      height: size,
-    };
+    const top = layout.anchor.vertical === 'bottom'
+      ? area.top + area.height - FLOATING_CHAT_MARGIN - size
+      : area.top + FLOATING_CHAT_MARGIN;
+    return { left: floatingChatAnchorLeft(layout.anchor.horizontal, size, area), top, width: size, height: size };
   }
-  const open = floatingChatAnchorRect(anchor, layout.size, area, offset);
+  const open = floatingChatAnchorRect(layout.anchor, layout.size, area);
   if (layout.state === 'open') return open;
   const height = Math.min(collapsedHeight, area.height - FLOATING_CHAT_MARGIN * 2);
-  const top = anchor.vertical === 'bottom' ? open.top + open.height - height : open.top;
+  const top = layout.anchor.vertical === 'bottom'
+    ? area.top + area.height - FLOATING_CHAT_MARGIN - height
+    : area.top + FLOATING_CHAT_MARGIN;
   return { left: open.left, top, width: open.width, height };
 }
 
@@ -130,19 +127,29 @@ export interface DragSession {
   offsetY: number;
 }
 
-export function browserChatLayerDropPlacement(
+function travelFraction(position: number, start: number, extent: number, size: number): number | null {
+  const travel = extent - size;
+  return travel < 1 ? null : (position - start) / travel;
+}
+
+export function browserChatLayerDropAnchor(
   drag: DragSession,
   pointer: { x: number; y: number },
   area: FloatingChatRect,
-): { anchor: FloatingChatAnchor; offset: FloatingChatOffset } {
+): FloatingChatAnchor {
   const dx = pointer.x - drag.startX;
   const dy = pointer.y - drag.startY;
-  const card = clampFloatingChatRect({ ...drag.startRect, left: drag.startRect.left + dx, top: drag.startRect.top + dy }, area);
-  return floatingChatDropPlacement(
-    card,
+  const byPointer = nearestFloatingChatAnchor(
     { x: drag.startRect.left + drag.offsetX + dx, y: drag.startRect.top + drag.offsetY + dy },
     area,
   );
+  const card = clampFloatingChatRect({ ...drag.startRect, left: drag.startRect.left + dx, top: drag.startRect.top + dy }, area);
+  const x = travelFraction(card.left, area.left, area.width, card.width);
+  const y = travelFraction(card.top, area.top, area.height, card.height);
+  return {
+    vertical: y === null ? byPointer.vertical : y > 0.5 ? 'bottom' : 'top',
+    horizontal: x === null ? byPointer.horizontal : x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center',
+  };
 }
 
 interface ResizeSession {
@@ -326,7 +333,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
           return;
         }
         dragRect.value = null;
-        layout.value = { ...layout.value, ...browserChatLayerDropPlacement(session, event, a) };
+        layout.value = { ...layout.value, anchor: browserChatLayerDropAnchor(session, event, a) };
         animateTo(moved);
         return;
       }
@@ -383,7 +390,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         running: running.value,
         handles: floatingChatResizeHandles(layout.value.anchor),
         content: {
-          width: Math.round(area.value === null ? layout.value.size.width : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value, layout.value.offset).width),
+          width: Math.round(area.value === null ? layout.value.size.width : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value).width),
           align: layout.value.anchor.horizontal,
         },
       },

@@ -108,13 +108,7 @@ describe('floating chat layout', () => {
       state: 'collapsed',
       minimized: true,
       anchor: { vertical: 'top', horizontal: 'center' },
-      offset: { x: 0, y: 0 },
       size: { width: 500, height: 600 },
     });
-  });
-
-  it('reads back a stored drop offset and ignores a malformed one', () => {
-    expect(parseFloatingChatLayout({ offset: { x: -40, y: 120 } }).offset).toEqual({ x: -40, y: 120 });
-    expect(parseFloatingChatLayout({ offset: { x: 'a', y: Number.NaN } }).offset).toEqual({ x: 0, y: 0 });
   });
 });

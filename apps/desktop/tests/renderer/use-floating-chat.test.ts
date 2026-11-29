@@ -13,13 +13,6 @@ function fakeRect(el: HTMLElement, box: () => Box): void {
   };
 }
 
-function cardBox(card: HTMLElement): Box {
-  const px = (value: string) => Number.parseFloat(value);
-  const height = px(card.style.height) || 200;
-  const top = card.style.top === '' ? window.innerHeight - px(card.style.bottom) - height : px(card.style.top);
-  return { left: px(card.style.left), top, width: px(card.style.width), height };
-}
-
 let app: App | undefined;
 
 beforeEach(() => {
@@ -62,11 +55,7 @@ function mount(layout: unknown) {
   }));
   app.mount(document.createElement('div'));
   const card = () => cardEl.value!;
-  return { chat: chat!, card };
-}
-
-function pointer(handle: HTMLElement, x: number, y: number): PointerEvent {
-  return { button: 0, pointerId: 1, clientX: x, clientY: y, type: 'pointerup', currentTarget: handle, preventDefault() {} } as unknown as PointerEvent;
+  return { card };
 }
 
 describe('floating chat over a panel', () => {
@@ -77,20 +66,4 @@ describe('floating chat over a panel', () => {
     expect(card().style.top).toBe(`${50 + 48 + 16}px`);
   });
 
-  it('stays where it was dropped instead of snapping back to the anchor', async () => {
-    const { chat, card } = mount({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' }, size: { width: 400, height: 300 } });
-    await nextTick();
-    await nextTick();
-    fakeRect(card(), () => cardBox(card()));
-    const handle = document.createElement('div');
-    handle.setPointerCapture = () => {};
-    const start = cardBox(card());
-    chat.startDrag(pointer(handle, start.left + 50, start.top + 10));
-    chat.onPointerMove(pointer(handle, start.left + 50 + 150, start.top + 10 + 120));
-    await nextTick();
-    chat.onPointerUp(pointer(handle, start.left + 50 + 150, start.top + 10 + 120));
-    await nextTick();
-    await nextTick();
-    expect(cardBox(card())).toMatchObject({ left: start.left + 150, top: start.top + 120 });
-  });
 });
