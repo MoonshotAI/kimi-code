@@ -370,12 +370,6 @@ export function toolStackKey(item: ToolStackItem): string {
   return item.tool.id || `tool-${item.sourceIndex}`;
 }
 
-export function activityRunKey(turnId: string, items: readonly ActivityItem[]): string {
-  const first = items[0];
-  const head = first === undefined ? '' : first.kind === 'tool' ? toolStackKey(first) : `thinking-${first.sourceIndex}`;
-  return `${turnId}:activity:${head}`;
-}
-
 export function renderBlockKey(block: AssistantRenderBlock, index: number): string {
   if (block.kind === 'activity-run') {
     return `activity-run-${block.items[0]?.sourceIndex ?? index}`;

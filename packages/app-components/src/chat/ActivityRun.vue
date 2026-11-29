@@ -3,7 +3,7 @@ import { computed, inject, nextTick, ref, watch } from 'vue';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
-import { useHistoryState } from './historyState';
+import { ActivityRunEntranceKey, useHistoryState } from './historyState';
 import { useActivityRunFolding } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
@@ -16,7 +16,6 @@ import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { toolStackKey, type ActivityItem } from '../chatTurnRendering';
-import { ActivityRunEntranceKey } from './activityRunEntrance';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
@@ -69,7 +68,7 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
 
 const historyState = inject(HistoryStateKey, undefined);
 const claimActivityRunEntrance = inject(ActivityRunEntranceKey, undefined);
-const entering = claimActivityRunEntrance?.(props.turnId, props.items) ?? false;
+const entering = claimActivityRunEntrance?.(props.turnId, props.items[0]?.sourceIndex) ?? false;
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });

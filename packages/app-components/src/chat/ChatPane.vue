@@ -16,7 +16,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { ActivityRunEntranceKey } from './activityRunEntrance';
+import { ActivityRunEntranceKey } from './historyState';
 import { PinScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import TurnFold from './TurnFold.vue';
@@ -54,7 +54,6 @@ import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
 import {
-  activityRunKey,
   activityRunTailIndex as getActivityRunTailIndex,
   canCopyUserTurn,
   estimateUserTurnHeight,
@@ -494,6 +493,9 @@ provide(NotifyUserEnabledKey, notifyUserEnabled);
 
 const seenActivityRuns = new Set<string>();
 let activityRunBaselineReady = false;
+const activeAssistantTurnId = computed(() =>
+  props.turnActive ? props.turns.findLast((turn) => turn.role === 'assistant')?.id ?? null : null,
+);
 
 function seedActivityRunBaseline(): void {
   seenActivityRuns.clear();
@@ -501,7 +503,7 @@ function seedActivityRunBaseline(): void {
     if (turn.role !== 'assistant') continue;
     const fold = splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value });
     for (const block of flattenAssistantFold(fold)) {
-      if (block.kind === 'activity-run') seenActivityRuns.add(activityRunKey(turn.id, block.items));
+      if (block.kind === 'activity-run') seenActivityRuns.add(`${turn.id}:activity-run-${block.items[0]?.sourceIndex ?? 0}`);
     }
   }
   activityRunBaselineReady = true;
@@ -519,11 +521,11 @@ watch(
   },
 );
 
-provide(ActivityRunEntranceKey, (turnId, items) => {
-  const key = activityRunKey(turnId ?? '', items);
+provide(ActivityRunEntranceKey, (turnId, firstSourceIndex) => {
+  const key = `${turnId ?? ''}:activity-run-${firstSourceIndex ?? 0}`;
   if (seenActivityRuns.has(key)) return false;
   seenActivityRuns.add(key);
-  return activityRunBaselineReady && turnId !== undefined && turnId === streamingTurnId.value;
+  return activityRunBaselineReady && turnId !== undefined && turnId === activeAssistantTurnId.value;
 });
 
 const emit = defineEmits<{

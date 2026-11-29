@@ -252,16 +252,16 @@ describe('ActivityRun entrance animation', () => {
 
     state.value = {
       ...state.value,
-      turns: [userTurn('u1'), assistantTurn('a1', [quietTool('t1'), quietTool('t2'), textBlock('Checking'), quietTool('t3'), quietTool('t4', 'running')])],
+      turns: [userTurn('u1'), assistantTurn('a1', [textBlock('Checking'), quietTool('t1'), quietTool('t2'), textBlock('Next step'), quietTool('t3'), quietTool('t4', 'running')])],
     };
     await flush();
-    expect(visibleRun('activity-run-3')?.classList.contains('entering')).toBe(true);
+    expect(visibleRun('activity-run-4')?.classList.contains('entering')).toBe(true);
     expect(host.querySelector('.turn-fold .activity-run')?.classList.contains('entering')).toBe(false);
 
     state.value = {
       ...state.value,
       turnActive: false,
-      turns: [userTurn('u1'), assistantTurn('a1', [quietTool('t1'), quietTool('t2'), textBlock('Checking'), quietTool('t3'), quietTool('t4'), textBlock('Done')])],
+      turns: [userTurn('u1'), assistantTurn('a1', [textBlock('Checking'), quietTool('t1'), quietTool('t2'), textBlock('Next step'), quietTool('t3'), quietTool('t4'), textBlock('Done')])],
     };
     await flush();
     host.querySelector<HTMLElement>('.tf-head')!.click();
@@ -270,6 +270,70 @@ describe('ActivityRun entrance animation', () => {
     expect(foldedRuns).toHaveLength(2);
     expect(foldedRuns.every((el) => !el.classList.contains('entering'))).toBe(true);
     expect(enteringRuns()).toEqual([]);
+  });
+
+  it('animates new runs streamed while an optimistic steer user turn is still pending echo', async () => {
+    const state = mountHarness({
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [textBlock('Checking'), quietTool('t1'), quietTool('t2')]),
+        userTurn('u2-steer'),
+      ],
+      turnActive: true,
+    });
+    await flush();
+    expect(visibleRun('activity-run-1', 'a1')?.classList.contains('entering')).toBe(false);
+    expect(enteringRuns()).toEqual([]);
+
+    state.value = {
+      ...state.value,
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [
+          textBlock('Checking'),
+          quietTool('t1'),
+          quietTool('t2'),
+          textBlock('Continuing'),
+          quietTool('t3'),
+          quietTool('t4', 'running'),
+        ]),
+        userTurn('u2-steer'),
+      ],
+    };
+    await flush();
+    expect(visibleRun('activity-run-4', 'a1')?.classList.contains('entering')).toBe(true);
+    expect(enteringRuns().map((el) => el.dataset.blockKey)).toEqual(['activity-run-4']);
+
+    host.querySelector<HTMLElement>('[data-row-key="a1"] .tf-head')!.click();
+    await flush();
+    expect(host.querySelectorAll('[data-row-key="a1"] .turn-fold .activity-run')).toHaveLength(1);
+    expect(host.querySelector('[data-row-key="a1"] .turn-fold .activity-run')?.classList.contains('entering')).toBe(false);
+    expect(enteringRuns().map((el) => el.dataset.blockKey)).toEqual(['activity-run-4']);
+
+    state.value = {
+      ...state.value,
+      turns: [
+        userTurn('u1'),
+        assistantTurn('a1', [
+          textBlock('Checking'),
+          quietTool('t1'),
+          quietTool('t2'),
+          textBlock('Continuing'),
+          quietTool('t3'),
+          quietTool('t4'),
+          textBlock('More'),
+          quietTool('t5'),
+          quietTool('t6', 'running'),
+        ]),
+        userTurn('u2-steer'),
+      ],
+    };
+    await flush();
+    const olderRuns = [...host.querySelectorAll<HTMLElement>('[data-row-key="a1"] .turn-fold .activity-run')];
+    expect(olderRuns).toHaveLength(2);
+    expect(olderRuns.every((el) => !el.classList.contains('entering'))).toBe(true);
+    expect(visibleRun('activity-run-7', 'a1')?.classList.contains('entering')).toBe(true);
+    expect(enteringRuns().map((el) => el.dataset.blockKey)).toEqual(['activity-run-7']);
   });
 
   it('animates a new prompt run in an open session but not after switching back to it', async () => {
