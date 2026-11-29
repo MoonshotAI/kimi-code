@@ -76,7 +76,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector } from '@moonshot-ai/app-core';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
@@ -1482,7 +1482,8 @@ const browserChatLayerEnabled = computed(() =>
   && panel.panelExpanded.value
   && panel.activeTab.value?.type === 'browser',
 );
-const browserChatLayerActive = computed(() => browserChatLayerEnabled.value && !browserOccluded.value);
+const browserChatLayerYielded = computed(() => browserOccluded.value || anyMenuOpen.value);
+const browserChatLayerActive = computed(() => browserChatLayerEnabled.value && !browserChatLayerYielded.value);
 function activeBrowserViewport(): HTMLElement | null {
   const candidates = panelTabsRef.value?.bodyEl?.querySelectorAll('.pb-viewport') ?? [];
   for (const el of candidates) {
@@ -1492,7 +1493,7 @@ function activeBrowserViewport(): HTMLElement | null {
 }
 
 const chatFloating = computed(() => {
-  if (browserChatLayerEnabled.value) return browserOccluded.value;
+  if (browserChatLayerEnabled.value) return browserChatLayerYielded.value;
   const type = panel.activeTab.value?.type;
   return !isMobile.value
     && mainView.value === 'chat'
