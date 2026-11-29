@@ -100,6 +100,31 @@ describe('browser chat layer bounds', () => {
         .toEqual({ vertical: 'top', horizontal: 'right' });
     });
 
+    it('docks a card that nearly fills the height to the edge it was dragged against, though the pointer stays in the upper half', () => {
+      const nearlyFull = { left: 790, top: 56, width: 420, height: 660 };
+      const pointer = { x: nearlyFull.left + 200, y: nearlyFull.top + 20 + 30 };
+      expect(pointer.y).toBeLessThan(area.top + area.height / 2);
+      expect(browserChatLayerDropAnchor(grab(nearlyFull), pointer, area))
+        .toEqual({ vertical: 'bottom', horizontal: 'center' });
+    });
+
+    it('docks a wide card to the side it was dragged against, though the pointer stays in the middle third', () => {
+      const wide = { left: 650, top: 56, width: 700, height: 300 };
+      const session = { startX: wide.left + 350, startY: wide.top + 20, startRect: wide, offsetX: 350, offsetY: 20 };
+      expect(browserChatLayerDropAnchor(session, { x: session.startX - 60, y: session.startY }, area))
+        .toEqual({ vertical: 'top', horizontal: 'left' });
+      expect(browserChatLayerDropAnchor(session, { x: session.startX + 60, y: session.startY }, area))
+        .toEqual({ vertical: 'top', horizontal: 'right' });
+    });
+
+    it('falls back to the pointer when the card fills the area and cannot move', () => {
+      const full = { left: area.left, top: area.top, width: area.width, height: area.height };
+      expect(browserChatLayerDropAnchor(grab(full), { x: 1350, y: 600 }, area))
+        .toEqual({ vertical: 'bottom', horizontal: 'right' });
+      expect(browserChatLayerDropAnchor(grab(full), { x: 650, y: 100 }, area))
+        .toEqual({ vertical: 'top', horizontal: 'left' });
+    });
+
     it('reaches all six spots from wherever the pointer ends', () => {
       const spots = [
         [650, 60, 'top', 'left'], [1000, 60, 'top', 'center'], [1390, 60, 'top', 'right'],
