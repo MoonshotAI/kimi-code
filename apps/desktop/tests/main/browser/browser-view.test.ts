@@ -3604,6 +3604,37 @@ describe('browser-view lifecycle', () => {
     expect(getBrowserState(browserId).favicon).toBe('data:image/x-icon;base64,AAABAAAA');
   });
 
+  it('keeps the page favicon while the same page loads more content', async () => {
+    await navigateBrowser(browserId, 'https://example.com');
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    view.webContents.emit('page-favicon-updated', {}, ['https://example.com/icon.ico']);
+    await vi.waitFor(() => expect(getBrowserState(browserId).favicon).toBe('data:image/x-icon;base64,AAABAAAA'));
+    view.webContents.emit('did-start-loading');
+    expect(getBrowserState(browserId)).toMatchObject({ loading: true, favicon: 'data:image/x-icon;base64,AAABAAAA' });
+    view.webContents.emit('did-stop-loading');
+    expect(getBrowserState(browserId)).toMatchObject({ loading: false, favicon: 'data:image/x-icon;base64,AAABAAAA' });
+  });
+
+  it('finds the favicon again when a later load cut off the first lookup', async () => {
+    await navigateBrowser(browserId, 'https://example.com');
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    view.webContents.session.fetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    view.webContents.emit('page-favicon-updated', {}, ['https://example.com/icon.ico']);
+    view.webContents.emit('did-start-loading');
+    view.webContents.emit('did-stop-loading');
+    await vi.waitFor(() => expect(getBrowserState(browserId).favicon).toBe('data:image/x-icon;base64,AAABAAAA'));
+  });
+
+  it('drops the previous page favicon once a new page commits', async () => {
+    await navigateBrowser(browserId, 'https://example.com');
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    view.webContents.emit('page-favicon-updated', {}, ['https://example.com/icon.ico']);
+    await vi.waitFor(() => expect(getBrowserState(browserId).favicon).toBe('data:image/x-icon;base64,AAABAAAA'));
+    view.webContents.emit('did-start-loading');
+    view.webContents.emit('did-navigate', {}, 'https://example.com/next');
+    expect(getBrowserState(browserId).favicon).toBeUndefined();
+  });
+
   it('updates history controls, visibility, reload and clear-data state', async () => {
     await navigateBrowser(browserId, 'https://example.com');
     const view = mocks.FakeWebContentsView.instances[0]!;

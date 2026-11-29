@@ -92,6 +92,7 @@ interface BrowserEntry {
   pageDeviceProfile: BrowserDeviceState['profileId'] | null;
   userAgentSync: BrowserUserAgentSync | null;
   deferredNavigation: BrowserDeferredNavigation | null;
+  heldFavicon: boolean;
   deviceUpdateChain: Promise<void>;
   keepPageOnRefusedUnload: (() => void) | null;
   addressLoad: { generation: number; url: string } | null;
@@ -200,6 +201,7 @@ function createEntry(browserId: BrowserId): BrowserEntry {
     pageDeviceProfile: null,
     userAgentSync: null,
     deferredNavigation: null,
+    heldFavicon: false,
     deviceUpdateChain: Promise.resolve(),
     keepPageOnRefusedUnload: null,
     addressLoad: null,
@@ -302,8 +304,18 @@ function beginNavigation(entry: BrowserEntry): void {
   entry.committedGeneration = -1;
   entry.domReadyGeneration = -1;
   entry.completeGeneration = -1;
+  entry.heldFavicon = false;
   entry.state = { ...entry.state, favicon: undefined, loading: true, error: undefined };
   settleLoadWaiters(entry);
+}
+
+function discoverFavicon(entry: BrowserEntry, view: WebContentsView): void {
+  const generation = entry.generation;
+  void view.webContents.executeJavaScriptInIsolatedWorld(BROWSER_ANNOTATION_WORLD, [{ code: `Array.from(document.querySelectorAll('link[rel~="icon"]'), link => link.href).slice(0, 3)` }]).then(urls => {
+    if (entry.view !== view || generation !== entry.generation || faviconLoads.has(entry) || entry.state.favicon) return;
+    const url = view.webContents.getURL();
+    if (isAllowedBrowserUrl(url)) void refreshFavicon(entry, view, [...(Array.isArray(urls) ? urls.filter((item): item is string => typeof item === 'string') : []), new URL('/favicon.ico', url).href]);
+  }).catch(() => {});
 }
 
 function loadStateReached(entry: BrowserEntry, state: BrowserLoadWaiter['state'], generation: number): boolean {
@@ -1450,7 +1462,12 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     publishState(entry);
   });
   view.webContents.on('did-start-loading', () => {
-    if (!entry.state.loading) beginNavigation(entry);
+    if (!entry.state.loading) {
+      const favicon = entry.state.favicon;
+      beginNavigation(entry);
+      entry.state = { ...entry.state, favicon };
+      entry.heldFavicon = favicon !== undefined;
+    }
     entry.pageRenderable = true;
     entry.state = { ...entry.state, loading: true, error: undefined };
     applyViewGeometry(entry);
@@ -1473,9 +1490,14 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     syncCommittedState(entry);
     if (browserStateUrl(view.webContents.getURL()) !== null) recordPageVisit(entry);
     applyViewGeometry(entry);
+    if (entry.state.favicon === undefined && !faviconLoads.has(entry)) discoverFavicon(entry, view);
     if (!flushDeviceEmulation(entry, view)) settleLoadWaiters(entry);
   });
   view.webContents.on('did-navigate', () => {
+    if (entry.heldFavicon) {
+      entry.heldFavicon = false;
+      entry.state = { ...entry.state, favicon: undefined };
+    }
     entry.deviceEmulationBlocked = false;
     entry.pageDeviceProfile = entry.appliedDeviceProfile;
     entry.unloadTarget = null;
@@ -1495,12 +1517,7 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     settleLoadWaiters(entry);
   });
   view.webContents.on('dom-ready', () => {
-    const generation = entry.generation;
-    void view.webContents.executeJavaScriptInIsolatedWorld(BROWSER_ANNOTATION_WORLD, [{ code: `Array.from(document.querySelectorAll('link[rel~="icon"]'), link => link.href).slice(0, 3)` }]).then(urls => {
-      if (entry.view !== view || generation !== entry.generation || faviconLoads.has(entry) || entry.state.favicon) return;
-      const url = view.webContents.getURL();
-      if (isAllowedBrowserUrl(url)) void refreshFavicon(entry, view, [...(Array.isArray(urls) ? urls.filter((item): item is string => typeof item === 'string') : []), new URL('/favicon.ico', url).href]);
-    }).catch(() => {});
+    discoverFavicon(entry, view);
     void view.webContents.executeJavaScriptInIsolatedWorld(BROWSER_ANNOTATION_WORLD, [{ code: browserAnnotationContextTrackingScript() }]).catch(() => {});
     entry.domReadyGeneration = entry.generation;
     settleLoadWaiters(entry);
