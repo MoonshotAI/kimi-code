@@ -1,5 +1,8 @@
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useSidebarTabs } from '@moonshot-ai/app-core';
 import type { SessionMenuAction } from '@moonshot-ai/app-components';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { sessionListStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
 import type { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -17,6 +20,9 @@ export interface FloatingChatSessionView {
 type Client = ReturnType<typeof useKimiWebClient>;
 
 export function useFloatingChatSession(client: Client) {
+  const { t } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { sidebarTabs } = useSidebarTabs();
   const session = computed<FloatingChatSessionView | null>(() => {
     const id = client.activeSessionId.value;
     if (!id) return null;
@@ -43,10 +49,21 @@ export function useFloatingChatSession(client: Client) {
         return;
       case 'pin': client.togglePinSession(id); return;
       case 'restore': void client.restoreSessionWithToast(id); return;
-      case 'archive': void client.archiveSessionWithToast(id); return;
+      case 'archive': void archive(current); return;
       case 'export': void client.exportSessionWithToast(id); return;
       case 'delete': void client.deleteSessionWithToast(id); return;
     }
+  }
+
+  async function archive(current: FloatingChatSessionView): Promise<void> {
+    const done = sidebarTabs.value;
+    const confirmed = await confirm({
+      title: t(done ? 'sidebar.markDoneConfirmTitle' : 'sidebar.archiveConfirmTitle'),
+      message: t(done ? 'sidebar.markDoneConfirmMessage' : 'sidebar.archiveConfirmMessage', { title: current.title }),
+      confirmLabel: t(done ? 'sidebar.markDone' : 'sidebar.archive'),
+      cancelLabel: t('common.cancel'),
+    });
+    if (confirmed) await client.archiveSessionWithToast(current.id);
   }
 
   function rename(title: string): void {
