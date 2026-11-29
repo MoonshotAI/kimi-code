@@ -1202,7 +1202,7 @@
     "apps/kimi-code/test/tui/controllers/cache-hint-controller.test.ts": 6,
     "apps/kimi-code/test/tui/controllers/notify.test.ts": 2,
     "apps/kimi-code/test/tui/fullscreen-layout.test.ts": 1,
-    "apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts": 26,
+    "apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts": 25,
     "apps/kimi-code/test/tui/kimi-tui-startup.test.ts": 10,
     "apps/kimi-code/test/tui/working-tips.test.ts": 2,
     "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 2,

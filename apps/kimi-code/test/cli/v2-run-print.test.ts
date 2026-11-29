@@ -279,7 +279,8 @@ function makeFakeHarness(toolUpdates = false) {
         })),
         cancel: vi.fn(() => false),
         settled: vi.fn(async () => {}),
-        tryAcquireQuiescence: vi.fn(() => ({ dispose: vi.fn() })),
+        loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+        tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       },
     ],
     [
@@ -1268,11 +1269,11 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const order: string[] = [];
-    const loop = agentServices.get(IAgentLoopService) as {
+    const loop = agentServices.get(IAgentLoopService) as unknown as {
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
       settled: ReturnType<typeof vi.fn>;
-      tryAcquireQuiescence: ReturnType<typeof vi.fn>;
+      tryAcquireHold: ReturnType<typeof vi.fn>;
     };
     loop.snapshot.mockReturnValue({
       state: 'running',
@@ -1293,7 +1294,7 @@ describe('runV2Print', () => {
       if (!order.includes('settled')) order.push('settled');
     });
     const guardDispose = vi.fn();
-    loop.tryAcquireQuiescence = vi.fn(() => ({ dispose: guardDispose }));
+    loop.tryAcquireHold = vi.fn(() => ({ dispose: guardDispose }));
     const taskService = agentServices.get(IAgentTaskService) as {
       list: ReturnType<typeof vi.fn>;
       stop: ReturnType<typeof vi.fn>;
@@ -1402,7 +1403,7 @@ describe('runV2Print', () => {
 
     expect(order).toEqual(['stop', 'cancel', 'settled', 'flush', `exit:${exitCode}`]);
     expect(app.dispose).toHaveBeenCalledOnce();
-    expect(loop.tryAcquireQuiescence).toHaveBeenCalled();
+    expect(loop.tryAcquireHold).toHaveBeenCalledWith('quiescence');
     const lastGuardRelease = guardDispose.mock.invocationCallOrder.at(-1);
     const appDisposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(lastGuardRelease).toBeGreaterThan(appDisposeOrder!);

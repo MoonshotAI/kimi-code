@@ -1494,6 +1494,245 @@ describe('Agent loop', () => {
     }
   });
 
+  testWithProvider('cancels a starting prompt when cancelled without a target', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const entered = deferred();
+    const release = deferred();
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    let hookSignal: AbortSignal | undefined;
+    const hook = agentLoop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (context, next) => {
+      if (context.promptMessage.content.some((part) => part.type === 'text' && part.text === firstPrompt)) {
+        hookSignal = context.signal;
+        entered.resolve();
+        await release.promise;
+      }
+      await next();
+    });
+    model.script(say('Here is the reply.'));
+    try {
+      const starting = submitPromptTurn(agentLoop, {
+        role: 'user',
+        content: [{ type: 'text', text: firstPrompt }],
+        attributes: { promptId: 'starting-prompt', origin: { kind: 'user' } },
+      }).turn;
+      await entered.promise;
+      const launched = agentLoop.waitPrompt('starting-prompt', 'launched');
+
+      expect(agentLoop.cancel()).toBe(true);
+      expect(hookSignal?.aborted).toBe(true);
+      release.resolve();
+      await expect(launched).resolves.toBeUndefined();
+      await expect(starting.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = submitTurn(agentLoop, nextPrompt).turn;
+      await expect(next.result).resolves.toMatchObject({ type: 'completed' });
+      expect(next.id).toBe(0);
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      const prompts = (await agent.persistedWireRecords()).filter((record) => record.type === 'turn.prompt');
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]?.['turnId']).toBe(0);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      hook.dispose();
+    }
+  });
+
+  testWithProvider('cancels a prompt waiting in the core inbox when cancelled without a target', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    const hold = agentLoop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    model.script(say('Here is the reply.'));
+    try {
+      const queued = submitPromptTurn(agentLoop, {
+        role: 'user',
+        content: [{ type: 'text', text: firstPrompt }],
+        attributes: { promptId: 'queued-first', origin: { kind: 'user' } },
+      }).turn;
+      const launched = agentLoop.waitPrompt('queued-first', 'launched');
+      expect(agentLoop.loop.state.inbox.normal).toHaveLength(1);
+
+      expect(agentLoop.cancel()).toBe(true);
+      await expect(launched).resolves.toBeUndefined();
+      await expect(queued.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = submitTurn(agentLoop, nextPrompt).turn;
+      hold?.dispose();
+      await expect(next.result).resolves.toMatchObject({ type: 'completed' });
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      hold?.dispose();
+    }
+  });
+
+  testWithProvider('cancels a prompt held by the startup gate when cancelled without a target', async ({ agent, model }) => {
+    const agentLoop = agent.get(IAgentLoopService);
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+
+    const { id } = agentLoop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: firstPrompt }],
+      attributes: { promptId: 'startup-queued', origin: { kind: 'user' } },
+    });
+    expect(agentLoop.loop.state.gated).toBe(true);
+    expect(agentLoop.cancel()).toBe(true);
+    await expect(agentLoop.waitPrompt(id, 'launched')).resolves.toBeUndefined();
+    await expect(agentLoop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+    const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'after-startup' });
+    expect(next).toMatchObject({ turn_id: 0 });
+    await expect(agentLoop.waitPrompt('after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+    await agent.expectResumeMatches();
+  });
+
+  testWithProvider('cancels a client prompt admitted after a targetless cancel during metadata update', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    const entered = deferred();
+    const release = deferred();
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async (lastPrompt) => {
+      if (lastPrompt === firstPrompt) {
+        entered.resolve();
+        await release.promise;
+      }
+      return false;
+    });
+    try {
+      const launching = agentLoop.submit({
+        input: [{ type: 'text', text: firstPrompt }],
+        promptId: 'admitting-prompt',
+      });
+      await entered.promise;
+
+      expect(agentLoop.cancel()).toBe(true);
+      release.resolve();
+      await expect(launching).resolves.toBeUndefined();
+      await expect(agentLoop.waitPrompt('admitting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'next-prompt' });
+      expect(next).toMatchObject({ turn_id: 0 });
+      await expect(agentLoop.waitPrompt('next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      update.mockRestore();
+    }
+  });
+
+  testWithProvider('cancels only the first of two concurrent client admissions on targetless cancel', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    const bothEntered = deferred();
+    const release = deferred();
+    let enteredCount = 0;
+    const firstPrompt = 'Cancel this prompt.';
+    const secondPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
+      enteredCount += 1;
+      if (enteredCount === 2) bothEntered.resolve();
+      await release.promise;
+      return false;
+    });
+    try {
+      const first = agentLoop.submit({ input: [{ type: 'text', text: firstPrompt }], promptId: 'first-prompt' });
+      const second = agentLoop.submit({ input: [{ type: 'text', text: secondPrompt }], promptId: 'second-prompt' });
+      await bothEntered.promise;
+
+      expect(agentLoop.cancel()).toBe(true);
+      release.resolve();
+      await Promise.all([first, second]);
+      await expect(agentLoop.waitPrompt('first-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(agentLoop.waitPrompt('second-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(agentLoop.promptSnapshot('second-prompt')?.turnId).toBe(0);
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([secondPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      update.mockRestore();
+    }
+  });
+
+  testWithProvider('stops only the active turn on targetless cancel and keeps queued prompts', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const activePrompt = 'Start the active turn.';
+    const queuedPrompt = 'Run the queued turn.';
+    model.script(held('active', say('Active reply.')), say('Queued reply.'));
+
+    try {
+      const active = submitTurn(agentLoop, activePrompt).turn;
+      await model.hold('active').reached();
+      await agentLoop.submit({ input: [{ type: 'text', text: queuedPrompt }], promptId: 'queued-prompt' });
+
+      expect(agentLoop.cancel()).toBe(true);
+      model.hold('active').release();
+
+      await expect(active.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main')).toHaveLength(2);
+      expect(model.requests('main')[1]?.userTextsSinceReply.at(-1)).toBe(queuedPrompt);
+      await agent.expectResumeMatches();
+    } finally {
+      model.hold('active').release();
+    }
+  });
+
+  testWithProvider('returns false for targetless cancel when idle without affecting later prompts', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    expect(agentLoop.cancel()).toBe(false);
+    model.script(say('Here is the reply.'));
+    const turn = submitTurn(agentLoop, 'Keep this prompt.').turn;
+    await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
+    expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['Keep this prompt.']);
+  });
+
+  testWithProvider('cancels the turn carrying a materialized steer prompt by promptId', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    model.script(held('first', say('The first step finished.')), held('steered', say('Never sent.')));
+
+    try {
+      submitTurn(agentLoop, 'Start the turn.');
+      await model.hold('first').reached();
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Steer this in.' }], promptId: 'steer-prompt' });
+      await agentLoop.steer(['steer-prompt']);
+      model.hold('first').release();
+      await model.hold('steered').reached();
+      expect(model.requests('main')[1]?.texts('user')).toContain('Steer this in.');
+      expect(agentLoop.promptSnapshot('steer-prompt')?.state).toBe('running');
+
+      expect(agentLoop.cancel({ promptId: 'steer-prompt' })).toBe(true);
+
+      await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      expect(() => agentLoop.cancel({ promptId: 'steer-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
+      expect(() => agentLoop.cancel({ promptId: 'unknown-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
+      expect(model.requests('main')).toHaveLength(2);
+    } finally {
+      model.hold('first').release();
+      model.hold('steered').release();
+    }
+  });
+
   testWithProvider('rejects a prompt before admission when a client opts out of queueing', async ({ agent, model }) => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
@@ -2337,29 +2576,29 @@ describe('Agent loop', () => {
     const active = submitTurn(loop, 'active').turn;
     await activeStarted;
 
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
-    const snapshot = loop.tryAcquireHistorySnapshot();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    const snapshot = loop.loop.tryAcquireHold('history');
     expect(snapshot).toBeDefined();
-    expect(loop.tryAcquireHistorySnapshot()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('history')).toBeUndefined();
     expect(loop.snapshot().paused).toBe(false);
     expect(active.signal.aborted).toBe(false);
 
     ctx.mockNextResponse({ type: 'text', text: 'completed normally' });
     release();
     await expect(active.result).resolves.toMatchObject({ type: 'completed' });
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
 
     snapshot?.dispose();
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
     quiescence?.dispose();
     hook.dispose();
   });
 
   it('holds new admissions until an idle quiescence lease is released', async () => {
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
     const held = submitTurn(loop, 'held').turn;
     let started = false;
     const subscription = onProjected(ctx, 'turn.started', () => {
@@ -2414,7 +2653,7 @@ describe('Agent loop', () => {
   });
 
   it('can abort an admission while quiescence holds it', async () => {
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     const held = submitTurn(loop, 'held').turn;
     const resumed = submitTurn(loop, 'resumed').turn;

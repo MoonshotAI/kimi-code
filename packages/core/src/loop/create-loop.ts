@@ -5,6 +5,7 @@ import type { WaitOpts } from '#/utils/wait';
 import { createActorLoop } from './loop-actor';
 import type { LoopInput } from './contract/command';
 import type { LoopAck, LoopEmitted } from './contract/emitted';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
 import type { TurnOutcome } from './contract/outcome';
@@ -130,7 +131,10 @@ export interface Loop {
   resume(): void;
   reset(prepare: () => Promise<LoopInput>): Promise<void>;
   close(): Promise<void>;
-  
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+  acquireGate(): LoopGate | undefined;
+  quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
+
   /**
    * Advances the loop once it is idle and detached completions have settled
    * (the call is retried automatically while completions are pending):
