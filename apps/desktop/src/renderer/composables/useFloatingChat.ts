@@ -51,6 +51,16 @@ function elementRect(el: HTMLElement): FloatingChatRect {
   return { left: r.left, top: r.top, width: r.width, height: r.height };
 }
 
+function floatingChatAreaRect(el: HTMLElement): FloatingChatRect {
+  const box = el.getBoundingClientRect();
+  let top = box.top;
+  for (const header of el.querySelectorAll<HTMLElement>(':scope > * > .ui-panel-header')) {
+    const r = header.getBoundingClientRect();
+    if (r.height > 0 && Math.abs(r.top - top) < 1) top = r.bottom;
+  }
+  return { left: box.left, top, width: box.width, height: Math.max(0, box.top + box.height - top) };
+}
+
 function anchorOrigin(anchor: FloatingChatAnchor): string {
   return `${anchor.vertical} ${anchor.horizontal}`;
 }
@@ -89,7 +99,7 @@ export function useFloatingChat(
   let running: Animation | null = null;
 
   function measure(): void {
-    area.value = areaEl.value === null ? null : elementRect(areaEl.value);
+    area.value = areaEl.value === null ? null : floatingChatAreaRect(areaEl.value);
   }
 
   function stopObserving(): void {
