@@ -87,6 +87,8 @@ export default {
     lockedByEnv: 'Controlled by environment variable {env}',
     notifyUser: 'Progress updates',
     notifyUserHint: 'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
+    waitFor: 'Wait for background tasks',
+    waitForHint: 'Let the agent use WaitFor to wait for background tasks within the current turn instead of ending the turn first.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint: "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
     contextInspector: 'Context usage',
