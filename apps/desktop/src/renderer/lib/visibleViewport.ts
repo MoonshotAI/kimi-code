@@ -14,8 +14,8 @@ function getter(target: object, key: string): (() => number) | null {
     const descriptor = Object.getOwnPropertyDescriptor(owner, key);
     if (descriptor === undefined) continue;
     if (!('get' in descriptor)) return null;
-    const source = owner;
-    return () => Reflect.get(source, key, target) as number;
+    const original: object = Object.defineProperty({}, key, descriptor);
+    return () => Reflect.get(original, key, target) as number;
   }
   return null;
 }
