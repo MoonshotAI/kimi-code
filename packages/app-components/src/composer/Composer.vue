@@ -4384,8 +4384,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .add-menu {
   position: absolute;
   bottom: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
+  left: var(--composer-input-inset-x, 0);
+  right: var(--composer-input-inset-x, 0);
   z-index: var(--z-dropdown);
   background: var(--color-menu-bg-frost);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
