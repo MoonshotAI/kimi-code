@@ -10,8 +10,9 @@ const props = withDefaults(
     unread: boolean;
     stateTag?: 'open' | 'done';
     copyStatus?: SessionMenuCopyStatus;
+    showUnread?: boolean;
   }>(),
-  { stateTag: undefined, copyStatus: 'idle' },
+  { stateTag: undefined, copyStatus: 'idle', showUnread: true },
 );
 
 const emit = defineEmits<{
@@ -31,7 +32,7 @@ function fire(action: SessionMenuAction, event: MouseEvent): void {
     <Icon name="emoji" size="sm" />
     {{ t('sidebar.setEmoji') }}
   </MenuItem>
-  <MenuItem @click="fire('unread', $event)">
+  <MenuItem v-if="props.showUnread" @click="fire('unread', $event)">
     <Icon name="mail" size="sm" />
     {{ t(props.unread ? 'sidebar.markRead' : 'sidebar.markUnread') }}
   </MenuItem>

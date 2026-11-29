@@ -27,7 +27,7 @@ function mountChrome(state: FloatingChatState, session: typeof SESSION | null = 
       h(FloatingChatChrome, { state, title: 'Chat', session, running: false, handles: [], onDragStart, onPointerUp }),
   });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(IconResolverKey, () => ({ render: () => h('svg') }));
+  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(el);
   return { bar: el.querySelector<HTMLElement>('.fcc-bar')!, el, onDragStart, onPointerUp };
 }
@@ -101,5 +101,19 @@ describe('floating chat header', () => {
   it('has no separate collapse button', () => {
     const { el } = mountChrome('open');
     expect(el.querySelectorAll('button')).toHaveLength(1);
+  });
+});
+
+describe('floating chat session menu', () => {
+  it('shows the session as a chat and leaves out marking the open session unread', async () => {
+    const { el } = mountChrome('open', SESSION);
+    const chip = el.querySelector<HTMLButtonElement>('.stm-chip')!;
+    expect(chip.querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('message');
+    chip.click();
+    await nextTick();
+    const items = [...document.body.querySelectorAll('.stm-menu [role="menuitem"], .stm-menu button')].map((item) => item.textContent?.trim());
+    expect(items).toContain('Fork session');
+    expect(items).not.toContain('Mark as unread');
+    expect(items).not.toContain('Mark as read');
   });
 });

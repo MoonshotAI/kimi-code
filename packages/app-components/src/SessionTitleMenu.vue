@@ -212,7 +212,7 @@ defineExpose({ startRename });
     aria-haspopup="menu"
     @click="toggleMenu"
   >
-    <Icon class="stm-icon" name="folder" size="sm" />
+    <Icon class="stm-icon" name="message" size="sm" />
     <span class="stm-title">{{ props.title }}</span>
     <Icon class="stm-chevron" name="chevron-down" size="sm" />
   </button>
@@ -224,6 +224,7 @@ defineExpose({ startRename });
           :unread="props.unread"
           :state-tag="props.stateTag"
           :copy-status="copyStatus"
+          :show-unread="false"
           @action="onAction"
         />
       </Menu>
