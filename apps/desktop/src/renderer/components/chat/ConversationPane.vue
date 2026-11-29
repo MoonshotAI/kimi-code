@@ -1223,7 +1223,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   --bg: var(--color-composer-bg);
   --color-bg: var(--color-composer-bg);
   background: var(--color-composer-bg);
-  border: var(--p-hairline) solid var(--color-composer-line);
+  border: 1px solid var(--color-composer-line);
   border-radius: var(--radius-composer);
   corner-shape: var(--corner-shape-composer);
   box-shadow: var(--shadow-lg);

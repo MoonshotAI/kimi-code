@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   box-sizing: border-box;
-  border: var(--p-hairline) solid var(--line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-full);
   background: var(--bg);
   color: var(--color-text);
