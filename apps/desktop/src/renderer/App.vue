@@ -88,6 +88,7 @@ import { useFloatingChat } from './composables/useFloatingChat';
 import { useBrowserSeeThroughCover } from './composables/browserSeeThroughCover';
 import type { FloatingChatRect, FloatingChatState } from './composables/floatingChatLayout';
 import { useMenuCoversCard } from './composables/useMenuCoversCard';
+import { useMinimizeWhileAnnotating } from './composables/useMinimizeWhileAnnotating';
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
@@ -1521,6 +1522,7 @@ const {
   resizeHandles: floatingChatResizeHandles,
   setState: setFloatingChatState,
   minimize: minimizeFloatingChat,
+  restore: restoreFloatingChat,
   startDrag: startFloatingChatDrag,
   startButtonDrag: startFloatingChatButtonDrag,
   onButtonClick: onFloatingChatButtonClick,
@@ -1547,6 +1549,8 @@ const {
   remeasure: remeasureBrowserChatLayer,
   sendCommand: sendBrowserChatLayerCommand,
   setState: setBrowserChatLayerState,
+  minimize: minimizeBrowserChatLayer,
+  restore: restoreBrowserChatLayer,
 } = useBrowserChatLayer({
   active: browserChatLayerActive,
   layout: floatingChatLayout,
@@ -1569,6 +1573,23 @@ function chatCardRect(): FloatingChatRect | null {
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 useMenuCoversCard(chatCardRect, hostMenuCoversChatCard);
+const browserAnnotating = computed(() => {
+  const tab = panel.activeTab.value;
+  return tab?.type === 'browser' && browserAnnotationHost?.isPicking((tab.payload as BrowserTabPayload).browserId) === true;
+});
+useMinimizeWhileAnnotating({
+  annotating: browserAnnotating,
+  enabled: () => browserChatLayerEnabled.value,
+  minimized: () => floatingChatLayout.value.minimized,
+  minimize: () => {
+    if (browserChatLayerActive.value) minimizeBrowserChatLayer();
+    else minimizeFloatingChat();
+  },
+  restore: () => {
+    if (browserChatLayerActive.value) restoreBrowserChatLayer();
+    else void restoreFloatingChat();
+  },
+});
 const browserChatLayerPane = createRemoteConversationPane(sendBrowserChatLayerCommand);
 function setChatCardState(state: FloatingChatState): void {
   if (browserChatLayerActive.value) setBrowserChatLayerState(state);
@@ -2621,8 +2642,8 @@ function openPr(url: string): void {
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="mainView === 'chat' && !browserChatLayerActive"
-      :class="{ 'floating-dragging': floatingChatDragging || floatingChatResizing }"
+      v-show="mainView === 'chat'"
+      :class="{ 'floating-dragging': floatingChatDragging || floatingChatResizing, offstage: browserChatLayerEnabled && floatingPaneState === undefined }"
       :style="floatingPaneState !== undefined ? floatingChatStyle : undefined"
       :floating="floatingPaneState"
       :mobile="isMobile"
@@ -3107,6 +3128,16 @@ function openPr(url: string): void {
 .app.panel-expanded > .terminal-drop-zone,
 .app.panel-expanded > .terminal-panel {
   display: none;
+}
+.app.panel-expanded:not(.chat-floating) > .con.offstage {
+  display: flex;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 420px;
+  height: 560px;
+  visibility: hidden;
+  pointer-events: none;
 }
 .app.macos-desktop.vibrancy {
   background: transparent;

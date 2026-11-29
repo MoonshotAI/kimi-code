@@ -341,8 +341,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         setState(event.state);
         return;
       case 'minimize':
-        holdCard.value = true;
-        mutateAnimated({ minimized: true }, () => { holdCard.value = false; });
+        minimize();
         return;
       case 'restore':
         restore();
@@ -432,6 +431,12 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     if (active.value) bridge?.browserChatLayerCommand(command);
   }
 
+  function minimize(): void {
+    if (layout.value.minimized) return;
+    holdCard.value = true;
+    mutateAnimated({ minimized: true }, () => { holdCard.value = false; });
+  }
+
   function restore(): void {
     holdCard.value = false;
     mutateAnimated({ minimized: false });
@@ -441,5 +446,5 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     if (state !== layout.value.state) mutateAnimated({ state });
   }
 
-  return { card: displayed, remeasure: measure, sendCommand, setState, available: bridge !== null };
+  return { card: displayed, remeasure: measure, sendCommand, setState, minimize, restore, available: bridge !== null };
 }
