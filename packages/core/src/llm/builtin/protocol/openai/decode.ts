@@ -45,6 +45,7 @@ export type RawChunk = {
     delta?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning?: string | null;
       tool_calls?: RawStreamToolCallDelta[];
     };
     finish_reason?: string | null;
@@ -66,6 +67,7 @@ export type RawResponse = {
     message?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning?: string | null;
       tool_calls?: RawToolCall[];
     } | null;
     finish_reason?: string | null;
@@ -232,6 +234,7 @@ export function createDecoder(
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
   let seenReasoningContent = false;
+  let activeReasoningKey: string | undefined = reasoningKey;
 
   const closeActiveToolCall = (): void => {
     if (lastActiveIndex === undefined) return;
@@ -324,18 +327,27 @@ export function createDecoder(
         const reasoningDetails =
           reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
-        const detected = reasoningStrings[0];
-        if (reasoningKey === undefined && detected !== undefined) {
-          onReasoningKey?.(detected.key);
-        }
-        for (const reasoning of reasoningStrings) {
-          if (reasoning.key === 'reasoning_content') {
+        const selected =
+          activeReasoningKey !== undefined
+            ? (reasoningStrings.find((item) => item.key === activeReasoningKey) ??
+              reasoningStrings[0])
+            : (reasoningStrings.find((item) => item.value.length > 0) ?? reasoningStrings[0]);
+        if (selected !== undefined) {
+          if (activeReasoningKey === undefined) {
+            if (selected.value.length > 0) {
+              activeReasoningKey = selected.key;
+            }
+            if (reasoningKey === undefined) {
+              onReasoningKey?.(selected.key);
+            }
+          }
+          if (selected.key === 'reasoning_content') {
             seenReasoningContent = true;
           }
           sink.onDelta({
             type: 'think',
-            think: reasoning.value,
-            reasoningKey: reasoning.key,
+            think: selected.value,
+            reasoningKey: selected.key,
           });
         }
         if (reasoningDetails !== undefined) {
