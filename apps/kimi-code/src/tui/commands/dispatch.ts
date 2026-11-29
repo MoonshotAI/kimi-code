@@ -379,6 +379,7 @@ async function handleBuiltInSlashCommand(
       });
       if (busyReason !== undefined) {
         host.showError(slashBusyMessage(name, busyReason));
+        if (canRestoreSubmittedInput(host)) host.restoreInputText(input);
         return;
       }
       await host.createNewSession();
