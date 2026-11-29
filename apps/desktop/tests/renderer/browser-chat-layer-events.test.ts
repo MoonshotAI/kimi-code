@@ -134,4 +134,12 @@ describe('browser chat layer events', () => {
     expect(sent.filter((item) => item.type === 'press')).toHaveLength(1);
   });
 
+  it('drops focus from a clicked button when the layer loses focus, so it shows no focus ring when focus comes back', async () => {
+    await mountLayer();
+    const button = document.querySelector<HTMLButtonElement>('.bcl-card button')!;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    window.dispatchEvent(new Event('blur'));
+    expect(document.activeElement).not.toBe(button);
+  });
 });

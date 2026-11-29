@@ -285,9 +285,15 @@ watch(
 
 watch(placement, recheckHit, { flush: 'post' });
 
+function releaseButtonFocus(): void {
+  const focused = document.activeElement;
+  if (focused instanceof HTMLButtonElement) focused.blur();
+}
+
 onMounted(() => {
   for (const type of POINTER_EVENTS) window.addEventListener(type, onWindowPointer, true);
   document.documentElement.addEventListener('mouseleave', onPointerLeave);
+  window.addEventListener('blur', releaseButtonFocus);
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
   bridge?.ready();
@@ -297,6 +303,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   for (const type of POINTER_EVENTS) window.removeEventListener(type, onWindowPointer, true);
   document.documentElement.removeEventListener('mouseleave', onPointerLeave);
+  window.removeEventListener('blur', releaseButtonFocus);
   stopView?.();
   stopCommands?.();
   observer?.disconnect();
