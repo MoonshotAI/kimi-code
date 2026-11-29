@@ -150,6 +150,30 @@ describe('draft written by another page of the app', () => {
     expect(inputText()).toBe('');
   });
 
+  it('shows the draft another page saved while this composer was unmounted', async () => {
+    writeFromOtherPage(draftStorageKey(sid), '收起前的草稿');
+    await nextTick();
+    expect(inputText()).toBe('收起前的草稿');
+    app?.unmount();
+    const snapshot = createComposerSnapshot(textToDoc('另一页加进来的内容'), [], []);
+    writeFromOtherPage(draftSnapshotStorageKey(sid), JSON.stringify(snapshot));
+    writeFromOtherPage(draftStorageKey(sid), '另一页加进来的内容');
+    mountComposer();
+    await nextTick();
+    expect(inputText()).toBe('另一页加进来的内容');
+    await nextTick();
+    expect(localStorage.getItem(draftStorageKey(sid))).toBe('另一页加进来的内容');
+  });
+
+  it('keeps its own draft across a remount when no other page wrote one', async () => {
+    writeFromOtherPage(draftStorageKey(sid), '自己的草稿');
+    await nextTick();
+    app?.unmount();
+    mountComposer();
+    await nextTick();
+    expect(inputText()).toBe('自己的草稿');
+  });
+
   it('keeps what the user is typing here when the other page writes at the same time', async () => {
     writeFromOtherPage(draftStorageKey(sid), '本地正在输入');
     await nextTick();

@@ -248,7 +248,7 @@ const browserCaptures = ref<BrowserCapture[]>([]);
 
 const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
 
-const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange } = useComposerDraft({
+const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange, foreignDraftRevision } = useComposerDraft({
   sessionId: () => scopeId.value,
   onBeforeSessionSave: (sid) => {
     restoreBrowsingDraftForDeparture(sid);
@@ -684,7 +684,7 @@ onMounted(() => {
     const scope = composerSessionScope(sid);
     const entries = bindAttachmentStore(sid);
     const snapshot = loadRestorableDraftSnapshot(sid);
-    if (editor.restoreState(scope)) {
+    if (editor.restoreState(scope, foreignDraftRevision(sid))) {
       const restored = editor.getText();
       if (restored !== text.value) text.value = restored;
     } else if (snapshot !== null) {
@@ -710,7 +710,7 @@ onMounted(() => {
     (newSid, oldSid) => {
       if (!editor || newSid === oldSid) return;
       const previousScope = composerSessionScope(oldSid);
-      if (editorSessionScope === previousScope) editor.stashState(previousScope);
+      if (editorSessionScope === previousScope) editor.stashState(previousScope, foreignDraftRevision(oldSid));
       restoreSessionState(newSid);
       adoptStoredDrafts();
     },
@@ -779,7 +779,7 @@ onUnmounted(() => {
     if (text.value !== editor.getText()) {
       editor.setText(text.value, { entries: editor.getAttachmentEntries() });
     }
-    editor.stashState(liveScope);
+    editor.stashState(liveScope, foreignDraftRevision(scopeId.value));
     saveDraftSnapshot(scopeId.value, editor.getSnapshot());
   }
   releaseLiveRegistration?.();

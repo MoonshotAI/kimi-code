@@ -795,12 +795,12 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dom.setAttribute('aria-disabled', String(!next));
     },
 
-    stashState(sessionId: string): void {
-      stashEditorState(sessionId, view.state);
+    stashState(sessionId: string, mark?: string): void {
+      stashEditorState(sessionId, view.state, mark);
     },
 
-    restoreState(sessionId: string): boolean {
-      const state = takeEditorState(sessionId);
+    restoreState(sessionId: string, mark?: string): boolean {
+      const state = takeEditorState(sessionId, mark);
       if (!state) return false;
       bookmarks.clear();
       const before = view.state;
