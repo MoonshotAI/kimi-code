@@ -1,11 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 import {
+  asBrowserChatLayerFavicons,
   asBrowserChatLayerCommand,
   asBrowserChatLayerEvent,
   isBrowserChatLayerViewModel,
   type BrowserChatLayerCommand,
   type BrowserChatLayerEvent,
+  type BrowserChatLayerFavicons,
   type BrowserChatLayerViewModel,
 } from '../../shared/browser-chat-layer';
 
@@ -14,9 +16,11 @@ interface BrowserChatLayerBridge {
   send: (event: BrowserChatLayerEvent) => void;
   onView: (cb: (view: BrowserChatLayerViewModel) => void) => () => void;
   onCommand: (cb: (command: BrowserChatLayerCommand) => void) => () => void;
+  favicons: () => Promise<BrowserChatLayerFavicons>;
 }
 
 const bridge: BrowserChatLayerBridge = {
+  favicons: async () => asBrowserChatLayerFavicons(await ipcRenderer.invoke('kimi:browser-chat-layer-favicons')) ?? [],
   ready: () => ipcRenderer.send('kimi:browser-chat-layer-ready'),
   send: (event) => {
     const checked = asBrowserChatLayerEvent(event);

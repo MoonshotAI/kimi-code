@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   expose: vi.fn(),
   send: vi.fn(),
+  invoke: vi.fn(),
   removeListener: vi.fn(),
   listeners: new Map<string, (...args: unknown[]) => void>(),
 }));
@@ -11,6 +12,7 @@ vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: mocks.expose },
   ipcRenderer: {
     send: mocks.send,
+    invoke: mocks.invoke,
     on: vi.fn((channel: string, listener: (...args: unknown[]) => void) => {
       mocks.listeners.set(channel, listener);
     }),
@@ -30,7 +32,7 @@ describe('browser chat layer preload', () => {
     expect(mocks.expose).toHaveBeenCalledOnce();
     const [name, bridge] = mocks.expose.mock.calls[0]!;
     expect(name).toBe('kimiChatLayer');
-    expect(Object.keys(bridge).toSorted()).toEqual(['onCommand', 'onView', 'ready', 'send']);
+    expect(Object.keys(bridge).toSorted()).toEqual(['favicons', 'onCommand', 'onView', 'ready', 'send']);
 
     bridge.ready();
     bridge.send({ type: 'minimize' });
@@ -53,6 +55,17 @@ describe('browser chat layer preload', () => {
       ['kimi:browser-chat-layer-event', { type: 'session-rename', title: 'Renamed' }],
       ['kimi:browser-chat-layer-event', { type: 'menu-open', open: true }],
     ]);
+  });
+
+  it('reads favicons for the transcript and drops a malformed answer', async () => {
+    await import('../../../src/main/browser/browser-chat-layer-preload');
+    const bridge = mocks.expose.mock.calls[0]![1];
+    const icons = [{ url: 'https://example.com/a', favicon: 'data:image/png;base64,AA' }];
+    mocks.invoke.mockResolvedValueOnce(icons);
+    await expect(bridge.favicons()).resolves.toEqual(icons);
+    expect(mocks.invoke).toHaveBeenLastCalledWith('kimi:browser-chat-layer-favicons');
+    mocks.invoke.mockResolvedValueOnce([{ url: 'https://example.com/a', favicon: 1 }]);
+    await expect(bridge.favicons()).resolves.toEqual([]);
   });
 
   it('delivers only valid view models and unsubscribes', async () => {

@@ -169,12 +169,35 @@ export type BrowserChatLayerSessionView = Static<typeof Session>;
 export type BrowserChatLayerFrame = Static<typeof Frame>;
 export type BrowserChatLayerPaneCommand = (typeof BROWSER_CHAT_LAYER_PANE_COMMANDS)[number];
 
+const FAVICON_URL_MAX = 8192;
+const FAVICON_DATA_MAX = 262144;
+const FAVICONS_MAX = 200;
+const Favicons = Type.Array(
+  Type.Object({ url: Type.String({ maxLength: FAVICON_URL_MAX }), favicon: Type.String({ maxLength: FAVICON_DATA_MAX }) }, { additionalProperties: false }),
+  { maxItems: FAVICONS_MAX },
+);
+
+export type BrowserChatLayerFavicons = Static<typeof Favicons>;
+
+export function browserChatLayerFavicons(history: readonly { url: string; favicon?: string }[]): BrowserChatLayerFavicons {
+  return history.flatMap((entry) => (
+    entry.favicon && entry.favicon.length <= FAVICON_DATA_MAX && entry.url.length <= FAVICON_URL_MAX
+      ? [{ url: entry.url, favicon: entry.favicon }]
+      : []
+  )).slice(0, FAVICONS_MAX);
+}
+
 export const browserValidators = {
   ChatLayerUpdate: defineBrowserValidator(Update),
   ChatLayerViewModel: defineBrowserValidator(ViewModel),
   ChatLayerEvent: defineBrowserValidator(Event),
   ChatLayerCommand: defineBrowserValidator(Command),
+  ChatLayerFavicons: defineBrowserValidator(Favicons),
 };
+
+export function asBrowserChatLayerFavicons(value: unknown): BrowserChatLayerFavicons | null {
+  return browserValidators.ChatLayerFavicons.Check(value) ? value : null;
+}
 
 export function asBrowserChatLayerUpdate(value: unknown): BrowserChatLayerUpdate | null {
   return browserValidators.ChatLayerUpdate.Check(value) ? value : null;

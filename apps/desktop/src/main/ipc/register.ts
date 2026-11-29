@@ -154,7 +154,7 @@ import {
   sendBrowserChatLayerCommand,
   setBrowserChatLayer,
 } from '../browser/browser-chat-layer';
-import { asBrowserChatLayerCommand, asBrowserChatLayerEvent, asBrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
+import { asBrowserChatLayerCommand, asBrowserChatLayerEvent, asBrowserChatLayerUpdate, browserChatLayerFavicons } from '../../shared/browser-chat-layer';
 import { browserValidators as receiptValidators } from '../../shared/browser-receipt';
 import { copyBrowserReceipts, deleteBrowserReceipts, readBrowserReceipt } from '../browser/browser-receipts';
 
@@ -1033,6 +1033,10 @@ export function registerIpcHandlers(): void {
     if (!isMainRendererSender(event.sender)) return;
     const command = asBrowserChatLayerCommand(payload);
     if (command !== null) sendBrowserChatLayerCommand(command);
+  });
+  ipcMain.handle(IPC.browserChatLayerFavicons, (event) => {
+    if (!isBrowserChatLayerSender(event.sender)) throw new Error('browser-chat-layer-favicons: unknown sender');
+    return browserChatLayerFavicons(getBrowserData().history);
   });
   ipcMain.on(IPC.browserChatLayerReady, (event) => {
     if (isBrowserChatLayerSender(event.sender)) markBrowserChatLayerReady(event.sender);

@@ -14,10 +14,11 @@ import {
   SubagentEffortKey,
 } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
-import { ComposerMenusFollowViewportKey } from '@moonshot-ai/app-components';
+import { BrowserFaviconSourceKey, ComposerMenusFollowViewportKey } from '@moonshot-ai/app-components';
 import type {
   BrowserChatLayerCommand,
   BrowserChatLayerEvent,
+  BrowserChatLayerFavicons,
   BrowserChatLayerPaneAction,
   BrowserChatLayerSessionAction,
   BrowserChatLayerViewModel,
@@ -26,6 +27,7 @@ import type { FloatingChatResizeHandle } from '../../composables/floatingChatLay
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
 import { useBrowserChatLayerPlacement } from '../../composables/browserChatLayerPlacement';
 import { confineViewport } from '../../lib/visibleViewport';
+import { createBrowserFaviconSource } from '../../lib/browserFavicons';
 import ConversationPane from '../chat/ConversationPane.vue';
 import FloatingChatChrome from '../chat/FloatingChatChrome.vue';
 
@@ -34,6 +36,7 @@ interface ChatLayerBridge {
   send: (event: BrowserChatLayerEvent) => void;
   onView: (cb: (view: BrowserChatLayerViewModel) => void) => () => void;
   onCommand: (cb: (command: BrowserChatLayerCommand) => void) => () => void;
+  favicons?: () => Promise<BrowserChatLayerFavicons>;
 }
 
 const bridge = (window as { kimiChatLayer?: ChatLayerBridge }).kimiChatLayer ?? null;
@@ -90,6 +93,8 @@ const forwardingPanelApi: PanelApi = {
 };
 
 provide(panelApiKey, forwardingPanelApi);
+const loadFavicons = bridge?.favicons;
+if (loadFavicons !== undefined) provide(BrowserFaviconSourceKey, createBrowserFaviconSource(async () => ({ history: await loadFavicons() })));
 provide(ComposerMenusFollowViewportKey, true);
 provide(ResolveImageKey, client.resolveImageUrl);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {

@@ -164,6 +164,7 @@ export const IPC = {
   browserChatLayerView: 'kimi:browser-chat-layer-view',
   browserChatLayerEvent: 'kimi:browser-chat-layer-event',
   browserChatLayerCommand: 'kimi:browser-chat-layer-command',
+  browserChatLayerFavicons: 'kimi:browser-chat-layer-favicons',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
