@@ -91,4 +91,26 @@ describe('floating chat over a panel', () => {
     expect(card().style.bottom).toBe(`${900 - (50 + 800) + 16}px`);
     expect(card().style.left).toBe('116px');
   });
+
+  it('keeps the open content while the card folds and shows the bar once the fold ends', async () => {
+    const { chat, card } = mount({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'right' }, size: { width: 400, height: 500 } });
+    await nextTick();
+    await nextTick();
+    const fold = new EventTarget();
+    card().animate = vi.fn(() => fold as Animation);
+    let height = 500;
+    card().getBoundingClientRect = () => ({ left: 484, top: 334, width: 400, height, right: 884, bottom: 834, x: 484, y: 334, toJSON: () => ({}) }) as DOMRect;
+    chat.setState('collapsed');
+    height = 44;
+    await nextTick();
+    await nextTick();
+    expect(card().animate).toHaveBeenCalledWith([{ height: '500px' }, { height: '44px' }], expect.anything());
+    expect(chat.layout.value.state).toBe('collapsed');
+    expect(chat.paneState.value).toBe('open');
+    expect(card().style.height).toBe('500px');
+    fold.dispatchEvent(new Event('finish'));
+    expect(chat.paneState.value).toBe('collapsed');
+    await nextTick();
+    expect(card().style.height).toBe('');
+  });
 });

@@ -1515,6 +1515,7 @@ const conversationPaneEl = computed<HTMLElement | null>(() => {
 });
 const {
   layout: floatingChatLayout,
+  paneState: floatingChatPaneState,
   style: floatingChatStyle,
   dragging: floatingChatDragging,
   resizing: floatingChatResizing,
@@ -1532,8 +1533,7 @@ const {
   onPointerUp: onFloatingChatPointerUp,
 } = useFloatingChat(chatFloating, floatingChatArea, conversationPaneEl);
 const floatingPaneState = computed(() => {
-  const { state, minimized } = floatingChatLayout.value;
-  return chatFloating.value && !minimized ? state : undefined;
+  return chatFloating.value && !floatingChatLayout.value.minimized ? floatingChatPaneState.value : undefined;
 });
 const floatingChatRestoreEl = ref<HTMLElement | null>(null);
 useBrowserSeeThroughCover(

@@ -93,6 +93,7 @@ export function useFloatingChat(
   const dragTarget = ref<'card' | 'button' | null>(null);
   let swallowButtonClick = false;
   const resizing = ref(false);
+  const holdOpen = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
   let observer: ResizeObserver | null = null;
@@ -127,6 +128,8 @@ export function useFloatingChat(
 
   watch(layout, writeStoredLayout, { deep: true });
 
+  const paneState = computed<FloatingChatState>(() => (holdOpen.value ? 'open' : layout.value.state));
+
   const openRect = computed<FloatingChatRect | null>(() =>
     area.value === null ? null : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value),
   );
@@ -152,10 +155,10 @@ export function useFloatingChat(
     if (r === null) return {};
     const d = dragTarget.value === 'card' ? dragRect.value : null;
     if (d !== null) {
-      const height = layout.value.state === 'open' ? { height: `${d.height}px` } : {};
+      const height = paneState.value === 'open' ? { height: `${d.height}px` } : {};
       return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, ...height };
     }
-    return anchoredStyle(r.width, layout.value.state === 'open' ? r.height : null);
+    return anchoredStyle(r.width, paneState.value === 'open' ? r.height : null);
   });
 
   const buttonStyle = computed<CSSProperties>(() => {
@@ -187,7 +190,7 @@ export function useFloatingChat(
     return animation;
   }
 
-  async function animateBetween(mutate: () => void, kind: 'move' | 'resize', el: HTMLElement | null = cardEl.value): Promise<void> {
+  async function animateBetween(mutate: () => void, kind: 'move' | 'resize', el: HTMLElement | null = cardEl.value, hold?: Ref<boolean>): Promise<void> {
     const from = el?.getBoundingClientRect();
     mutate();
     await nextTick();
@@ -204,9 +207,13 @@ export function useFloatingChat(
     const previousOverflow = el.style.overflow;
     el.style.overflow = 'hidden';
     const animation = play(el, [{ height: `${from.height}px` }, { height: `${to.height}px` }], RESIZE_MS);
-    const restore = () => { el.style.overflow = previousOverflow; };
+    const restore = () => {
+      el.style.overflow = previousOverflow;
+      if (hold) hold.value = false;
+    };
     if (animation === null) restore();
     else {
+      if (hold) hold.value = true;
       animation.addEventListener('finish', restore);
       animation.addEventListener('cancel', restore);
     }
@@ -214,7 +221,7 @@ export function useFloatingChat(
 
   function setState(state: FloatingChatState): void {
     if (state === layout.value.state) return;
-    void animateBetween(() => { layout.value = { ...layout.value, state }; }, 'resize');
+    void animateBetween(() => { layout.value = { ...layout.value, state }; }, 'resize', cardEl.value, state === 'collapsed' ? holdOpen : undefined);
   }
 
   function minimize(): void {
@@ -352,6 +359,7 @@ export function useFloatingChat(
 
   return {
     layout,
+    paneState,
     style,
     buttonStyle,
     resizeHandles,

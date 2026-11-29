@@ -150,7 +150,7 @@ interface Animation {
   to: FloatingChatRect;
   start: number;
   frame: number;
-  onDone?: () => void;
+  hold?: Ref<boolean>;
 }
 
 export interface BrowserChatLayerOptions {
@@ -177,6 +177,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const dragRect = ref<FloatingChatRect | null>(null);
   const animated = ref<FloatingChatRect | null>(null);
   const holdCard = ref(false);
+  const holdOpen = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
   let animation: Animation | null = null;
@@ -232,18 +233,18 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const displayed = computed(() => dragRect.value ?? animated.value ?? target.value);
 
   function cancelAnimation(): void {
-    if (animation !== null) cancelAnimationFrame(animation.frame);
+    if (animation !== null) {
+      cancelAnimationFrame(animation.frame);
+      if (animation.hold) animation.hold.value = false;
+    }
     animation = null;
     animated.value = null;
   }
 
-  function animateTo(from: FloatingChatRect | null, onDone?: () => void): void {
+  function animateTo(from: FloatingChatRect | null, hold?: Ref<boolean>): void {
     cancelAnimation();
     const to = target.value;
-    if (from === null || to === null || prefersReducedMotion()) {
-      onDone?.();
-      return;
-    }
+    if (from === null || to === null || prefersReducedMotion()) return;
     const step = (now: number) => {
       if (animation === null) return;
       const t = Math.min(1, (now - animation.start) / ANIMATION_MS);
@@ -253,19 +254,20 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         animation.frame = requestAnimationFrame(step);
         return;
       }
-      const done = animation.onDone;
+      const held = animation.hold;
       animation = null;
       animated.value = null;
-      done?.();
+      if (held) held.value = false;
     };
     animated.value = from;
-    animation = { from, to, start: performance.now(), frame: requestAnimationFrame(step), ...(onDone ? { onDone } : {}) };
+    if (hold) hold.value = true;
+    animation = { from, to, start: performance.now(), frame: requestAnimationFrame(step), ...(hold ? { hold } : {}) };
   }
 
-  function mutateAnimated(next: Partial<FloatingChatLayout>, onDone?: () => void): void {
+  function mutateAnimated(next: Partial<FloatingChatLayout>, hold?: Ref<boolean>): void {
     const from = displayed.value;
     layout.value = { ...layout.value, ...next };
-    animateTo(from, onDone);
+    animateTo(from, hold);
   }
 
   function openForPopup(): void {
@@ -369,7 +371,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       layoutWidth: layoutWidth.value,
       view: {
         mode: layout.value.minimized && !holdCard.value ? 'button' : 'card',
-        state: layout.value.state,
+        state: holdOpen.value ? 'open' : layout.value.state,
         title: title.value.slice(0, 512),
         sessionId: sessionId.value.slice(0, 256),
         session: session.value === null ? null : { ...session.value, title: session.value.title.slice(0, 512) },
@@ -419,17 +421,15 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
 
   function minimize(): void {
     if (layout.value.minimized) return;
-    holdCard.value = true;
-    mutateAnimated({ minimized: true }, () => { holdCard.value = false; });
+    mutateAnimated({ minimized: true }, holdCard);
   }
 
   function restore(): void {
-    holdCard.value = false;
     mutateAnimated({ minimized: false });
   }
 
   function setState(state: FloatingChatState): void {
-    if (state !== layout.value.state) mutateAnimated({ state });
+    if (state !== layout.value.state) mutateAnimated({ state }, state === 'collapsed' ? holdOpen : undefined);
   }
 
   return { card: displayed, remeasure: measure, sendCommand, setState, minimize, restore, available: bridge !== null };

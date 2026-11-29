@@ -172,4 +172,27 @@ describe('browser chat layer pointer handling', () => {
     release(1095, 881);
     expect(layout.value).toMatchObject({ minimized: false, state: 'collapsed', anchor: { vertical: 'bottom', horizontal: 'right' } });
   });
+
+  it('keeps the open content while the card folds and shows the bar once the fold ends', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    await mountLayer({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'right' } });
+    const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
+    const last = () => set.mock.calls.at(-1)![0] as { view: { state: string; frame: { height: number } } };
+    const openHeight = last().view.frame.height;
+    press(900, 400);
+    release(900, 400);
+    await nextTick();
+    expect(last().view).toMatchObject({ state: 'open', frame: { height: openHeight } });
+    const start = performance.now();
+    frames.shift()!(start + 110);
+    await nextTick();
+    expect(last().view.state).toBe('open');
+    expect(last().view.frame.height).toBeLessThan(openHeight);
+    frames.shift()!(start + 1000);
+    await nextTick();
+    expect(last().view).toMatchObject({ state: 'collapsed', frame: { height: 38 } });
+  });
 });
