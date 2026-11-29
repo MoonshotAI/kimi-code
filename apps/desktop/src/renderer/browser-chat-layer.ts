@@ -1,4 +1,4 @@
-import { createApp } from 'vue';
+import { createApp, type Component } from 'vue';
 import { useAppearance, useFontPrefs } from '@moonshot-ai/app-core';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
@@ -38,7 +38,7 @@ setKimiClientDeps({
   sessionUrlRouting: false,
 });
 
-const app = createApp(BrowserChatLayer).use(i18n);
+const app = createApp(BrowserChatLayer as Component).use(i18n);
 app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
 app.use(clientPinia);
 notificationsStore().notifyEnabled = false;
@@ -47,5 +47,5 @@ const kimiI18n: KimiI18nApi = {
 };
 app.provide(KimiI18nKey, kimiI18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-app.use(createKimiToast(AppToasts));
+app.use(createKimiToast(AppToasts as Component));
 app.mount('#app');
