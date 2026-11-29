@@ -53,7 +53,7 @@ interface HostBrowserDisclosure {
   readonly enabled: boolean;
 }
 
-export function blockedHostBrowserReason(
+export function blockedHostBrowserGuidance(
   host: Pick<IHostBrowser, 'tool' | 'messages'>,
   context: ToolDidExecuteContext,
   allowed: boolean,
@@ -62,11 +62,13 @@ export function blockedHostBrowserReason(
   const output = context.result.output;
   if (name !== host.tool.name || typeof output !== 'string') return undefined;
   if (output.includes(host.messages.unavailableNotice)) return undefined;
-  if (!allowed && output.startsWith(`Tool "${name}" not found`)) return host.messages.controlOffReason;
+  if (!allowed && output.startsWith(`Tool "${name}" not found`)) return host.messages.controlOffGuidance;
   if (output.startsWith(`Tool "${name}" is disabled by the active tool policy`)) {
-    return `The tool policy of this agent does not allow \`${name}\`, so the built-in browser is unavailable here.`;
+    return host.messages.describeToolPolicy(`The tool policy of this agent does not allow \`${name}\`, so the built-in browser is unavailable here.`);
   }
-  if (context.outcome === 'vetoed' && output.startsWith(`Tool "${name}" was not run because the`)) return output;
+  if (context.outcome === 'vetoed' && output.startsWith(`Tool "${name}" was not run because the user rejected the approval request.`)) {
+    return host.messages.describeRejectedApproval(output);
+  }
   return undefined;
 }
 
@@ -102,8 +104,8 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     }));
     this._register(executor.registerHook({
       afterExecute: (context: LegacyAfterContext) => {
-        const reason = blockedHostBrowserReason(host, legacyDidExecuteContext(context), session.available());
-        return reason === undefined ? undefined : legacyRejectedResult(context, host.messages.describeBlocked(reason));
+        const guidance = blockedHostBrowserGuidance(host, legacyDidExecuteContext(context), session.available());
+        return guidance === undefined ? undefined : legacyRejectedResult(context, guidance);
       },
     }));
     if (scope.agentId === MAIN_AGENT_ID) {

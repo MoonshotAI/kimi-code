@@ -14,7 +14,7 @@ const runBrowserAutomation = vi.hoisted(() =>
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({ runBrowserAutomation, isAgentLocalFileAddress: () => false }));
 
-import { DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_TOOL, runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
+import { DESKTOP_BROWSER_BLOCKED_GUIDANCE, DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_RESTRICTED_GUIDANCE, DESKTOP_BROWSER_TOOL, runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
 import { BROWSER_AUTOMATION_PROTOCOL } from '../../../src/shared/browser-automation';
 import type { BrowserSubagentRun } from '../../../src/shared/browser-run';
 import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';
@@ -168,9 +168,8 @@ describe('Desktop browser tool', () => {
     expect(stale.isError).toBe(true);
     expect(runBrowserAutomation).toHaveBeenCalledOnce();
     expect(text(stale)).toContain('not currently running with built-in browser control enabled');
-    expect(text(stale)).toContain('Use WebSearch, FetchURL, or other available tools if they fit the task.');
-    expect(text(stale)).not.toContain('workaround');
-    expect(text(stale)).not.toContain('computer use');
+    expect(text(stale)).toContain(DESKTOP_BROWSER_RESTRICTED_GUIDANCE);
+    expect(text(stale)).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
   });
 
   it('rejects a run identity smuggled in the model arguments', async () => {
@@ -182,12 +181,7 @@ describe('Desktop browser tool', () => {
   it('refuses calls while agent control is off with a reason and allows other available tools', async () => {
     const result = await callRun({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' }, { allows: () => false, resolveRun: () => null });
     expect(result.isError).toBe(true);
-    expect(text(result)).toContain('turned off in Kimi Code Settings > Browser');
-    expect(text(result)).toContain('Use WebSearch, FetchURL, or other available tools if they fit the task.');
-    expect(text(result)).toContain('tell the user (or your parent agent) that the built-in browser is unavailable and why.');
-    expect(text(result)).not.toContain('workaround');
-    expect(text(result)).not.toContain('computer use');
-    expect(text(result)).not.toContain('Otherwise, stop');
+    expect(text(result)).toContain(DESKTOP_BROWSER_DISABLED_ERROR);
     expect(runBrowserAutomation).not.toHaveBeenCalled();
   });
 

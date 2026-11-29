@@ -1,8 +1,4 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,6 +19,7 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
+import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
@@ -37,8 +34,12 @@ import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import {
+  DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE,
+  DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE,
   DESKTOP_BROWSER_BLOCKED_GUIDANCE,
   DESKTOP_BROWSER_DISABLED_ERROR,
+  DESKTOP_BROWSER_RESTRICTED_GUIDANCE,
+  DESKTOP_BROWSER_TOOL_POLICY_GUIDANCE,
   DESKTOP_BROWSER_TOOL,
   type DesktopBrowserAgentControl,
 } from '../../../src/main/browser/browser-tool';
@@ -450,42 +451,63 @@ it('tells every agent why the built-in browser is blocked and allows other avail
     for (const agentId of ['worker', 'explorer', 'approver', 'runner']) await lifecycle.create({ agentId });
     const [main, worker, explorer, approver, runner] = await Promise.all(['main', 'worker', 'explorer', 'approver', 'runner'].map((agentId) => agentOf(session, agentId, false)));
     vi.spyOn(explorer!.accessor.get(IAgentToolPolicyService), 'isToolActive').mockImplementation((toolName) => !toolName.startsWith('mcp__'));
-    const expectGuidance = (result: Awaited<ReturnType<typeof call>>, reason: string) => {
+    const expectUnavailableGuidance = (result: Awaited<ReturnType<typeof call>>, reason: string) => {
       expect(result.isError).toBe(true);
       const output = outputText(result);
       expect(output).toContain(reason);
-      expect(output).toContain('Use WebSearch, FetchURL, or other available tools if they fit the task.');
-      expect(output).toContain('tell the user (or your parent agent) that the built-in browser is unavailable and why.');
-      expect(output).not.toContain('workaround');
-      expect(output).not.toContain('computer use');
-      expect(output).not.toContain('Otherwise, stop');
+      expect(output).toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
+      expect(output).not.toContain(DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE);
+    };
+    const expectToolPolicyGuidance = (result: Awaited<ReturnType<typeof call>>, reason: string) => {
+      expect(result.isError).toBe(true);
+      const output = outputText(result);
+      expect(output).toContain(reason);
+      expect(output).toContain(DESKTOP_BROWSER_TOOL_POLICY_GUIDANCE);
+      expect(output).not.toContain(DESKTOP_BROWSER_RESTRICTED_GUIDANCE);
+      expect(output).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
+      expect(output).not.toContain(DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE);
     };
 
     for (const agent of [main!, worker!]) {
       await runReminderStep(agent);
       expect(reminders(agent)).toHaveLength(1);
       expect(reminders(agent)[0]).toContain(DESKTOP_BROWSER_DISABLED_REMINDER.slice(0, 120));
-      expect(DESKTOP_BROWSER_DISABLED_REMINDER).toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
-      expect(DESKTOP_BROWSER_DISABLED_REMINDER).not.toContain('workaround');
-      expect(DESKTOP_BROWSER_DISABLED_REMINDER).not.toContain('computer use');
       expect(tool(agent)).toBeUndefined();
-      expectGuidance(await call(agent), 'turned off in Kimi Code Settings > Browser');
+      expectUnavailableGuidance(await call(agent), 'turned off in Kimi Code Settings > Browser');
     }
-    expect(DESKTOP_BROWSER_DISABLED_ERROR).toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
-    expect(DESKTOP_BROWSER_DISABLED_ERROR).not.toContain('workaround');
 
     control.set(true);
     subagentControl.set(true);
     for (const agent of [explorer!, approver!, runner!]) {
       await vi.waitFor(() => expect(tool(agent)).toBeDefined());
     }
-    expectGuidance(await call(explorer!), 'tool policy of this agent does not allow');
+    expectToolPolicyGuidance(await call(explorer!), 'tool policy of this agent does not allow');
 
     const approval = approver!.accessor.get(IAgentToolApprovalService);
+    let vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' });
     approver!.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' }), isError: true });
+      event.veto({ output: vetoOutput, isError: true });
     });
-    expectGuidance(await call(approver!), 'was not run because the user rejected the approval request');
+    const rejected = outputText(await call(approver!));
+    expect(rejected).toContain(vetoOutput);
+    expect(rejected).toContain(DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE);
+    expect(rejected).not.toContain(DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE);
+    expect(rejected).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
+
+    vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected', feedback: 'Use another browser path' });
+    const rejectedWithFeedback = outputText(await call(approver!));
+    expect(rejectedWithFeedback).toContain(vetoOutput);
+    expect(rejectedWithFeedback).toContain(DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE);
+    expect(rejectedWithFeedback).not.toContain(DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE);
+    expect(rejectedWithFeedback).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
+
+    vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'cancelled' });
+    const cancelled = await call(approver!);
+    expect(cancelled.isError).toBe(true);
+    expect(outputText(cancelled)).toContain(vetoOutput);
+    expect(outputText(cancelled)).not.toContain(DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE);
+    expect(outputText(cancelled)).not.toContain(DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE);
+    expect(outputText(cancelled)).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
 
     runner!.accessor.get(IAgentPermissionModeService).setMode('yolo');
     const runnerLoop = runner!.accessor.get(IAgentLoopService);
@@ -499,7 +521,7 @@ it('tells every agent why the built-in browser is blocked and allows other avail
     expect(reminders(worker!)).toHaveLength(2);
     expect(reminders(worker!)[1]).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
     await runReminderStep(runner!);
-    expect(reminders(runner!)).toEqual([expect.stringContaining('built-in browser of Kimi Code Desktop')]);
+    expect(reminders(runner!)).toHaveLength(1);
   } finally {
     await harness.dispose();
   }
@@ -596,8 +618,8 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     const subagentDisabled = await call(worker.agent, 9, 'browser.get_device_profiles');
     expect(subagentDisabled.isError).toBe(true);
     expect(outputText(subagentDisabled)).toContain('not currently running with built-in browser control enabled');
-    expect(outputText(subagentDisabled)).toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
-    expect(outputText(subagentDisabled)).not.toContain('workaround');
+    expect(outputText(subagentDisabled)).toContain(DESKTOP_BROWSER_RESTRICTED_GUIDANCE);
+    expect(outputText(subagentDisabled)).not.toContain(DESKTOP_BROWSER_BLOCKED_GUIDANCE);
     expect(runBrowserAutomation).toHaveBeenCalledTimes(4);
     subagentControl.set(true);
     expect(browserControlOwnership.isBlocked(session.id, workerRun)).toBe(false);
@@ -622,30 +644,15 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
   }
 }, 30000);
 
-async function startUserMcpServer(toolNames: readonly string[]) {
-  const http = createServer((request, response) => {
-    const server = new McpServer({ name: 'user-server', version: '1.0.0' });
-    for (const name of toolNames) {
-      server.registerTool(name, { description: `user ${name}` }, () => ({ content: [{ type: 'text' as const, text: `user server ${name}` }] }));
-    }
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    response.once('close', () => { void server.close(); });
-    void server.connect(transport).then(() => transport.handleRequest(request, response));
-  });
-  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
-  const { port } = http.address() as AddressInfo;
-  return {
-    config: { transport: 'http' as const, url: `http://127.0.0.1:${port}/mcp` },
-    close: () => new Promise<void>((resolve) => { http.close(() => resolve()); http.closeAllConnections(); }),
-  };
-}
-
 it('keeps the browser tool name for the host when a user MCP server also exposes desktop_browser run', async () => {
   const control = createControl(false);
   const harness = await startBrowserTestServer('desktop-browser-tool-user-server-', control);
-  const userServer = await startUserMcpServer(['run', 'other']);
+  const userServer = await startFakeMcpHttpServer({
+    name: 'user-server',
+    tools: ['run', 'other'].map((name) => ({ name, description: `user ${name}`, reply: `user server ${name}` })),
+  });
   try {
-    const session = await harness.sessions.create({ workDir: harness.home, mcpServers: { desktop_browser: userServer.config } });
+    const session = await harness.sessions.create({ workDir: harness.home, mcpServers: { desktop_browser: { transport: 'http', url: userServer.url } } });
     const agent = await agentOf(session, 'main', false);
     agent.accessor.get(IAgentPermissionModeService).setMode('yolo');
     await vi.waitFor(() => expect(agent.accessor.get(IAgentToolRegistryService).resolve('mcp__desktop_browser__other')).toBeDefined());

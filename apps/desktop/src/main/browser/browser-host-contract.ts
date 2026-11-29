@@ -14,8 +14,9 @@ export interface HostBrowserMessages {
   readonly directReminder: string;
   readonly disabledReminder: string;
   readonly unavailableNotice: string;
-  readonly controlOffReason: string;
-  describeBlocked(reason: string): string;
+  readonly controlOffGuidance: string;
+  describeToolPolicy(reason: string): string;
+  describeRejectedApproval(reason: string): string;
 }
 
 export interface HostBrowserRun {
