@@ -4,8 +4,9 @@ import {
   clampFloatingChatRect,
   floatingChatAnchorLeft,
   floatingChatAnchorRect,
+  floatingChatAnchorTop,
+  floatingChatDropPlacement,
   floatingChatResizeHandles,
-  nearestFloatingChatAnchor,
   parseFloatingChatLayout,
   resizeFloatingChat,
   type FloatingChatAnchor,
@@ -128,18 +129,19 @@ export function useFloatingChat(
   watch(layout, writeStoredLayout, { deep: true });
 
   const openRect = computed<FloatingChatRect | null>(() =>
-    area.value === null ? null : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value),
+    area.value === null ? null : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value, layout.value.offset),
   );
 
-  function anchoredStyle(width: number, height: number | null): CSSProperties {
+  function anchoredStyle(width: number, height: number | null, placedHeight: number): CSSProperties {
     const a = area.value;
     if (a === null) return {};
-    const { anchor } = layout.value;
+    const { anchor, offset } = layout.value;
+    const top = floatingChatAnchorTop(anchor.vertical, placedHeight, a, offset.y);
     const vertical = anchor.vertical === 'bottom'
-      ? { bottom: `${globalThis.innerHeight - (a.top + a.height) + FLOATING_CHAT_MARGIN}px` }
-      : { top: `${a.top + FLOATING_CHAT_MARGIN}px` };
+      ? { bottom: `${globalThis.innerHeight - (top + placedHeight)}px` }
+      : { top: `${top}px` };
     return {
-      left: `${floatingChatAnchorLeft(anchor.horizontal, width, a)}px`,
+      left: `${floatingChatAnchorLeft(anchor.horizontal, width, a, offset.x)}px`,
       ...vertical,
       width: `${width}px`,
       ...(height === null ? {} : { height: `${height}px` }),
@@ -155,13 +157,13 @@ export function useFloatingChat(
       const height = layout.value.state === 'open' ? { height: `${d.height}px` } : {};
       return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, ...height };
     }
-    return anchoredStyle(r.width, layout.value.state === 'open' ? r.height : null);
+    return anchoredStyle(r.width, layout.value.state === 'open' ? r.height : null, r.height);
   });
 
   const buttonStyle = computed<CSSProperties>(() => {
     const d = dragTarget.value === 'button' ? dragRect.value : null;
     if (d !== null) return { left: `${d.left}px`, top: `${d.top}px`, width: `${d.width}px`, height: `${d.height}px` };
-    return anchoredStyle(FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE);
+    return anchoredStyle(FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE, FLOATING_CHAT_BUTTON_SIZE);
   });
 
   const resizeHandles = computed(() => floatingChatResizeHandles(layout.value.anchor));
@@ -338,7 +340,7 @@ export function useFloatingChat(
       void animateBetween(() => {
         dragRect.value = null;
         dragTarget.value = null;
-        layout.value = { ...layout.value, anchor: nearestFloatingChatAnchor({ x: event.clientX, y: event.clientY }, a) };
+        layout.value = { ...layout.value, ...floatingChatDropPlacement(moved, { x: event.clientX, y: event.clientY }, a) };
       }, 'move', el);
     }
     if (resize !== null && event.pointerId === resize.pointerId) {

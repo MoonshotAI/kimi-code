@@ -24,10 +24,16 @@ export interface FloatingChatRect {
   height: number;
 }
 
+export interface FloatingChatOffset {
+  x: number;
+  y: number;
+}
+
 export interface FloatingChatLayout {
   state: FloatingChatState;
   minimized: boolean;
   anchor: FloatingChatAnchor;
+  offset: FloatingChatOffset;
   size: FloatingChatSize;
 }
 
@@ -37,6 +43,7 @@ export const FLOATING_CHAT_DEFAULT: FloatingChatLayout = {
   state: 'open',
   minimized: false,
   anchor: { vertical: 'bottom', horizontal: 'right' },
+  offset: { x: 0, y: 0 },
   size: { width: 420, height: 560 },
 };
 
@@ -57,27 +64,71 @@ export function floatingChatAnchorLeft(
   horizontal: FloatingChatHorizontal,
   width: number,
   area: FloatingChatRect,
+  offset = 0,
 ): number {
-  switch (horizontal) {
-    case 'left':
-      return area.left + FLOATING_CHAT_MARGIN;
-    case 'center':
-      return Math.round(area.left + (area.width - width) / 2);
-    case 'right':
-      return area.left + area.width - FLOATING_CHAT_MARGIN - width;
-  }
+  const min = area.left + FLOATING_CHAT_MARGIN;
+  const max = Math.max(min, area.left + area.width - FLOATING_CHAT_MARGIN - width);
+  const left = horizontal === 'left'
+    ? min + offset
+    : horizontal === 'right'
+      ? max - offset
+      : Math.round(area.left + (area.width - width) / 2) + offset;
+  return Math.min(max, Math.max(min, left));
+}
+
+export function floatingChatAnchorTop(
+  vertical: FloatingChatVertical,
+  height: number,
+  area: FloatingChatRect,
+  offset = 0,
+): number {
+  const min = area.top + FLOATING_CHAT_MARGIN;
+  const max = Math.max(min, area.top + area.height - FLOATING_CHAT_MARGIN - height);
+  return Math.min(max, Math.max(min, vertical === 'bottom' ? max - offset : min + offset));
 }
 
 export function floatingChatAnchorRect(
   anchor: FloatingChatAnchor,
   size: FloatingChatSize,
   area: FloatingChatRect,
+  offset: FloatingChatOffset = { x: 0, y: 0 },
 ): FloatingChatRect {
   const fitted = clampFloatingChatSize(size, area);
-  const top = anchor.vertical === 'bottom'
-    ? area.top + area.height - FLOATING_CHAT_MARGIN - fitted.height
-    : area.top + FLOATING_CHAT_MARGIN;
-  return { left: floatingChatAnchorLeft(anchor.horizontal, fitted.width, area), top, width: fitted.width, height: fitted.height };
+  return {
+    left: floatingChatAnchorLeft(anchor.horizontal, fitted.width, area, offset.x),
+    top: floatingChatAnchorTop(anchor.vertical, fitted.height, area, offset.y),
+    width: fitted.width,
+    height: fitted.height,
+  };
+}
+
+function travelFraction(position: number, start: number, extent: number, size: number): number | null {
+  const travel = extent - size;
+  return travel < 1 ? null : (position - start) / travel;
+}
+
+export function floatingChatDropPlacement(
+  rect: FloatingChatRect,
+  pointer: { x: number; y: number },
+  area: FloatingChatRect,
+): { anchor: FloatingChatAnchor; offset: FloatingChatOffset } {
+  const byPointer = nearestFloatingChatAnchor(pointer, area);
+  const x = travelFraction(rect.left, area.left, area.width, rect.width);
+  const y = travelFraction(rect.top, area.top, area.height, rect.height);
+  const anchor: FloatingChatAnchor = {
+    vertical: y === null ? byPointer.vertical : y > 0.5 ? 'bottom' : 'top',
+    horizontal: x === null ? byPointer.horizontal : x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : 'center',
+  };
+  const base = floatingChatAnchorRect(anchor, rect, area);
+  const dx = Math.round(rect.left - base.left);
+  const dy = Math.round(rect.top - base.top);
+  return {
+    anchor,
+    offset: {
+      x: anchor.horizontal === 'center' ? dx : Math.max(0, anchor.horizontal === 'right' ? -dx : dx),
+      y: Math.max(0, anchor.vertical === 'bottom' ? -dy : dy),
+    },
+  };
 }
 
 export function nearestFloatingChatAnchor(
@@ -126,6 +177,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 function finitePositive(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
@@ -133,6 +188,7 @@ function finitePositive(value: unknown): number | undefined {
 export function parseFloatingChatLayout(raw: unknown): FloatingChatLayout {
   if (!isRecord(raw)) return FLOATING_CHAT_DEFAULT;
   const anchor = isRecord(raw.anchor) ? raw.anchor : {};
+  const offset = isRecord(raw.offset) ? raw.offset : {};
   const size = isRecord(raw.size) ? raw.size : {};
   return {
     state: STATES.find((s) => s === raw.state) ?? FLOATING_CHAT_DEFAULT.state,
@@ -141,6 +197,7 @@ export function parseFloatingChatLayout(raw: unknown): FloatingChatLayout {
       vertical: VERTICALS.find((v) => v === anchor.vertical) ?? FLOATING_CHAT_DEFAULT.anchor.vertical,
       horizontal: HORIZONTALS.find((h) => h === anchor.horizontal) ?? FLOATING_CHAT_DEFAULT.anchor.horizontal,
     },
+    offset: { x: finite(offset.x) ?? 0, y: finite(offset.y) ?? 0 },
     size: {
       width: finitePositive(size.width) ?? FLOATING_CHAT_DEFAULT.size.width,
       height: finitePositive(size.height) ?? FLOATING_CHAT_DEFAULT.size.height,

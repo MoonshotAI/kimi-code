@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';
-import { browserChatLayerDropAnchor, browserChatLayerRect, browserChatLayerUpdate, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
+import { browserChatLayerDropPlacement, browserChatLayerRect, browserChatLayerUpdate, interpolateRect } from '../../src/renderer/composables/useBrowserChatLayer';
 
 const area = { left: 600, top: 40, width: 800, height: 700 };
 
@@ -89,14 +89,14 @@ describe('browser chat layer bounds', () => {
     const grab = (rect: typeof tallTop) => ({ startX: rect.left + 200, startY: rect.top + 20, startRect: rect, offsetX: 200, offsetY: 20 });
 
     it('docks a tall open card to the bottom when the pointer is released in the lower half', () => {
-      expect(browserChatLayerDropAnchor(grab(tallTop), { x: 1350, y: 700 }, area))
+      expect(browserChatLayerDropPlacement(grab(tallTop), { x: 1350, y: 700 }, area).anchor)
         .toEqual({ vertical: 'bottom', horizontal: 'right' });
-      expect(browserChatLayerDropAnchor(grab(tallTop), { x: 1000, y: 600 }, area))
+      expect(browserChatLayerDropPlacement(grab(tallTop), { x: 1000, y: 600 }, area).anchor)
         .toEqual({ vertical: 'bottom', horizontal: 'center' });
     });
 
     it('docks a bottom card to the top when the pointer is released in the upper half', () => {
-      expect(browserChatLayerDropAnchor(grab(tallBottom), { x: 1350, y: 100 }, area))
+      expect(browserChatLayerDropPlacement(grab(tallBottom), { x: 1350, y: 100 }, area).anchor)
         .toEqual({ vertical: 'top', horizontal: 'right' });
     });
 
@@ -104,24 +104,24 @@ describe('browser chat layer bounds', () => {
       const nearlyFull = { left: 790, top: 56, width: 420, height: 660 };
       const pointer = { x: nearlyFull.left + 200, y: nearlyFull.top + 20 + 30 };
       expect(pointer.y).toBeLessThan(area.top + area.height / 2);
-      expect(browserChatLayerDropAnchor(grab(nearlyFull), pointer, area))
+      expect(browserChatLayerDropPlacement(grab(nearlyFull), pointer, area).anchor)
         .toEqual({ vertical: 'bottom', horizontal: 'center' });
     });
 
     it('docks a wide card to the side it was dragged against, though the pointer stays in the middle third', () => {
       const wide = { left: 650, top: 56, width: 700, height: 300 };
       const session = { startX: wide.left + 350, startY: wide.top + 20, startRect: wide, offsetX: 350, offsetY: 20 };
-      expect(browserChatLayerDropAnchor(session, { x: session.startX - 60, y: session.startY }, area))
+      expect(browserChatLayerDropPlacement(session, { x: session.startX - 60, y: session.startY }, area).anchor)
         .toEqual({ vertical: 'top', horizontal: 'left' });
-      expect(browserChatLayerDropAnchor(session, { x: session.startX + 60, y: session.startY }, area))
+      expect(browserChatLayerDropPlacement(session, { x: session.startX + 60, y: session.startY }, area).anchor)
         .toEqual({ vertical: 'top', horizontal: 'right' });
     });
 
     it('falls back to the pointer when the card fills the area and cannot move', () => {
       const full = { left: area.left, top: area.top, width: area.width, height: area.height };
-      expect(browserChatLayerDropAnchor(grab(full), { x: 1350, y: 600 }, area))
+      expect(browserChatLayerDropPlacement(grab(full), { x: 1350, y: 600 }, area).anchor)
         .toEqual({ vertical: 'bottom', horizontal: 'right' });
-      expect(browserChatLayerDropAnchor(grab(full), { x: 650, y: 100 }, area))
+      expect(browserChatLayerDropPlacement(grab(full), { x: 650, y: 100 }, area).anchor)
         .toEqual({ vertical: 'top', horizontal: 'left' });
     });
 
@@ -132,9 +132,33 @@ describe('browser chat layer bounds', () => {
       ] as const;
       for (const start of [tallTop, tallBottom]) {
         for (const [x, y, vertical, horizontal] of spots) {
-          expect(browserChatLayerDropAnchor(grab(start), { x: x, y: y }, area)).toEqual({ vertical, horizontal });
+          expect(browserChatLayerDropPlacement(grab(start), { x: x, y: y }, area).anchor).toEqual({ vertical, horizontal });
         }
       }
+    });
+  });
+
+  describe('dropped position', () => {
+    const card = { left: 616, top: 56, width: 420, height: 300 };
+    const grab = { startX: card.left + 200, startY: card.top + 20, startRect: card, offsetX: 200, offsetY: 20 };
+
+    it('keeps the card where it was dropped instead of snapping it to the anchor', () => {
+      const placement = browserChatLayerDropPlacement(grab, { x: grab.startX + 130, y: grab.startY + 90 }, area);
+      expect(placement).toEqual({ anchor: { vertical: 'top', horizontal: 'center' }, offset: { x: -44, y: 90 } });
+      expect(browserChatLayerRect({ layout: layout({ ...placement, size: { width: 420, height: 300 } }), area, collapsedHeight: 60 }))
+        .toEqual({ left: 746, top: 146, width: 420, height: 300 });
+    });
+
+    it('measures the offset from the anchored edges, so a bottom-right card keeps its distance from that corner', () => {
+      const placement = browserChatLayerDropPlacement(grab, { x: grab.startX + 300, y: grab.startY + 300 }, area);
+      expect(placement.anchor).toEqual({ vertical: 'bottom', horizontal: 'right' });
+      expect(placement.offset).toEqual({ x: 48, y: 68 });
+      const collapsed = browserChatLayerRect({ layout: layout({ ...placement, state: 'collapsed', size: { width: 420, height: 300 } }), area, collapsedHeight: 60 });
+      expect(collapsed.top + collapsed.height).toBe(40 + 700 - 16 - 68);
+    });
+
+    it('snaps to the margin when dropped against an edge', () => {
+      expect(browserChatLayerDropPlacement(grab, { x: grab.startX - 200, y: grab.startY - 200 }, area).offset).toEqual({ x: 0, y: 0 });
     });
   });
 });
