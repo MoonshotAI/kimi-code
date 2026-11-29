@@ -199,7 +199,8 @@ function isSameSection(
     existing.toToml === options.toToml &&
     deepEqual(existing.defaultValue, options.defaultValue) &&
     deepEqual(existing.deprecations, options.deprecations) &&
-    existing.collectDiagnostics === options.collectDiagnostics
+    existing.collectDiagnostics === options.collectDiagnostics &&
+    existing.salvageInvalid === options.salvageInvalid
   );
 }
 
@@ -298,6 +299,7 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
       toToml: options.toToml,
       deprecations: options.deprecations,
       collectDiagnostics: options.collectDiagnostics,
+      salvageInvalid: options.salvageInvalid,
     });
     this._onDidRegisterSection.fire({ domain });
   }
@@ -773,6 +775,22 @@ export class ConfigService extends Disposable implements IConfigService {
       try {
         validated[domain] = this.registry.validate(domain, value);
       } catch (error) {
+        const section = this.registry.getSection(domain);
+        if (section?.salvageInvalid !== undefined) {
+          let reported = false;
+          const salvaged = section.salvageInvalid(value, (message) => {
+            reported = true;
+            this.pushDiagnostic({ domain, severity: 'warning', message });
+          });
+          if (reported) {
+            try {
+              validated[domain] = this.registry.validate(domain, salvaged);
+              continue;
+            } catch {
+              validated[domain] = undefined;
+            }
+          }
+        }
         if (Object.prototype.hasOwnProperty.call(previous, domain)) {
           validated[domain] = previous[domain];
         }

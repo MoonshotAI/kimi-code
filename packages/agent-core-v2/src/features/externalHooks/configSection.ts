@@ -30,7 +30,25 @@ export const hooksToToml = (value: unknown, _rawSnake: unknown): unknown => {
   return value.map((hook) => (isPlainObject(hook) ? plainObjectToToml(hook, undefined) : hook));
 };
 
+function salvageHooksConfig(
+  value: unknown,
+  report: (message: string) => void,
+): unknown {
+  if (!Array.isArray(value)) return value;
+  const kept: unknown[] = [];
+  for (const [index, entry] of value.entries()) {
+    const parsed = HookDefSchema.safeParse(entry);
+    if (parsed.success) {
+      kept.push(entry);
+    } else {
+      report(`Ignored invalid hook entry at index ${index}: ${parsed.error.message}`);
+    }
+  }
+  return kept;
+}
+
 registerConfigSection(HOOKS_SECTION, HooksConfigSchema, {
   fromToml: hooksFromToml,
   toToml: hooksToToml,
+  salvageInvalid: salvageHooksConfig,
 });

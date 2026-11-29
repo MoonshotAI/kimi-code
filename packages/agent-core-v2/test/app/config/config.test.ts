@@ -3344,4 +3344,43 @@ describe('ConfigService persistence guards', () => {
 
     disposables.dispose();
   });
+
+  it('keeps valid permission rules and hooks when a single entry in the section is invalid', async () => {
+    const { config, disposables } = await createGuardedConfig(
+      [
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = "Bash(rm *)"',
+        '',
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = ""',
+        '',
+        '[[hooks]]',
+        'event = "PreToolUse"',
+        'matcher = "Bash"',
+        'command = "exit 2"',
+        '',
+        '[[hooks]]',
+        'event = "PreToolUse"',
+        'command = ""',
+        '',
+      ].join('\n'),
+    );
+
+    const permission = config.get<{ rules?: Array<{ decision: string; pattern: string }> }>('permission');
+    expect(permission?.rules).toEqual([
+      expect.objectContaining({ decision: 'deny', pattern: 'Bash(rm *)' }),
+    ]);
+
+    const hooks = config.get<Array<{ event: string; matcher?: string; command: string }>>('hooks');
+    expect(hooks).toEqual([
+      expect.objectContaining({ event: 'PreToolUse', matcher: 'Bash', command: 'exit 2' }),
+    ]);
+
+    expect(config.diagnostics().some((d) => d.domain === 'permission' && d.severity === 'warning')).toBe(true);
+    expect(config.diagnostics().some((d) => d.domain === 'hooks' && d.severity === 'warning')).toBe(true);
+
+    disposables.dispose();
+  });
 });

@@ -152,9 +152,27 @@ export const permissionToToml = (value: unknown, rawSnake: unknown): unknown => 
   return out;
 };
 
+function salvagePermissionConfig(
+  value: unknown,
+  report: (message: string) => void,
+): unknown {
+  if (!isPlainObject(value) || !Array.isArray(value['rules'])) return value;
+  const kept: unknown[] = [];
+  for (const [index, entry] of value['rules'].entries()) {
+    const parsed = PermissionRuleSchema.safeParse(entry);
+    if (parsed.success) {
+      kept.push(entry);
+    } else {
+      report(`Ignored invalid permission rule at index ${index}: ${parsed.error.message}`);
+    }
+  }
+  return { ...value, rules: kept };
+}
+
 registerConfigSection(PERMISSION_SECTION, PermissionConfigSchema, {
   fromToml: permissionFromToml,
   toToml: permissionToToml,
   env: permissionEnvBindings,
   stripEnv: stripPermissionEnv,
+  salvageInvalid: salvagePermissionConfig,
 });
