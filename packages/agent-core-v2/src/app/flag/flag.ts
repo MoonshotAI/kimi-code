@@ -22,7 +22,6 @@ export const EXPERIMENTAL_SECTION = 'experimental';
 export const BETA_MASTER_CONFIG_KEY = 'beta';
 export const LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS: ReadonlySet<string> = new Set([
   'notify_user',
-  'wait_for',
 ]);
 
 export const ExperimentalBucketSchema = z.record(z.string(), z.boolean());
