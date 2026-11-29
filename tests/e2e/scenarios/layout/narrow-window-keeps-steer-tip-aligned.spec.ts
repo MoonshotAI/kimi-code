@@ -1,4 +1,4 @@
-import { bash, held, say } from '@moonshot-ai/testkit/model';
+import { bash, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -12,11 +12,15 @@ scenario(
     const watcher = "printf 'wat%s\\n' ching; while [ ! -f bg-gate.txt ]; do sleep 0.1; done; printf 'log%s\\n' done";
     const build = "printf 'rea%s\\n' dy; while [ ! -f fg-gate.txt ]; do sleep 0.1; done; printf 'buil%s\\n' t";
     const steered = 'Use the release profile.';
+    const answer = (): ReplyStep => held('answered', say('Built with the release profile.'));
     model.script(
       bash({ command: watcher, description: 'Watch build logs', run_in_background: true }),
       bash({ command: build, description: 'Run the slow build' }),
-      held('answered', say('Built with the release profile.')),
-      held('watcher-done', say('Build logs finished.')),
+      (request) => {
+        if (request.userTextsSinceReply.includes(steered)) return answer();
+        model.script(answer());
+        return say('Finished the build first.');
+      },
     );
 
     await product.resize('narrow');
@@ -29,10 +33,12 @@ scenario(
     await workspace.write('fg-gate.txt', '');
     const answered = await model.hold('answered').reached();
     expect(answered.userTextsSinceReply.at(-1)).toBe(steered);
+    expect(answered.texts('tool').join('\n')).toMatch(/(^|\n)built(\n|$)/);
     model.hold('answered').release();
     await product.waitIdle();
     await product.expectReply('Built with the release profile.');
 
+    model.script(held('watcher-done', say('Build logs finished.')));
     await workspace.write('bg-gate.txt', '');
     await model.hold('watcher-done').reached();
     model.hold('watcher-done').release();
