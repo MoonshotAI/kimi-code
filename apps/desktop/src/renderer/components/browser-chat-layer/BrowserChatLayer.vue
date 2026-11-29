@@ -164,6 +164,40 @@ function onSessionRename(title: string): void {
   send({ type: 'session-rename', title: title.slice(0, 512) });
 }
 
+let hit = false;
+let pressed = false;
+let lastPointer: { x: number; y: number } | null = null;
+
+function interactive(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return target !== document.documentElement && target !== document.body && target.id !== 'app' && !target.classList.contains('bcl-stage');
+}
+
+function reportHit(next: boolean): void {
+  if (next && hit) return;
+  hit = next;
+  send({ type: 'pointer-hit', hit: next });
+}
+
+function onWindowPointer(event: PointerEvent): void {
+  if (event.type === 'pointerdown') pressed = true;
+  else if (event.type === 'pointerup' || event.type === 'pointercancel') pressed = false;
+  lastPointer = { x: event.clientX, y: event.clientY };
+  reportHit(pressed || interactive(event.target));
+}
+
+function onPointerLeave(): void {
+  lastPointer = null;
+  if (!pressed) reportHit(false);
+}
+
+function recheckHit(): void {
+  if (pressed || lastPointer === null) return;
+  reportHit(interactive(document.elementFromPoint(lastPointer.x, lastPointer.y)));
+}
+
+const POINTER_EVENTS = ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'] as const;
+
 function onMenuOpen(open: boolean): void {
   send({ type: 'menu-open', open });
 }
@@ -241,7 +275,11 @@ watch(
   { flush: 'post' },
 );
 
+watch(placement, recheckHit, { flush: 'post' });
+
 onMounted(() => {
+  for (const type of POINTER_EVENTS) window.addEventListener(type, onWindowPointer, true);
+  document.documentElement.addEventListener('mouseleave', onPointerLeave);
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
   bridge?.ready();
@@ -249,6 +287,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  for (const type of POINTER_EVENTS) window.removeEventListener(type, onWindowPointer, true);
+  document.documentElement.removeEventListener('mouseleave', onPointerLeave);
   stopView?.();
   stopCommands?.();
   observer?.disconnect();

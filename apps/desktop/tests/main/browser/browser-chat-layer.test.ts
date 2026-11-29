@@ -23,68 +23,57 @@ const mocks = vi.hoisted(() => {
     once(event: string, cb: (...args: unknown[]) => void): void { this.on(event, cb); }
   }
 
-  class FakeView {
-    webContents = new FakeWebContents();
-    visible = true;
-    bounds = { x: 0, y: 0, width: 0, height: 0 };
-    background = '';
-    setVisible(value: boolean): void { this.visible = value; }
-    setBounds(value: { x: number; y: number; width: number; height: number }): void { this.bounds = value; }
-    setBackgroundColor(value: string): void { this.background = value; }
-    getVisible(): boolean { return this.visible; }
-  }
-
-  class FakeWebContentsView extends FakeView {
-    static instances: FakeWebContentsView[] = [];
+  class FakeLayerWindow {
+    static instances: FakeLayerWindow[] = [];
     options: unknown;
+    webContents = new FakeWebContents();
+    visible = false;
+    focused = false;
+    destroyed = false;
+    ignoring: boolean | null = null;
+    bounds = { x: 0, y: 0, width: 1, height: 1 };
     constructor(options: unknown) {
-      super();
       this.options = options;
-      FakeWebContentsView.instances.push(this);
+      FakeLayerWindow.instances.push(this);
     }
-  }
-
-  class FakeContentView {
-    children: FakeView[] = [];
-    addChildView(view: FakeView, index?: number): void {
-      this.children = this.children.filter((child) => child !== view);
-      const at = index === undefined ? this.children.length : Math.min(index, this.children.length);
-      this.children.splice(at, 0, view);
-    }
-    removeChildView(view: FakeView): void {
-      this.children = this.children.filter((child) => child !== view);
-    }
+    setBounds(value: { x: number; y: number; width: number; height: number }): void { this.bounds = value; }
+    getBounds(): { x: number; y: number; width: number; height: number } { return this.bounds; }
+    setIgnoreMouseEvents(ignore: boolean): void { this.ignoring = ignore; }
+    showInactive(): void { this.visible = true; }
+    hide(): void { this.visible = false; }
+    isFocused(): boolean { return this.focused; }
+    isDestroyed(): boolean { return this.destroyed; }
+    destroy(): void { this.destroyed = true; }
   }
 
   class FakeHost {
-    hostView = new FakeView();
     webContents = new FakeWebContents();
-    contentView = new FakeContentView();
-    focused = true;
+    content = { x: 200, y: 100, width: 1200, height: 800 };
     destroyed = false;
+    focus = vi.fn();
     handlers = new Map<string, Array<(...args: unknown[]) => void>>();
-    constructor() { this.contentView.addChildView(this.hostView); }
-    isFocused(): boolean { return this.focused; }
+    getContentBounds(): { x: number; y: number; width: number; height: number } { return this.content; }
     isDestroyed(): boolean { return this.destroyed; }
+    emit(event: string): void {
+      for (const cb of this.handlers.get(event) ?? []) cb();
+    }
     on(event: string, cb: (...args: unknown[]) => void): void {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb]);
     }
     once(event: string, cb: (...args: unknown[]) => void): void { this.on(event, cb); }
   }
 
-  return { FakeView, FakeWebContentsView, FakeHost, overlayViews: new Set<unknown>(), registerAppWebContents: vi.fn() };
+  return { FakeLayerWindow, FakeHost, cursor: { x: 0, y: 0 }, registerAppWebContents: vi.fn() };
 });
 
 vi.mock('electron', () => ({
   app: { isPackaged: true },
-  WebContentsView: mocks.FakeWebContentsView,
+  BrowserWindow: mocks.FakeLayerWindow,
+  screen: { getCursorScreenPoint: () => mocks.cursor },
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: vi.fn() } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: () => undefined }));
 vi.mock('../../../src/main/server/server-auth', () => ({ registerAppWebContents: mocks.registerAppWebContents }));
-vi.mock('../../../src/main/browser/browser-overlay', () => ({
-  isBrowserOverlayView: (view: unknown) => mocks.overlayViews.has(view),
-}));
 
 import type { BrowserChatLayerUpdate } from '../../../src/shared/browser-chat-layer';
 import type { MainWindow } from '../../../src/main/window/main-window';
@@ -104,18 +93,13 @@ const view: BrowserChatLayerUpdate['view'] = {
   frame: { left: 0, top: 0, width: 400, height: 500 },
 };
 
-function order(host: InstanceType<typeof mocks.FakeHost>, named: Record<string, unknown>): string[] {
-  return host.contentView.children.map((child) => Object.entries(named).find(([, value]) => value === child)?.[0] ?? '?');
-}
-
 function update(visible: boolean, bounds = { x: 100, y: 80, width: 400, height: 500 }): BrowserChatLayerUpdate {
   return { visible, bounds, view };
 }
 
 async function setup() {
   vi.resetModules();
-  mocks.FakeWebContentsView.instances = [];
-  mocks.overlayViews.clear();
+  mocks.FakeLayerWindow.instances = [];
   const layer = await import('../../../src/main/browser/browser-chat-layer');
   const host = new mocks.FakeHost();
   layer.attachBrowserChatLayerWindow(host as unknown as MainWindow);
@@ -128,30 +112,79 @@ describe('browser chat layer view', () => {
   it('creates no view until the host asks to show it', async () => {
     const { layer } = await setup();
     layer.setBrowserChatLayer(update(false));
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(0);
+    expect(mocks.FakeLayerWindow.instances).toHaveLength(0);
   });
 
-  it('loads a transparent sandboxed view and shows it only once the layer page is ready', async () => {
+  it('loads a transparent, sandboxed child window over the host and shows it without focus once the layer page is ready', async () => {
     const { layer, host } = await setup();
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
-    expect(created.options).toMatchObject({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    expect(created.background).toBe('#00000000');
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    expect(created.options).toMatchObject({
+      parent: host,
+      transparent: true,
+      frame: false,
+      show: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    expect(created.ignoring).toBe(true);
     expect(mocks.registerAppWebContents).toHaveBeenCalledWith(created.webContents);
     expect(created.webContents.loadURL).toHaveBeenCalledWith('app://renderer/browser-chat-layer.html');
     expect(created.visible).toBe(false);
 
     layer.markBrowserChatLayerReady(created.webContents as never);
     expect(created.visible).toBe(true);
-    expect(created.bounds).toEqual({ x: 100, y: 80, width: 400, height: 500 });
+    expect(created.bounds).toEqual({ x: 300, y: 180, width: 400, height: 500 });
     expect(created.webContents.send).toHaveBeenLastCalledWith('kimi:browser-chat-layer-view', view);
-    expect(host.contentView.children.at(-1)).toBe(created);
+  });
+
+  it('follows the host window when it moves', async () => {
+    const { layer, host } = await setup();
+    layer.setBrowserChatLayer(update(true));
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    host.content = { ...host.content, x: 260, y: 140 };
+    host.emit('move');
+    expect(created.bounds).toEqual({ x: 360, y: 220, width: 400, height: 500 });
+  });
+
+  it('lets clicks through to the page except while the cursor is over the card or a layer menu is open', async () => {
+    vi.useFakeTimers();
+    try {
+      const { layer, host } = await setup();
+      layer.setBrowserChatLayer({ visible: true, bounds: { x: 100, y: 80, width: 800, height: 600 }, view: { ...view, frame: { left: 380, top: 20, width: 400, height: 500 } } });
+      const created = mocks.FakeLayerWindow.instances[0]!;
+      layer.markBrowserChatLayerReady(created.webContents as never);
+      mocks.cursor.x = 300 + 100;
+      mocks.cursor.y = 180 + 100;
+      vi.advanceTimersByTime(50);
+      expect(created.ignoring).toBe(true);
+
+      mocks.cursor.x = 300 + 380 + 10;
+      vi.advanceTimersByTime(50);
+      expect(created.ignoring).toBe(false);
+
+      mocks.cursor.x = 300 + 100;
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: false });
+      expect(created.ignoring).toBe(true);
+      expect(host.webContents.send).not.toHaveBeenCalledWith('kimi:browser-chat-layer-event', expect.objectContaining({ type: 'pointer-hit' }));
+
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: true });
+      expect(created.ignoring).toBe(false);
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: false });
+      expect(created.ignoring).toBe(false);
+      expect(host.webContents.send).toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'menu-open', open: true });
+
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: false });
+      expect(created.ignoring).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reloads the layer page when the page leaves it, hiding the stray page until it is ready again', async () => {
     const { layer } = await setup();
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     layer.markBrowserChatLayerReady(created.webContents as never);
     const emit = (event: string, url: string) => {
       for (const cb of created.webContents.handlers.get(event) ?? []) cb({}, url);
@@ -171,7 +204,7 @@ describe('browser chat layer view', () => {
   it('sends host commands to the layer only once its page is ready', async () => {
     const { layer } = await setup();
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     const command = { method: 'focusComposer' as const, args: [] };
     layer.sendBrowserChatLayerCommand(command);
     expect(created.webContents.send).not.toHaveBeenCalledWith('kimi:browser-chat-layer-command', command);
@@ -184,57 +217,30 @@ describe('browser chat layer view', () => {
     const { layer } = await setup();
     layer.setBrowserChatLayerLaunchUrl('app://renderer/index.html?kimi_origin=http%3A%2F%2F127.0.0.1%3A5000');
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     expect(created.webContents.loadURL).toHaveBeenCalledWith('app://renderer/browser-chat-layer.html?kimi_origin=http%3A%2F%2F127.0.0.1%3A5000');
-  });
-
-  it('stacks above browser pages and below the browser menu overlay', async () => {
-    const { layer, host } = await setup();
-    const page = new mocks.FakeView();
-    const overlay = new mocks.FakeView();
-    mocks.overlayViews.add(overlay);
-    host.contentView.addChildView(page);
-    host.contentView.addChildView(overlay);
-    layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
-    layer.markBrowserChatLayerReady(created.webContents as never);
-    expect(order(host, { host: host.hostView, page, created, overlay })).toEqual(['host', 'page', 'created', 'overlay']);
-
-    const another = new mocks.FakeView();
-    host.contentView.addChildView(another, 1);
-    layer.setBrowserChatLayer(update(true, { x: 110, y: 80, width: 400, height: 500 }));
-    expect(order(host, { host: host.hostView, another, page, created, overlay })).toEqual(['host', 'another', 'page', 'created', 'overlay']);
-  });
-
-  it('raises itself back above a view that was added on top of it', async () => {
-    const { layer, host } = await setup();
-    layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
-    layer.markBrowserChatLayerReady(created.webContents as never);
-    const page = new mocks.FakeView();
-    host.contentView.addChildView(page);
-    layer.setBrowserChatLayer(update(true, { x: 110, y: 80, width: 400, height: 500 }));
-    expect(order(host, { host: host.hostView, page, created })).toEqual(['host', 'page', 'created']);
   });
 
   it('scales host CSS pixels by the host zoom and matches the layer zoom to it', async () => {
     const { layer, host } = await setup();
     host.webContents.zoom = 1.25;
     layer.setBrowserChatLayer(update(true, { x: 10, y: 20, width: 100, height: 50 }));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     layer.markBrowserChatLayerReady(created.webContents as never);
     expect(created.webContents.setZoomFactor).toHaveBeenCalledWith(1.25);
-    expect(created.bounds).toEqual({ x: 12, y: 25, width: 126, height: 63 });
+    expect(created.bounds).toEqual({ x: 212, y: 125, width: 126, height: 63 });
   });
 
   it('returns focus to the host when it hides while focused', async () => {
     const { layer, host } = await setup();
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     layer.markBrowserChatLayerReady(created.webContents as never);
-    created.webContents.focused = true;
+    created.focused = true;
     layer.setBrowserChatLayer(update(false));
     expect(created.visible).toBe(false);
+    expect(created.ignoring).toBe(true);
+    expect(host.focus).toHaveBeenCalledOnce();
     expect(host.webContents.focus).toHaveBeenCalledOnce();
   });
 
@@ -242,7 +248,7 @@ describe('browser chat layer view', () => {
     const { layer, host } = await setup();
     host.webContents.zoom = 2;
     layer.setBrowserChatLayer(update(true));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     layer.forwardBrowserChatLayerEvent(host.webContents as never, { type: 'minimize' });
     expect(host.webContents.send).not.toHaveBeenCalled();
     layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-move', x: 400, y: 300 });
@@ -260,7 +266,7 @@ describe('browser chat layer view', () => {
       view: { ...view, viewport: { width, height } },
     });
     layer.setBrowserChatLayer(wide(1200, 500));
-    const created = mocks.FakeWebContentsView.instances[0]!;
+    const created = mocks.FakeLayerWindow.instances[0]!;
     layer.markBrowserChatLayerReady(created.webContents as never);
     expect(created.webContents.enableDeviceEmulation).toHaveBeenLastCalledWith(
       expect.objectContaining({ viewSize: { width: 1800, height: 750 }, scale: 1, screenPosition: 'desktop' }),

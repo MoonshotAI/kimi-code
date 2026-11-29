@@ -53,40 +53,33 @@ describe('browser chat layer bounds', () => {
     };
     const card = { left: 620.4, top: 60.6, width: 420, height: 560 };
 
-    it('sizes the view to the card plus the resize grips that stick out of its edges', () => {
-      expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, layoutWidth: 0, view })).toEqual({
-        visible: true,
-        bounds: { x: 617, y: 58, width: 426, height: 566 },
-        view: { ...view, origin: { x: 617, y: 58 }, viewport: { width: 426, height: 566 }, size: { width: 426, height: 566 }, frame: { left: 3, top: 3, width: 420, height: 560 } },
-      });
-    });
-
-    it('sizes the view to the minimized button alone, since it has no resize grips', () => {
-      const button = { left: 1340, top: 684, width: 40, height: 40 };
-      expect(browserChatLayerUpdate({ active: true, card: button, area, overlay: false, layoutWidth: 0, view: { ...view, mode: 'button' } }).view)
-        .toMatchObject({ origin: { x: 1340, y: 684 }, size: { width: 40, height: 40 }, frame: { left: 0, top: 0, width: 40, height: 40 } });
-    });
-
-    it('covers the whole browser viewport while the card is resized, keeping the card where it was', () => {
-      expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 0, view })).toEqual({
+    it('covers the whole browser viewport and places the card inside it, whatever the card is doing', () => {
+      expect(browserChatLayerUpdate({ active: true, card, area, layoutWidth: 0, view })).toEqual({
         visible: true,
         bounds: { x: 600, y: 40, width: 800, height: 700 },
         view: { ...view, origin: { x: 600, y: 40 }, viewport: { width: 800, height: 700 }, size: { width: 800, height: 700 }, frame: { left: 20, top: 21, width: 420, height: 560 } },
       });
+      const moved = { left: 900, top: 300, width: 300, height: 200 };
+      expect(browserChatLayerUpdate({ active: true, card: moved, area, layoutWidth: 0, view: { ...view, mode: 'button' } })).toMatchObject({
+        bounds: { x: 600, y: 40, width: 800, height: 700 },
+        view: { frame: { left: 300, top: 260, width: 300, height: 200 } },
+      });
+    });
+
+    it('falls back to the card bounds while the browser viewport is unknown', () => {
+      expect(browserChatLayerUpdate({ active: true, card, area: null, layoutWidth: 0, view }).bounds).toEqual({ x: 620, y: 61, width: 420, height: 560 });
     });
 
     it('lays the page out as wide as the host window, so it matches the host layout whatever the view size', () => {
-      expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, layoutWidth: 1400.4, view }).view.viewport)
-        .toEqual({ width: 1400, height: 566 });
-      expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 1400, view }).view.viewport)
+      expect(browserChatLayerUpdate({ active: true, card, area, layoutWidth: 1400.4, view }).view.viewport)
         .toEqual({ width: 1400, height: 700 });
-      expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 300, view }).view.viewport)
+      expect(browserChatLayerUpdate({ active: true, card, area, layoutWidth: 300, view }).view.viewport)
         .toEqual({ width: 800, height: 700 });
     });
 
     it('hides the view when the layer is inactive or there is no card', () => {
-      expect(browserChatLayerUpdate({ active: false, card, area, overlay: true, layoutWidth: 0, view }).visible).toBe(false);
-      expect(browserChatLayerUpdate({ active: true, card: null, area, overlay: false, layoutWidth: 0, view }).visible).toBe(false);
+      expect(browserChatLayerUpdate({ active: false, card, area, layoutWidth: 0, view }).visible).toBe(false);
+      expect(browserChatLayerUpdate({ active: true, card: null, area, layoutWidth: 0, view }).visible).toBe(false);
     });
   });
 

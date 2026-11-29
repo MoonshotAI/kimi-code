@@ -110,4 +110,16 @@ describe('browser chat layer events', () => {
       expect.objectContaining({ type: 'resize-start', handle: { x: 'right' } }),
     ]);
   });
+
+  it('tells main whether the pointer is over the card, so clicks elsewhere reach the page', async () => {
+    const sent = await mountLayer();
+    const hits = () => sent.filter((item) => item.type === 'pointer-hit');
+    const move = (target: Element) => target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    move(document.querySelector('.bcl-card .fcc-resize')!);
+    expect(hits()).toEqual([{ type: 'pointer-hit', hit: true }]);
+    move(document.querySelector('.bcl-card .fcc-resize')!);
+    expect(hits()).toHaveLength(1);
+    move(document.querySelector('.bcl-stage')!);
+    expect(hits().at(-1)).toEqual({ type: 'pointer-hit', hit: false });
+  });
 });

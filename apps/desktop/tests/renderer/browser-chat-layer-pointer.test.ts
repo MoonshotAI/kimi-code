@@ -96,41 +96,38 @@ describe('browser chat layer pointer handling', () => {
     expect(layout.value).toMatchObject({ state: 'open', anchor: { vertical: 'bottom', horizontal: 'left' } });
   });
 
-  it('moves the card-sized view with the card while it is dragged and never resizes it', async () => {
+  it('keeps the view over the browser area and moves only the card inside it while it is dragged', async () => {
     await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
     const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
-    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number; width: number; height: number }; view: { origin: { x: number; y: number } } };
-    const size = { width: last().bounds.width, height: last().bounds.height };
-    expect(last().bounds).toMatchObject({ x: 233, y: 111 });
+    const last = () => set.mock.calls.at(-1)![0] as { bounds: unknown; view: { frame: { left: number; top: number } } };
+    const browserArea = { x: 220, y: 98, width: 915, height: 819 };
+    expect(last().bounds).toEqual(browserArea);
+    expect(last().view.frame).toMatchObject({ left: 16, top: 16 });
     press(436, 134);
-    await nextTick();
-    expect(last().bounds).toMatchObject({ x: 233, y: 111, ...size });
     emit({ type: 'pointer-move', x: 600, y: 300 });
     await nextTick();
-    expect(last()).toMatchObject({ bounds: { x: 397, y: 277, ...size }, view: { origin: { x: 397, y: 277 } } });
+    expect(last().bounds).toEqual(browserArea);
+    expect(last().view.frame).toMatchObject({ left: 180, top: 182 });
     release(600, 300);
     await nextTick();
-    expect(last().view.origin).toEqual({ x: last().bounds.x, y: last().bounds.y });
-    expect(set.mock.calls.every(([update]) => {
-      const { width, height } = (update as { bounds: { width: number; height: number } }).bounds;
-      return width === size.width && height === size.height;
-    })).toBe(true);
+    expect(set.mock.calls.every(([update]) => JSON.stringify((update as { bounds: unknown }).bounds) === JSON.stringify(browserArea))).toBe(true);
   });
 
-  it('covers the browser area only while the card is being resized', async () => {
+  it('resizes the card inside the view without ever resizing the view', async () => {
     await mountLayer({ state: 'open', anchor: { vertical: 'top', horizontal: 'left' } });
     const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
-    const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number; width: number; height: number } };
+    const last = () => set.mock.calls.at(-1)![0] as { bounds: unknown; view: { frame: { width: number } } };
+    const before = last().view.frame.width;
     emit({ type: 'resize-start', x: 656, y: 400, handle: { x: 'right' } });
+    emit({ type: 'pointer-move', x: 716, y: 400 });
     await nextTick();
-    expect(last().bounds).toEqual({ x: 220, y: 98, width: 915, height: 819 });
-    release(700, 400);
+    expect(last().view.frame.width).toBe(before + 60);
+    release(716, 400);
     await nextTick();
-    expect(last().bounds).toMatchObject({ x: 233, y: 111 });
-    expect(last().bounds.width).not.toBe(915);
+    expect(set.mock.calls.every(([update]) => (update as { bounds: { width: number } }).bounds.width === 915)).toBe(true);
   });
 
-  it('opens a collapsed card instead of growing the view when a menu or composer popup opens', async () => {
+  it('opens a collapsed card when a menu or composer popup opens, leaving the view as it is', async () => {
     for (const event of [{ type: 'menu-open', open: true }, { type: 'pane-state', composerEmpty: true, insertable: true, popupOpen: true }] as const) {
       const layout = await mountLayer({ state: 'collapsed', anchor: { vertical: 'bottom', horizontal: 'left' } });
       const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
@@ -138,7 +135,7 @@ describe('browser chat layer pointer handling', () => {
       emit(event);
       await nextTick();
       expect(layout.value.state).toBe('open');
-      for (const [update] of set.mock.calls) expect((update as { bounds: { width: number } }).bounds.width).toBe(426);
+      for (const [update] of set.mock.calls) expect((update as { bounds: { width: number } }).bounds.width).toBe(915);
       app?.unmount();
       app = undefined;
     }

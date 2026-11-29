@@ -1,5 +1,5 @@
-import { app, WebContentsView } from 'electron';
-import type { Rectangle, View, WebContents } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
+import type { Rectangle, WebContents } from 'electron';
 import { join } from 'node:path';
 
 import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUpdate } from '../../shared/browser-chat-layer';
@@ -8,15 +8,21 @@ import { log } from '../diagnostics/log';
 import { registerAppWebContents } from '../server/server-auth';
 import { IPC } from '../ipc/ipc-channels';
 import type { MainWindow } from '../window/main-window';
-import { isBrowserOverlayView } from './browser-overlay';
 
 interface BrowserChatLayerEntry {
   host: MainWindow;
-  view: WebContentsView;
+  window: BrowserWindow;
   ready: boolean;
   visible: boolean;
+  hit: boolean;
+  menuOpen: boolean;
+  card: Rectangle | null;
   layout: { width: number; height: number } | null;
 }
+
+const CARD_HIT_MARGIN = 4;
+const CURSOR_POLL_MS = 16;
+let cursorPoll: ReturnType<typeof setInterval> | null = null;
 
 let hostWindow: MainWindow | null = null;
 let entry: BrowserChatLayerEntry | null = null;
@@ -62,7 +68,7 @@ function scaledBounds(bounds: BrowserChatLayerUpdate['bounds'], zoom: number): R
 function liveEntry(): BrowserChatLayerEntry | null {
   const current = entry;
   if (current === null) return null;
-  if (current.host.isDestroyed() || current.view.webContents.isDestroyed()) {
+  if (current.host.isDestroyed() || current.window.isDestroyed() || current.window.webContents.isDestroyed()) {
     destroyEntry();
     return null;
   }
@@ -73,8 +79,8 @@ function destroyEntry(): void {
   const current = entry;
   entry = null;
   if (current === null) return;
-  if (!current.host.isDestroyed()) current.host.contentView.removeChildView(current.view);
-  if (!current.view.webContents.isDestroyed()) current.view.webContents.close();
+  syncCursorPoll(null);
+  if (!current.window.isDestroyed()) current.window.destroy();
 }
 
 function ensureEntry(): BrowserChatLayerEntry | null {
@@ -82,7 +88,22 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   if (existing !== null) return existing;
   const host = hostWindow;
   if (host === null || host.isDestroyed()) return null;
-  const view = new WebContentsView({
+  const layerWindow = new BrowserWindow({
+    parent: host,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    roundedCorners: false,
+    backgroundColor: '#00000000',
+    width: 1,
+    height: 1,
     webPreferences: {
       preload: join(__dirname, 'browser-chat-layer-preload.cjs'),
       contextIsolation: true,
@@ -90,34 +111,31 @@ function ensureEntry(): BrowserChatLayerEntry | null {
       sandbox: true,
     },
   });
-  registerAppWebContents(view.webContents);
-  view.setBackgroundColor('#00000000');
-  view.setVisible(false);
-  view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-  host.contentView.addChildView(view);
-  const created: BrowserChatLayerEntry = { host, view, ready: false, visible: false, layout: null };
+  registerAppWebContents(layerWindow.webContents);
+  layerWindow.setIgnoreMouseEvents(true);
+  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, card: null, layout: null };
   entry = created;
   const initialUrl = layerUrl();
-  view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  view.webContents.on('will-navigate', (event, url) => {
+  layerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  layerWindow.webContents.on('will-navigate', (event, url) => {
     if (url !== initialUrl) event.preventDefault();
   });
   const resetStrayPage = (_event: unknown, url: string): void => {
     if (entry !== created || new URL(url).pathname === new URL(initialUrl).pathname) return;
     created.ready = false;
     created.visible = false;
-    view.setVisible(false);
-    void view.webContents.loadURL(initialUrl).catch(() => undefined);
+    layerWindow.hide();
+    void layerWindow.webContents.loadURL(initialUrl).catch(() => undefined);
   };
-  view.webContents.on('did-navigate', resetStrayPage);
-  view.webContents.on('did-navigate-in-page', resetStrayPage);
-  view.webContents.once('destroyed', () => {
+  layerWindow.webContents.on('did-navigate', resetStrayPage);
+  layerWindow.webContents.on('did-navigate-in-page', resetStrayPage);
+  layerWindow.webContents.once('destroyed', () => {
     if (entry === created) entry = null;
   });
-  view.webContents.on('render-process-gone', () => {
+  layerWindow.webContents.on('render-process-gone', () => {
     if (entry === created) destroyEntry();
   });
-  void view.webContents.loadURL(initialUrl).catch((error: unknown) => {
+  void layerWindow.webContents.loadURL(initialUrl).catch((error: unknown) => {
     log.error(`[kimi-desktop] browser chat layer failed to load: ${String(error)}`);
     if (entry === created) destroyEntry();
   });
@@ -130,10 +148,10 @@ function emulateLayoutWidth(current: BrowserChatLayerEntry, width: number, bound
   if (next?.width === previous?.width && next?.height === previous?.height) return;
   current.layout = next;
   if (next === null) {
-    current.view.webContents.disableDeviceEmulation();
+    current.window.webContents.disableDeviceEmulation();
     return;
   }
-  current.view.webContents.enableDeviceEmulation({
+  current.window.webContents.enableDeviceEmulation({
     screenPosition: 'desktop',
     screenSize: { width: 0, height: 0 },
     viewPosition: { x: 0, y: 0 },
@@ -143,24 +161,17 @@ function emulateLayoutWidth(current: BrowserChatLayerEntry, width: number, bound
   });
 }
 
-function raiseAboveBrowsers(current: BrowserChatLayerEntry): void {
-  const contentView = current.host.contentView;
-  const children = contentView.children;
-  const index = children.indexOf(current.view);
-  const others = children.filter((child) => child !== current.view);
-  const overlayIndex = others.findIndex((child) => isBrowserOverlayView(child));
-  const target = overlayIndex < 0 ? others.length : overlayIndex;
-  if (index === target) return;
-  if (index >= 0) contentView.removeChildView(current.view);
-  contentView.addChildView(current.view, target);
-}
-
 function hide(current: BrowserChatLayerEntry): void {
   if (!current.visible) return;
-  const hadFocus = current.view.webContents.isFocused();
+  const hadFocus = current.window.isFocused();
   current.visible = false;
-  current.view.setVisible(false);
-  if (hadFocus && current.host.isFocused() && !current.host.webContents.isDestroyed()) current.host.webContents.focus();
+  current.window.hide();
+  current.menuOpen = false;
+  setHit(current, false);
+  if (hadFocus && !current.host.isDestroyed() && !current.host.webContents.isDestroyed()) {
+    current.host.focus();
+    current.host.webContents.focus();
+  }
 }
 
 function apply(): void {
@@ -174,25 +185,63 @@ function apply(): void {
   const current = ensureEntry();
   if (current === null) return;
   const zoom = hostZoom(current.host);
-  if (Math.abs(current.view.webContents.getZoomFactor() - zoom) > 0.001) current.view.webContents.setZoomFactor(zoom);
+  if (Math.abs(current.window.webContents.getZoomFactor() - zoom) > 0.001) current.window.webContents.setZoomFactor(zoom);
   const bounds = scaledBounds(update.bounds, zoom);
-  current.view.setBounds(bounds);
+  const content = current.host.getContentBounds();
+  const screen = { x: content.x + bounds.x, y: content.y + bounds.y, width: bounds.width, height: bounds.height };
+  const previous = current.window.getBounds();
+  if (previous.x !== screen.x || previous.y !== screen.y || previous.width !== screen.width || previous.height !== screen.height) {
+    current.window.setBounds(screen);
+  }
   emulateLayoutWidth(current, Math.round(update.view.viewport.width * zoom), bounds);
-  current.view.webContents.send(IPC.browserChatLayerView, update.view);
+  const frame = update.view.frame;
+  current.card = scaledBounds({ x: frame.left, y: frame.top, width: frame.width, height: frame.height }, zoom);
+  current.window.webContents.send(IPC.browserChatLayerView, update.view);
   if (!current.ready) return;
-  raiseAboveBrowsers(current);
   if (!current.visible) {
     current.visible = true;
-    current.view.setVisible(true);
+    current.window.showInactive();
   }
+  syncCursorPoll(current);
 }
 
-export function isBrowserChatLayerView(view: View): boolean {
-  return entry !== null && entry.view === view;
+function cursorOverCard(current: BrowserChatLayerEntry): boolean {
+  const card = current.card;
+  if (card === null) return false;
+  const cursor = screen.getCursorScreenPoint();
+  const origin = current.window.getBounds();
+  const x = cursor.x - origin.x - card.x;
+  const y = cursor.y - origin.y - card.y;
+  return x >= -CARD_HIT_MARGIN && y >= -CARD_HIT_MARGIN && x <= card.width + CARD_HIT_MARGIN && y <= card.height + CARD_HIT_MARGIN;
+}
+
+function syncCursorPoll(current: BrowserChatLayerEntry | null): void {
+  const wanted = current !== null && current.visible && !current.hit;
+  if (!wanted) {
+    if (cursorPoll !== null) clearInterval(cursorPoll);
+    cursorPoll = null;
+    return;
+  }
+  cursorPoll ??= setInterval(() => {
+    const live = liveEntry();
+    if (live === null || !live.visible || live.hit) {
+      syncCursorPoll(live);
+      return;
+    }
+    if (live.menuOpen || cursorOverCard(live)) setHit(live, true);
+  }, CURSOR_POLL_MS);
+}
+
+function setHit(current: BrowserChatLayerEntry, hit: boolean): void {
+  const next = hit || current.menuOpen;
+  if (current.hit === next) return;
+  current.hit = next;
+  current.window.setIgnoreMouseEvents(!next);
+  syncCursorPoll(current);
 }
 
 export function isBrowserChatLayerSender(contents: WebContents): boolean {
-  return entry !== null && entry.view.webContents === contents;
+  return entry !== null && entry.window.webContents === contents;
 }
 
 export function setBrowserChatLayer(update: BrowserChatLayerUpdate): void {
@@ -202,7 +251,7 @@ export function setBrowserChatLayer(update: BrowserChatLayerUpdate): void {
 
 export function markBrowserChatLayerReady(contents: WebContents): void {
   const current = liveEntry();
-  if (current === null || current.view.webContents !== contents) return;
+  if (current === null || current.window.webContents !== contents) return;
   current.ready = true;
   current.layout = null;
   apply();
@@ -210,14 +259,22 @@ export function markBrowserChatLayerReady(contents: WebContents): void {
 
 export function forwardBrowserChatLayerEvent(contents: WebContents, event: BrowserChatLayerEvent): void {
   const current = liveEntry();
-  if (current === null || current.view.webContents !== contents || current.host.webContents.isDestroyed()) return;
+  if (current === null || current.window.webContents !== contents || current.host.webContents.isDestroyed()) return;
+  if (event.type === 'pointer-hit') {
+    setHit(current, event.hit || cursorOverCard(current));
+    return;
+  }
+  if (event.type === 'menu-open') {
+    current.menuOpen = event.open;
+    setHit(current, event.open || cursorOverCard(current));
+  }
   current.host.webContents.send(IPC.browserChatLayerEvent, event);
 }
 
 export function sendBrowserChatLayerCommand(command: BrowserChatLayerCommand): void {
   const current = liveEntry();
   if (current === null || !current.ready) return;
-  current.view.webContents.send(IPC.browserChatLayerCommand, command);
+  current.window.webContents.send(IPC.browserChatLayerCommand, command);
 }
 
 export function attachBrowserChatLayerWindow(win: MainWindow): void {
@@ -229,6 +286,8 @@ export function attachBrowserChatLayerWindow(win: MainWindow): void {
     const current = liveEntry();
     if (current !== null) hide(current);
   });
+  win.on('move', apply);
+  win.on('resize', apply);
   win.once('closed', () => {
     if (hostWindow !== win) return;
     destroyEntry();
