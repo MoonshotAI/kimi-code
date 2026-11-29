@@ -28,7 +28,7 @@ export interface ScrollKeeper {
   restore: (snapshot: ScrollSnapshot | null) => void;
 }
 
-export function keepScrollWhileHidden(hidden: Readonly<Ref<boolean>>, scroll: ScrollKeeper): void {
+export function keepScrollWhileHidden(hidden: Readonly<Ref<boolean>>, scroll: ScrollKeeper): ScrollKeeper {
   let kept: ScrollSnapshot | null = null;
   watch(hidden, (now) => {
     if (now) kept = scroll.snapshot();
@@ -38,6 +38,13 @@ export function keepScrollWhileHidden(hidden: Readonly<Ref<boolean>>, scroll: Sc
     scroll.restore(kept);
     kept = null;
   }, { flush: 'post' });
+  return {
+    snapshot: () => (hidden.value ? kept : scroll.snapshot()),
+    restore: (snapshot) => {
+      if (hidden.value) kept = snapshot;
+      else scroll.restore(snapshot);
+    },
+  };
 }
 
 export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptions) {

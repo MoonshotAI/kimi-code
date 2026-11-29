@@ -285,6 +285,28 @@ watch(
 
 watch(placement, recheckHit, { flush: 'post' });
 
+let scrollReport: number | null = null;
+
+function reportScroll(): void {
+  if (scrollReport !== null) return;
+  scrollReport = requestAnimationFrame(() => {
+    scrollReport = null;
+    const current = view.value;
+    const snapshot = paneRef.value?.scrollSnapshot() ?? null;
+    if (current === null || current.parked || snapshot === null) return;
+    send({ type: 'scroll', sessionId: current.sessionId, snapshot });
+  });
+}
+
+watch(
+  () => view.value?.parked,
+  (parked, wasParked) => {
+    if (parked !== false || wasParked !== true) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => send({ type: 'presented' })));
+  },
+  { flush: 'post' },
+);
+
 function releaseButtonFocus(): void {
   const focused = document.activeElement;
   if (focused instanceof HTMLButtonElement) focused.blur();
@@ -294,6 +316,7 @@ onMounted(() => {
   for (const type of POINTER_EVENTS) window.addEventListener(type, onWindowPointer, true);
   document.documentElement.addEventListener('mouseleave', onPointerLeave);
   window.addEventListener('blur', releaseButtonFocus);
+  document.addEventListener('scroll', reportScroll, true);
   stopView = bridge?.onView((next) => { view.value = next; }) ?? null;
   stopCommands = bridge?.onCommand(runCommand) ?? null;
   bridge?.ready();
@@ -304,6 +327,8 @@ onBeforeUnmount(() => {
   for (const type of POINTER_EVENTS) window.removeEventListener(type, onWindowPointer, true);
   document.documentElement.removeEventListener('mouseleave', onPointerLeave);
   window.removeEventListener('blur', releaseButtonFocus);
+  document.removeEventListener('scroll', reportScroll, true);
+  if (scrollReport !== null) cancelAnimationFrame(scrollReport);
   stopView?.();
   stopCommands?.();
   observer?.disconnect();
@@ -311,7 +336,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="view" class="bcl-stage">
+  <div v-if="view" class="bcl-stage" :class="{ parked: view.parked }">
     <button
       v-if="view.mode === 'button'"
       type="button"
@@ -399,6 +424,9 @@ onBeforeUnmount(() => {
 .bcl-stage {
   position: fixed;
   inset: 0;
+}
+.bcl-stage.parked {
+  visibility: hidden;
 }
 .bcl-card {
   position: absolute;

@@ -870,9 +870,9 @@ const conversationEmpty = computed(() => turns.value.length === 0 && !sessionLoa
 const transcriptHidden = computed(
   () => props.floating === 'collapsed' || (props.floating !== undefined && conversationEmpty.value),
 );
-keepScrollWhileHidden(transcriptHidden, { snapshot: scrollSnapshot, restore: restoreScroll });
+const keptScroll = keepScrollWhileHidden(transcriptHidden, { snapshot: scrollSnapshot, restore: restoreScroll });
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.restore, loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>

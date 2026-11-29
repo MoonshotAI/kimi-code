@@ -52,7 +52,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
 vi.mock('../../src/renderer/components/chat/ConversationPane.vue', () => ({
   default: defineComponent({
     setup(_props, { slots, expose }) {
-      expose({ isComposerEmpty: () => true, hasInsertableComposer: () => true, composerPopupOpen: () => false });
+      expose({ isComposerEmpty: () => true, hasInsertableComposer: () => true, composerPopupOpen: () => false, scrollSnapshot: () => ({ mode: 'follow' }) });
       return () => h('section', slots.floating?.());
     },
   }),
@@ -71,6 +71,7 @@ const VIEW: BrowserChatLayerViewModel = {
   size: { width: 420, height: 560 },
   content: { width: 420, align: 'center' },
   frame: { left: 0, top: 0, width: 420, height: 560 },
+  parked: false,
 };
 
 let app: App | undefined;
@@ -141,5 +142,39 @@ describe('browser chat layer events', () => {
     expect(document.activeElement).toBe(button);
     window.dispatchEvent(new Event('blur'));
     expect(document.activeElement).not.toBe(button);
+  });
+
+  it('hides a parked card without unmounting it and says when it has painted again after unparking', async () => {
+    const sent = await mountLayer();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const card = document.querySelector('.bcl-card');
+    bridge.pushView({ ...structuredClone(VIEW), parked: true });
+    await nextTick();
+    expect(document.querySelector('.bcl-stage')!.classList.contains('parked')).toBe(true);
+    expect(document.querySelector('.bcl-card')).toBe(card);
+    bridge.pushView(structuredClone(VIEW));
+    await nextTick();
+    await nextTick();
+    expect(document.querySelector('.bcl-stage')!.classList.contains('parked')).toBe(false);
+    expect(sent.filter((item) => item.type === 'presented')).toHaveLength(0);
+    frames.splice(0).forEach((cb) => cb(0));
+    frames.splice(0).forEach((cb) => cb(0));
+    expect(sent.filter((item) => item.type === 'presented')).toHaveLength(1);
+  });
+
+  it('reports the transcript position for its session after a scroll, but not while parked', async () => {
+    const sent = await mountLayer();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const scrolls = () => sent.filter((item) => item.type === 'scroll');
+    document.querySelector('.bcl-card')!.dispatchEvent(new Event('scroll'));
+    frames.splice(0).forEach((cb) => cb(0));
+    expect(scrolls()).toEqual([{ type: 'scroll', sessionId: '', snapshot: { mode: 'follow' } }]);
+    bridge.pushView({ ...structuredClone(VIEW), parked: true });
+    await nextTick();
+    document.querySelector('.bcl-card')!.dispatchEvent(new Event('scroll'));
+    frames.splice(0).forEach((cb) => cb(0));
+    expect(scrolls()).toHaveLength(1);
   });
 });

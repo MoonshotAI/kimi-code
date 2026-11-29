@@ -57,6 +57,7 @@ const ViewModel = Type.Object(
       { additionalProperties: false },
     ),
     frame: Frame,
+    parked: Type.Boolean(),
   },
   { additionalProperties: false },
 );
@@ -117,6 +118,7 @@ export const BROWSER_CHAT_LAYER_PANE_COMMANDS = [
   'selectAllRegion',
   'focusGoal',
   'closeDockPanel',
+  'restoreScroll',
 ] as const;
 
 const Args = Type.Array(Type.Unknown(), { maxItems: 6 });
@@ -125,6 +127,24 @@ const Command = Type.Object(
   { method: Type.Enum([...BROWSER_CHAT_LAYER_PANE_COMMANDS]), args: Args },
   { additionalProperties: false },
 );
+
+const ScrollOffset = Type.Number({ minimum: -1000000, maximum: 1000000 });
+const RowKey = Type.String({ maxLength: 512 });
+const ScrollSnapshot = Type.Union([
+  Type.Object({ mode: Type.Literal('follow') }, { additionalProperties: false }),
+  Type.Object(
+    {
+      mode: Type.Literal('anchored'),
+      anchor: Type.Object(
+        { row: RowKey, block: Type.Optional(RowKey), child: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000 })) },
+        { additionalProperties: false },
+      ),
+      offset: ScrollOffset,
+      rowOffset: Type.Optional(ScrollOffset),
+    },
+    { additionalProperties: false },
+  ),
+]);
 
 const Event = Type.Union([
   Type.Object(
@@ -154,6 +174,11 @@ const Event = Type.Union([
   Type.Object({ type: Type.Literal('session-rename'), title: Title }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('menu-open'), open: Type.Boolean() }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('covered'), covered: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object(
+    { type: Type.Literal('scroll'), sessionId: Type.String({ maxLength: 256 }), snapshot: ScrollSnapshot },
+    { additionalProperties: false },
+  ),
+  Type.Object({ type: Type.Literal('presented') }, { additionalProperties: false }),
   Type.Object(
     { type: Type.Literal('pane-state'), composerEmpty: Type.Boolean(), insertable: Type.Boolean(), popupOpen: Type.Boolean() },
     { additionalProperties: false },

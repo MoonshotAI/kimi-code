@@ -31,4 +31,20 @@ describe('keeping the transcript scroll while the floating chat is folded', () =
     await nextTick();
     expect(restore).not.toHaveBeenCalled();
   });
+
+  it('reports and accepts the kept position while folded, and applies a position handed in while folded on unfold', async () => {
+    const hidden = ref(false);
+    const restore = vi.fn();
+    const kept = keepScrollWhileHidden(hidden, { snapshot: () => READING, restore });
+    hidden.value = true;
+    await nextTick();
+    expect(kept.snapshot()).toEqual(READING);
+    const handedIn: ScrollSnapshot = { mode: 'anchored', anchor: { row: 'turn-3' }, offset: 0 };
+    kept.restore(handedIn);
+    expect(restore).not.toHaveBeenCalled();
+    expect(kept.snapshot()).toEqual(handedIn);
+    hidden.value = false;
+    await nextTick();
+    expect(restore.mock.calls).toEqual([[handedIn]]);
+  });
 });

@@ -31,6 +31,7 @@ function model(origin: { x: number; y: number }, viewport: { width: number; heig
     size: viewport,
     content: { width: 420, align: 'right' },
     frame: { ...frame, width: 420, height: 560 },
+    parked: false,
   };
 }
 

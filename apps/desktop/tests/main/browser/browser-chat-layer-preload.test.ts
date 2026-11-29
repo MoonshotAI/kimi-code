@@ -87,6 +87,7 @@ describe('browser chat layer preload', () => {
       size: { width: 400, height: 500 },
       content: { width: 400, align: 'right' },
       frame: { left: 0, top: 0, width: 400, height: 500 },
+      parked: false,
     };
     listener({}, valid);
     listener({}, { ...valid, mode: 'window' });

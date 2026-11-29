@@ -50,6 +50,7 @@ describe('browser chat layer bounds', () => {
       running: false,
       handles: [],
       content: { width: 420, align: 'right' as const },
+      parked: false,
     };
     const card = { left: 620.4, top: 60.6, width: 420, height: 560 };
 

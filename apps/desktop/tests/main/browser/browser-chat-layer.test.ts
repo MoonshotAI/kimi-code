@@ -92,6 +92,7 @@ const view: BrowserChatLayerUpdate['view'] = {
   size: { width: 400, height: 500 },
   content: { width: 400, align: 'right' },
   frame: { left: 0, top: 0, width: 400, height: 500 },
+  parked: false,
 };
 
 function update(visible: boolean, bounds = { x: 100, y: 80, width: 400, height: 500 }): BrowserChatLayerUpdate {
@@ -276,6 +277,37 @@ describe('browser chat layer view', () => {
     expect(created.ignoring).toBe(true);
     expect(host.focus).toHaveBeenCalledOnce();
     expect(host.webContents.focus).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a parked layer on screen but lets every click through and hands focus back to the host', async () => {
+    vi.useFakeTimers();
+    try {
+      const { layer, host } = await setup();
+      const bounds = { x: 100, y: 80, width: 800, height: 600 };
+      layer.setBrowserChatLayer({ visible: true, bounds, view });
+      const created = mocks.FakeLayerWindow.instances[0]!;
+      layer.markBrowserChatLayerReady(created.webContents as never);
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'menu-open', open: true });
+      expect(created.ignoring).toBe(false);
+      created.focused = true;
+
+      layer.setBrowserChatLayer({ visible: true, bounds, view: { ...view, parked: true } });
+      expect(created.visible).toBe(true);
+      expect(created.ignoring).toBe(true);
+      expect(host.focus).toHaveBeenCalledOnce();
+      expect(host.webContents.focus).toHaveBeenCalledOnce();
+      mocks.cursor.x = 300 + 10;
+      mocks.cursor.y = 180 + 10;
+      vi.advanceTimersByTime(50);
+      layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'pointer-hit', hit: true });
+      expect(created.ignoring).toBe(true);
+
+      layer.setBrowserChatLayer({ visible: true, bounds, view });
+      vi.advanceTimersByTime(50);
+      expect(created.ignoring).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('forwards layer events to the host unchanged, and only from the layer page', async () => {

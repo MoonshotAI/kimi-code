@@ -7,6 +7,7 @@ import type {
   BrowserChatLayerSessionView,
   BrowserChatLayerUpdate,
 } from '../../shared/browser-chat-layer';
+import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
 import type { BrowserChatLayerPaneState } from './browserChatLayerPane';
 import {
   clampFloatingChatRect,
@@ -155,7 +156,9 @@ interface Animation {
 }
 
 export interface BrowserChatLayerOptions {
-  active: Ref<boolean>;
+  shown: Readonly<Ref<boolean>>;
+  active: Readonly<Ref<boolean>>;
+  parked: Readonly<Ref<boolean>>;
   layout: Ref<FloatingChatLayout>;
   resolveArea: () => HTMLElement | null;
   title: Ref<string>;
@@ -167,10 +170,12 @@ export interface BrowserChatLayerOptions {
   onSessionAction: (action: BrowserChatLayerSessionAction) => void;
   onSessionRename: (title: string) => void;
   onCovered: (covered: boolean) => void;
+  onScroll: (sessionId: string, snapshot: ScrollSnapshot) => void;
+  onPresented: () => void;
 }
 
 export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
-  const { active, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename, onCovered } = options;
+  const { shown, active, parked, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename, onCovered, onScroll, onPresented } = options;
   const bridge = getBrowserChatLayerBridge();
   const area = ref<FloatingChatRect | null>(null);
   const layoutWidth = ref(0);
@@ -213,7 +218,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   }
 
   watch(
-    active,
+    shown,
     (on) => {
       stopMeasuring();
       if (!on) {
@@ -364,6 +369,12 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       case 'covered':
         onCovered(event.covered);
         return;
+      case 'scroll':
+        onScroll(event.sessionId, event.snapshot);
+        return;
+      case 'presented':
+        onPresented();
+        return;
     }
   }
 
@@ -371,7 +382,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
 
   watch(
     () => browserChatLayerUpdate({
-      active: active.value,
+      active: shown.value,
       card: displayed.value,
       area: area.value,
       layoutWidth: layoutWidth.value,
@@ -387,6 +398,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
           width: Math.round(area.value === null ? layout.value.size.width : floatingChatAnchorRect(layout.value.anchor, layout.value.size, area.value).width),
           align: layout.value.anchor.horizontal,
         },
+        parked: parked.value,
       },
     }),
     (update, previous) => {
@@ -417,6 +429,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         viewport: { width: 1, height: 1 },
         size: { width: 1, height: 1 },
         frame: { left: 0, top: 0, width: 1, height: 1 },
+        parked: false,
       },
     });
   });

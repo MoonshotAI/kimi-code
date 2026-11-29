@@ -18,6 +18,7 @@ interface BrowserChatLayerEntry {
   visible: boolean;
   hit: boolean;
   menuOpen: boolean;
+  parked: boolean;
   card: Rectangle | null;
   cardInHost: Rectangle | null;
   layout: { width: number; height: number } | null;
@@ -137,7 +138,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   registerAppWebContents(layerWindow.webContents);
   layerWindow.setIgnoreMouseEvents(true);
   preventMainWindow(layerWindow);
-  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, card: null, cardInHost: null, layout: null };
+  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, parked: false, card: null, cardInHost: null, layout: null };
   entry = created;
   const initialUrl = layerUrl();
   layerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -185,6 +186,12 @@ function emulateLayoutWidth(current: BrowserChatLayerEntry, width: number, bound
   });
 }
 
+function returnFocusToHost(current: BrowserChatLayerEntry, hadFocus: boolean): void {
+  if (!hadFocus || current.host.isDestroyed() || current.host.webContents.isDestroyed()) return;
+  current.host.focus();
+  current.host.webContents.focus();
+}
+
 function hide(current: BrowserChatLayerEntry): void {
   if (!current.visible) return;
   const hadFocus = current.window.isFocused();
@@ -192,10 +199,16 @@ function hide(current: BrowserChatLayerEntry): void {
   current.window.hide();
   current.menuOpen = false;
   setHit(current, false);
-  if (hadFocus && !current.host.isDestroyed() && !current.host.webContents.isDestroyed()) {
-    current.host.focus();
-    current.host.webContents.focus();
-  }
+  returnFocusToHost(current, hadFocus);
+}
+
+function park(current: BrowserChatLayerEntry, parked: boolean): void {
+  if (current.parked === parked) return;
+  current.parked = parked;
+  if (!parked) return;
+  current.menuOpen = false;
+  setHit(current, false);
+  returnFocusToHost(current, current.window.isFocused());
 }
 
 function apply(): void {
@@ -222,6 +235,7 @@ function apply(): void {
   current.card = scaledBounds({ x: frame.left, y: frame.top, width: frame.width, height: frame.height }, zoom);
   current.cardInHost = { x: bounds.x + current.card.x, y: bounds.y + current.card.y, width: current.card.width, height: current.card.height };
   syncCovered();
+  park(current, update.view.parked);
   current.window.webContents.send(IPC.browserChatLayerView, update.view);
   if (!current.ready) return;
   if (!current.visible) {
@@ -242,7 +256,7 @@ function cursorOverCard(current: BrowserChatLayerEntry): boolean {
 }
 
 function syncCursorPoll(current: BrowserChatLayerEntry | null): void {
-  const wanted = current !== null && current.visible && !current.hit;
+  const wanted = current !== null && current.visible && !current.hit && !current.parked;
   if (!wanted) {
     if (cursorPoll !== null) clearInterval(cursorPoll);
     cursorPoll = null;
@@ -250,7 +264,7 @@ function syncCursorPoll(current: BrowserChatLayerEntry | null): void {
   }
   cursorPoll ??= setInterval(() => {
     const live = liveEntry();
-    if (live === null || !live.visible || live.hit) {
+    if (live === null || !live.visible || live.hit || live.parked) {
       syncCursorPoll(live);
       return;
     }
@@ -259,7 +273,7 @@ function syncCursorPoll(current: BrowserChatLayerEntry | null): void {
 }
 
 function setHit(current: BrowserChatLayerEntry, hit: boolean): void {
-  const next = hit || current.menuOpen;
+  const next = !current.parked && (hit || current.menuOpen);
   if (current.hit === next) return;
   current.hit = next;
   current.window.setIgnoreMouseEvents(!next);

@@ -20,6 +20,7 @@ describe('browser chat layer contract', () => {
         size: { width: 300, height: 400 },
         content: { width: 300, align: 'left' },
         frame: { left: 0, top: 0, width: 300, height: 400 },
+        parked: false,
       },
     };
     expect(asBrowserChatLayerUpdate(update)).toEqual(update);

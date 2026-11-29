@@ -344,6 +344,6 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     navigateToTurn,
     revealRange,
     snapshot: () => controller.value?.snapshot() ?? null,
-    restore: (snapshot) => controller.value?.restore(snapshot, { defer: true }),
+    restore: (snapshot) => controller.value?.restore(snapshot),
   };
 }

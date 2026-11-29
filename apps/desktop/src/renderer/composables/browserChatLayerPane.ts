@@ -101,6 +101,7 @@ export function createRemoteConversationPane(send: (command: BrowserChatLayerCom
     selectAllRegion: command('selectAllRegion'),
     focusGoal: command('focusGoal'),
     closeDockPanel: command('closeDockPanel'),
+    restoreScroll: command('restoreScroll'),
     isComposerEmpty: () => state.value.composerEmpty,
     hasInsertableComposer: () => state.value.insertable,
     composerPopupOpen: () => state.value.popupOpen,

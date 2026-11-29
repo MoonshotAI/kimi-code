@@ -93,6 +93,7 @@ import { useMenuCoversCard } from './composables/useMenuCoversCard';
 import { useMinimizeWhileAnnotating } from './composables/useMinimizeWhileAnnotating';
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
+import { useBrowserChatLayerHandOff } from './composables/browserChatLayerHandOff';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
 import FloatingChatChrome from './components/chat/FloatingChatChrome.vue';
 import { useFloatingChatSession } from './composables/floatingChatSession';
@@ -1561,6 +1562,14 @@ const hostMenuCoversChatCard = ref(false);
 const browserOverlayCoversChatCard = ref(false);
 const browserChatLayerYielded = computed(() => browserOccluded.value || hostMenuCoversChatCard.value || browserOverlayCoversChatCard.value);
 const browserChatLayerActive = computed(() => browserChatLayerEnabled.value && !browserChatLayerYielded.value);
+const browserChatLayerHandOff = useBrowserChatLayerHandOff({
+  yielded: computed(() => browserChatLayerEnabled.value && browserChatLayerYielded.value),
+  sessionId: () => activeSessionId.value ?? '',
+  hostScroll: () => conversationPaneRef.value === null
+    ? null
+    : { snapshot: conversationPaneRef.value.scrollSnapshot, restore: conversationPaneRef.value.restoreScroll },
+  restoreLayerScroll: (snapshot) => browserChatLayerPane.restoreScroll(snapshot),
+});
 function activeBrowserViewport(): HTMLElement | null {
   const candidates = panelTabsRef.value?.bodyEl?.querySelectorAll('.pb-viewport') ?? [];
   for (const el of candidates) {
@@ -1570,7 +1579,7 @@ function activeBrowserViewport(): HTMLElement | null {
 }
 
 const chatFloating = computed(() => {
-  if (browserChatLayerEnabled.value) return browserChatLayerYielded.value;
+  if (browserChatLayerEnabled.value) return browserChatLayerHandOff.hostCardShown.value;
   const type = panel.activeTab.value?.type;
   return !isMobile.value
     && mainView.value === 'chat'
@@ -1625,7 +1634,9 @@ const {
   minimize: minimizeBrowserChatLayer,
   restore: restoreBrowserChatLayer,
 } = useBrowserChatLayer({
+  shown: browserChatLayerEnabled,
   active: browserChatLayerActive,
+  parked: browserChatLayerHandOff.parked,
   layout: floatingChatLayout,
   resolveArea: activeBrowserViewport,
   title: computed(() => sessionViews.activeSessionTitle || ''),
@@ -1637,6 +1648,8 @@ const {
   onSessionAction: floatingChatSession.run,
   onSessionRename: floatingChatSession.rename,
   onCovered: (covered) => { browserOverlayCoversChatCard.value = covered; },
+  onScroll: browserChatLayerHandOff.noteLayerScroll,
+  onPresented: browserChatLayerHandOff.notePresented,
 });
 function chatCardRect(): FloatingChatRect | null {
   if (browserChatLayerActive.value) return browserChatLayerCard.value;

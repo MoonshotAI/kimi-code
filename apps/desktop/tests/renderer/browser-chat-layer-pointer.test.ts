@@ -39,7 +39,9 @@ async function mountLayer(initial: Partial<FloatingChatLayout>): Promise<Ref<Flo
   app = createApp({
     setup() {
       useBrowserChatLayer({
+        shown: ref(true),
         active: ref(true),
+        parked: ref(false),
         layout,
         resolveArea: () => area,
         title: ref(''),
@@ -51,6 +53,8 @@ async function mountLayer(initial: Partial<FloatingChatLayout>): Promise<Ref<Flo
         onSessionAction: vi.fn(),
         onSessionRename: vi.fn(),
         onCovered,
+        onScroll: vi.fn(),
+        onPresented: vi.fn(),
       });
       return () => null;
     },
