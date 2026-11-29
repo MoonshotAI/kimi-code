@@ -3383,4 +3383,42 @@ describe('ConfigService persistence guards', () => {
 
     disposables.dispose();
   });
+
+  it('keeps the last-known-good permission section on reload when an edit introduces an invalid entry', async () => {
+    const { config, disposables, storage } = await createGuardedConfig(
+      [
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = "Bash(rm *)"',
+        '',
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = "Read(/secret/**)"',
+        '',
+      ].join('\n'),
+    );
+
+    await overwrite(
+      storage,
+      [
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = "Bash(rm *)"',
+        '',
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = ""',
+        '',
+      ].join('\n'),
+    );
+    await config.reload();
+
+    const permission = config.get<{ rules?: Array<{ decision: string; pattern: string }> }>('permission');
+    expect(permission?.rules).toEqual([
+      expect.objectContaining({ decision: 'deny', pattern: 'Bash(rm *)' }),
+      expect.objectContaining({ decision: 'deny', pattern: 'Read(/secret/**)' }),
+    ]);
+
+    disposables.dispose();
+  });
 });

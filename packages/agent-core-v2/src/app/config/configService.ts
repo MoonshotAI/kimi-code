@@ -775,8 +775,9 @@ export class ConfigService extends Disposable implements IConfigService {
       try {
         validated[domain] = this.registry.validate(domain, value);
       } catch (error) {
+        const hasPrevious = Object.prototype.hasOwnProperty.call(previous, domain);
         const section = this.registry.getSection(domain);
-        if (section?.salvageInvalid !== undefined) {
+        if (!hasPrevious && section?.salvageInvalid !== undefined) {
           let reported = false;
           const salvaged = section.salvageInvalid(value, (message) => {
             reported = true;
@@ -791,7 +792,7 @@ export class ConfigService extends Disposable implements IConfigService {
             }
           }
         }
-        if (Object.prototype.hasOwnProperty.call(previous, domain)) {
+        if (hasPrevious) {
           validated[domain] = previous[domain];
         }
         this.pushDiagnostic({
