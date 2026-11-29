@@ -5351,6 +5351,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
           client_version: '0.0.0-test',
           ui_mode: 'shell',
           resumed: false,
+          experimental_beta: false,
         },
       });
       for (const record of started) {
@@ -5359,13 +5360,14 @@ describe('SDKRpcClientV2 engine telemetry', () => {
         expect(flags).toContain('wait_for');
         expect(flags).not.toContain('notify_user');
       }
+      await harness.setConfig({ experimental: { cli: { beta: true } } });
       await session.close();
       await harness.resumeSession({ id: session.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
       expect(afterResume).toHaveLength(2);
       expect(afterResume[1]).toMatchObject({
         sessionId: session.id,
-        properties: { resumed: true },
+        properties: { resumed: true, experimental_beta: true },
       });
       const distinct = new Set(afterResume.map((record) => record.properties?.['experimental_flags']));
       expect(distinct.size).toBe(1);
@@ -5389,12 +5391,13 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       const summary = await client.createSession({ workDir });
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
-      expect(started[0]).toMatchObject({ properties: { resumed: false } });
+      expect(started[0]).toMatchObject({ properties: { resumed: false, experimental_beta: false } });
+      await client.setConfig({ experimental: { cli: { beta: true } } });
       await client.closeSession({ sessionId: summary.id });
       await client.resumeSession({ id: summary.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
       expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({ properties: { resumed: true } });
+      expect(afterResume[1]).toMatchObject({ properties: { resumed: true, experimental_beta: true } });
     } finally {
       await client.close();
     }

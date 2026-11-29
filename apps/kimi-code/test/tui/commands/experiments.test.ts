@@ -102,6 +102,8 @@ describe('experimental feature command handlers', () => {
     );
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'prompt_prediction',
+      beta_enabled: false,
       flags: '',
     });
   });
@@ -147,7 +149,65 @@ describe('experimental feature command handlers', () => {
 
     expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
       changed: 1,
+      changed_keys: 'wait_for',
+      beta_enabled: false,
       flags: 'prompt_prediction,wait_for',
+    });
+  });
+
+  it('distinguishes toggling the Beta master switch from toggling an individual Beta feature', async () => {
+    const host = makeHost();
+    host.harness.getExperimentalFeatures.mockResolvedValue([
+      feature({
+        id: 'prompt_prediction',
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+      }),
+    ]);
+    host.harness.getExperimentalBetaState.mockResolvedValue({
+      profile: 'cli',
+      enabled: true,
+      source: 'config',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      configValue: true,
+    });
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'beta', enabled: true }]);
+
+    expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
+      changed: 1,
+      changed_keys: 'beta',
+      beta_enabled: true,
+      flags: 'prompt_prediction',
+    });
+
+    host.track.mockClear();
+    host.harness.getExperimentalFeatures.mockResolvedValue([
+      feature({
+        id: 'prompt_prediction',
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'config',
+        configValue: true,
+      }),
+    ]);
+    host.harness.getExperimentalBetaState.mockResolvedValue({
+      profile: 'cli',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    });
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'prompt_prediction', enabled: true }]);
+
+    expect(host.track).toHaveBeenCalledWith('experimental_features_apply', {
+      changed: 1,
+      changed_keys: 'prompt_prediction',
+      beta_enabled: false,
+      flags: 'prompt_prediction',
     });
   });
 
