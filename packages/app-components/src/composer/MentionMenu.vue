@@ -269,8 +269,8 @@ defineExpose({ el: menuEl });
 .mention-menu[data-menu-frame] {
   position: absolute;
   bottom: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
+  left: var(--composer-input-inset-x, 0);
+  right: var(--composer-input-inset-x, 0);
   padding: var(--space-1-5) var(--space-3);
   background: var(--color-menu-bg-frost);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
