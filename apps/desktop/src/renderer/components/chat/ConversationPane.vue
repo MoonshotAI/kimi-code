@@ -38,7 +38,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useComposerAutoFocus, useEscInterrupt, useOverlayScrollbar, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -535,6 +535,20 @@ const {
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
+const floatingScrollbar = useOverlayScrollbar(panesRef);
+function onChatPaneScroll(): void {
+  onPanesScroll();
+  if (props.floating === undefined) return;
+  floatingScrollbar.update();
+  floatingScrollbar.markScrolling();
+}
+watch([panesRef, () => props.floating !== undefined], ([pane, floating], _previous, onCleanup) => {
+  if (!pane || !floating || typeof ResizeObserver !== 'function') return;
+  const observer = new ResizeObserver(() => floatingScrollbar.update());
+  observer.observe(pane);
+  for (const child of pane.children) observer.observe(child);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
@@ -849,11 +863,13 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
           'is-following': following,
           scrolling: panesScrolling,
         }"
-        @scroll.passive="onPanesScroll"
+        @scroll.passive="onChatPaneScroll"
         @wheel.passive="onPanesWheel"
         @pointerdown.passive="onPanesPointerDown"
         @touchstart.passive="onPanesTouchStart"
         @touchmove.passive="onPanesTouchMove"
+        @mouseenter="floatingScrollbar.onListMouseEnter"
+        @mouseleave="floatingScrollbar.onListMouseLeave"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="floating === undefined ? contentWrapStyle : undefined">
           <template v-if="conversationEmpty && floating === undefined">
@@ -1026,6 +1042,16 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
           </template>
         </div>
       </div>
+      <div
+        v-if="floating !== undefined && !transcriptHidden && floatingScrollbar.thumb.value"
+        class="chat-scroll-thumb"
+        :class="{ visible: floatingScrollbar.thumbVisible.value }"
+        :style="{ top: `${floatingScrollbar.thumb.value.top}px`, height: `${floatingScrollbar.thumb.value.height}px` }"
+        aria-hidden="true"
+        @pointerdown="floatingScrollbar.onThumbPointerDown"
+        @mouseenter="floatingScrollbar.onThumbMouseEnter"
+        @mouseleave="floatingScrollbar.onThumbMouseLeave"
+      />
       <ChatDock
         v-if="!conversationEmpty || floating !== undefined"
         :ref="bindChatDock"
@@ -1244,6 +1270,40 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 @keyframes chat-scroll-edge-out {
   from { opacity: 1; }
   to { opacity: 0; }
+}
+.con.floating .panes {
+  --overlay-scrollbar-track-inset: var(--space-1);
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.con.floating .panes::-webkit-scrollbar {
+  display: none;
+}
+.chat-scroll-thumb {
+  position: absolute;
+  right: var(--space-05);
+  width: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--color-chat-scrollbar);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out);
+  z-index: var(--z-raised);
+  touch-action: none;
+}
+.chat-scroll-thumb.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.chat-scroll-thumb.visible:hover {
+  background: var(--color-chat-scrollbar-hover);
+}
+.chat-scroll-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-05)) 0 calc(-1 * var(--space-2));
 }
 .con.floating {
   --color-chat-scroll-edge: light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 60%));

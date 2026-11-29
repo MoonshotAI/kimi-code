@@ -11,6 +11,7 @@ import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
 const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
+const mockTurns = ref<unknown[]>([]);
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
@@ -18,7 +19,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   useKimiWebClient: () => ({
     onboarded: ref(true),
     dangerousBypassAuth: ref(false),
-    turns: ref([]),
+    turns: mockTurns,
     pendingApprovals: ref([]),
     tasks: ref([]),
     todos: ref([]),
@@ -112,6 +113,7 @@ beforeEach(() => {
   mockWorkspacesView.value = [];
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
+  mockTurns.value = [];
   workspacesStore().workspaces = [];
   hostsStore().byId = {};
   hostsStore().loaded = true;
@@ -261,5 +263,38 @@ describe('floating ConversationPane work pills', () => {
     el.querySelector<HTMLButtonElement>('.dock-pill')!.click();
     await nextTick();
     expect(onExpand).not.toHaveBeenCalled();
+  });
+});
+
+describe('floating ConversationPane transcript scrollbar', () => {
+  it('draws an overlay thumb instead of a native scrollbar that takes width', async () => {
+    mockTurns.value = [{ id: 'turn-1' }];
+    const { el } = mountPane(DesktopConversationPane, { floating: 'open' });
+    await nextTick();
+    const pane = el.querySelector<HTMLElement>('.chat-scroll')!;
+    expect(el.querySelector('.chat-scroll-thumb')).toBeNull();
+
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 800 });
+    pane.scrollTop = 300;
+    pane.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    const thumb = el.querySelector<HTMLElement>('.chat-scroll-thumb')!;
+    expect(thumb.classList.contains('visible')).toBe(true);
+    expect(thumb.style.height).toBe('50px');
+    expect(thumb.style.top).toBe('75px');
+  });
+
+  it('keeps the docked pane on its native scrollbar', async () => {
+    mockTurns.value = [{ id: 'turn-1' }];
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+    const pane = el.querySelector<HTMLElement>('.chat-scroll')!;
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 800 });
+    pane.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(el.querySelector('.chat-scroll-thumb')).toBeNull();
   });
 });
