@@ -19,7 +19,11 @@
 - **用户级**：`~/.kimi-code/mcp.json`，跨项目共享；设置 `KIMI_CODE_HOME` 时位于 `$KIMI_CODE_HOME/mcp.json`。
 - **项目级**：仓库根目录下的 `.kimi-code/mcp.json`，只对当前仓库生效。在仓库子目录启动时同样读取根目录配置，每个 worktree 读取各自的文件。
 
-在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。配置变更的生效范围如下：
+在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。合并与生效规则如下：
+
+- **局部覆盖**：项目级条目若未写 `command`、`url`、`transport` 等连接字段，只能设置 `enabled`、`deferred`、`enabledTools`、`disabledTools`，用于复用用户级同名 server 的连接配置并按项目调整；例如写入 `{ "enabled": false }` 可在当前项目禁用该 server。局部条目一旦带 `env`、`headers` 等凭证字段也会报错。
+- **连接共享**：被禁用或被高优先级同名条目覆盖的 server 不会启动进程或连接。同一项目下的多个会话共享底层 MCP 连接，最后一个使用该连接的会话退出时才关闭。
+- **编辑 `mcp.json` 或安装新 plugin**：只对之后新建的会话生效。
 
 - **编辑 `mcp.json` 或安装新 plugin**：只对之后新建的会话生效。
 - **删除 server**：不打断当前会话；工具在当前会话中保留但调用报错，`/mcp` 显示 `removed`，新会话不再注册。
@@ -96,7 +100,7 @@ Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认
 
 超时优先级为 server 字段 > 环境变量 > `config.toml` > 内置默认，详见 [配置文件](../configuration/config-files.md#mcp)。
 
-**启动等待**：到达等待上限后，会话先带着已就绪的工具开始对话；未连上的 server 继续在后台启动，直到各自的 `startupTimeoutMs` 才判定超时，工具就绪后在后续模型步骤中可用。
+**启动等待**：到达等待上限后，会话以当时已就绪的工具冻结本会话的工具基线并开始对话；未连上的 server 继续在后台启动，直到各自的 `startupTimeoutMs` 才判定超时。慢 server 连上后会通过提醒告知模型：支持动态加载的模型可在后续步骤按需加载调用；不支持动态加载的模型在当前会话的顶层列表中不会包含这些工具，如需在首个请求就使用，请调大 `[mcp] startup_wait_ms`。
 
 **自动重连**：HTTP/SSE 启动失败或连接意外中断时按指数退避重连，每次尝试后等待时间翻倍，直到达到上限。stdio 首次启动失败保持 `failed`，因为每次重试都会拉起新子进程，需排除故障后在 `/mcp` 手动重连。命令不存在、配置非法、静态凭据被拒等永久性失败不会自动重试。
 
@@ -149,8 +153,9 @@ defaultCwd = "/srv/work"
 
 为节省上下文，所有 MCP server 的工具默认按需加载：模型先看到工具名称，需要时通过内置的 `select_tools` 加载完整定义。
 
-- **生效条件**：当前模型需声明 `dynamically_loaded_tools` 能力。官方模型自动声明；其他模型需在 `config.toml` 的 `capabilities` 中追加，见 [配置文件](../configuration/config-files.md#models)。不支持动态加载的模型直接接收全部已连接工具。
-- **工具披露**：初始未加载的工具以提醒形式披露名称；会话启动后才连上的 server 以及后续增删的工具通过增量公告下发。同名重复声明优先保留顶层列表。
+- **生效条件**：当前模型需声明 `dynamically_loaded_tools` 能力。官方模型自动声明；其他模型需在 `config.toml` 的 `capabilities` 中追加，见 [配置文件](../configuration/config-files.md#models)。
+- **工具披露**：支持动态加载的模型先收到初始工具名提醒，会话启动后才连上的 server 以及后续增删的工具通过增量公告下发；同名重复声明优先保留顶层列表。
+- **基线冻结**：不支持动态加载的模型在首轮发现结束时冻结顶层工具列表，基线内的 MCP 工具全部按普通声明发送。冻结后新发现的工具，无论是超过 `startup_wait_ms` 才连上的 server 还是已连接 server 发出的 `tools/list_changed` 通知，都仅以提醒告知而不加入顶层列表，以保持提示词缓存前缀稳定。在这类模型上直接调用这些工具，需新开会话或调大 `[mcp] startup_wait_ms`。
 
 ### 调整加载方式
 

@@ -19,7 +19,11 @@ Configuration has two levels, and a project-level entry overrides a user-level e
 - **User level**: `~/.kimi-code/mcp.json`, shared across projects, or `$KIMI_CODE_HOME/mcp.json` when `KIMI_CODE_HOME` is set.
 - **Project level**: `.kimi-code/mcp.json` at the repository root, effective only for that repository. Starting in a subdirectory still reads the repository-root file, and each worktree reads its own.
 
-Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Changes take effect as follows:
+Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Merging and lifecycle rules:
+
+- **Partial overrides**: A project-level entry without connection fields such as `command`, `url`, or `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to reuse a same-named user-level server's connection settings and adjust it per project; for example, `{ "enabled": false }` disables that server for the current project. Adding credential fields such as `env` or `headers` to a partial entry is also rejected as invalid configuration.
+- **Connection sharing**: Disabled servers and lower-priority servers shadowed by a same-named higher-priority entry never start a process or connect. Sessions in the same project share underlying MCP connections, and a shared connection closes only after the last session using it exits.
+- **Editing `mcp.json` or installing a new plugin**: applies only to sessions created later.
 
 - **Editing `mcp.json` or installing a new plugin**: applies only to sessions created later.
 - **Deleting a server**: does not interrupt open sessions; its tools stay visible but calls fail with a removal notice, `/mcp` shows `removed`, and new sessions do not register it.
@@ -96,7 +100,7 @@ Slow startups and temporary drops do not block conversation: initial discovery h
 
 Timeout precedence is: server field > environment variable > `config.toml` > built-in default. See [Configuration files](../configuration/config-files.md#mcp).
 
-**Startup waiting**: When the wait cap is reached, the conversation starts with the tools already available. Servers still starting keep connecting in the background up to their `startupTimeoutMs` before timing out, and their tools become available to subsequent model steps.
+**Startup waiting**: When the wait cap is reached, the session freezes its tool baseline with the tools already available and starts the conversation. Servers still starting keep connecting in the background up to their `startupTimeoutMs` before timing out. Once a slow server connects, its tools are announced in a reminder: models with dynamic tool loading can load and call them in subsequent steps, while models without dynamic tool loading do not receive them in the top-level tool list for the current session. Increase `[mcp] startup_wait_ms` if those models need a slow server's tools from the first request.
 
 **Automatic reconnection**: HTTP and SSE servers that fail at startup, as well as any server whose established connection drops unexpectedly, reconnect with exponential backoff up to the maximum delay. A stdio server that fails its initial startup stays `failed` because each attempt spawns a new child process; fix the issue and reconnect it manually from `/mcp`. Permanent failures such as an unknown command, invalid configuration, or rejected static credentials are never retried.
 
@@ -149,8 +153,9 @@ A remote server inherits `PATH`, `HOME`, and other base variables from the targe
 
 To save context, every MCP server's tools load on demand by default: the model sees tool names first and loads full schemas through the built-in `select_tools` tool only when needed.
 
-- **Prerequisite**: The current model must declare the `dynamically_loaded_tools` capability. Official models declare it automatically; for other models, add it to `capabilities` in `config.toml` — see [Configuration files](../configuration/config-files.md#models). Models without this capability receive all connected tools as ordinary top-level declarations.
-- **Tool disclosure**: Initially deferred tool names are disclosed in a reminder; tools from servers that finish connecting after startup, as well as later additions and removals, are announced as deltas. Duplicate declarations prefer the top-level list.
+- **Prerequisite**: The current model must declare the `dynamically_loaded_tools` capability. Official models declare it automatically; for other models, add it to `capabilities` in `config.toml` — see [Configuration files](../configuration/config-files.md#models).
+- **Tool disclosure**: Models with dynamic loading receive initially deferred tool names in a reminder, and tools from servers that finish connecting after startup as well as later additions and removals are announced as deltas. Duplicate declarations prefer the top-level list.
+- **Frozen baseline**: Models without dynamic loading freeze their top-level tool list when initial discovery ends and receive all baseline MCP tools as ordinary inline declarations. Tools discovered after the baseline freezes, whether from a server that connects after `startup_wait_ms` or from a `tools/list_changed` notification on a connected server, are only announced in a reminder and are not added to the top-level list so the prompt cache prefix stays intact. Start a new session or increase `[mcp] startup_wait_ms` to call them directly on these models.
 
 ### Changing how tools load
 
