@@ -45,6 +45,7 @@ export { default as TopBar } from './components/ui/TopBar.vue';
 export { openDialogCount, openSheetCount } from './composables/dialogStack';
 export {
   openMenuCount,
+  openMenuSurfaces,
   anyMenuOpen,
   registerExternalMenuSurface,
   trackMenuSurface,

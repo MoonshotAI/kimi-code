@@ -179,10 +179,11 @@ export interface BrowserChatLayerOptions {
   onPaneState: (state: BrowserChatLayerPaneState) => void;
   onSessionAction: (action: BrowserChatLayerSessionAction) => void;
   onSessionRename: (title: string) => void;
+  onCovered: (covered: boolean) => void;
 }
 
 export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
-  const { active, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename } = options;
+  const { active, layout, resolveArea, title, sessionId, session, running, onPaneAction, onPaneState, onSessionAction, onSessionRename, onCovered } = options;
   const bridge = getBrowserChatLayerBridge();
   const area = ref<FloatingChatRect | null>(null);
   const layoutWidth = ref(0);
@@ -367,6 +368,9 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       case 'menu-open':
         if (event.open) openForPopup();
         return;
+      case 'covered':
+        onCovered(event.covered);
+        return;
     }
   }
 
@@ -437,5 +441,5 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
     if (state !== layout.value.state) mutateAnimated({ state });
   }
 
-  return { remeasure: measure, sendCommand, setState, available: bridge !== null };
+  return { card: displayed, remeasure: measure, sendCommand, setState, available: bridge !== null };
 }

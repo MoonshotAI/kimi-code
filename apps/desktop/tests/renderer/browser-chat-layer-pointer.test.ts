@@ -8,6 +8,7 @@ import { useBrowserChatLayer } from '../../src/renderer/composables/useBrowserCh
 
 let app: App | undefined;
 let emit: (event: BrowserChatLayerEvent) => void = () => undefined;
+const onCovered = vi.fn();
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
@@ -48,6 +49,7 @@ async function mountLayer(initial: Partial<FloatingChatLayout>): Promise<Ref<Flo
         onPaneState: vi.fn(),
         onSessionAction: vi.fn(),
         onSessionRename: vi.fn(),
+        onCovered,
       });
       return () => null;
     },
@@ -66,6 +68,14 @@ function release(x: number, y: number, cancelled = false): void {
 }
 
 describe('browser chat layer pointer handling', () => {
+  it('reports when a native browser menu covers the card', async () => {
+    onCovered.mockClear();
+    await mountLayer({ state: 'open' });
+    emit({ type: 'covered', covered: true });
+    emit({ type: 'covered', covered: false });
+    expect(onCovered.mock.calls).toEqual([[true], [false]]);
+  });
+
   it('toggles collapsed and open when the header is pressed and released without moving', async () => {
     const layout = await mountLayer({ state: 'open' });
     press(436, 134);

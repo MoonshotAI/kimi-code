@@ -110,6 +110,31 @@ async function setup() {
 describe('browser chat layer view', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('tells the host when a native browser menu covers the card, and keeps that while the card is handed back', async () => {
+    const { layer, host } = await setup();
+    const overlay = await import('../../../src/main/browser/browser-overlay-bounds');
+    const covered = () => host.webContents.send.mock.calls.filter(([channel, payload]) => channel === 'kimi:browser-chat-layer-event' && (payload as { type: string }).type === 'covered').map(([, payload]) => (payload as { covered: boolean }).covered);
+    layer.setBrowserChatLayer(update(true));
+    layer.markBrowserChatLayerReady(mocks.FakeLayerWindow.instances[0]!.webContents as never);
+    overlay.reportBrowserOverlayBounds({ x: 600, y: 0, width: 100, height: 50 });
+    expect(covered()).toEqual([]);
+    overlay.reportBrowserOverlayBounds({ x: 450, y: 100, width: 200, height: 100 });
+    expect(covered()).toEqual([true]);
+    layer.setBrowserChatLayer(update(false));
+    expect(covered()).toEqual([true]);
+    overlay.reportBrowserOverlayBounds(null);
+    expect(covered()).toEqual([true, false]);
+  });
+
+  it('ignores a covered signal sent by the layer page itself', async () => {
+    const { layer, host } = await setup();
+    layer.setBrowserChatLayer(update(true));
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'covered', covered: true });
+    expect(host.webContents.send).not.toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'covered', covered: true });
+  });
+
   it('creates no view until the host asks to show it', async () => {
     const { layer } = await setup();
     layer.setBrowserChatLayer(update(false));

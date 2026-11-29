@@ -152,6 +152,7 @@ const Event = Type.Union([
   ),
   Type.Object({ type: Type.Literal('session-rename'), title: Title }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('menu-open'), open: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('covered'), covered: Type.Boolean() }, { additionalProperties: false }),
   Type.Object(
     { type: Type.Literal('pane-state'), composerEmpty: Type.Boolean(), insertable: Type.Boolean(), popupOpen: Type.Boolean() },
     { additionalProperties: false },

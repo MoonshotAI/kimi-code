@@ -6,6 +6,7 @@ import type { BrowserChatLayerCommand, BrowserChatLayerEvent, BrowserChatLayerUp
 import { rendererDevBase } from '../app/protocol';
 import { log } from '../diagnostics/log';
 import { preventMainWindow } from '../screenshot/screenshot-native';
+import { onBrowserOverlayBounds, visibleBrowserOverlayBounds } from './browser-overlay-bounds';
 import { registerAppWebContents } from '../server/server-auth';
 import { IPC } from '../ipc/ipc-channels';
 import type { MainWindow } from '../window/main-window';
@@ -18,6 +19,7 @@ interface BrowserChatLayerEntry {
   hit: boolean;
   menuOpen: boolean;
   card: Rectangle | null;
+  cardInHost: Rectangle | null;
   layout: { width: number; height: number } | null;
 }
 
@@ -29,6 +31,25 @@ let hostWindow: MainWindow | null = null;
 let entry: BrowserChatLayerEntry | null = null;
 let lastUpdate: BrowserChatLayerUpdate | null = null;
 let launchSearch = '';
+let covered = false;
+
+function intersects(a: Rectangle, b: Rectangle): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+function syncCovered(): void {
+  const current = entry;
+  const overlay = visibleBrowserOverlayBounds();
+  const card = current?.cardInHost ?? null;
+  const next = current !== null && overlay !== null && card !== null && intersects(overlay, card);
+  if (next === covered) return;
+  covered = next;
+  const host = current?.host ?? hostWindow;
+  if (host === null || host.isDestroyed() || host.webContents.isDestroyed()) return;
+  host.webContents.send(IPC.browserChatLayerEvent, { type: 'covered', covered: next } satisfies BrowserChatLayerEvent);
+}
+
+onBrowserOverlayBounds(syncCovered);
 
 export function setBrowserChatLayerLaunchUrl(rendererUrl: string): void {
   try {
@@ -82,6 +103,7 @@ function destroyEntry(): void {
   if (current === null) return;
   syncCursorPoll(null);
   if (!current.window.isDestroyed()) current.window.destroy();
+  syncCovered();
 }
 
 function ensureEntry(): BrowserChatLayerEntry | null {
@@ -115,7 +137,7 @@ function ensureEntry(): BrowserChatLayerEntry | null {
   registerAppWebContents(layerWindow.webContents);
   layerWindow.setIgnoreMouseEvents(true);
   preventMainWindow(layerWindow);
-  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, card: null, layout: null };
+  const created: BrowserChatLayerEntry = { host, window: layerWindow, ready: false, visible: false, hit: false, menuOpen: false, card: null, cardInHost: null, layout: null };
   entry = created;
   const initialUrl = layerUrl();
   layerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -198,6 +220,8 @@ function apply(): void {
   emulateLayoutWidth(current, Math.round(update.view.viewport.width * zoom), bounds);
   const frame = update.view.frame;
   current.card = scaledBounds({ x: frame.left, y: frame.top, width: frame.width, height: frame.height }, zoom);
+  current.cardInHost = { x: bounds.x + current.card.x, y: bounds.y + current.card.y, width: current.card.width, height: current.card.height };
+  syncCovered();
   current.window.webContents.send(IPC.browserChatLayerView, update.view);
   if (!current.ready) return;
   if (!current.visible) {
@@ -262,6 +286,7 @@ export function markBrowserChatLayerReady(contents: WebContents): void {
 export function forwardBrowserChatLayerEvent(contents: WebContents, event: BrowserChatLayerEvent): void {
   const current = liveEntry();
   if (current === null || current.window.webContents !== contents || current.host.webContents.isDestroyed()) return;
+  if (event.type === 'covered') return;
   if (event.type === 'pointer-hit') {
     setHit(current, event.hit || cursorOverCard(current));
     return;

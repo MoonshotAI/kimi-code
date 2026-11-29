@@ -76,7 +76,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector } from '@moonshot-ai/app-core';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { anyMenuOpen, Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
@@ -86,7 +86,8 @@ import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { useFloatingChat } from './composables/useFloatingChat';
 import { useBrowserSeeThroughCover } from './composables/browserSeeThroughCover';
-import type { FloatingChatState } from './composables/floatingChatLayout';
+import type { FloatingChatRect, FloatingChatState } from './composables/floatingChatLayout';
+import { useMenuCoversCard } from './composables/useMenuCoversCard';
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
@@ -1482,7 +1483,9 @@ const browserChatLayerEnabled = computed(() =>
   && panel.panelExpanded.value
   && panel.activeTab.value?.type === 'browser',
 );
-const browserChatLayerYielded = computed(() => browserOccluded.value || anyMenuOpen.value);
+const hostMenuCoversChatCard = ref(false);
+const browserOverlayCoversChatCard = ref(false);
+const browserChatLayerYielded = computed(() => browserOccluded.value || hostMenuCoversChatCard.value || browserOverlayCoversChatCard.value);
 const browserChatLayerActive = computed(() => browserChatLayerEnabled.value && !browserChatLayerYielded.value);
 function activeBrowserViewport(): HTMLElement | null {
   const candidates = panelTabsRef.value?.bodyEl?.querySelectorAll('.pb-viewport') ?? [];
@@ -1540,6 +1543,7 @@ useBrowserSeeThroughCover(
 );
 const floatingChatSession = useFloatingChatSession(client);
 const {
+  card: browserChatLayerCard,
   remeasure: remeasureBrowserChatLayer,
   sendCommand: sendBrowserChatLayerCommand,
   setState: setBrowserChatLayerState,
@@ -1555,7 +1559,16 @@ const {
   onPaneState: (state) => browserChatLayerPane.setState(state),
   onSessionAction: floatingChatSession.run,
   onSessionRename: floatingChatSession.rename,
+  onCovered: (covered) => { browserOverlayCoversChatCard.value = covered; },
 });
+function chatCardRect(): FloatingChatRect | null {
+  if (browserChatLayerActive.value) return browserChatLayerCard.value;
+  const el = floatingChatLayout.value.minimized ? floatingChatRestoreEl.value : conversationPaneEl.value;
+  if (!chatFloating.value || !browserChatLayerEnabled.value || el === null) return null;
+  const rect = el.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+useMenuCoversCard(chatCardRect, hostMenuCoversChatCard);
 const browserChatLayerPane = createRemoteConversationPane(sendBrowserChatLayerCommand);
 function setChatCardState(state: FloatingChatState): void {
   if (browserChatLayerActive.value) setBrowserChatLayerState(state);

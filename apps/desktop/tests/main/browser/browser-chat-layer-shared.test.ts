@@ -33,4 +33,9 @@ describe('browser chat layer contract', () => {
     expect(asBrowserChatLayerEvent({ type: 'pointer-move', screenX: 50, screenY: 40 })).toBeNull();
     expect(asBrowserChatLayerEvent({ type: 'pointer-end', x: 50, y: 40 })).toBeNull();
   });
+
+  it('accepts the covered signal only with a boolean', () => {
+    expect(asBrowserChatLayerEvent({ type: 'covered', covered: true })).toEqual({ type: 'covered', covered: true });
+    expect(asBrowserChatLayerEvent({ type: 'covered' })).toBeNull();
+  });
 });
