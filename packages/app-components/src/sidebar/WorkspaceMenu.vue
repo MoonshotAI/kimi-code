@@ -87,34 +87,36 @@ defineExpose({ toggle, openContext, close });
 </script>
 
 <template>
-  <Transition name="menu-pop">
-    <Menu v-if="open && target" ref="menuRef" class="workspace-menu" :style="menuStyle" @click.stop>
-      <MenuItem @click="act('pin')">
-        <Icon :name="targetPinned ? 'unpin' : 'pin'" size="sm" />
-        {{ targetPinned ? t('sidebar.unpin') : t('sidebar.pin') }}
-      </MenuItem>
-      <MenuItem @click="act('copyPath')">
-        <Icon name="copy" size="sm" />
-        {{ t('sidebar.copyPath') }}
-      </MenuItem>
-      <MenuItem v-if="canRenameTarget" @click="act('rename')">
-        <Icon name="pencil" size="sm" />
-        {{ t('sidebar.rename') }}
-      </MenuItem>
-      <MenuItem v-if="canEditTarget" @click="act('edit')">
-        <Icon name="sliders" size="sm" />
-        {{ t('workspace.dialog.editTitle') }}
-      </MenuItem>
-      <MenuItem v-if="isRemoteTarget" class="ws-menu-host-settings" @click="openTargetHostSettings">
-        <Icon name="server" size="sm" />
-        {{ t('workspace.hostNotice.settings') }}
-      </MenuItem>
-      <MenuItem danger @click="act('remove')">
-        <Icon name="close" size="sm" />
-        {{ t('sidebar.removeWorkspace') }}
-      </MenuItem>
-    </Menu>
-  </Transition>
+  <Teleport to="body">
+    <Transition name="menu-pop">
+      <Menu v-if="open && target" ref="menuRef" class="workspace-menu" :style="menuStyle" @click.stop>
+        <MenuItem @click="act('pin')">
+          <Icon :name="targetPinned ? 'unpin' : 'pin'" size="sm" />
+          {{ targetPinned ? t('sidebar.unpin') : t('sidebar.pin') }}
+        </MenuItem>
+        <MenuItem @click="act('copyPath')">
+          <Icon name="copy" size="sm" />
+          {{ t('sidebar.copyPath') }}
+        </MenuItem>
+        <MenuItem v-if="canRenameTarget" @click="act('rename')">
+          <Icon name="pencil" size="sm" />
+          {{ t('sidebar.rename') }}
+        </MenuItem>
+        <MenuItem v-if="canEditTarget" @click="act('edit')">
+          <Icon name="sliders" size="sm" />
+          {{ t('workspace.dialog.editTitle') }}
+        </MenuItem>
+        <MenuItem v-if="isRemoteTarget" class="ws-menu-host-settings" @click="openTargetHostSettings">
+          <Icon name="server" size="sm" />
+          {{ t('workspace.hostNotice.settings') }}
+        </MenuItem>
+        <MenuItem danger @click="act('remove')">
+          <Icon name="close" size="sm" />
+          {{ t('sidebar.removeWorkspace') }}
+        </MenuItem>
+      </Menu>
+    </Transition>
+  </Teleport>
 </template>
 
 <style scoped>

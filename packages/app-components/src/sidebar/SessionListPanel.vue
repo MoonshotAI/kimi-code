@@ -1057,64 +1057,68 @@ defineExpose({
       @edit="(ws) => emit('editWorkspace', ws)"
       @remove="deleteWs"
     />
-    <WorkspaceHoverCard
-      v-if="hoverWorkspace"
-      :workspace="hoverWorkspace"
-      :style="hoverCardStyle"
-      :can-open="props.canOpenWorkspaceDirectory"
-      @open-directory="(path) => emit('openWorkspaceDirectory', path)"
-      @mouseenter="cancelWorkspaceHoverClose"
-      @mouseleave="scheduleWorkspaceHoverClose"
-    />
-    <Transition name="menu-pop">
-      <Menu
-        v-if="viewMenuOpen"
-        ref="viewMenuRef"
-        class="view-menu anchored-menu"
-        :style="viewMenuStyle"
-        @click.stop
-      >
-        <div class="view-menu-label anchored-menu-label">{{ t('sidebar.viewGroup') }}</div>
-        <MenuItem @click="chooseListMode('flat')">
-          <Icon name="list" size="sm" />
-          {{ t('sidebar.viewFlat') }}
-          <span class="view-menu-check anchored-menu-check">
-            <Icon v-if="listMode === 'flat'" name="check" size="sm" />
-          </span>
-        </MenuItem>
-        <MenuItem @click="chooseListMode('grouped')">
-          <Icon name="folder-tree" size="sm" />
-          {{ t('sidebar.viewGrouped') }}
-          <span class="view-menu-check anchored-menu-check">
-            <Icon v-if="listMode === 'grouped'" name="check" size="sm" />
-          </span>
-        </MenuItem>
-        <template v-if="listMode === 'grouped'">
-          <div class="view-menu-label anchored-menu-label">{{ t('sidebar.sortGroup') }}</div>
-          <MenuItem @click="chooseSortMode('manual')">
-            <Icon name="grip" size="sm" />
-            {{ t('sidebar.sortManual') }}
+    <Teleport to="body">
+      <WorkspaceHoverCard
+        v-if="hoverWorkspace"
+        :workspace="hoverWorkspace"
+        :style="hoverCardStyle"
+        :can-open="props.canOpenWorkspaceDirectory"
+        @open-directory="(path) => emit('openWorkspaceDirectory', path)"
+        @mouseenter="cancelWorkspaceHoverClose"
+        @mouseleave="scheduleWorkspaceHoverClose"
+      />
+    </Teleport>
+    <Teleport to="body">
+      <Transition name="menu-pop">
+        <Menu
+          v-if="viewMenuOpen"
+          ref="viewMenuRef"
+          class="view-menu anchored-menu"
+          :style="viewMenuStyle"
+          @click.stop
+        >
+          <div class="view-menu-label anchored-menu-label">{{ t('sidebar.viewGroup') }}</div>
+          <MenuItem @click="chooseListMode('flat')">
+            <Icon name="list" size="sm" />
+            {{ t('sidebar.viewFlat') }}
             <span class="view-menu-check anchored-menu-check">
-              <Icon v-if="workspaceSortMode === 'manual'" name="check" size="sm" />
+              <Icon v-if="listMode === 'flat'" name="check" size="sm" />
             </span>
           </MenuItem>
-          <MenuItem @click="chooseSortMode('recent')">
-            <Icon name="clock" size="sm" />
-            {{ t('sidebar.sortRecent') }}
+          <MenuItem @click="chooseListMode('grouped')">
+            <Icon name="folder-tree" size="sm" />
+            {{ t('sidebar.viewGrouped') }}
             <span class="view-menu-check anchored-menu-check">
-              <Icon v-if="workspaceSortMode === 'recent'" name="check" size="sm" />
+              <Icon v-if="listMode === 'grouped'" name="check" size="sm" />
             </span>
           </MenuItem>
-        </template>
-        <template v-if="sidebarTabs">
-          <MenuItem separator />
-          <MenuItem @click="openSessionAdmin">
-            <Icon name="session-admin" size="sm" />
-            {{ t('sidebar.sessionAdmin') }}
-          </MenuItem>
-        </template>
-      </Menu>
-    </Transition>
+          <template v-if="listMode === 'grouped'">
+            <div class="view-menu-label anchored-menu-label">{{ t('sidebar.sortGroup') }}</div>
+            <MenuItem @click="chooseSortMode('manual')">
+              <Icon name="grip" size="sm" />
+              {{ t('sidebar.sortManual') }}
+              <span class="view-menu-check anchored-menu-check">
+                <Icon v-if="workspaceSortMode === 'manual'" name="check" size="sm" />
+              </span>
+            </MenuItem>
+            <MenuItem @click="chooseSortMode('recent')">
+              <Icon name="clock" size="sm" />
+              {{ t('sidebar.sortRecent') }}
+              <span class="view-menu-check anchored-menu-check">
+                <Icon v-if="workspaceSortMode === 'recent'" name="check" size="sm" />
+              </span>
+            </MenuItem>
+          </template>
+          <template v-if="sidebarTabs">
+            <MenuItem separator />
+            <MenuItem @click="openSessionAdmin">
+              <Icon name="session-admin" size="sm" />
+              {{ t('sidebar.sessionAdmin') }}
+            </MenuItem>
+          </template>
+        </Menu>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
