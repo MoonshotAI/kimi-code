@@ -23,6 +23,7 @@ import {
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type PermissionMenuLayoutExpectation,
   type PermissionMode,
   type PlanModeState,
   type ToolExpectation,
@@ -497,16 +498,108 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`setPermissionMode() asked for ${name}, but that is already the permission mode.\n${await this.describe()}`);
     }
     await this.press('setPermissionMode()', current, this.modeButton(current));
-    const menuPage = await this.menus();
-    const menu = menuPage.locator('.browser-overlay-menu, .perm-dropdown').first();
-    const choice = menuPage.getByRole('menuitemradio', { name: startingWith(name) });
-    await this.wait('the permission menu to stay within 416px', async () => {
-      if (!(await menu.isVisible())) return undefined;
-      const box = await menu.boundingBox();
-      return box !== null && box.width <= 416 ? true : undefined;
-    });
+    const choice = (await this.menus()).getByRole('menuitemradio', { name: startingWith(name) });
     await this.press('setPermissionMode()', name, choice);
     await this.wait(`the permission mode button to show ${name}`, async () => ((await this.modeButton(name).isVisible()) && !(await choice.isVisible()) ? true : undefined));
+  }
+
+  async expectPermissionMenuLayout(expectation: PermissionMenuLayoutExpectation = {}): Promise<void> {
+    const verb = 'expectPermissionMenuLayout()';
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${await this.describe()}`);
+    }
+    const maxWidth = expectation.maxWidth ?? 416;
+    await this.checkPermissionMenuGeometry(verb, maxWidth, false);
+    if (!expectation.includeChinese) return;
+
+    await this.setUiLanguage(verb, 'zh');
+    try {
+      for (let index = 0; index < 3; index += 1) {
+        await this.checkPermissionMenuGeometry(verb, maxWidth, true, index);
+      }
+    } finally {
+      await this.setUiLanguage(verb, 'en');
+    }
+  }
+
+  private async checkPermissionMenuGeometry(verb: string, maxWidth: number, singleLine: boolean, selectIndex?: number): Promise<void> {
+    const pill = this.page.locator('.perm-pill').first();
+    await this.press(verb, 'the permission mode button', pill);
+    const menuPage = await this.menus();
+    const menu = menuPage.locator('.browser-overlay-menu.is-presented, .perm-dropdown').first();
+    await this.wait('the permission menu to open', async () => ((await menu.isVisible()) ? true : undefined));
+    const descriptions = menu.locator('.overlay-menu-description, .pd-desc');
+    const samePage = menuPage === this.page;
+    let previous = '';
+    let stablePolls = 0;
+    const { problem } = await this.wait(`the permission menu geometry to settle within ${maxWidth}px`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+      if (!(await menu.isVisible())) return undefined;
+      const pillBox = await pill.boundingBox();
+      const menuBox = await menu.boundingBox();
+      if (pillBox === null || menuBox === null) return undefined;
+      const count = await descriptions.count();
+      const descBoxes = [];
+      for (let index = 0; index < count; index += 1) {
+        const box = await descriptions.nth(index).boundingBox();
+        if (box === null) return undefined;
+        descBoxes.push(box);
+      }
+      const reading = JSON.stringify({ menuBox, pillBox, descBoxes });
+      stablePolls = reading === previous ? stablePolls + 1 : 1;
+      previous = reading;
+      if (stablePolls < 4) return undefined;
+      const viewportWidth = (samePage ? this.page.viewportSize()?.width : menuPage.viewportSize()?.width) ?? Number.POSITIVE_INFINITY;
+      if (menuBox.width > maxWidth) {
+        return { problem: `${verb} expected the permission menu width <= ${maxWidth}px, got ${menuBox.width}px (${reading}).` };
+      }
+      if (samePage && Math.abs(menuBox.x - pillBox.x) >= 1) {
+        return { problem: `${verb} expected the permission menu left edge to align with the permission button, got diff=${menuBox.x - pillBox.x}px (${reading}).` };
+      }
+      if (menuBox.x < 0 || menuBox.x + menuBox.width > viewportWidth) {
+        return { problem: `${verb} expected the permission menu to stay inside the ${viewportWidth}px viewport, got x=${menuBox.x}, right=${menuBox.x + menuBox.width}.` };
+      }
+      for (const box of descBoxes) {
+        if (box.x < menuBox.x - 1 || box.x + box.width > menuBox.x + menuBox.width + 1) {
+          return { problem: `${verb} expected descriptions to stay inside the menu horizontally without clipping (${reading}).` };
+        }
+      }
+      if (singleLine && descBoxes.length > 1) {
+        const heights = descBoxes.map((box) => box.height);
+        const shortest = Math.min(...heights);
+        const tallest = Math.max(...heights);
+        if (tallest > shortest * 1.5) {
+          return { problem: `${verb} expected single-line descriptions, got heights ${heights.join(', ')}px (${reading}).` };
+        }
+      }
+      return { problem: null };
+    });
+    if (problem !== null) {
+      await pill.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      throw new Error(problem);
+    }
+    if (selectIndex !== undefined) {
+      const rows = menu.locator('.overlay-menu-row, .pd-row');
+      await this.press(verb, `permission option ${selectIndex + 1}`, rows.nth(selectIndex));
+      await this.wait('the permission menu to close after choosing an option', async () => (!(await menu.isVisible()) ? true : undefined));
+      return;
+    }
+    await this.press(verb, 'the permission mode button to close the menu', pill);
+    await this.wait('the permission menu to close', async () => (!(await menu.isVisible()) ? true : undefined));
+  }
+
+  private async setUiLanguage(verb: string, locale: 'en' | 'zh'): Promise<void> {
+    const settingsName = locale === 'zh' ? SETTINGS : '设置';
+    const generalName = locale === 'zh' ? 'General' : '通用';
+    const languageLabel = locale === 'zh' ? '简体中文' : 'English';
+    const readyClose = locale === 'zh' ? '关闭 (Esc)' : CLOSE_SETTINGS;
+    await this.press(verb, `the ${settingsName} button`, this.page.getByRole('button', { name: settingsName, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: /^(Settings|设置)$/ });
+    await this.press(verb, `the ${generalName} tab`, settings.getByRole('tab', { name: generalName, exact: true }));
+    const languageRow = settings.locator('.language-row');
+    await this.press(verb, `the ${languageLabel} language option`, languageRow.getByRole('tab', { name: languageLabel, exact: true }));
+    await this.wait(`the settings language to switch to ${languageLabel}`, async () => ((await settings.getByRole('button', { name: readyClose, exact: true }).isVisible()) ? true : undefined));
+    await this.press(verb, `the ${readyClose} button`, settings.getByRole('button', { name: readyClose, exact: true }));
+    await this.wait('the settings to close after switching language', async () => (!(await settings.isVisible()) ? true : undefined));
   }
 
   async switchModel(name: string): Promise<void> {
