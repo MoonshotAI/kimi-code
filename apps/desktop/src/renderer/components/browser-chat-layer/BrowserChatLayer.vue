@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-full);
-  background: var(--bg);
+  background: var(--color-bg);
   color: var(--color-text);
   cursor: pointer;
   touch-action: none;

@@ -281,7 +281,7 @@ defineExpose({ startRename });
 .stm-icon,
 .stm-chevron {
   flex: none;
-  color: var(--muted);
+  color: var(--color-text-faint);
 }
 .stm-title {
   min-width: 0;
