@@ -605,6 +605,9 @@ export function rgUnavailableMessage(cause: unknown, environment?: Environment):
   const selfSignNote = isOhos ? ' (unsigned binaries are self-signed automatically)' : '';
   if (isRemoteEnvironment(environment)) {
     const shareBin = shareBinRgPath(environment);
+    const remoteFallback = isOhos
+      ? `Alternatively, drop a signed OpenHarmony rg binary at ${shareBin} on the target (unsigned binaries are only self-signed locally)`
+      : `Alternatively, drop a static rg binary at ${shareBin} on the target`;
     return (
       `ripgrep (rg) is not available on environment "${environment.identity.environmentId}" and the automatic bootstrap failed.\n` +
       `\n` +
@@ -613,7 +616,7 @@ export function rgUnavailableMessage(cause: unknown, environment?: Environment):
       `Fix options (install on the target):\n` +
       `${fixOptions}\n` +
       `\n` +
-      `${fallback} at ${shareBin} on the target${selfSignNote}`
+      remoteFallback
     );
   }
   const shareBin = getShareBinRgPath();

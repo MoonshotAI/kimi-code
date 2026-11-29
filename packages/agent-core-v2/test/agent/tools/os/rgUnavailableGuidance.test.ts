@@ -155,6 +155,27 @@ describe('rg-unavailable guidance', () => {
         );
       });
 
+      it('keeps the remote non-OpenHarmony guidance byte-identical', async () => {
+        ensureRgPathMock.mockRejectedValue(new Error('boom'));
+        const result = await execute(
+          createBackend({ environmentId: 'remote-linux', homeDir: '/home/remote', osKind: 'Linux' }),
+        );
+
+        expect(result.isError).toBe(true);
+        expect(outputOf(result)).toBe(
+          'ripgrep (rg) is not available on environment "remote-linux" and the automatic bootstrap failed.\n' +
+            '\n' +
+            'Error: boom\n' +
+            '\n' +
+            'Fix options (install on the target):\n' +
+            '  macOS:   brew install ripgrep\n' +
+            '  Ubuntu:  sudo apt-get install ripgrep\n' +
+            '  Other:   https://github.com/BurntSushi/ripgrep#installation\n' +
+            '\n' +
+            'Alternatively, drop a static rg binary at /home/remote/.kimi-code/bin/rg on the target',
+        );
+      });
+
       it('shows OpenHarmony install and self-sign guidance for a local OpenHarmony host', async () => {
         ensureRgPathMock.mockRejectedValue(new Error('offline'));
         const result = await execute(
@@ -174,7 +195,7 @@ describe('rg-unavailable guidance', () => {
         );
       });
 
-      it('shows OpenHarmony install and self-sign guidance for a remote OpenHarmony host', async () => {
+      it('requires a signed binary in the fallback guidance for a remote OpenHarmony host', async () => {
         ensureRgPathMock.mockRejectedValue(new Error('offline'));
         const result = await execute(
           createBackend({ environmentId: 'remote-ohos', homeDir: '/home/remote', osKind: 'openharmony' }),
@@ -189,7 +210,7 @@ describe('rg-unavailable guidance', () => {
             'Fix options (install on the target):\n' +
             '  OpenHarmony: install the HNP package or download rg from https://atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep\n' +
             '\n' +
-            'Alternatively, drop an OpenHarmony rg binary at /home/remote/.kimi-code/bin/rg on the target (unsigned binaries are self-signed automatically)',
+            'Alternatively, drop a signed OpenHarmony rg binary at /home/remote/.kimi-code/bin/rg on the target (unsigned binaries are only self-signed locally)',
         );
       });
     });

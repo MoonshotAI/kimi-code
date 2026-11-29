@@ -766,6 +766,11 @@ async function buildOhosRgTarGz(dir: string, rgBytes: Buffer): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+function expectedInstalledRgMode(hostPlatform: string): number {
+  if (hostPlatform === 'win32') return 0o666;
+  return hostPlatform === 'openharmony' ? 0o770 : 0o755;
+}
+
 describe('ensureRgPath OpenHarmony branch', () => {
   let fakeShare: string;
   let savedFetch: typeof globalThis.fetch | undefined;
@@ -874,7 +879,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     const signed = readFileSync(cached);
     expect(hasOhosElfCodeSign(signed)).toBe(true);
     expect(signed.subarray(64, 64 + payload.length)).toEqual(payload);
-    expect(statSync(cached).mode & 0o777).toBe(savedPlatform === 'openharmony' ? 0o770 : 0o755);
+    expect(statSync(cached).mode & 0o777).toBe(expectedInstalledRgMode(savedPlatform));
   });
 
   it('self-signs an unsigned rg found on PATH into the share bin without modifying PATH', async () => {
@@ -897,7 +902,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(readFileSync(systemRg)).toEqual(unsigned);
     expect(hasOhosElfCodeSign(readFileSync(join(fakeShare, 'bin', 'rg')))).toBe(true);
     expect(statSync(join(fakeShare, 'bin', 'rg')).mode & 0o777).toBe(
-      savedPlatform === 'openharmony' ? 0o770 : 0o755,
+      expectedInstalledRgMode(savedPlatform),
     );
   });
 
