@@ -110,6 +110,11 @@ const THINKING_ROW = 'Thinking';
 const THINKING_ON = 'Thinking';
 const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
+const FONT_SCALE_LABELS = {
+  normal: { en: 'Normal', zh: '标准', cap: 416 },
+  large: { en: 'Large', zh: '大', cap: 485 },
+  xlarge: { en: 'Extra Large', zh: '特大', cap: 555 },
+} as const;
 const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
@@ -508,27 +513,39 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${await this.describe()}`);
     }
-    const maxWidth = expectation.maxWidth ?? 416;
-    const singleLineHeight = expectation.includeChinese
-      ? await this.checkPermissionMenuGeometry(verb, Math.max(416, maxWidth), { requireWrapping: true })
-      : undefined;
-    await this.checkPermissionMenuGeometry(verb, maxWidth);
-    if (singleLineHeight === undefined) return;
-
-    await this.setUiLanguage(verb, 'zh');
+    const fontScale = expectation.fontScale ?? 'normal';
+    const maxWidth = expectation.maxWidth ?? FONT_SCALE_LABELS[fontScale].cap;
+    let locale: 'en' | 'zh' = 'en';
     try {
-      for (let index = 0; index < 3; index += 1) {
-        await this.checkPermissionMenuGeometry(verb, maxWidth, { singleLineHeight, selectIndex: index });
+      if (fontScale !== 'normal') await this.setUiFontScale(verb, fontScale, locale);
+      const singleLineHeight = expectation.includeChinese
+        ? await this.checkPermissionMenuGeometry(verb, Math.max(416, maxWidth), {
+            requireWrapping: true,
+            ...(fontScale === 'normal' ? {} : { minWidth: 417 }),
+          })
+        : undefined;
+      await this.checkPermissionMenuGeometry(verb, maxWidth, fontScale === 'normal' ? {} : { minWidth: 417 });
+      if (singleLineHeight === undefined) return;
+
+      await this.setUiLanguage(verb, 'zh');
+      locale = 'zh';
+      try {
+        for (let index = 0; index < 3; index += 1) {
+          await this.checkPermissionMenuGeometry(verb, maxWidth, { singleLineHeight, selectIndex: index, ...(fontScale === 'normal' ? {} : { minWidth: 417 }) });
+        }
+      } finally {
+        await this.setUiLanguage(verb, 'en');
+        locale = 'en';
       }
     } finally {
-      await this.setUiLanguage(verb, 'en');
+      if (fontScale !== 'normal') await this.setUiFontScale(verb, 'normal', locale);
     }
   }
 
   private async checkPermissionMenuGeometry(
     verb: string,
     maxWidth: number,
-    options: { readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectIndex?: number } = {},
+    options: { readonly minWidth?: number; readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectIndex?: number } = {},
   ): Promise<number> {
     const pill = this.page.locator('.perm-pill').first();
     await this.press(verb, 'the permission mode button', pill);
@@ -558,6 +575,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const viewportWidth = (samePage ? this.page.viewportSize()?.width : menuPage.viewportSize()?.width) ?? Number.POSITIVE_INFINITY;
       if (menuBox.width > maxWidth) {
         return { problem: `${verb} expected the permission menu width <= ${maxWidth}px, got ${menuBox.width}px (${reading}).` };
+      }
+      if (options.minWidth !== undefined && menuBox.width < options.minWidth) {
+        return { problem: `${verb} expected the permission menu width >= ${options.minWidth}px at this font size, got ${menuBox.width}px (${reading}).` };
       }
       if (samePage && Math.abs(menuBox.x - pillBox.x) >= 1) {
         return { problem: `${verb} expected the permission menu left edge to align with the permission button, got diff=${menuBox.x - pillBox.x}px (${reading}).` };
@@ -610,6 +630,21 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the settings language to switch to ${languageLabel}`, async () => ((await settings.getByRole('button', { name: readyClose, exact: true }).isVisible()) ? true : undefined));
     await this.press(verb, `the ${readyClose} button`, settings.getByRole('button', { name: readyClose, exact: true }));
     await this.wait('the settings to close after switching language', async () => (!(await settings.isVisible()) ? true : undefined));
+  }
+
+  private async setUiFontScale(verb: string, scale: keyof typeof FONT_SCALE_LABELS, locale: 'en' | 'zh'): Promise<void> {
+    const settingsName = locale === 'zh' ? '设置' : SETTINGS;
+    const generalName = locale === 'zh' ? '通用' : 'General';
+    const scaleLabel = FONT_SCALE_LABELS[scale][locale];
+    const closeName = locale === 'zh' ? '关闭 (Esc)' : CLOSE_SETTINGS;
+    await this.press(verb, `the ${settingsName} button`, this.page.getByRole('button', { name: settingsName, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: /^(Settings|设置)$/ });
+    await this.press(verb, `the ${generalName} tab`, settings.getByRole('tab', { name: generalName, exact: true }));
+    const tab = settings.locator('.font-size-row').getByRole('tab', { name: scaleLabel, exact: true });
+    await this.press(verb, `the ${scaleLabel} font size option`, tab);
+    await this.wait(`the UI font size to switch to ${scaleLabel}`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    await this.press(verb, `the ${closeName} button`, settings.getByRole('button', { name: closeName, exact: true }));
+    await this.wait('the settings to close after switching font size', async () => (!(await settings.isVisible()) ? true : undefined));
   }
 
   async switchModel(name: string): Promise<void> {

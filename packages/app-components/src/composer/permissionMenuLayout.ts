@@ -1,0 +1,9 @@
+export const PERMISSION_MENU_MEDIUM_MAX_WIDTH = 416;
+const PERMISSION_MENU_MEDIUM_DESC_FONT_PX = 12;
+
+export const PERMISSION_MENU_MAX_WIDTH_CSS = `max(${PERMISSION_MENU_MEDIUM_MAX_WIDTH}px, round(calc(${PERMISSION_MENU_MEDIUM_MAX_WIDTH} * var(--text-xs) / ${PERMISSION_MENU_MEDIUM_DESC_FONT_PX}), 1px))`;
+
+export function scalePermissionMenuMaxWidth(descFontSizePx: number): number {
+  if (!(descFontSizePx > PERMISSION_MENU_MEDIUM_DESC_FONT_PX)) return PERMISSION_MENU_MEDIUM_MAX_WIDTH;
+  return Math.round((PERMISSION_MENU_MEDIUM_MAX_WIDTH * descFontSizePx) / PERMISSION_MENU_MEDIUM_DESC_FONT_PX);
+}

@@ -20,3 +20,21 @@ scenario(
     expect(model.requests('main')).toHaveLength(1);
   },
 );
+
+scenario(
+  'scales the permission menu cap with Large and Extra Large UI text while keeping Chinese single-line',
+  {
+    onlyOn: ['desktop', 'web'],
+    reason: 'Only Desktop and Web render the composer permission menu as a positioned popup with a pixel width cap.',
+  },
+  async ({ product, model }) => {
+    model.script(say('Font size restored.'));
+    await product.setPermissionMode('yolo');
+    await product.expectPermissionMenuLayout({ includeChinese: true, fontScale: 'large' });
+    await product.expectPermissionMenuLayout({ includeChinese: true, fontScale: 'xlarge' });
+    await product.send('Confirm the font size is back to normal.');
+    await product.waitIdle();
+    await product.expectReply('Font size restored.');
+    expect(model.requests('main')).toHaveLength(1);
+  },
+);

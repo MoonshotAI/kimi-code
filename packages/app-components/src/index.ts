@@ -135,6 +135,7 @@ export {
 } from './settings/fontPreviewChrome';
 export { default as ManagedProviderView } from './settings/ManagedProviderView.vue';
 export { ComposerNativeMenuHostKey } from './composer/nativeMenus';
+export { PERMISSION_MENU_MAX_WIDTH_CSS } from './composer/permissionMenuLayout';
 export { default as ModelQuickMenu } from './composer/ModelQuickMenu.vue';
 export { default as ModelQuickSheet } from './composer/ModelQuickSheet.vue';
 export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';

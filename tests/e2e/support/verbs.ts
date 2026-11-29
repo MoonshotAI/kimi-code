@@ -332,6 +332,7 @@ export type PlanModeState = 'on' | 'off';
 export interface PermissionMenuLayoutExpectation {
   readonly maxWidth?: number;
   readonly includeChinese?: boolean;
+  readonly fontScale?: 'normal' | 'large' | 'xlarge';
 }
 
 export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {

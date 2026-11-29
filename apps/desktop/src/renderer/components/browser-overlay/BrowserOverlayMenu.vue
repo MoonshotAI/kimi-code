@@ -18,7 +18,7 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ModelQuickMenu } from '@moonshot-ai/app-components';
+import { ModelQuickMenu, PERMISSION_MENU_MAX_WIDTH_CSS } from '@moonshot-ai/app-components';
 import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 
@@ -85,8 +85,6 @@ const menuUsesIconGutter = computed(
     ),
 );
 
-const DESCRIPTION_MENU_MAX_WIDTH = 416;
-
 const menuMaxWidth = computed(() => {
   const current = config.value;
   if (current?.kind !== 'menu') return '';
@@ -94,7 +92,7 @@ const menuMaxWidth = computed(() => {
   const wrapsDescriptions =
     current.autoWidth === true &&
     current.items.some((item) => item.kind === 'item' && item.description !== undefined);
-  return `${wrapsDescriptions ? Math.min(width, DESCRIPTION_MENU_MAX_WIDTH) : width}px`;
+  return wrapsDescriptions ? `min(${width}px, ${PERMISSION_MENU_MAX_WIDTH_CSS})` : `${width}px`;
 });
 
 const menuStyle = computed<Record<string, string>>(() => {
