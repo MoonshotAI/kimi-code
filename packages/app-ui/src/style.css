@@ -998,6 +998,33 @@ html[data-color-scheme="dark"] {
   color: HighlightText;
 }
 
+.ui-composer-popup[data-menu-frame] {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: var(--composer-input-inset-x, 0);
+  right: var(--composer-input-inset-x, 0);
+  padding: var(--space-1-5) var(--space-3);
+  background: var(--color-menu-bg-frost);
+  -webkit-backdrop-filter: var(--p-menu-backdrop);
+  backdrop-filter: var(--p-menu-backdrop);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
+  z-index: var(--z-dropdown);
+}
+
+.ui-composer-popup.is-sheet[data-menu-frame] {
+  position: static;
+  padding: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+}
+
 [data-menu-frame] > .scroll-thumb {
   position: absolute;
   right: var(--menu-scrollbar-edge);
@@ -1237,6 +1264,32 @@ a.mention-folder {
 .composer-text .q-sep {
   font-size: 0;
   white-space: normal;
+}
+
+.ui-overlay-thumb {
+  position: absolute;
+  width: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--ui-overlay-thumb-bg, color-mix(in srgb, var(--color-text) 12%, transparent));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out);
+  z-index: var(--z-raised);
+  touch-action: none;
+}
+.ui-overlay-thumb.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ui-overlay-thumb.visible:hover {
+  background: var(--ui-overlay-thumb-hover-bg, color-mix(in srgb, var(--color-text) 25%, transparent));
+}
+.ui-overlay-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--ui-overlay-thumb-reach-right, 0) 0 calc(-1 * var(--space-2));
 }
 
 .ui-tip-surface {

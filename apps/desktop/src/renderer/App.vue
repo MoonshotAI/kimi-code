@@ -45,10 +45,10 @@ import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
-import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
+import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore } from '@moonshot-ai/app-client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenWithDefaultAppKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey } from '@moonshot-ai/app-client/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
 import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
@@ -65,7 +65,7 @@ import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload,
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
-import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
+import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
@@ -73,7 +73,7 @@ import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
 import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
-import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
+import { isPurePreviewFile } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
@@ -94,6 +94,7 @@ import { useMinimizeWhileAnnotating } from './composables/useMinimizeWhileAnnota
 import { useBrowserChatLayer } from './composables/useBrowserChatLayer';
 import { createRemoteConversationPane } from './composables/browserChatLayerPane';
 import { useBrowserChatLayerHandOff } from './composables/browserChatLayerHandOff';
+import { provideTranscriptServices } from './composables/provideTranscriptServices';
 import type { BrowserChatLayerPaneAction } from '../shared/browser-chat-layer';
 import FloatingChatChrome from './components/chat/FloatingChatChrome.vue';
 import { useFloatingChatSession } from './composables/floatingChatSession';
@@ -189,7 +190,9 @@ const releaseBrowserCloseRequest = (window as { kimiDesktop?: { onBrowserCloseRe
 onUnmounted(() => releaseBrowserCloseRequest?.());
 watch(() => [client.activeSessionId.value, client.activeWorkspaceId.value], () => browserAnnotationHost?.cancelAll());
 onUnmounted(() => { releaseBrowserAnnotationRequest?.(); browserAnnotationHost?.dispose(); });
-provide(ResolveImageKey, client.resolveImageUrl);
+provideTranscriptServices(client, (path, kind) => {
+  chatPane.value?.insertComposerPathMention(path, kind);
+});
 provide(RevealInFolderKey, (path: string) => {
   if (canOpenInNative() && (isMacosDesktop || isWindowsDesktop)) {
     return openInNativeApp(isMacosDesktop ? 'finder' : 'explorer', path);
@@ -201,22 +204,8 @@ provide(RevealInFolderKey, (path: string) => {
   return absolute ? Promise.resolve(false) : client.revealWorkspaceFile(path);
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
-provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
-  chatPane.value?.insertComposerPathMention(path, kind);
-});
-provide(
-  ResolveSwarmMembersKey,
-  (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
-);
-provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
-  modelDisplayName(alias, client.models.value),
-);
 const { t, locale } = useI18n();
 onUnmounted(observeDesktopFailureToasts(client.notify, t));
-provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
-provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
-  subagentEffortSuffix(effort),
-);
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();

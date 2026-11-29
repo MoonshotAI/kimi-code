@@ -312,7 +312,6 @@
     "packages/app-components/src/chat/dock/PlanPanel.vue": 1
   },
   "import/no-named-as-default": {
-    "apps/desktop/src/renderer/main.ts": 1,
     "packages/kap-server/test/wsBearerProtocol.test.ts": 1
   },
   "import/no-named-as-default-member": {

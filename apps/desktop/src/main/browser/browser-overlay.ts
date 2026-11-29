@@ -140,6 +140,14 @@ function finishHideEntry(entry: BrowserOverlayEntry, requestId: number): void {
   if (restoreFocus && !entry.host.isDestroyed() && !entry.host.webContents.isDestroyed()) entry.host.webContents.focus();
 }
 
+function cutShortClosingHide(entry: BrowserOverlayEntry): void {
+  if (entry.closingRequestId === null) return;
+  entry.closingRequestId = null;
+  entry.visible = false;
+  entry.view.setVisible(false);
+  syncOverlayBounds(entry);
+}
+
 function hideEntry(
   entry: BrowserOverlayEntry,
   reason: BrowserOverlayCloseReason,
@@ -325,12 +333,7 @@ export function openBrowserOverlayMenu({ refresh, ...request }: BrowserOverlayMe
   }
   if (refresh === true) return;
   if (entry.current !== null) hideEntry(entry, 'replaced', false);
-  if (entry.closingRequestId !== null) {
-    entry.closingRequestId = null;
-    entry.visible = false;
-    entry.view.setVisible(false);
-    syncOverlayBounds(entry);
-  }
+  cutShortClosingHide(entry);
   entry.nextRequestId += 1;
   entry.current = { ...request, kind: 'menu', requestId: entry.nextRequestId };
   flushConfig(entry);
@@ -345,12 +348,7 @@ export function openBrowserOverlayDialog(request: BrowserOverlayDialogRequest): 
     return;
   }
   if (current !== null) hideEntry(entry, 'replaced', false);
-  if (entry.closingRequestId !== null) {
-    entry.closingRequestId = null;
-    entry.visible = false;
-    entry.view.setVisible(false);
-    syncOverlayBounds(entry);
-  }
+  cutShortClosingHide(entry);
   entry.nextRequestId += 1;
   entry.current = { ...request, kind: 'dialog', requestId: entry.nextRequestId };
   flushConfig(entry);

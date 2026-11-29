@@ -656,7 +656,7 @@ const {
       <span class="pinned-seam pinned-seam--bottom" aria-hidden="true"></span>
       <span
         v-if="rowsThumb"
-        class="pinned-thumb"
+        class="ui-overlay-thumb pinned-thumb"
         :class="{ visible: rowsThumbVisible }"
         :style="{ top: `${rowsThumb.top}px`, height: `${rowsThumb.height}px` }"
         aria-hidden="true"
@@ -749,32 +749,6 @@ const {
 .pinned-rows::-webkit-scrollbar { display: none; }
 
 .pinned-thumb {
-  position: absolute;
-  right: 0;
-  width: var(--space-1);
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-text) 12%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity var(--duration-base) var(--ease-out),
-    background var(--duration-base) var(--ease-out);
-  z-index: var(--z-raised);
-  touch-action: none;
-}
-.pinned-thumb.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.pinned-thumb.visible:hover {
-  background: color-mix(in srgb, var(--color-text) 25%, transparent);
-}
-.pinned-thumb::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(-1 * var(--space-2));
   right: 0;
 }
 

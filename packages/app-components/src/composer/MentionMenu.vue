@@ -150,7 +150,7 @@ defineExpose({ el: menuEl });
 </script>
 
 <template>
-  <div ref="menuEl" class="mention-menu" :class="{ 'is-sheet': layout === 'sheet' }" data-menu-frame @mousedown="onMenuMouseDown">
+  <div ref="menuEl" class="ui-composer-popup mention-menu" :class="{ 'is-sheet': layout === 'sheet' }" data-menu-frame @mousedown="onMenuMouseDown">
     <button
       v-if="props.submenuTitle !== undefined"
       ref="headEl"
@@ -266,32 +266,6 @@ defineExpose({ el: menuEl });
 </template>
 
 <style scoped>
-.mention-menu[data-menu-frame] {
-  position: absolute;
-  bottom: calc(100% + var(--space-2));
-  left: var(--composer-input-inset-x, 0);
-  right: var(--composer-input-inset-x, 0);
-  padding: var(--space-1-5) var(--space-3);
-  background: var(--color-menu-bg-frost);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
-  z-index: var(--z-dropdown);
-}
-
-.mention-menu.is-sheet[data-menu-frame] {
-  position: static;
-  padding: 0;
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  z-index: auto;
-}
 .mention-menu.is-sheet .mention-scroll {
   margin: 0;
   padding: var(--space-1) var(--space-2);

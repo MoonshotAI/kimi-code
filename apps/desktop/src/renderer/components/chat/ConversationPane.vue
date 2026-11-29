@@ -1094,7 +1094,7 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
       </div>
       <div
         v-if="floating !== undefined && !transcriptHidden && floatingScrollbar.thumb.value"
-        class="chat-scroll-thumb"
+        class="ui-overlay-thumb chat-scroll-thumb"
         :class="{ visible: floatingScrollbar.thumbVisible.value }"
         :style="{ top: `${floatingScrollbar.thumb.value.top}px`, height: `${floatingScrollbar.thumb.value.height}px` }"
         aria-hidden="true"
@@ -1326,30 +1326,10 @@ defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.re
   display: none;
 }
 .chat-scroll-thumb {
-  position: absolute;
+  --ui-overlay-thumb-bg: var(--color-chat-scrollbar);
+  --ui-overlay-thumb-hover-bg: var(--color-chat-scrollbar-hover);
+  --ui-overlay-thumb-reach-right: calc(-1 * var(--space-05));
   right: var(--space-05);
-  width: var(--space-1);
-  border-radius: var(--radius-full);
-  background: var(--color-chat-scrollbar);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity var(--duration-base) var(--ease-out),
-    background var(--duration-base) var(--ease-out);
-  z-index: var(--z-raised);
-  touch-action: none;
-}
-.chat-scroll-thumb.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.chat-scroll-thumb.visible:hover {
-  background: var(--color-chat-scrollbar-hover);
-}
-.chat-scroll-thumb::before {
-  content: '';
-  position: absolute;
-  inset: 0 calc(-1 * var(--space-05)) 0 calc(-1 * var(--space-2));
 }
 .con.floating {
   --color-chat-scroll-edge: light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 60%));

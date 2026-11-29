@@ -2,17 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot } from '@moonshot-ai/app-ui';
-import { initServerAuth, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
-import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
-import { turnFileContentFetcher, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import {
-  FetchTurnFileContentKey,
-  InsertPathMentionKey,
-  ModelDisplayKey,
-  ResolveSwarmMembersKey,
-  SubagentEffortKey,
-} from '@moonshot-ai/app-client/contracts';
+import { initServerAuth } from '@moonshot-ai/app-core/lib';
+import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
 import { BrowserFaviconSourceKey, ComposerMenusFollowViewportKey } from '@moonshot-ai/app-components';
 import type {
@@ -26,6 +18,7 @@ import type {
 import type { FloatingChatResizeHandle } from '../../composables/floatingChatLayout';
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
 import { useBrowserChatLayerPlacement } from '../../composables/browserChatLayerPlacement';
+import { provideTranscriptServices } from '../../composables/provideTranscriptServices';
 import { confineViewport } from '../../lib/visibleViewport';
 import { createBrowserFaviconSource } from '../../lib/browserFavicons';
 import ConversationPane from '../chat/ConversationPane.vue';
@@ -96,17 +89,9 @@ provide(panelApiKey, forwardingPanelApi);
 const loadFavicons = bridge?.favicons;
 if (loadFavicons !== undefined) provide(BrowserFaviconSourceKey, createBrowserFaviconSource(async () => ({ history: await loadFavicons() })));
 provide(ComposerMenusFollowViewportKey, true);
-provide(ResolveImageKey, client.resolveImageUrl);
-provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
+provideTranscriptServices(client, (path, kind) => {
   paneRef.value?.insertComposerPathMention(path, kind);
 });
-provide(
-  ResolveSwarmMembersKey,
-  (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
-);
-provide(ModelDisplayKey, (alias: string | undefined): string | undefined => modelDisplayName(alias, client.models.value));
-provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
-provide(SubagentEffortKey, (effort: string | undefined): string | undefined => subagentEffortSuffix(effort));
 
 function capture(event: PointerEvent): void {
   const target = event.currentTarget;
