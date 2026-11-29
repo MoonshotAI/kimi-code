@@ -17,7 +17,7 @@ import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
-import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
+import { keepScrollWhileHidden, toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
 import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
@@ -563,6 +563,8 @@ const {
   onTranscriptKeyDown,
   scrollToBottom,
   scrollToTurn,
+  scrollSnapshot,
+  restoreScroll,
   revealTranscriptRange,
   followAfterUserAction,
   handleLoadOlderMessages,
@@ -868,6 +870,7 @@ const conversationEmpty = computed(() => turns.value.length === 0 && !sessionLoa
 const transcriptHidden = computed(
   () => props.floating === 'collapsed' || (props.floating !== undefined && conversationEmpty.value),
 );
+keepScrollWhileHidden(transcriptHidden, { snapshot: scrollSnapshot, restore: restoreScroll });
 
 defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
@@ -1142,7 +1145,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         </template>
       </ChatDock>
       <JumpToBottomPill
-        :show="showPill && turns.length > 0"
+        :show="showPill && turns.length > 0 && !transcriptHidden"
         :style="{ bottom: `${dockHeight + 12}px` }"
         :label="t('conversation.newMessages')"
         :aria-label="t('conversation.jumpToLatestAria')"

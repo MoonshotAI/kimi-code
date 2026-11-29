@@ -1,5 +1,5 @@
 import { computed, nextTick, watch, type ComponentPublicInstance, type Ref } from 'vue';
-import { isEditableTarget, scrollKeyDirection } from '@moonshot-ai/app-core/lib';
+import { isEditableTarget, scrollKeyDirection, type ScrollSnapshot } from '@moonshot-ai/app-core/lib';
 import { TRANSCRIPT_DOCK_FADE_PX, useTranscriptScroll } from '@moonshot-ai/app-client/composables';
 import type { ChatTurn } from '../types';
 
@@ -21,6 +21,23 @@ export function toHtmlEl(el: Element | ComponentPublicInstance | null): HTMLElem
   if (el instanceof HTMLElement) return el;
   if (el && '$el' in el && el.$el instanceof HTMLElement) return el.$el;
   return null;
+}
+
+export interface ScrollKeeper {
+  snapshot: () => ScrollSnapshot | null;
+  restore: (snapshot: ScrollSnapshot | null) => void;
+}
+
+export function keepScrollWhileHidden(hidden: Readonly<Ref<boolean>>, scroll: ScrollKeeper): void {
+  let kept: ScrollSnapshot | null = null;
+  watch(hidden, (now) => {
+    if (now) kept = scroll.snapshot();
+  });
+  watch(hidden, (now) => {
+    if (now || kept === null) return;
+    scroll.restore(kept);
+    kept = null;
+  }, { flush: 'post' });
 }
 
 export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptions) {
@@ -129,6 +146,8 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     onTranscriptKeyDown,
     scrollToBottom: (smooth = false) => scroll.follow({ smooth }),
     scrollToTurn: scroll.navigateToTurn,
+    scrollSnapshot: scroll.snapshot,
+    restoreScroll: scroll.restore,
     revealTranscriptRange,
     followAfterUserAction,
     handleLoadOlderMessages,

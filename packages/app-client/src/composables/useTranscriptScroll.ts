@@ -45,6 +45,8 @@ export interface TranscriptScroll {
   follow: (options?: { smooth?: boolean }) => void;
   navigateToTurn: (id: string) => Promise<void>;
   revealRange: (range: Range) => void;
+  snapshot: () => ScrollSnapshot | null;
+  restore: (snapshot: ScrollSnapshot | null) => void;
 }
 
 type AuxEntry = { kind: AuxKind; el: HTMLElement; id?: string };
@@ -341,5 +343,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     follow,
     navigateToTurn,
     revealRange,
+    snapshot: () => controller.value?.snapshot() ?? null,
+    restore: (snapshot) => controller.value?.restore(snapshot, { defer: true }),
   };
 }
