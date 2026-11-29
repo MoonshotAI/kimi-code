@@ -83,6 +83,7 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
       <StatusDot v-if="props.running" class="fcc-running" status="running" />
       <span class="fcc-spacer" :title="props.state === 'collapsed' ? t('layout.floatingChatHeaderCollapsed') : t('layout.floatingChatHeaderOpen')" />
       <IconButton
+        class="fcc-minimize"
         size="sm"
         :label="t('layout.floatingChatMinimize')"
         :tooltip="t('layout.floatingChatMinimize')"
@@ -145,6 +146,9 @@ function handleClass(handle: FloatingChatResizeHandle): string[] {
 }
 .fcc-running {
   flex: none;
+}
+.fcc-minimize {
+  border-radius: var(--radius-full);
 }
 .fcc-spacer {
   flex: 1;
