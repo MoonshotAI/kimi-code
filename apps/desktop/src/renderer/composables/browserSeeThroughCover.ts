@@ -1,6 +1,14 @@
 import { onBeforeUnmount, watch, type Ref, type WatchSource } from 'vue';
 import { setBrowserSeeThroughCover } from '../lib/browserSeeThrough';
 
+export function cornerCurvature(shape: string): number {
+  const value = shape.trim();
+  if (value === 'squircle') return 2;
+  const match = /^superellipse\(\s*(-?[\d.]+)\s*\)$/.exec(value);
+  const parsed = match === null ? Number.NaN : Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
 export function useBrowserSeeThroughCover(target: Ref<HTMLElement | null>, placement: WatchSource): void {
   let observer: ResizeObserver | null = null;
 
@@ -11,7 +19,15 @@ export function useBrowserSeeThroughCover(target: Ref<HTMLElement | null>, place
       return;
     }
     const rect = el.getBoundingClientRect();
-    setBrowserSeeThroughCover({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+    const style = getComputedStyle(el);
+    setBrowserSeeThroughCover({
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      radius: parseFloat(style.borderTopLeftRadius) || 0,
+      curvature: cornerCurvature(style.getPropertyValue('corner-top-left-shape')),
+    });
   }
 
   watch(
