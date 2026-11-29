@@ -235,10 +235,57 @@ function composePlanContent(
   return block.plan;
 }
 
+const BASE64_DATA_URL_RE = /^data:([^;,\s]+);base64,(.+)$/i;
+
+function isContentPartLike(value: unknown): value is { readonly type: string; readonly [key: string]: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { type?: unknown }).type === 'string';
+}
+
+function contentPartToAcpBlock(part: { readonly type: string; readonly [key: string]: unknown }): ToolCallContent | null {
+  if (part.type === 'text') {
+    const text = typeof part['text'] === 'string' ? part['text'] : '';
+    if (text.length === 0) return null;
+    return { type: 'content', content: { type: 'text', text } };
+  }
+  if (part.type === 'image_url') {
+    const imageUrl = part['imageUrl'] ?? part['image_url'];
+    const url =
+      typeof imageUrl === 'object' && imageUrl !== null && typeof (imageUrl as { url?: unknown }).url === 'string'
+        ? (imageUrl as { url: string }).url
+        : undefined;
+    const match = url !== undefined ? BASE64_DATA_URL_RE.exec(url) : null;
+    if (match?.[1] !== undefined && match[2] !== undefined) {
+      return {
+        type: 'content',
+        content: {
+          type: 'image',
+          mimeType: match[1].toLowerCase(),
+          data: match[2],
+        },
+      };
+    }
+    return { type: 'content', content: { type: 'text', text: '[image_url]' } };
+  }
+  return { type: 'content', content: { type: 'text', text: `[${part.type}]` } };
+}
+
 export function toolResultToAcpContent(event: ToolResultEvent): ToolCallContent[] {
   const out = event.output;
-  if (Array.isArray(out) && out.some(isHideOutputMarker)) {
-    return [];
+  if (Array.isArray(out)) {
+    if (out.some(isHideOutputMarker)) {
+      return [];
+    }
+    if (out.length === 0) {
+      return [];
+    }
+    if (out.every(isContentPartLike)) {
+      const blocks: ToolCallContent[] = [];
+      for (const part of out) {
+        const block = contentPartToAcpBlock(part);
+        if (block !== null) blocks.push(block);
+      }
+      return blocks;
+    }
   }
   if (out === undefined || out === null) return [];
   if (typeof out === 'string') {
