@@ -56,6 +56,28 @@ describe('floating chat header', () => {
     expect(onPointerUp).toHaveBeenCalledOnce();
   });
 
+  it('takes focus off the session title when the empty header is pressed, so its focus ring goes away', () => {
+    const { el, onDragStart } = mountChrome('open', SESSION);
+    const chip = el.querySelector<HTMLButtonElement>('.stm-chip')!;
+    chip.focus();
+    expect(document.activeElement).toBe(chip);
+    pointer(el.querySelector('.fcc-spacer')!, 'pointerdown');
+    expect(document.activeElement).not.toBe(chip);
+    expect(onDragStart).toHaveBeenCalledOnce();
+    chip.focus();
+    pointer(chip, 'pointerdown');
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it('keeps focus outside the header, such as in the composer, while the card is dragged', () => {
+    const { el } = mountChrome('open', SESSION);
+    const outside = document.createElement('textarea');
+    document.body.append(outside);
+    outside.focus();
+    pointer(el.querySelector('.fcc-spacer')!, 'pointerdown');
+    expect(document.activeElement).toBe(outside);
+  });
+
   it('leaves presses on header buttons alone', () => {
     const { el, onDragStart } = mountChrome('collapsed');
     pointer(el.querySelector('button')!, 'pointerdown');

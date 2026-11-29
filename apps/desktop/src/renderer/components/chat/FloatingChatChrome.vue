@@ -44,6 +44,8 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', notePress, true)
 function onBarPointerDown(event: PointerEvent): void {
   if (pressClosesMenu) return;
   if (event.target instanceof Element && event.target.closest('button, input') !== null) return;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && event.currentTarget instanceof Element && event.currentTarget.contains(focused)) focused.blur();
   emit('dragStart', event);
 }
 
