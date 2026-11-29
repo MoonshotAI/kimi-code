@@ -67,6 +67,8 @@ export function browserChatLayerRect({ layout, area, collapsedHeight }: BrowserC
   return { left: open.left, top, width: open.width, height };
 }
 
+const BROWSER_CHAT_LAYER_GRIP_PX = 3;
+
 export interface BrowserChatLayerUpdateInput {
   active: boolean;
   card: FloatingChatRect | null;
@@ -92,7 +94,10 @@ export function browserChatLayerUpdate({ active, card, area, overlay, layoutWidt
     return { visible: false, bounds: { x: 0, y: 0, width: 1, height: 1 }, view: { ...view, origin: { x: 0, y: 0 }, viewport: { width: 1, height: 1 }, size: { width: 1, height: 1 }, frame: { left: 0, top: 0, width: 1, height: 1 } } };
   }
   const cardRect = roundedRect(card);
-  const host = overlay && area !== null ? roundedRect(area) : cardRect;
+  const grip = view.mode === 'card' ? BROWSER_CHAT_LAYER_GRIP_PX : 0;
+  const host = overlay && area !== null
+    ? roundedRect(area)
+    : { left: cardRect.left - grip, top: cardRect.top - grip, width: cardRect.width + grip * 2, height: cardRect.height + grip * 2 };
   return {
     visible: true,
     bounds: { x: host.left, y: host.top, width: host.width, height: host.height },

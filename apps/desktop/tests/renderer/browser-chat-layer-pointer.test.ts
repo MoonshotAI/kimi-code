@@ -101,13 +101,13 @@ describe('browser chat layer pointer handling', () => {
     const set = vi.mocked((window as unknown as { kimiDesktop: { browserChatLayerSet: (u: unknown) => void } }).kimiDesktop.browserChatLayerSet);
     const last = () => set.mock.calls.at(-1)![0] as { bounds: { x: number; y: number; width: number; height: number }; view: { origin: { x: number; y: number } } };
     const size = { width: last().bounds.width, height: last().bounds.height };
-    expect(last().bounds).toMatchObject({ x: 236, y: 114 });
+    expect(last().bounds).toMatchObject({ x: 233, y: 111 });
     press(436, 134);
     await nextTick();
-    expect(last().bounds).toMatchObject({ x: 236, y: 114, ...size });
+    expect(last().bounds).toMatchObject({ x: 233, y: 111, ...size });
     emit({ type: 'pointer-move', x: 600, y: 300 });
     await nextTick();
-    expect(last()).toMatchObject({ bounds: { x: 400, y: 280, ...size }, view: { origin: { x: 400, y: 280 } } });
+    expect(last()).toMatchObject({ bounds: { x: 397, y: 277, ...size }, view: { origin: { x: 397, y: 277 } } });
     release(600, 300);
     await nextTick();
     expect(last().view.origin).toEqual({ x: last().bounds.x, y: last().bounds.y });
@@ -126,7 +126,7 @@ describe('browser chat layer pointer handling', () => {
     expect(last().bounds).toEqual({ x: 220, y: 98, width: 915, height: 819 });
     release(700, 400);
     await nextTick();
-    expect(last().bounds).toMatchObject({ x: 236, y: 114 });
+    expect(last().bounds).toMatchObject({ x: 233, y: 111 });
     expect(last().bounds.width).not.toBe(915);
   });
 
@@ -138,7 +138,7 @@ describe('browser chat layer pointer handling', () => {
       emit(event);
       await nextTick();
       expect(layout.value.state).toBe('open');
-      for (const [update] of set.mock.calls) expect((update as { bounds: { width: number } }).bounds.width).toBe(420);
+      for (const [update] of set.mock.calls) expect((update as { bounds: { width: number } }).bounds.width).toBe(426);
       app?.unmount();
       app = undefined;
     }

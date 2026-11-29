@@ -53,12 +53,18 @@ describe('browser chat layer bounds', () => {
     };
     const card = { left: 620.4, top: 60.6, width: 420, height: 560 };
 
-    it('sizes the view to the card and places the card at the view origin', () => {
+    it('sizes the view to the card plus the resize grips that stick out of its edges', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, layoutWidth: 0, view })).toEqual({
         visible: true,
-        bounds: { x: 620, y: 61, width: 420, height: 560 },
-        view: { ...view, origin: { x: 620, y: 61 }, viewport: { width: 420, height: 560 }, size: { width: 420, height: 560 }, frame: { left: 0, top: 0, width: 420, height: 560 } },
+        bounds: { x: 617, y: 58, width: 426, height: 566 },
+        view: { ...view, origin: { x: 617, y: 58 }, viewport: { width: 426, height: 566 }, size: { width: 426, height: 566 }, frame: { left: 3, top: 3, width: 420, height: 560 } },
       });
+    });
+
+    it('sizes the view to the minimized button alone, since it has no resize grips', () => {
+      const button = { left: 1340, top: 684, width: 40, height: 40 };
+      expect(browserChatLayerUpdate({ active: true, card: button, area, overlay: false, layoutWidth: 0, view: { ...view, mode: 'button' } }).view)
+        .toMatchObject({ origin: { x: 1340, y: 684 }, size: { width: 40, height: 40 }, frame: { left: 0, top: 0, width: 40, height: 40 } });
     });
 
     it('covers the whole browser viewport while the card is resized, keeping the card where it was', () => {
@@ -71,7 +77,7 @@ describe('browser chat layer bounds', () => {
 
     it('lays the page out as wide as the host window, so it matches the host layout whatever the view size', () => {
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: false, layoutWidth: 1400.4, view }).view.viewport)
-        .toEqual({ width: 1400, height: 560 });
+        .toEqual({ width: 1400, height: 566 });
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 1400, view }).view.viewport)
         .toEqual({ width: 1400, height: 700 });
       expect(browserChatLayerUpdate({ active: true, card, area, overlay: true, layoutWidth: 300, view }).view.viewport)
