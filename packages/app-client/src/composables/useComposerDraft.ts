@@ -137,10 +137,19 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
     });
   }
 
+  function onForeignDraftChange(handler: () => void): () => void {
+    const listener = (event: StorageEvent): void => {
+      const sid = sessionId();
+      if (event.key === draftStorageKey(sid) || event.key === draftSnapshotStorageKey(sid)) handler();
+    };
+    window.addEventListener('storage', listener);
+    return () => window.removeEventListener('storage', listener);
+  }
+
   function clearDraft(): void {
     safeRemove(draftSnapshotStorageKey(sessionId()));
     saveDraft(sessionId(), '');
   }
 
-  return { text, editorRef, loadForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadDraftSnapshot, loadRestorableDraftSnapshot, saveDraftSnapshot };
+  return { text, editorRef, loadForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadDraftSnapshot, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange };
 }

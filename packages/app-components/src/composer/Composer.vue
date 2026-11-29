@@ -248,7 +248,7 @@ const browserCaptures = ref<BrowserCapture[]>([]);
 
 const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
 
-const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot } = useComposerDraft({
+const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange } = useComposerDraft({
   sessionId: () => scopeId.value,
   onBeforeSessionSave: (sid) => {
     restoreBrowsingDraftForDeparture(sid);
@@ -600,6 +600,15 @@ async function acceptBrowserCapture(resource: BrowserCaptureResource, comment: s
 }
 
 let releaseBrowserTarget: (() => void) | undefined;
+let releaseForeignDraft: (() => void) | undefined;
+
+function adoptForeignDraft(): void {
+  if (!editor || (document.hasFocus() && document.activeElement === editor.dom)) return;
+  if (editorSessionScope !== attachmentScope()) return;
+  const snapshot = loadRestorableDraftSnapshot(scopeId.value);
+  if (snapshot !== null) editor.setSnapshot(snapshot);
+  else text.value = loadDraftText(scopeId.value);
+}
 
 onMounted(() => {
   const host = editorHostRef.value;
@@ -645,6 +654,7 @@ onMounted(() => {
   editor.refreshAttachmentLabels();
   editor.setEditable(!starting.value);
   editorRef.value = editor;
+  releaseForeignDraft = onForeignDraftChange(adoptForeignDraft);
   stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value);
 
   watchEffect(() => {
@@ -758,6 +768,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   releaseBrowserTarget?.();
+  releaseForeignDraft?.();
   window.removeEventListener('online', recoverOnlineMedia);
   for (const timer of remintRetryTimers.values()) window.clearTimeout(timer);
   remintRetryTimers.clear();

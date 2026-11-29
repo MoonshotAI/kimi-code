@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, type App } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const clientState = vi.hoisted(() => ({
+  activeSessionId: null as null | { value: string | null },
+}));
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>(null);
+  return {
+    ...actual,
+    useKimiWebClient: () => ({
+      activeSessionId: clientState.activeSessionId!,
+      activeWorkspaceId: vue.ref('ws-1'),
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      queued: vue.ref([]),
+      searchFiles: vi.fn(async () => []),
+      uploadImage: vi.fn(),
+      status: vue.ref({}),
+      thinking: vue.ref('high'),
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      goal: vue.ref(null),
+      activationBadges: vue.ref([]),
+      models: vue.ref([]),
+      starredModelIds: vue.ref([]),
+      skills: vue.ref([]),
+      skillsLoaded: vue.ref(true),
+      chatGateVerdict: vue.ref(null),
+      experimentalFlags: vue.ref({}),
+      notify: vi.fn(),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+      setThinking: vi.fn(),
+      setPermission: vi.fn(),
+      selectModel: vi.fn(),
+    }),
+  };
+});
+
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { draftSnapshotStorageKey, draftStorageKey } from '@moonshot-ai/app-core/lib';
+import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import Composer from '../src/composer/Composer.vue';
+
+let app: App | undefined;
+let host: HTMLDivElement;
+let sid = '';
+let mounted = 0;
+
+function mountComposer(): void {
+  app = createApp({
+    render: () => h(Composer),
+  });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+}
+
+function inputText(): string {
+  return host.querySelector('[aria-label="消息输入框"]')?.textContent ?? '';
+}
+
+beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+    clear: () => storage.clear(),
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    get length() { return storage.size; },
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  mounted += 1;
+  sid = `session-foreign-draft-${mounted}`;
+  clientState.activeSessionId!.value = sid;
+  host = document.createElement('div');
+  document.body.append(host);
+  mountComposer();
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+function writeFromOtherPage(key: string, value: string | null): void {
+  if (value === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+}
+
+function input(): HTMLElement {
+  return host.querySelector<HTMLElement>('[aria-label="消息输入框"]')!;
+}
+
+describe('draft written by another page of the app', () => {
+  it('shows a plain draft the browser chat layer saved for the same session', async () => {
+    writeFromOtherPage(draftStorageKey(sid), '在浮动卡片里写的草稿');
+    await nextTick();
+    expect(inputText()).toBe('在浮动卡片里写的草稿');
+  });
+
+  it('shows a structured draft snapshot the other page saved', async () => {
+    const snapshot = createComposerSnapshot(textToDoc('结构化草稿'), [], []);
+    localStorage.setItem(draftStorageKey(sid), '结构化草稿');
+    writeFromOtherPage(draftSnapshotStorageKey(sid), JSON.stringify(snapshot));
+    await nextTick();
+    expect(inputText()).toBe('结构化草稿');
+  });
+
+  it('clears when the other page sends or clears the draft', async () => {
+    writeFromOtherPage(draftStorageKey(sid), '会被清空');
+    await nextTick();
+    localStorage.removeItem(draftSnapshotStorageKey(sid));
+    writeFromOtherPage(draftStorageKey(sid), null);
+    await nextTick();
+    expect(inputText()).toBe('');
+  });
+
+  it('ignores drafts of other sessions', async () => {
+    writeFromOtherPage(draftStorageKey('session-other'), '别的会话');
+    await nextTick();
+    expect(inputText()).toBe('');
+  });
+
+  it('keeps what the user is typing here when the other page writes at the same time', async () => {
+    writeFromOtherPage(draftStorageKey(sid), '本地正在输入');
+    await nextTick();
+    input().focus();
+    expect(document.activeElement).toBe(input());
+    writeFromOtherPage(draftStorageKey(sid), '另一页的旧草稿');
+    await nextTick();
+    expect(inputText()).toBe('本地正在输入');
+  });
+});
