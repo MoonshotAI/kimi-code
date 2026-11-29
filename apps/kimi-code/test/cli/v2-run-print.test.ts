@@ -262,11 +262,9 @@ function makeFakeHarness(toolUpdates = false) {
           }
           return { id: 'p1' };
         }),
-        promptHandle: vi.fn(() => ({
-          launched: Promise.resolve({
-            id: 1,
-            result: Promise.resolve({ type: 'completed' }),
-          }),
+        waitPrompt: vi.fn(async () => ({
+          id: 1,
+          result: Promise.resolve({ type: 'completed' }),
         })),
         snapshot: vi.fn(() => ({
           state: 'idle',
@@ -1206,15 +1204,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
 
@@ -1240,15 +1236,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
@@ -1316,17 +1310,15 @@ describe('runV2Print', () => {
     });
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
     };
     let settleTurn!: (result: unknown) => void;
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: new Promise((resolve) => {
-          settleTurn = resolve;
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: new Promise((resolve) => {
+        settleTurn = resolve;
       }),
     });
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';

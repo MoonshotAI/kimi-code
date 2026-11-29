@@ -327,7 +327,11 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     };
   }
 
-  promptHandle(): never {
+  promptSnapshot(): never {
+    throw new Error('unused in this suite');
+  }
+
+  waitPrompt(): never {
     throw new Error('unused in this suite');
   }
 

@@ -23,7 +23,6 @@ import {
   createMaxStepsExceededError,
   IAgentLoopService,
   type AfterStepContext,
-  type PromptHandle,
 } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -1037,10 +1036,10 @@ describe('AgentGoalService core workflow hooks', () => {
   async function startLiveContinuation(): Promise<ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>> {
     const turn: StubTurn = { ...makeTurn(41), result: new Promise<never>(() => {}) };
     vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    vi.spyOn(loopService, 'promptHandle').mockReturnValue({
-      launched: Promise.resolve(turn),
-      completion: new Promise(() => {}),
-    } as unknown as PromptHandle);
+    vi.spyOn(loopService, 'waitPrompt').mockImplementation(async (_id, mode) => {
+      if (mode === 'launched') return turn;
+      return new Promise<never>(() => {});
+    });
     const cancel = vi.spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
@@ -1295,10 +1294,7 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
     vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    vi.spyOn(loopService, 'promptHandle').mockReturnValue({
-      launched: new Promise(() => {}),
-      completion: new Promise(() => {}),
-    } as never);
+    vi.spyOn(loopService, 'waitPrompt').mockImplementation(() => new Promise<never>(() => {}));
     endTurn(eventBus, editedTurn);
 
     const nextTurn = makeTurn(73);

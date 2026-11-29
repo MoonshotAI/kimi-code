@@ -188,18 +188,17 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       },
     };
     const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
-    const handle = this.loop.promptHandle(id)!;
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
+      const queuedSnapshot = this.loop.promptSnapshot(id)!;
       if (prepared.length === 1) {
-        void handle.launched.then((turn) => {
+        void this.loop.waitPrompt(id, 'launched').then((turn) => {
           if (turn?.id !== undefined) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
         });
       }
-      return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      return { prompt_id: id, created_at: queuedSnapshot.createdAt, state: 'queued', steered: false };
     }
-    await Promise.race([handle.launched, handle.completion]);
-    const turn = await handle.launched;
-    if (turn === undefined && handle.state !== 'blocked') {
+    const { snapshot, turn } = await this.loop.waitPrompt(id, 'launched-or-completed');
+    if (turn === undefined && snapshot.state !== 'blocked') {
       throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
     }
     if (turn?.id !== undefined) {
@@ -210,8 +209,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     return {
       turn_id: turn?.id,
       prompt_id: id,
-      created_at: handle.createdAt,
-      state: handle.state === 'blocked' ? 'blocked' : 'running',
+      created_at: snapshot.createdAt,
+      state: snapshot.state === 'blocked' ? 'blocked' : 'running',
       steered: steerable,
     };
   }
@@ -326,7 +325,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       attributes: { promptId, origin },
     };
     const { id } = running ? this.loop.sendNow(submission) : this.loop.submit(submission);
-    return this.loop.promptHandle(id)!.launched;
+    return this.loop.waitPrompt(id, 'launched');
   }
 
   private renderSkillPrompt(skill: SkillDefinition, rawArgs: string): string {

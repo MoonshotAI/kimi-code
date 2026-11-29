@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type PromptHandle } from '#/agent/loop/loop';
+import { IAgentLoopService, type PromptSnapshot } from '#/agent/loop/loop';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { IAgentTitlePromptSource } from '#/session/sessionTitle/agentTitlePromptSource';
 import { AgentTitlePromptSourceService } from '#/session/sessionTitle/agentTitlePromptSourceService';
@@ -32,7 +32,7 @@ function toolMessage(id: string, text: string): ContextMessage {
 }
 
 interface MockQueueState {
-  active?: PromptHandle;
+  active?: PromptSnapshot;
   pending: {
     id: string;
     message: ContextMessage;
@@ -75,7 +75,7 @@ describe('AgentTitlePromptSource', () => {
             turn: undefined,
             activeTraceId: undefined,
           }),
-          promptHandle: (id: string) => (queue.active?.id === id ? queue.active : undefined),
+          promptSnapshot: (id: string) => (queue.active?.id === id ? queue.active : undefined),
         });
         reg.define(IAgentTitlePromptSource, AgentTitlePromptSourceService);
       },
@@ -255,8 +255,6 @@ describe('AgentTitlePromptSource', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
         message: userMessage('one', '同一条'),
-        launched: Promise.resolve(undefined),
-        completion: new Promise(() => {}),
       },
       pending: [],
     };
@@ -306,8 +304,6 @@ describe('AgentTitlePromptSource', () => {
         createdAt: '2026-01-01T00:00:01.000Z',
         state: 'running',
         message: userMessage('two', '进行中的问题'),
-        launched: Promise.resolve(undefined),
-        completion: new Promise(() => {}),
       },
       pending: [],
     };

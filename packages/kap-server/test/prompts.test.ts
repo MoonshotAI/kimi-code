@@ -803,7 +803,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id)!;
     const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.promptHandle('submission-2')!.launched;
+    await loop.waitPrompt('submission-2', 'launched');
     await agent.accessor.get(IEventDispatcher).flush();
     const turns = await call<{ turns: { items: { type: string }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
     expect(turns.body.data.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'user_message')).toHaveLength(1);
@@ -2010,7 +2010,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const session = getLiveSessionById(server!.core.accessor, id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
-      await loop.promptHandle(promptId)!.completion;
+      await loop.waitPrompt(promptId, 'settled');
 
       const aborted = await call<{ aborted: boolean }>(
         'POST',

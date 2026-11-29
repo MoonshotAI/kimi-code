@@ -631,11 +631,10 @@ async function runNativeTurn(
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' } },
     });
-    const handle = loop.promptHandle(id)!;
-    const turn = await handle.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) {
       writer.finish();
-      const completion = await handle.completion;
+      const completion = await loop.waitPrompt(id, 'completed');
       throw new Error(
         completion.state === 'blocked'
           ? 'Prompt hook blocked the request.'

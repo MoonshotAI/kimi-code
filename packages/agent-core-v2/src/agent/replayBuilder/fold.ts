@@ -29,6 +29,7 @@ import {
   type WireRecord,
 } from '#/wire/record';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
+import { WireTurnClock } from '#/wire/turnClock';
 import { matchWireTurnInputRecords, wireRecordObject } from '#/wire/turnInput';
 
 import type { AgentReplayRecord, AgentReplayRecordPayload } from './types';
@@ -164,8 +165,7 @@ class WireReplayFoldState {
   private readonly pendingToolResultIds = new Set<string>();
   private deferred: DeferredReplayEntry[] = [];
   private goal: FoldGoalState | undefined;
-  private nextTurnId = 0;
-  private readonly cancelledTurnIds = new Set<number>();
+  private readonly turnClock = new WireTurnClock();
 
   apply(record: WireRecord): void {
     const time = record.time ?? Date.now();
@@ -199,13 +199,8 @@ class WireReplayFoldState {
         return;
       case 'turn.cancel': {
         const turnId = record['turnId'];
-        if (
-          record['target'] !== undefined &&
-          typeof turnId === 'number' &&
-          turnId >= this.nextTurnId
-        ) {
-          this.cancelledTurnIds.add(turnId);
-          while (this.cancelledTurnIds.delete(this.nextTurnId)) this.nextTurnId += 1;
+        if (record['target'] !== undefined && typeof turnId === 'number') {
+          this.turnClock.cancelQueued(turnId);
         }
         return;
       }
@@ -264,9 +259,7 @@ class WireReplayFoldState {
 
   private updateTurnId(record: WireRecord): void {
     const explicitTurnId = record['turnId'];
-    const turnId = typeof explicitTurnId === 'number' ? explicitTurnId : this.nextTurnId;
-    this.nextTurnId = Math.max(this.nextTurnId, turnId + 1);
-    while (this.cancelledTurnIds.delete(this.nextTurnId)) this.nextTurnId += 1;
+    this.turnClock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
   }
 
   private pushHistory(messages: readonly ContextMessage[], time: number): void {

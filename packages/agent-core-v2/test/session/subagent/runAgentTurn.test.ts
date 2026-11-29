@@ -187,7 +187,7 @@ function handleWith(
           prompts.push(input);
           return { id: 'p' };
         },
-        promptHandle: () => ({ launched: Promise.resolve(turn) }),
+        waitPrompt: () => turn,
         retry,
         settled: settled ?? (async () => (await turn).result),
         cancel: (target?: unknown, reason?: unknown) => {

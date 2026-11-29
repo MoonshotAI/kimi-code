@@ -204,7 +204,6 @@ describe('promptWithSkills', () => {
         origin: { kind: 'system_trigger', name: 'goal_continuation' } as PromptOrigin,
       },
     });
-    const activeHandle = loop.promptHandle(active.id)!;
     await hold.started;
     expect(loop.snapshot()).toMatchObject({ activeTurnId: 0, activePromptId: active.id });
 
@@ -220,7 +219,7 @@ describe('promptWithSkills', () => {
     expect(steered.steered).toBe(true);
     expect(steered.prompt_id).toBeTruthy();
 
-    await expect(activeHandle.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(ctx.llmCalls).toHaveLength(1);
