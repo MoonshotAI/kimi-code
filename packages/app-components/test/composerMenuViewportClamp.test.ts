@@ -486,7 +486,7 @@ describe('Composer toolbar popup viewport clamping', () => {
     expect(menu.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
-  it('caps the permission dropdown at 360px on wide desktop toolbars', async () => {
+  it('caps the permission dropdown at 416px on wide desktop toolbars', async () => {
     isMobileViewport = false;
     menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 556, permHeight: 195, ctxWidth: 268, ctxHeight: 210 };
     await mountComposer(1200, 820);
@@ -502,7 +502,7 @@ describe('Composer toolbar popup viewport clamping', () => {
     await nextTick();
 
     const menu = host.querySelector<HTMLElement>('.perm-dropdown')!;
-    expect(menu.style.maxWidth).toBe('360px');
+    expect(menu.style.maxWidth).toBe('416px');
   });
 
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {

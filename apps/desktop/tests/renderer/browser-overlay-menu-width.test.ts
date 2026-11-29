@@ -64,7 +64,7 @@ async function mountMenu(config: Partial<BrowserOverlayMenuConfig>): Promise<HTM
 }
 
 describe('BrowserOverlayMenu description menu width cap', () => {
-  it('caps content-sized description menus at 360px while keeping max-content shrink wrap', async () => {
+  it('caps content-sized description menus at 416px while keeping max-content shrink wrap', async () => {
     const menu = await mountMenu({
       autoWidth: true,
       width: 1096,
@@ -76,10 +76,10 @@ describe('BrowserOverlayMenu description menu width cap', () => {
     });
     expect(menu.style.width).toBe('max-content');
     expect(menu.style.minWidth).toBe('220px');
-    expect(menu.style.maxWidth).toBe('360px');
+    expect(menu.style.maxWidth).toBe('416px');
   });
 
-  it('respects a narrower viewport width below 360px', async () => {
+  it('respects a narrower viewport width below 416px', async () => {
     const menu = await mountMenu({
       autoWidth: true,
       width: 300,

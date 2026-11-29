@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Wrap long permission mode descriptions so the permission menu stays within 360px wide.
+Wrap long permission mode descriptions within a 416px menu width while keeping Chinese descriptions on a single line.

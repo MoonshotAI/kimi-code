@@ -2747,7 +2747,7 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
 
-const PERMISSION_MENU_MAX_WIDTH = 360;
+const PERMISSION_MENU_MAX_WIDTH = 416;
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
@@ -2762,6 +2762,7 @@ function menuDescStyle(width: string): Record<string, string> {
 }
 const permissionMenuStyle = computed<Record<string, string>>(() => ({
   ...menuDescStyle(permissionDescriptionWidth.value),
+  '--composer-perm-menu-max-width': `${PERMISSION_MENU_MAX_WIDTH}px`,
   ...(permissionMenuLeft.value ? { left: permissionMenuLeft.value } : {}),
   ...(permissionMenuMaxWidth.value ? { maxWidth: permissionMenuMaxWidth.value } : {}),
   ...(permissionMenuMaxHeight.value ? { maxHeight: permissionMenuMaxHeight.value } : {}),
@@ -4972,7 +4973,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   z-index: var(--z-dropdown);
   min-width: min(220px, 100%);
   width: max-content;
-  max-width: min(360px, 100%);
+  max-width: min(var(--composer-perm-menu-max-width, 416px), 100%);
   box-sizing: border-box;
   padding: var(--space-1);
   gap: 1px;

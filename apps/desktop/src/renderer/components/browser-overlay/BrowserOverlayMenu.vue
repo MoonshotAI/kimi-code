@@ -85,7 +85,7 @@ const menuUsesIconGutter = computed(
     ),
 );
 
-const DESCRIPTION_MENU_MAX_WIDTH = 360;
+const DESCRIPTION_MENU_MAX_WIDTH = 416;
 
 const menuMaxWidth = computed(() => {
   const current = config.value;
