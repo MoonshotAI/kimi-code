@@ -627,9 +627,7 @@ export class AgentTurnProjection {
       signal: controller.signal,
       ready,
       result,
-      cancel: (reason) => this.active?.id === turnId
-        ? this.options.cancel(turnId, reason ?? userCancellationReason())
-        : true,
+      cancel: (reason) => this.options.cancel(turnId, reason ?? userCancellationReason()),
     };
     const active: ActiveTurn = {
       id: turnId,

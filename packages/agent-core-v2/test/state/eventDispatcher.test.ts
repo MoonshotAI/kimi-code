@@ -301,6 +301,46 @@ describe('EventDispatcherService', () => {
     replaySubscription.dispose();
   });
 
+  it('runs dispatch listeners after the queue drains and outside the dispatching critical section', async () => {
+    const order: string[] = [];
+    const subscription = dispatcher.onDidDispatch(CounterAdd, (event) => {
+      order.push(`didDispatch:${event.by}:${journal.map((r) => r.type).join(',')}`);
+      void dispatcher.dispatch(new CounterSet({ value: 200 })).then(() => {
+        order.push(`nested:${agentState.get(counterKey).value}`);
+      });
+    });
+    dispatcher.onDidCommit(CounterAdd, () => {
+      order.push('commit');
+      void dispatcher.dispatch(new CounterSet({ value: 100 }));
+    });
+
+    expect(() => dispatcher.onDidDispatch(PingEvent, () => {})).toThrow(BugIndicatingError);
+
+    await dispatcher.dispatch(new CounterAdd({ by: 5 }));
+    await Promise.resolve();
+    expect(order).toEqual([
+      'commit',
+      `didDispatch:5:state.test.counter.add,state.test.counter.set`,
+      'nested:200',
+    ]);
+    expect(journal.map((record) => record.type)).toEqual([
+      'state.test.counter.add',
+      'state.test.counter.set',
+      'state.test.counter.set',
+    ]);
+
+    order.length = 0;
+    subscription.dispose();
+    await dispatcher.dispatch(new CounterAdd({ by: 1 }));
+    expect(order).toEqual(['commit']);
+
+    order.length = 0;
+    const replaySubscription = dispatcher.onDidDispatch(CounterAdd, () => order.push('replay-dispatch'));
+    await dispatcher.restore();
+    expect(order).toEqual([]);
+    replaySubscription.dispose();
+  });
+
   it('does not publish or persist non-observable transient events', async () => {
     const seen: string[] = [];
     disposables.add(bus.subscribe((event) => seen.push(event.type)));

@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { Disposable } from '#/_base/di/lifecycle';
+import { userCancellationReason } from '#/_base/utils/abort';
 import type {
   BundledSkillActivation,
   PromptOrigin,
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -49,7 +52,7 @@ export interface IAgentSkillService {
 
 export const IAgentSkillService = createDecorator<IAgentSkillService>('agentSkillService');
 
-export class AgentSkillService implements IAgentSkillService {
+export class AgentSkillService extends Disposable implements IAgentSkillService {
   declare readonly _serviceBrand: undefined;
   private modelToolParent?: ModelToolSkillContext & { readonly turnId: number };
   private ambiguousModelToolTurnId?: number;
@@ -63,7 +66,18 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-  ) {}
+  ) {
+    super();
+    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
+      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      for (const entry of this.loop.snapshot().queue) {
+        if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
+        const promptId = entry.attributes.promptId;
+        if (promptId === undefined) continue;
+        this.loop.cancel({ promptId }, userCancellationReason());
+      }
+    }));
+  }
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
     const catalog = this.catalog;
