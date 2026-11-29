@@ -4136,8 +4136,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 }
 
 .cin-wrap {
+  --composer-input-inset-x: 16px;
   position: relative;
-  padding: 14px 16px 8px;
+  padding: 14px var(--composer-input-inset-x) 8px;
 }
 .composer-card.has-media .cin-wrap {
   padding-top: var(--p-composer-media-inset);
