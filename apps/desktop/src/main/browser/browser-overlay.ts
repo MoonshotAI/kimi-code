@@ -56,6 +56,7 @@ interface BrowserOverlayEntry {
   current: BrowserOverlayConfig | null;
   closingRequestId: number | null;
   restoreFocusOnHide: boolean;
+  modelLayout: BrowserModelOverlayLayout | null;
   initialUrl: string;
 }
 
@@ -124,6 +125,7 @@ function finishHideEntry(entry: BrowserOverlayEntry, requestId: number): void {
   entry.closingRequestId = null;
   entry.restoreFocusOnHide = false;
   entry.visible = false;
+  entry.modelLayout = null;
   entry.view.setVisible(false);
   if (restoreFocus && !entry.host.isDestroyed() && !entry.host.webContents.isDestroyed()) entry.host.webContents.focus();
 }
@@ -166,6 +168,7 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   entry.current = null;
   entry.closingRequestId = null;
   entry.visible = false;
+  entry.modelLayout = null;
   entry.view.setVisible(false);
   if (!entry.host.isDestroyed()) entry.host.contentView.removeChildView(entry.view);
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
@@ -245,6 +248,7 @@ function ensureEntry(): BrowserOverlayEntry {
     current: null,
     closingRequestId: null,
     restoreFocusOnHide: false,
+    modelLayout: null,
     initialUrl,
   };
   overlayEntry = entry;
@@ -555,15 +559,22 @@ export function showBrowserOverlayRendered(
       previousBounds.y !== nextBounds.y ||
       previousBounds.width !== nextBounds.width ||
       previousBounds.height !== nextBounds.height;
-    if (wasVisible && !boundsChanged) return;
+    const previousLayout = entry.modelLayout;
+    const layoutChanged =
+      previousLayout === null ||
+      previousLayout.menuOffset.x !== modelLayout.menuOffset.x ||
+      previousLayout.menuBottom !== modelLayout.menuBottom ||
+      (modelLayout.menuBottom === undefined && previousLayout.menuOffset.y !== modelLayout.menuOffset.y);
+    if (wasVisible && !boundsChanged && !layoutChanged) return;
     if (!wasVisible) {
       entry.host.contentView.removeChildView(entry.view);
       entry.host.contentView.addChildView(entry.view);
     }
-    entry.view.setBounds(nextBounds);
+    if (!wasVisible || boundsChanged) entry.view.setBounds(nextBounds);
     entry.visible = true;
     entry.view.setVisible(true);
     if (!wasVisible && current.preserveFocus !== true) entry.view.webContents.focus();
+    entry.modelLayout = modelLayout;
     entry.view.webContents.send(IPC.browserOverlayShown, {
       requestId: current.requestId,
       placement: 'top-end',

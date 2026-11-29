@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, ModelMenuLayoutExpectation, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, type MenuPage } from './renderer';
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
@@ -115,6 +115,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   switchModel(name: string): Promise<void> {
     return this.window().switchModel(name);
+  }
+
+  expectModelMenuLayout(expectation?: ModelMenuLayoutExpectation): Promise<void> {
+    return this.window().expectModelMenuLayout(expectation);
   }
 
   setThinkingEffort(effort: string): Promise<void> {

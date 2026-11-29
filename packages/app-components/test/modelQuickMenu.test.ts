@@ -428,37 +428,6 @@ describe('ModelQuickMenu states', () => {
     expect(menuTop + Number.parseFloat(flyout.style.top) + 292).toBeLessThanOrEqual(892);
   });
 
-  it('sizes the menu from measured model names with a 240px floor and 360px cap', async () => {
-    mountMenu(initialState());
-    const menu = host.querySelector<HTMLElement>('.mqm')!;
-    await nextTick();
-    expect(menu.style.width).toBe('240px');
-
-    const mediumModel: AppModel = {
-      id: 'example-provider/medium',
-      provider: 'example-provider',
-      model: 'medium',
-      displayName: 'Example Model Pro 1124',
-      maxContextSize: 262144,
-      capabilities: ['thinking', 'tool_use'],
-      supportEfforts: ['high', 'max'],
-    };
-    menuProps.state = initialState({ models: [...kimiModels, mediumModel] });
-    await nextTick();
-    const mediumWidth = Number.parseFloat(menu.style.width);
-    expect(mediumWidth).toBeGreaterThan(240);
-    expect(mediumWidth).toBeLessThan(360);
-
-    const extremeModel: AppModel = {
-      ...mediumModel,
-      id: 'example-provider/extreme',
-      displayName: 'Example Frontier Model 2026 Experimental Ultra Long Name Extended Edition With Extra Verbose Alias Suffix',
-    };
-    menuProps.state = initialState({ models: [...kimiModels, extremeModel] });
-    await nextTick();
-    expect(menu.style.width).toBe('360px');
-  });
-
   it('falls back to a single scrollable upper body when maxHeight cannot fit the fixed chrome', () => {
     const fiveRecent = [...kimiModels, ...otherModels].slice(0, 5);
     mountMenu(initialState({ recentModels: fiveRecent }), 220);

@@ -508,23 +508,24 @@ function onMainScroll(): void {
   mainScrollbar.onScroll();
 }
 
+function invalidateFontMetrics(): void {
+  clearTextWidthCache();
+  fontMeasureTick.value += 1;
+}
+
 onMounted(() => {
   const current = navRows.value.find(
     (row) => row.key === `provider:${props.currentModelId}` || row.key === `recent:${props.currentModelId}`,
   );
   activeKey.value = (current ?? navRows.value.find((row) => !row.disabled))?.key ?? '';
   fontMeasureTick.value += 1;
-  void document.fonts?.ready.then(() => {
-    clearTextWidthCache();
-    fontMeasureTick.value += 1;
-  });
+  void document.fonts?.ready.then(invalidateFontMetrics);
+  document.fonts?.addEventListener('loadingdone', invalidateFontMetrics);
   if (typeof MutationObserver !== 'undefined') {
-    fontAttrObserver = new MutationObserver(() => {
-      fontMeasureTick.value += 1;
-    });
+    fontAttrObserver = new MutationObserver(invalidateFontMetrics);
     fontAttrObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-font-scale', 'lang'],
+      attributeFilter: ['data-font-scale', 'lang', 'style'],
     });
   }
 });
@@ -532,6 +533,7 @@ onMounted(() => {
 onUnmounted(() => {
   clearHoverTimer();
   clearSubmenuTimer();
+  document.fonts?.removeEventListener('loadingdone', invalidateFontMetrics);
   fontAttrObserver?.disconnect();
   fontAttrObserver = undefined;
 });
