@@ -70,8 +70,8 @@ describe('BrowserOverlayMenu description menu width cap', () => {
       width: 1096,
       minWidth: 220,
       items: [
-        { kind: 'item', id: 'manual', label: 'Always Ask', description: 'Auto-read only; everything else needs your approval first', selected: true },
-        { kind: 'item', id: 'auto', label: 'Never Ask', description: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review', tone: 'danger' },
+        { kind: 'item', id: 'manual', label: 'Always Ask', description: 'Auto-read only. Everything else needs your approval first', selected: true },
+        { kind: 'item', id: 'auto', label: 'Never Ask', description: 'Everything runs and is decided automatically. Only plans in Plan mode wait for your review', tone: 'danger' },
       ],
     });
     expect(menu.style.width).toBe('max-content');
