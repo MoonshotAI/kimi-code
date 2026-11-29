@@ -4,7 +4,7 @@ import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { ToolExecutor } from '#/tool/executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
-import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-adapter/contract/capability';
+import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/provider-catalog/capability';
 
 export function submitPromptTurn(
   loop: IAgentLoopService,
@@ -53,9 +53,8 @@ export function submitPromptTurn(
 }
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { BeforeToolExecuteEvent, ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
-import { OrderedHookSlot } from '#/hooks';
+import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { createHooks } from '#/hooks';
 import type { IWireService } from '#/wire/wire';
 
 import { stubAgentWire } from '../../wire/stubs';
@@ -136,6 +135,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const stub: StubLoop = {
     _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
+    resolveMaxOutputTokens: () => undefined,
     registerToolBatchStarting(hook) {
       batchStartingHooks.push(hook);
       return toDisposable(() => {
@@ -144,6 +144,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       });
     },
     start: async () => {},
+    started: false,
+    hasPersistedState: false,
     baselineTools: () => [],
     bindingSnapshot: () => ({ thinkingLevel: 'off', systemPrompt: '' }),
     setProfile: async () => {},
@@ -172,6 +174,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     addActiveTool: () => {},
     removeActiveTool: () => {},
     history: () => messages,
+    rawHistory: () => messages,
+    previewRequestContent: () => ({ systemPrompt: '', tools: [], messages }),
     historyRevision: () => 0,
     replaceHistory(next, _reason, onAccepted) {
       messages.splice(0, messages.length, ...next.map((entry) => contextFromHistoryEntry(entry)));
@@ -303,6 +307,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     flushReminders() {
       stub.drainNextBatch(stub, ['message']);
     },
+    continueTurn() {},
   };
   return stub;
 }

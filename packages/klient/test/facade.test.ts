@@ -29,7 +29,6 @@ class FakeChannel implements KlientChannel {
     return Promise.resolve(this.results.has(key) ? this.results.get(key) : this.result);
   }
 
-  // eslint-disable-next-line @typescript-eslint/require-await
   async *stream(_scope: ScopeRef, _service: string, _method: string, _args: unknown[]): AsyncIterableIterator<unknown> {}
 
   listen(scope: ScopeRef, source: EventSourceRef, handler: (data: unknown) => void): IDisposable {
@@ -66,11 +65,11 @@ describe('facade routing', () => {
     const klient = createKlientFromChannel(channel);
 
     channel.result = { id: 'w1', root: '/x', name: 'n', kind: 'implicit', additionalDirs: [], createdAt: 1, lastOpenedAt: 2 };
-    await klient.global.workspaces.createOrTouch({ root: '/x', name: 'n' });
+    await klient.global.workspaces.resolveImplicit('/x');
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
-      method: 'createOrTouch',
-      args: ['/x', 'n'],
+      method: 'resolveImplicit',
+      args: ['/x'],
     });
 
     channel.result = undefined;
@@ -436,7 +435,7 @@ describe('session skills routing', () => {
     });
     channel.results.set('agentCommandService.list', []);
     await agent.prompt({ input: [{ type: 'text', text: 'hi' }] });
-    await agent.steer({ input: [{ type: 'text', text: 'steer' }] });
+    await agent.steer({ input: [{ type: 'text', text: 'steer' }], promptId: 'prompt-client-steer' });
     await agent.cancel({ turnId: 2 });
     await agent.cancel();
     await agent.setPermission('yolo');
@@ -459,7 +458,7 @@ describe('session skills routing', () => {
           {
             role: 'user',
             content: [{ type: 'text', text: 'steer' }],
-            attributes: { origin: { kind: 'user' } },
+            attributes: { origin: { kind: 'user' }, promptId: 'prompt-client-steer' },
           },
         ],
       },
@@ -838,6 +837,7 @@ describe('event hub', () => {
       blocked: [] as unknown[],
       cancelled: [] as unknown[],
       completed: [] as unknown[],
+      turnEnded: [] as unknown[],
     };
     const errors: Error[] = [];
     agent.events.onError((error) => {
@@ -850,6 +850,7 @@ describe('event hub', () => {
     agent.events.on('compaction.blocked', (event) => seen.blocked.push(event));
     agent.events.on('compaction.cancelled', (event) => seen.cancelled.push(event));
     agent.events.on('compaction.completed', (event) => seen.completed.push(event));
+    agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
 
     expect(channel.subscriptions).toHaveLength(1);
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
@@ -879,6 +880,9 @@ describe('event hub', () => {
     channel.emit(0, blocked);
     channel.emit(0, cancelled);
     channel.emit(0, completed);
+    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 });
+    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 });
+    channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 });
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
     await tick();
@@ -889,6 +893,11 @@ describe('event hub', () => {
     expect(seen.blocked).toEqual([blocked]);
     expect(seen.cancelled).toEqual([cancelled]);
     expect(seen.completed).toEqual([completed]);
+    expect(seen.turnEnded).toEqual([
+      { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 },
+      { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 },
+      { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 },
+    ]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(KlientValidationError);
   });

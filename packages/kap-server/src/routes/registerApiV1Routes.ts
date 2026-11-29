@@ -1,4 +1,5 @@
-import { IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { resolve } from 'node:path';
+import { IBootstrapService, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
 import { FiberState } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
@@ -13,6 +14,8 @@ import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
 import { registerConfigRoutes } from './config';
+import { registerContextRoutes } from './context';
+import { registerFeedbackRoutes } from './feedback';
 import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
@@ -59,6 +62,7 @@ interface ApiV1RouteHost {
 }
 
 export interface RegisterApiV1RoutesOptions {
+  readonly serverId?: string;
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
   readonly debugEndpoints?: boolean;
@@ -89,13 +93,44 @@ export async function registerApiV1Routes(
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,
-        serverId: ulid(),
+        product: opts.hostIdentity.productName,
+        serverId: opts.serverId ?? ulid(),
         startedAt: new Date().toISOString(),
+        homeDir: resolve(core.accessor.get(IBootstrapService).homeDir),
         dangerousBypassAuth: opts.dangerousBypassAuth === true,
         webTitle: opts.webTitle,
         getExperimentalFlags: async () => {
           await core.accessor.get(IConfigService).ready;
           return core.accessor.get(IFlagService).snapshot();
+        },
+        getExperimentalBeta: async () => {
+          await core.accessor.get(IConfigService).ready;
+          const beta = core.accessor.get(IFlagService).betaState();
+          return {
+            profile: beta.profile,
+            enabled: beta.enabled,
+            source: beta.source,
+            env: beta.env,
+            ...(beta.configValue !== undefined ? { config_value: beta.configValue } : {}),
+          };
+        },
+        getExperimentalFeatures: async () => {
+          await core.accessor.get(IConfigService).ready;
+          return core.accessor
+            .get(IFlagService)
+            .explainAll()
+            .map((feature) => ({
+              id: feature.id,
+              title: feature.title,
+              description: feature.description,
+              stage: feature.stage,
+              effect_timing: feature.effectTiming,
+              env: feature.env,
+              enabled: feature.enabled,
+              active: feature.active,
+              source: feature.source,
+              ...(feature.configValue !== undefined ? { config_value: feature.configValue } : {}),
+            }));
         },
         getFeatures: () =>
           core.accessor
@@ -135,6 +170,10 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
         core,
         hostSources(opts.hostBridges),
+      );
+      registerContextRoutes(
+        apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
+        core,
       );
       registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
       registerHostsRoutes(apiV1 as unknown as Parameters<typeof registerHostsRoutes>[0], core, opts.hostBridges);
@@ -180,6 +219,11 @@ export async function registerApiV1Routes(
         core,
       );
       registerFilesRoutes(apiV1 as unknown as Parameters<typeof registerFilesRoutes>[0], core);
+      registerFeedbackRoutes(apiV1 as unknown as Parameters<typeof registerFeedbackRoutes>[0], core, {
+        hostIdentity: opts.hostIdentity,
+        conversations: opts.conversations,
+        hostBridges: opts.hostBridges,
+      });
       registerSessionMediaRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionMediaRoutes>[0],
         core,
@@ -193,6 +237,7 @@ export async function registerApiV1Routes(
       );
       registerConversationRoutes(
         apiV1 as unknown as Parameters<typeof registerConversationRoutes>[0],
+        core,
         opts.conversations,
       );
       if (opts.enableShutdown !== false) {

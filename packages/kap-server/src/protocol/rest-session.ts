@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 
 import { ErrorCode } from './error-codes';
+import { pendingInteractionSchema } from './interaction';
 import {
   creationOnlyProfileSchema,
   sessionActivitySchema,
@@ -99,6 +100,7 @@ export const listSessionsQuerySchema = z
     activity: repeatedParam(sessionActivitySchema),
     updated_after: isoDateTimeSchema.optional(),
     updated_before: isoDateTimeSchema.optional(),
+    query: z.string().optional(),
     sort: sessionsSortSchema.optional(),
     view: sessionsViewSchema.optional(),
     group_page_size: z.coerce.number().int().min(1).max(IDS_PROJECTION_PAGE_SIZE_MAX).optional(),
@@ -329,6 +331,22 @@ export type UpdateSessionRequest = z.infer<typeof updateSessionRequestSchema>;
 export const updateSessionResponseSchema = updateSessionProfileResponseSchema;
 export type UpdateSessionResponse = z.infer<typeof updateSessionResponseSchema>;
 
+export type SessionAction =
+  | 'fork'
+  | 'compact'
+  | 'undo'
+  | 'cancel'
+  | 'wait'
+  | 'continue'
+  | 'btw'
+  | 'predict-prompt'
+  | 'cancel-prompt-prediction'
+  | 'restore'
+  | 'archive'
+  | 'delete'
+  | 'reload'
+  | 'takeover';
+
 export const forkSessionRequestSchema = sessionForkSchema;
 export type ForkSessionRequest = z.infer<typeof forkSessionRequestSchema>;
 
@@ -340,11 +358,57 @@ export const startBtwSessionResponseSchema = z.object({
 });
 export type StartBtwSessionResponse = z.infer<typeof startBtwSessionResponseSchema>;
 
+export const predictPromptRequestSchema = z.object({
+  prediction_id: z.string().min(1),
+  expected_turn_id: z.number().int().nonnegative(),
+});
+export type PredictPromptRequest = z.infer<typeof predictPromptRequestSchema>;
+
+export const predictPromptResponseSchema = z.object({
+  prediction: z.string().nullable(),
+});
+export type PredictPromptResponse = z.infer<typeof predictPromptResponseSchema>;
+
+export const cancelPromptPredictionRequestSchema = z.object({
+  prediction_id: z.string().min(1),
+  reason: z.enum([
+    'input',
+    'escape',
+    'new_turn',
+    'session',
+    'dialog',
+    'queue',
+    'submit',
+    'plan',
+    'visibility',
+    'shutdown',
+    'disconnect',
+    'activity_turn_started',
+    'activity_turn_ended',
+    'activity_background',
+    'activity_interaction',
+    'activity_agent_lifecycle',
+    'agent_will_close',
+    'agent_replaced',
+    'agent_closed',
+    'disposed',
+    'unspecified',
+  ]).optional(),
+});
+export type CancelPromptPredictionRequest = z.infer<typeof cancelPromptPredictionRequestSchema>;
+
+export const cancelPromptPredictionResponseSchema = z.object({
+  cancelled: z.boolean(),
+});
+export type CancelPromptPredictionResponse = z.infer<typeof cancelPromptPredictionResponseSchema>;
+
+export const compactSessionBodySchema = z.object({
+  instruction: z.string().optional(),
+});
+
 export const compactSessionRequestSchema = z.preprocess(
   (value) => value === undefined ? {} : value,
-  z.object({
-    instruction: z.string().optional(),
-  }),
+  compactSessionBodySchema,
 );
 export type CompactSessionRequest = z.infer<typeof compactSessionRequestSchema>;
 
@@ -361,6 +425,15 @@ export const undoSessionResponseSchema = z.object({
   removed_turn_ids: z.array(z.string().min(1)),
 });
 export type UndoSessionResponse = z.infer<typeof undoSessionResponseSchema>;
+
+export const undoUnavailableDataSchema = z.object({
+  reason: z.enum(['empty', 'compaction_boundary', 'insufficient']),
+  requested_count: z.number().int().nonnegative(),
+  undoable_count: z.number().int().nonnegative(),
+  requestedCount: z.number().int().nonnegative().meta({ deprecated: true }),
+  undoableCount: z.number().int().nonnegative().meta({ deprecated: true }),
+});
+export type UndoUnavailableData = z.infer<typeof undoUnavailableDataSchema>;
 
 export const archiveSessionResponseSchema = z.object({
   archived: z.literal(true),
@@ -395,6 +468,31 @@ export const sessionCancelResponseSchema = z.object({
   cancelled: z.boolean(),
 });
 export type SessionCancelResponse = z.infer<typeof sessionCancelResponseSchema>;
+
+export const DEFAULT_SESSION_WAIT_TIMEOUT_MS = 15_000;
+export const MAX_SESSION_WAIT_TIMEOUT_MS = 60_000;
+
+export const waitSessionBodySchema = z.object({
+  timeout_ms: z.number().int().min(0).max(MAX_SESSION_WAIT_TIMEOUT_MS).optional(),
+});
+
+export const waitSessionRequestSchema = z.preprocess(
+  (value) => (value === undefined ? {} : value),
+  waitSessionBodySchema,
+);
+export type WaitSessionRequest = z.infer<typeof waitSessionRequestSchema>;
+
+export const waitSessionResponseSchema = z.object({
+  session: sessionSchema,
+  pending_interactions: z.array(pendingInteractionSchema),
+  timed_out: z.boolean(),
+});
+export type WaitSessionResponse = z.infer<typeof waitSessionResponseSchema>;
+
+export const sessionContinueResponseSchema = z.object({
+  continued: z.literal(true),
+});
+export type SessionContinueResponse = z.infer<typeof sessionContinueResponseSchema>;
 
 function fitsUtf8ByteLimit(value: string, limit: number): boolean {
   let bytes = 0;

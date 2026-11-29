@@ -1,3 +1,4 @@
+import { v4 as randomUUID } from "uuid";
 import { create } from "zustand";
 import { produce } from "immer";
 import { bridge } from "@/services";
@@ -131,6 +132,15 @@ function clearHandshakeTimer() {
     clearTimeout(handshakeTimer);
     handshakeTimer = null;
   }
+}
+
+function failedPromptInput(messages: readonly ChatMessage[]): PendingInput | null {
+  const failed = messages.at(-1);
+  const prompt = messages.at(-2);
+  if (failed?.role !== "assistant" || failed.inlineError === undefined || prompt?.role !== "user") {
+    return null;
+  }
+  return { content: prompt.content, model: "" };
 }
 
 function clearAllInlineErrors(draft: ChatState): void {
@@ -317,6 +327,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         draft.isStreaming = false;
         draft.isCompacting = false;
         draft.pendingQuestion = null;
+        draft.pendingInput = failedPromptInput(draft.messages);
       }),
     );
     useApprovalStore.getState().clearRequests();
@@ -425,7 +436,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   enqueue: (content, model) => {
     set((s) => ({
-      queue: [...s.queue, { id: crypto.randomUUID(), content, model }],
+      queue: [...s.queue, { id: randomUUID(), content, model }],
     }));
   },
 

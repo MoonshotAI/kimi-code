@@ -90,7 +90,6 @@ function fakeInitialAppState(): AppState {
 }
 
 function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
   return s.replaceAll(/\u001B\[[0-9;?]*[a-zA-Z]|\u001B\][^\u0007]*\u0007/g, '');
 }
 
@@ -127,7 +126,6 @@ function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashC
   const host = {
     state,
     surveyController: { notifyDisplaced: () => {} },
-    promptPredictionController: { notifyDisplaced() {} },
     disposeEditorReplacement() {},
     modelMigration: { retry: () => {} },
     mountEditorReplacement(panel: Component & Focusable) {
@@ -145,7 +143,7 @@ function updateQueueDisplay(state: ReturnType<typeof createTUIState>): void {
     state,
     deferUserMessages: false,
     isSteeringQueuedMessages: () => false,
-    promptPredictionController: { handleQueueChange() {}, notifyDisplaced() {} },
+    promptPredictionController: {},
   } as unknown as KimiTUI;
   KimiTUI.prototype.updateQueueDisplay.call(host);
 }
@@ -164,7 +162,7 @@ function pendingApproval(): NonNullable<ReturnType<typeof createTUIState>['liveP
   };
 }
 
-function pillLines(state: ReturnType<typeof createTUIState>): string[] {
+function pillLines(state: ReturnType<typeof createTUIState>): readonly string[] {
   const root = (state.ui as TuiAltScreen).getLayoutRoot() as VStack;
   const transcript = root.children[0] as VStack;
   return transcript.children[0]!.render(state.ui.terminal.columns);
@@ -1383,7 +1381,7 @@ describe('fullscreen layout', () => {
       state,
       session: {},
       surveyController: { notifyDisplaced: () => {} },
-      promptPredictionController: { handleQueueChange() {}, notifyDisplaced() {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
       showError: vi.fn(),
@@ -1447,7 +1445,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.join('\n')).toContain('Page 2/2');
-    expect(rows.join('\n')).toContain('❯ Follow-up behavior');
+    expect(rows.join('\n')).toContain('❯ Editor');
 
     state.ui.setFocus(state.notifyPanel);
     state.ui.requestRender();
@@ -1570,7 +1568,7 @@ describe('fullscreen layout', () => {
     const host = {
       state,
       surveyController: { notifyDisplaced: () => {} },
-      promptPredictionController: { handleQueueChange() {}, notifyDisplaced() {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
     } as unknown as KimiTUI;
     KimiTUI.prototype.mountEditorReplacement.call(host, picker);
@@ -1639,7 +1637,7 @@ describe('fullscreen layout', () => {
     const host = {
       state,
       surveyController: { notifyDisplaced: () => {} },
-      promptPredictionController: { handleQueueChange() {}, notifyDisplaced() {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
     } as unknown as KimiTUI;

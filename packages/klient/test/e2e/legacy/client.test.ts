@@ -4,7 +4,7 @@ import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 import type {
   ModelCatalogItem,
   ProviderCatalogItem,
-} from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
+} from '@moonshot-ai/agent-core-v2/provider-catalog/model/catalog';
 import { ErrorCode } from '@moonshot-ai/kap-server/protocol/error-codes';
 import type { ConversationTurn } from '@moonshot-ai/kap-server/protocol/conversation';
 import type { Session } from '@moonshot-ai/kap-server/protocol/session';
@@ -30,7 +30,7 @@ async function daemonReachable(): Promise<boolean> {
 const reachable = await daemonReachable();
 const describeLive = reachable ? describe : describe.skip;
 
-let created: { client: DaemonClient; sid: string }[] = [];
+const created: { client: DaemonClient; sid: string }[] = [];
 
 afterEach(async () => {
   for (const { client, sid } of created.splice(0)) {

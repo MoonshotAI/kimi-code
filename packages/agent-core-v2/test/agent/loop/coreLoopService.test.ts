@@ -1,7 +1,9 @@
 import { createControlledPromise } from '@antfu/utils';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { call, say } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
@@ -16,6 +18,8 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IEventBus } from '#/app/event/eventBus';
+import { restoreLoopJournal } from '#/agent/loop/journal';
+import { IWireService } from '#/wire/wire';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -23,10 +27,14 @@ import type { ExecutableTool } from '#/tool/toolContract';
 import type { ProcessTaskInfo } from '#/agent/task/types';
 
 import {
+  configServices,
   createTestAgent,
   InMemoryWireRecordPersistence,
+  providerHttpError,
+  testkitAgentFixtures,
   wireRecordPersistenceServices,
   type TestAgentContext,
+  type TestkitAgentFixtures,
 } from '../../harness';
 import { submitPromptTurn } from './stubs';
 
@@ -75,6 +83,91 @@ describe('core LoopService integration', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello again' }] });
     await ctx.untilTurnEnd();
     expect(ctx.llmCalls[1]!.tools).toEqual(firstTools);
+  });
+
+  it('previews unresolved request content while the real request applies resolvers', async () => {
+    await ctx.dispose();
+    ctx = createTestAgent();
+    ctx.configure({ modelCapabilities: {
+      image_in: false,
+      video_in: false,
+      audio_in: false,
+      thinking: false,
+      tool_use: true,
+      maxContextSize: 128_000,
+      dynamically_loaded_tools: true,
+    } });
+    const deferredTool: ExecutableTool<Record<string, unknown>> = {
+      name: 'DeferredPreview',
+      description: 'Deferred preview tool.',
+      parameters: { type: 'object', properties: {} },
+      resolveExecution: () => ({
+        description: 'Deferred preview tool.',
+        approvalRule: 'DeferredPreview',
+        execute: async () => ({ output: 'ok' }),
+      }),
+    };
+    ctx.get(IAgentToolRegistryService)
+      .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
+    await ctx.restorePersisted();
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      const assistant = (content: ContentPart[], id: string, name: string): Message => ({
+        role: 'assistant',
+        content,
+        toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
+        attributes: { usage: emptyUsage() },
+      });
+      loop.replaceHistory([
+        { role: 'user', content: [{ type: 'text', text: 'run it' }] },
+        assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
+        { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
+        {
+          role: 'tool',
+          toolCallId: 'call_bash',
+          content: [{ type: 'text', text: 'ok' }],
+          attributes: { durationMs: 1500, note: 'Output truncated.' },
+        },
+        assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
+        {
+          role: 'tool',
+          toolCallId: 'call_read',
+          content: [{ type: 'text', text: 'missing file' }],
+          attributes: { isError: true },
+        },
+        assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
+        { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
+        assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
+        { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+      ], 'fork');
+      const preview = loop.previewRequestContent();
+
+      expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
+      expect(preview.tools).toBe(loop.baselineTools());
+      expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
+      expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+      expect(preview.messages[0]).toMatchObject({
+        role: 'user',
+        content: [{ type: 'text', text: 'run it' }],
+      });
+
+      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+      await ctx.untilTurnEnd();
+
+      const sent = ctx.llmCalls.at(-1)!;
+      const sentToolNames = sent.tools.map((tool) => tool.name);
+      expect(sentToolNames).not.toContain('DeferredPreview');
+      expect(sentToolNames).not.toContain('ReadMediaFile');
+      expect(sent.history[0]?.content).toContainEqual({
+        type: 'text',
+        text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
+        meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
+      });
+      expect(sent.history.length).toBeGreaterThan(preview.messages.length);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('executes a tool batch and continues with a second core step', async () => {
@@ -222,11 +315,12 @@ describe('core LoopService integration', () => {
     });
 
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
+    ctx.mockNextProviderResponse(providerHttpError(500, 'step failed'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
     await ctx.untilTurnEnd();
 
     expect(seen).toHaveLength(1);
-    expect(ctx.llmCalls).toHaveLength(1);
+    expect(ctx.llmCalls).toHaveLength(2);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
@@ -338,7 +432,6 @@ describe('core LoopService integration', () => {
       await next();
     });
     ctx.mockNextResponse({ type: 'text', text: 'First answer.' });
-    ctx.mockNextResponse({ type: 'text', text: 'This should not run.' });
 
     const { turn } = submitPromptTurn(loop, {
       role: 'user',
@@ -397,6 +490,7 @@ describe('core LoopService integration', () => {
     const previousRevision = core.historyRevision;
     const begin = vi.spyOn(ctx.get(ISessionRunGate), 'begin');
     const acquire = vi.spyOn(ctx.get(ISessionRunGate), 'acquire');
+    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(begin).toHaveBeenCalledTimes(2);
     expect(acquire).toHaveBeenCalledTimes(1);
@@ -736,8 +830,10 @@ describe('core LoopService integration', () => {
           { type: 'text', text: 'working' },
           { type: 'function', id: 'process-call', name: 'Work', arguments: '{}' },
         );
-        subject.mockNextResponse({ type: 'text', text: 'detached' });
-        subject.mockNextResponse({ type: 'text', text: 'async finished' });
+        if (!closeWhileRunning) {
+          subject.mockNextResponse({ type: 'text', text: 'detached' });
+          subject.mockNextResponse({ type: 'text', text: 'async finished' });
+        }
         const submitted = loop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'start work' }],
@@ -765,6 +861,7 @@ describe('core LoopService integration', () => {
             };
           }
           await expect(loop.promptHandle(submitted.id)!.completion).resolves.toMatchObject({ state: 'completed' });
+          subject.expectCacheBreak('undo rewrites the history', { at: 'history' });
           await subject.get(IAgentConversationUndoService).undo(1);
           expect(stop).not.toHaveBeenCalled();
           gate.resolve();
@@ -886,3 +983,268 @@ describe('core LoopService integration', () => {
     (subject as unknown as { root: { dispose(): void } }).root.dispose();
   });
 });
+
+const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+testkitTest(
+  'skips onDidFinishStep hooks for aborted steps and keeps them for normal steps',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const finished: number[] = [];
+    loop.hooks.onDidFinishStep.register('observe-finish', async (hookCtx, next) => {
+      finished.push(hookCtx.step);
+      await next();
+    });
+    const started = new Promise<void>((resolve) => {
+      loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
+        if (hookCtx.turnId === 0) {
+          resolve();
+          await new Promise<void>((done) => {
+            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+          });
+        }
+        await next();
+      });
+    });
+    const first = submitPromptTurn(loop, {
+      role: 'user',
+      content: [{ type: 'text', text: 'first' }],
+      attributes: { promptId: 'first' },
+    }).turn;
+    await started;
+
+    expect(loop.cancel({ turnId: 0 }, 'stop')).toBe(true);
+    await expect(first.result).resolves.toMatchObject({ type: 'cancelled' });
+    expect(finished).toEqual([]);
+
+    model.script(say('second answer'));
+    const second = submitPromptTurn(loop, {
+      role: 'user',
+      content: [{ type: 'text', text: 'second' }],
+      attributes: { promptId: 'second' },
+    }).turn;
+    await expect(second.result).resolves.toMatchObject({ type: 'completed' });
+    expect(finished).toEqual([1]);
+  },
+);
+
+testkitTest(
+  'restores persisted baseline tools verbatim across policy changes and persists forked subagent baselines',
+  async ({ agent, model }) => {
+    const alpha: ExecutableTool = {
+      name: 'Alpha',
+      description: 'Alpha persisted schema.',
+      parameters: { type: 'object', properties: { a: { type: 'string' } } },
+      resolveExecution: () => ({ approvalRule: 'Alpha', execute: async () => ({ output: 'a' }) }),
+    };
+    const beta: ExecutableTool = {
+      name: 'Beta',
+      description: 'Beta persisted schema.',
+      parameters: { type: 'object', properties: { b: { type: 'string' } } },
+      resolveExecution: () => ({ approvalRule: 'Beta', execute: async () => ({ output: 'b' }) }),
+    };
+    agent.get(IAgentToolRegistryService).register(alpha);
+    agent.get(IAgentToolRegistryService).register(beta);
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    await loop.start();
+    const parentBaseline = structuredClone(loop.baselineTools());
+
+    const childContext = await agent.get(IAgentLifecycleService).fork(agent.agentContext, { agentId: 'child-baseline' });
+    const childHandle = agent.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
+    const childLoop = childHandle.accessor.get(IAgentLoopService);
+    expect(childLoop.baselineTools()).toEqual(parentBaseline);
+    const childWire = childHandle.accessor.get(IWireService);
+    await childWire.flush();
+    const childRecords = (await childWire.readRestoreChains()).journal;
+    expect(childRecords.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+    const childLoopRecords = childWire.readLoopChain().map(({ record }) => record);
+    expect(restoreLoopJournal(childLoopRecords).input.profile?.tools).toEqual(parentBaseline);
+
+    model.script(say('seed'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'seed' }] });
+    await agent.untilTurnEnd();
+    const mainRecords = await agent.persistedWireRecords();
+    expect(mainRecords.some((record) => record.type === 'tools.settled')).toBe(true);
+    expect(mainRecords.some((record) => record.type === 'tool_select.initialized')).toBe(true);
+    const baseConfig = structuredClone(agent.get(IConfigService).getAll());
+    const disabledConfig = configServices(() => ({ ...baseConfig, tools: { disabled: ['Beta'] } }) as never);
+
+    const resumed = createTestAgent(
+      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(mainRecords)),
+      disabledConfig,
+    );
+    const legacy = createTestAgent(
+      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(
+        mainRecords.filter((record) => record.type !== 'tools.settled'),
+      )),
+      disabledConfig,
+    );
+    try {
+      await resumed.restorePersisted();
+      expect(resumed.get(IAgentLoopService).baselineTools()).toEqual(parentBaseline);
+
+      await legacy.restorePersisted();
+      expect(legacy.get(IAgentLoopService).baselineTools()).toEqual(
+        parentBaseline.filter((tool) => tool.name !== 'Beta'),
+      );
+    } finally {
+      await resumed.dispose();
+      await legacy.dispose();
+    }
+  },
+);
+
+testkitTest(
+  'persists the pre-resolver baseline once on the first turn and restores it over registry changes',
+  async ({ agent, model }) => {
+    const lookupV1: ExecutableTool<{ query: string }> = {
+      name: 'Lookup',
+      description: 'Original lookup schema.',
+      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      resolveExecution: () => ({
+        approvalRule: 'Lookup',
+        execute: async () => ({ output: 'v1' }),
+      }),
+    };
+    agent.get(IAgentToolRegistryService).register(lookupV1);
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    await loop.start();
+    const baseline = structuredClone(loop.baselineTools());
+
+    const beforeAnyTurn = await agent.persistedWireRecords();
+    expect(beforeAnyTurn.filter((record) => record.type === 'tools.settled')).toHaveLength(0);
+
+    model.script(say('first'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+    await agent.untilTurnEnd();
+    expect((await agent.persistedWireRecords()).filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+
+    model.script(say('second'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+    await agent.untilTurnEnd();
+
+    const records = await agent.persistedWireRecords();
+    expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+
+    const persistence = new InMemoryWireRecordPersistence(records);
+    const resumed = createTestAgent(wireRecordPersistenceServices(persistence), { model });
+    try {
+      const lookupV2: ExecutableTool = {
+        name: 'Lookup',
+        description: 'Rewritten lookup schema from current registry.',
+        parameters: { type: 'object', properties: { renamed: { type: 'number' } } },
+        resolveExecution: () => ({
+          approvalRule: 'Lookup',
+          execute: async () => ({ output: 'v2' }),
+        }),
+      };
+      const lateTool: ExecutableTool = {
+        name: 'LateTool',
+        description: 'Registered only in the new process.',
+        parameters: { type: 'object', properties: {} },
+        resolveExecution: () => ({
+          approvalRule: 'LateTool',
+          execute: async () => ({ output: 'late' }),
+        }),
+      };
+      resumed.get(IAgentToolRegistryService).register(lookupV2);
+      resumed.get(IAgentToolRegistryService).register(lateTool);
+      await resumed.get(IConfigService).set('tools', { disabled: ['LateTool'] });
+      await resumed.restorePersisted();
+
+      const resumedLoop = resumed.get(IAgentLoopService);
+      expect(resumedLoop.baselineTools()).toEqual(baseline);
+      expect(resumedLoop.previewRequestContent().tools).toEqual(baseline);
+
+      model.script(say('resumed answer'));
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+      await resumed.untilTurnEnd();
+
+      const outbound = model.requests('main').at(-1)!.view.tools;
+      expect(outbound.find((tool) => tool.name === 'Lookup')).toMatchObject({
+        description: 'Original lookup schema.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      });
+      expect(outbound.some((tool) => tool.name === 'LateTool')).toBe(false);
+      await resumed.get(IWireService).flush();
+      expect(persistence.records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+    } finally {
+      await resumed.dispose();
+    }
+  },
+);
+
+testkitTest(
+  'keeps settled baselines intact across restarts under new disables while execution policy still vetoes calls',
+  async ({ agent, model }) => {
+    const alpha: ExecutableTool = {
+      name: 'Alpha',
+      description: 'Alpha schema.',
+      parameters: { type: 'object', properties: {} },
+      resolveExecution: () => ({ approvalRule: 'Alpha', execute: async () => ({ output: 'a' }) }),
+    };
+    const echo: ExecutableTool = {
+      name: 'mcp__srv__echo',
+      description: 'Echo schema.',
+      parameters: { type: 'object', properties: {} },
+      resolveExecution: () => ({ approvalRule: 'mcp__srv__echo', execute: async () => ({ output: 'echo' }) }),
+    };
+    agent.get(IAgentToolRegistryService).register(alpha);
+    agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    await loop.start();
+    const baseline = structuredClone(loop.baselineTools());
+
+    model.script(say('seed'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'seed' }] });
+    await agent.untilTurnEnd();
+
+    loop.update({ disallowedTools: ['Alpha', 'mcp__srv__*'] });
+    expect(loop.baselineTools()).toEqual(baseline);
+    await agent.dispatcher.flush();
+
+    const records = await agent.persistedWireRecords();
+    expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+    const persistence = new InMemoryWireRecordPersistence(records);
+    const resumed = createTestAgent(wireRecordPersistenceServices(persistence), { model });
+    try {
+      resumed.get(IAgentToolRegistryService).register(alpha);
+      resumed.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
+      await resumed.get(IConfigService).set('tools', { disabled: ['Alpha', 'mcp__srv__*'] });
+      await resumed.restorePersisted();
+      await resumed.rpc.setPermission({ mode: 'yolo' });
+
+      const resumedLoop = resumed.get(IAgentLoopService);
+      expect(resumedLoop.baselineTools()).toEqual(baseline);
+      expect(resumedLoop.previewRequestContent().tools).toEqual(baseline);
+
+      model.script(
+        call('Alpha', {}, { id: 'call-alpha' }),
+        call('mcp__srv__echo', {}, { id: 'call-echo' }),
+        say('after calls'),
+      );
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'call both tools' }] });
+      await resumed.untilTurnEnd();
+
+      const outboundNames = model.requests('main')[1]!.view.tools.map((tool) => tool.name);
+      expect(outboundNames).toContain('Alpha');
+      expect(outboundNames).toContain('mcp__srv__echo');
+
+      const toolResults = resumedLoop.history().filter((message) => message.role === 'tool');
+      expect(toolResults).toHaveLength(2);
+      for (const result of toolResults) {
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain('is disabled by the active tool policy');
+      }
+
+      await resumed.get(IWireService).flush();
+      expect(persistence.records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+    } finally {
+      await resumed.dispose();
+    }
+  },
+);
