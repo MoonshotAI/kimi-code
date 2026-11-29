@@ -170,7 +170,14 @@ function createFakeSession(): FakeSessionBoundary {
   };
 }
 
-function createRuntime(legacyApproval = DEFAULT_LEGACY_APPROVAL) {
+function createRuntime(
+  legacyApproval = DEFAULT_LEGACY_APPROVAL,
+  overrides?: {
+    readonly now?: () => number;
+    readonly staleTurnTimeoutMs?: number;
+    readonly staleTurnCancelTimeoutMs?: number;
+  },
+) {
   const sdk = createFakeSession();
   const broadcasts: BroadcastRecord[] = [];
   const baselines: BaselineRecord[] = [];
@@ -182,6 +189,7 @@ function createRuntime(legacyApproval = DEFAULT_LEGACY_APPROVAL) {
       baselines.push({ session, filePath, webviewIds });
     },
     log: () => undefined,
+    ...overrides,
   });
   runtime.subscribe("view-1");
   return { runtime, sdk, broadcasts, baselines };
@@ -191,12 +199,12 @@ function streamData(records: readonly BroadcastRecord[]): unknown[] {
   return records.filter((record) => record.event === Events.StreamEvent).map((record) => record.data);
 }
 
-function turnStarted(): Event {
+function turnStarted(turnId = 7): Event {
   return {
     type: "turn.started",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     origin: { kind: "user" },
   };
 }
@@ -204,12 +212,13 @@ function turnStarted(): Event {
 function turnEnded(
   reason: "completed" | "cancelled" | "failed",
   error?: Extract<Event, { type: "turn.ended" }>["error"],
+  turnId = 7,
 ): Event {
   return {
     type: "turn.ended",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     reason,
     error,
   };
@@ -810,5 +819,158 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     );
 
     expect(activateSkill).toHaveBeenCalledWith("review", undefined, { path: "/work/B/review/SKILL.md" });
+  });
+
+  it("reclaims an orphaned active prompt after the stale timeout and ignores its late terminal", async () => {
+    let clock = 1_000;
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 300_000,
+      staleTurnCancelTimeoutMs: 20,
+    });
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    clock += 300_001;
+
+    const second = runtime.prompt("second");
+    await expect(first).resolves.toEqual({ status: "failed" });
+    expect(sdk.cancelCount()).toBe(1);
+    expect(sdk.promptInputs).toEqual(["first", "second"]);
+
+    sdk.emit(turnEnded("cancelled", undefined, 7));
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+    await expect(second).resolves.toEqual({ status: "finished" });
+  });
+
+  it("ignores agent.status.updated when computing stale-turn liveness", async () => {
+    let clock = 1_000;
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 300_000,
+      staleTurnCancelTimeoutMs: 20,
+    });
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    clock += 300_001;
+    sdk.emit({
+      type: "agent.status.updated",
+      sessionId: "session-1",
+      agentId: "main",
+      model: "k2.5",
+      thinkingEffort: "medium",
+      planMode: false,
+      contextUsage: 0.1,
+    });
+
+    const second = runtime.prompt("second");
+    await expect(first).resolves.toEqual({ status: "failed" });
+    expect(sdk.promptInputs).toEqual(["first", "second"]);
+
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+    await expect(second).resolves.toEqual({ status: "finished" });
+  });
+
+  it("does not reclaim an active prompt while SDK events keep refreshing liveness", async () => {
+    let clock = 1_000;
+    const { runtime, sdk, broadcasts } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 300_000,
+    });
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    clock += 200_000;
+    sdk.emit({
+      type: "assistant.delta",
+      sessionId: "session-1",
+      agentId: "main",
+      turnId: 7,
+      delta: "still working",
+    });
+    clock += 200_000;
+
+    await expect(runtime.prompt("second")).resolves.toEqual({ status: "failed" });
+    expect(sdk.cancelCount()).toBe(0);
+    expect(sdk.promptInputs).toEqual(["first"]);
+    expect(streamData(broadcasts)).toContainEqual(
+      expect.objectContaining({
+        type: "error",
+        detail: "A response is already being generated for this session.",
+      }),
+    );
+
+    sdk.emit(turnEnded("completed", undefined, 7));
+    await expect(first).resolves.toEqual({ status: "finished" });
+  });
+
+  it("does not reclaim an active prompt that is waiting for user approval", async () => {
+    let clock = 1_000;
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 300_000,
+    });
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    const pendingApproval = sdk.requestApproval({
+      toolCallId: "tool-1",
+      toolName: "Bash",
+      action: "Run command",
+      display: { kind: "command", command: "pnpm test" },
+    });
+
+    clock += 400_000;
+    await expect(runtime.prompt("second")).resolves.toEqual({ status: "failed" });
+    expect(sdk.cancelCount()).toBe(0);
+    expect(sdk.promptInputs).toEqual(["first"]);
+
+    await runtime.close();
+    await expect(pendingApproval).resolves.toEqual({ decision: "cancelled", feedback: "Session closed" });
+    await expect(first).resolves.toEqual({ status: "cancelled" });
+  });
+
+  it("preserves reject-only behavior when staleTurnTimeoutMs is 0", async () => {
+    let clock = 1_000;
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 0,
+    });
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    clock += 600_000;
+
+    await expect(runtime.prompt("second")).resolves.toEqual({ status: "failed" });
+    expect(sdk.cancelCount()).toBe(0);
+    expect(sdk.promptInputs).toEqual(["first"]);
+
+    sdk.emit(turnEnded("completed", undefined, 7));
+    await expect(first).resolves.toEqual({ status: "finished" });
+  });
+
+  it("reclaims a stale prompt even when session.cancel() hangs", async () => {
+    let clock = 1_000;
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, {
+      now: () => clock,
+      staleTurnTimeoutMs: 300_000,
+      staleTurnCancelTimeoutMs: 20,
+    });
+    sdk.session.cancel = () => new Promise<void>(() => undefined);
+
+    const first = runtime.prompt("first");
+    sdk.emit(turnStarted(7));
+    clock += 300_001;
+
+    const second = runtime.prompt("second");
+    await expect(first).resolves.toEqual({ status: "failed" });
+    expect(sdk.promptInputs).toEqual(["first", "second"]);
+
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+    await expect(second).resolves.toEqual({ status: "finished" });
   });
 });
