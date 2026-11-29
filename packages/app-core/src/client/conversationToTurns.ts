@@ -6,6 +6,7 @@ import { isSwarmRejection } from '../lib/parseSwarmResult';
 import type {
   CompactionItem,
   ConversationAttachment,
+  ConversationError,
   ConversationItem,
   ConversationMedia,
   ConversationRequestDebug,
@@ -24,7 +25,16 @@ import {
   toolResultText,
   withReadMediaDetails,
 } from './toolCalls';
-import type { ChatTurn, TaskNotification, ToolCall, ToolMedia, TurnAttachment, TurnBlock } from './types';
+import type {
+  ChatTurn,
+  TaskNotification,
+  ToolCall,
+  ToolMedia,
+  TurnAttachment,
+  TurnBlock,
+  TurnCompactionError,
+} from './types';
+import { mcpAuthCardOf } from './mcpAuthCard';
 import { inlineReferencedIndexes } from './userMessageText';
 
 export interface ConversationProjectionOptions {
@@ -327,7 +337,11 @@ function projectTurns(turns: readonly ConversationTurn[], startNo: number, optio
           const block: Extract<TurnBlock, { kind: 'text' }> = { kind: 'text', text: item.text, ...streaming(item.status), ...debugOf(item) };
           g.textParts.push(item.text);
           g.blocks.push(block);
-          if (item.text.trim().length > 0) g.candidate = block;
+          if (item.text.trim().length > 0) {
+            g.candidate = block;
+            g.chat.sourceTurnId = turn.turn_id;
+            g.chat.sourceReplyId = item.item_id;
+          }
           if (g.chat.id !== item.item_id) g.chat.endedAt = item.created_at;
           lastAssistant = g;
           break;
@@ -521,7 +535,21 @@ function compactionTurn(item: CompactionItem, no: number): ChatTurn {
     role: 'compaction',
     no,
     text: item.summary ?? '',
-    compaction: { trigger: item.trigger, tokensBefore: item.tokens_before, tokensAfter: item.tokens_after },
+    compaction: {
+      trigger: item.trigger,
+      tokensBefore: item.tokens_before,
+      tokensAfter: item.tokens_after,
+      ...(item.error === undefined ? {} : { error: compactionErrorOf(item.error) }),
+    },
+  };
+}
+
+function compactionErrorOf(error: ConversationError): TurnCompactionError {
+  return {
+    code: error.code,
+    message: error.message,
+    ...(error.status_code === undefined ? {} : { statusCode: error.status_code }),
+    ...(error.request_id === undefined ? {} : { requestId: error.request_id }),
   };
 }
 
@@ -545,6 +573,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     id: item.item_id,
     name: item.name,
     arg: typeof input === 'string' ? input : JSON.stringify(input),
+    mcpAuth: mcpAuthCardOf(item),
     status: !ended ? 'running' : item.outcome === 'failed' ? 'error' : item.outcome === 'interrupted' ? 'cancelled' : 'ok',
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??

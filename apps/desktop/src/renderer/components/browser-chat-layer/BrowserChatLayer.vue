@@ -324,6 +324,7 @@ onBeforeUnmount(() => {
         class="bcl-pane"
         :floating="view.state"
         :session-id="activeSessionId"
+        :supports-reply-feedback="false"
         :status="status"
         :plan-mode="planMode"
         :pending-question-actions="pendingQuestionActions"
@@ -445,7 +446,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   box-sizing: border-box;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-full);
   background: var(--bg);
   color: var(--color-text);

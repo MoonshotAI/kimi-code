@@ -7,7 +7,7 @@ import { track } from '@moonshot-ai/app-client/contracts';
 import { sessionListStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
 import type { useKimiWebClient } from '@moonshot-ai/app-client/client';
 
-export type FloatingChatSessionAction = Exclude<SessionMenuAction, 'rename' | 'emoji' | 'copyId'>;
+export type FloatingChatSessionAction = Exclude<SessionMenuAction, 'rename' | 'emoji' | 'copyId' | 'copyLink'>;
 
 export interface FloatingChatSessionView {
   id: string;

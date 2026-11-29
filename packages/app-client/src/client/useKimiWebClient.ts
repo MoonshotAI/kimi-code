@@ -1,5 +1,5 @@
 
-import { computed, h, reactive, ref, watch, type Component } from 'vue';
+import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import {
   getKimiWebApi,
@@ -8,11 +8,12 @@ import {
   notifySessionDestroyed,
   notifyWorkspaceDestroyed,
   openArchivedSettings,
+  openModelPicker,
   t,
   traceClientEvent,
   traceKeyEvent,
 } from './deps';
-import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
+import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
@@ -47,11 +48,17 @@ import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
 import {
+  composerSessionScope,
+  draftSnapshotStorageKey,
+  draftStorageKey,
+  safeGetJson,
   safeGetString,
   safeRemove,
   safeSetString,
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
+import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import { createPromptPrediction } from './promptPrediction';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -65,12 +72,14 @@ import {
   turnResult,
   undoableOpener,
   type CompactionItem,
+  type ConversationContinuation,
   type ConversationLoadError,
   type ConversationNotice,
   type ConversationTurn,
   type ConversationTurnHeader,
 } from '@moonshot-ai/app-core/conversation';
-import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
+import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
@@ -86,6 +95,7 @@ import { createSessionSelection } from './sessionSelection';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
+import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -140,7 +150,6 @@ import type {
   AppConfig,
   AppGoal,
   AppMessage,
-  AppNoticeDetail,
   AppModel,
   AppProvider,
   AppQuestionRequest,
@@ -193,7 +202,7 @@ import type {
 
 const ONBOARDED_STORAGE_KEY = STORAGE_KEYS.onboarded;
 
-export type { ColorScheme, FontScale } from '@moonshot-ai/app-core';
+export type { ColorScheme, FontScale } from '@moonshot-ai/app-core/composables';
 
 safeRemove(STORAGE_KEYS.codeFont);
 safeRemove(STORAGE_KEYS.accent);
@@ -245,6 +254,7 @@ const rawState: ExtendedState = reactive({
     warningsStore().setWarnings(next);
   },
   sessionStatusSettledBySession: {},
+  unavailableModelBySession: {},
   get serverVersion() {
     return configStore().serverVersion;
   },
@@ -476,10 +486,9 @@ function recoverStaleConnection(): void {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      clearActiveUnread();
-      recoverStaleConnection();
-    }
+    if (document.visibilityState !== 'visible') return;
+    clearActiveUnread();
+    recoverStaleConnection();
   });
 }
 if (typeof window !== 'undefined') {
@@ -515,6 +524,8 @@ function forgetSession(sessionId: string): void {
   promptStore().clearOptimisticMessages(sessionId);
   delete rawState.sessionStatusSettledBySession[sessionId];
   notifiedInteractionIdsBySession.delete(sessionId);
+  failedCompactionSettled.delete(sessionId);
+  failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
   promptStore().clearQueued(sessionId);
   promptStore().clearInFlight(sessionId);
@@ -560,6 +571,11 @@ function whenSessionStatusSettled(sessionId: string): Promise<void> {
 }
 
 function applyMainAgentState(sessionId: string, state: AppAgentState): void {
+  if (state.model !== undefined && state.model !== '' && rawState.unavailableModelBySession?.[sessionId] !== undefined) {
+    const nextUnavailable = { ...rawState.unavailableModelBySession };
+    delete nextUnavailable[sessionId];
+    rawState.unavailableModelBySession = nextUnavailable;
+  }
   foldDaemonPlanMode(rawState, sessionId, state.planMode);
   foldDaemonSwarmMode(rawState, sessionId, state.swarmMode);
   foldDaemonTowerMode(rawState, sessionId, state.towerMode);
@@ -707,6 +723,44 @@ function hasPendingLocalWork(sessionId: string): boolean {
   );
 }
 
+function hasEmptyPromptPredictionInput(sessionId: string): boolean {
+  const editor = liveComposerEditorFor(composerSessionScope(sessionId));
+  if (editor !== undefined) {
+    return editor.getText().trim().length === 0 && editor.getAttachmentInventory().activeIds.size === 0;
+  }
+  if ((safeGetString(draftStorageKey(sessionId)) ?? '').trim().length > 0) return false;
+  const snapshot = safeGetJson<{ attachmentOrder?: unknown }>(draftSnapshotStorageKey(sessionId));
+  return !Array.isArray(snapshot?.attachmentOrder) || snapshot.attachmentOrder.length === 0;
+}
+
+function canUsePromptPrediction(sessionId: string): boolean {
+  return (
+    rawState.experimentalFlags?.['prompt_prediction'] === true &&
+    sessionId === rawState.activeSessionId &&
+    rawState.mainView === 'chat' &&
+    !rawState.sessionLoading &&
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible' &&
+    !modeStore().planMode &&
+    !modeStore().planArmed &&
+    !modeStore().goalMode &&
+    !hasPendingLocalWork(sessionId) &&
+    (rawState.approvalsBySession[sessionId] ?? []).length === 0 &&
+    (rawState.questionsBySession[sessionId] ?? []).length === 0
+  );
+}
+
+const promptPredictionController = createPromptPrediction({
+  api: getKimiWebApi,
+  isActiveSession: (sessionId) => sessionId === rawState.activeSessionId,
+  canPredict: canUsePromptPrediction,
+  hasEmptyInput: hasEmptyPromptPredictionInput,
+});
+
+watchEffect(() => {
+  promptPredictionController.refresh();
+});
+
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();
   return getEventConn();
@@ -780,8 +834,14 @@ function mainCompacting(sessionId: string): boolean {
 }
 
 function observeMainCompaction(sessionId: string): void {
-  if (mainCompacting(sessionId)) promptStore().noteCompactionStarted(sessionId);
+  if (!mainCompacting(sessionId)) return;
+  failedCompactionSettled.delete(sessionId);
+  failedCompactionErrorDue.delete(sessionId);
+  promptStore().noteCompactionStarted(sessionId);
 }
+
+const failedCompactionSettled = new Set<string>();
+const failedCompactionErrorDue = new Set<string>();
 
 const latestCompactionKeyByEntry = new WeakMap<ConversationEntry, string | undefined>();
 
@@ -789,9 +849,13 @@ function settleMainCompaction(entry: ConversationEntry, initial: boolean): void 
   const latest = latestCompactionOf(entry.view.turns);
   const seen = latestCompactionKeyByEntry.get(entry);
   latestCompactionKeyByEntry.set(entry, latest?.key);
-  if (!initial && latest !== undefined && latest.key !== seen) {
+  if (initial || latest === undefined || latest.key === seen) return;
+  if (latest.item.error === undefined) {
     settleCompaction(entry.sessionId, 'completed', latest.item.trigger);
+    return;
   }
+  failedCompactionSettled.add(entry.sessionId);
+  settleCompaction(entry.sessionId, 'cancelled', latest.item.trigger);
 }
 
 function settleCompaction(
@@ -920,6 +984,9 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
         title: warning.domain ?? 'config',
         message: warning.message,
       });
+    }
+    if (event.changedFields.length === 0 || event.changedFields.includes('experimental')) {
+      void configStore().refreshServerMeta();
     }
     void authStore().checkAuth();
   }
@@ -1185,6 +1252,7 @@ function refreshActiveHostWorkspace(hostId: string): void {
     (candidate) => candidate.id === activeWorkspaceId.value && candidate.hostId === hostId,
   );
   if (workspace === undefined) return;
+  if (activeWorkspaceTrust.value === undefined) observeWorkspace(workspace.id);
   if (hasFailedSkillsRefresh(workspace)) refreshSkillsForRoots(workspace);
   const sid = rawState.activeSessionId;
   if (sid !== undefined) {
@@ -1354,9 +1422,22 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
 }
 
 function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConversation']> {
+  const autoOpen = createChatMcpAutoOpen();
   return (sessionId, agentId, frame) => {
-    if (agentId === MAIN_AGENT_ID) mainConversations.handleFrame(sessionId, agentId, frame);
-    else auxiliaryConversations.handleFrame(sessionId, agentId, frame);
+    if (agentId !== MAIN_AGENT_ID) {
+      auxiliaryConversations.handleFrame(sessionId, agentId, frame);
+      return;
+    }
+    mainConversations.handleFrame(sessionId, agentId, frame);
+    if (frame.type === 'turns') {
+      autoOpen(frame, undefined, false);
+      return;
+    }
+    if (frame.type !== 'item.updated' || frame.set.fields === undefined) return;
+    const entry = mainConversationOf(sessionId);
+    if (!entry?.loaded) return;
+    const turn = entry.view.turns.findLast(candidate => candidate.turn_id === frame.turn_id);
+    autoOpen(frame, turn, isUserWatching(sessionId) && rawState.sessions.some(row => row.id === sessionId) && chatHostId(sessionId) === undefined);
   };
 }
 
@@ -1850,6 +1931,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
+  promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
 }
@@ -1870,16 +1952,38 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     firstTurn: turn.ordinal === 0,
     promptId: openerPromptId(turn),
     ratingTurnId: turn.turn_id,
+    predictionSourceId: turn.turn_id,
+    predictionTurnId: turn.ordinal,
+    continuation: turn.continuation,
   });
 }
 
 function onMainNotice(sessionId: string, notice: ConversationNotice): void {
-  if (notice.code === 'compaction.cancelled') settleCompaction(sessionId, 'cancelled', undefined);
+  if (notice.code === 'model.not_configured') {
+    rawState.unavailableModelBySession = { ...rawState.unavailableModelBySession, [sessionId]: notice.title };
+    void confirm({
+      title: t('warnings.modelUnavailable.title'),
+      message: t('warnings.modelUnavailable.message', { model: notice.title }),
+      confirmLabel: t('warnings.modelUnavailable.change'),
+      variant: 'primary',
+      action: () => openModelPicker(sessionId),
+    });
+    return;
+  }
+  if (notice.code === 'compaction.cancelled') {
+    if (failedCompactionSettled.delete(sessionId)) {
+      failedCompactionErrorDue.add(sessionId);
+      return;
+    }
+    settleCompaction(sessionId, 'cancelled', undefined);
+  }
   warningsStore().markSessionWarningShown(sessionId, `${notice.code ?? ''} ${notice.title}`);
   if (notice.level === 'error') {
-    if (isModelTurnErrorNotice(notice)) return;
+    const compactionFailure = failedCompactionErrorDue.delete(sessionId);
+    if (!compactionFailure && isModelTurnErrorNotice(notice)) return;
     if (sessionId === rawState.activeSessionId) return;
-    warningsStore().pushWarning(buildAgentErrorNotice(notice, t));
+    const toast = buildAgentErrorNotice(notice, t);
+    warningsStore().pushWarning(compactionFailure ? { ...toast, title: t('warnings.agentError.compactionFailed') } : toast);
     return;
   }
   warningsStore().pushWarning({ severity: notice.level, title: t('warnings.noteLabel'), message: notice.title });
@@ -2082,7 +2186,8 @@ const status = computed<ConversationStatus>(() => {
   const branch =
     gitInfo.value?.branch ??
     (activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main');
-  const rawModel = modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
+  const unavailable = activeSession !== undefined && rawState.unavailableModelBySession?.[activeSession.id] !== undefined;
+  const rawModel = unavailable ? '—' : modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
 
   const matched =
     modelProvider.models.value.find((m) => m.id === rawModel) ??
@@ -2145,7 +2250,10 @@ function gateVerdictInput(): ChatGateInput {
     ? rawState.sessions.find((s) => s.id === rawState.activeSessionId)
     : undefined;
   return {
-    ...resolveGateChatModel(activeSession?.model, { includeDraft: activeSession === undefined }),
+    ...resolveGateChatModel(
+      activeSession !== undefined && rawState.unavailableModelBySession?.[activeSession.id] !== undefined ? null : activeSession?.model,
+      { includeDraft: activeSession === undefined },
+    ),
     modelsReady: modelsStore().modelsReady,
     hasModels: modelsStore().hasModels,
     signedIn: authStore().signedIn,
@@ -2172,7 +2280,14 @@ export type EnsureChatReadyResult = ChatGateVerdict | 'server-auth-required';
 
 const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
-let modelSelectGeneration = 0;
+let modelSelectSequence = 0;
+const modelSelectGenerationBySession = new Map<string | null | undefined, number>();
+
+function beginModelSelect(sessionId: string | null | undefined): number {
+  modelSelectSequence += 1;
+  modelSelectGenerationBySession.set(sessionId, modelSelectSequence);
+  return modelSelectSequence;
+}
 
 async function applySelectModel(modelId: string): Promise<void> {
   const hostId = chatHostId();
@@ -2219,7 +2334,7 @@ async function runModelSwitchAction(
   generation: number,
 ): Promise<void> {
   const isSuperseded = () =>
-    generation !== modelSelectGeneration || rawState.activeSessionId !== triggerSid;
+    modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid;
   switch (action) {
     case 'cancel':
       return;
@@ -2235,6 +2350,7 @@ async function runModelSwitchAction(
       }
       const sid = triggerSid;
       if (isSuperseded()) return;
+      const fromModel = rawState.sessions.find((s) => s.id === sid)?.model;
       const request = sessionActions.compact(
         undefined,
         modelSwitchConfirmStore().hasCompactionWait(sid)
@@ -2253,17 +2369,15 @@ async function runModelSwitchAction(
       const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
       try {
         if (outcome === 'request-failed') return;
-        if (generation !== modelSelectGeneration) return;
+        if (modelSelectGenerationBySession.get(sid) !== generation) return;
         if (outcome === 'completed') {
-          if (rawState.activeSessionId !== sid) {
-            warningsStore().pushOperationFailure(
-              'modelSwitch',
-              new Error('session changed while compacting'),
-              { sessionId: sid, message: t('model.switchCompactAborted') },
-            );
-            return;
+          const session = rawState.sessions.find((s) => s.id === sid);
+          if (session === undefined || session.model !== fromModel) return;
+          if (rawState.activeSessionId === sid) {
+            await applySelectModel(modelId);
+          } else {
+            await modelProvider.setSessionModel(sid, modelId);
           }
-          await applySelectModel(modelId);
           return;
         }
         warningsStore().pushOperationFailure(
@@ -2279,15 +2393,14 @@ async function runModelSwitchAction(
 }
 
 async function selectModel(modelId: string): Promise<void> {
-  modelSelectGeneration += 1;
-  const generation = modelSelectGeneration;
   const triggerSid = rawState.activeSessionId;
+  const generation = beginModelSelect(triggerSid);
   const readiness: Promise<unknown>[] = [];
   if (modelSwitchConfirmStore().needsLoad()) readiness.push(modelSwitchConfirmStore().refresh());
   if (configStore().config === null) readiness.push(configStore().loadConfig());
   if (readiness.length > 0) {
     await Promise.all(readiness);
-    if (generation !== modelSelectGeneration || rawState.activeSessionId !== triggerSid) return;
+    if (modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid) return;
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
   if (matched === undefined) {
@@ -3008,7 +3121,6 @@ type AppActionToastInput =
   | { kind: 'adminBatch'; plan: AdminBatchToastPlan }
   | { kind: 'attachmentOpen'; name: string };
 
-let actionToastKey = 0;
 let latestActionToastKey = 0;
 
 onToast((event) => {
@@ -3101,7 +3213,7 @@ function showActionToastWithKey(input: AppActionToastInput, key: number): void {
 }
 
 function showActionToast(input: AppActionToastInput): void {
-  showActionToastWithKey(input, ++actionToastKey);
+  showActionToastWithKey(input, nextToastKey());
 }
 
 async function archiveSessionWithToast(id: string): Promise<void> {
@@ -3143,7 +3255,7 @@ let exportToastInFlight = false;
 async function exportSessionWithToast(id?: string): Promise<void> {
   if (exportToastInFlight) return;
   exportToastInFlight = true;
-  const key = ++actionToastKey;
+  const key = nextToastKey();
   let runningRevision = toastReplaceRevision();
   let runningShown = false;
   const slowTimer = setTimeout(() => {
@@ -3184,7 +3296,14 @@ function isWindowHidden(): boolean {
 function onMainTurnEnd(
   sid: string,
   status: 'idle' | 'aborted',
-  opts: { firstTurn: boolean; promptId?: string; ratingTurnId?: string },
+  opts: {
+    firstTurn: boolean;
+    promptId?: string;
+    ratingTurnId?: string;
+    predictionSourceId?: string;
+    predictionTurnId?: number;
+    continuation?: ConversationContinuation;
+  },
 ): void {
   const goalActive = rawState.goalBySession[sid]?.status === 'active';
 
@@ -3214,7 +3333,7 @@ function onMainTurnEnd(
 
   const hasPendingApproval = (rawState.approvalsBySession[sid] ?? []).length > 0;
   const hasPendingQuestion = (rawState.questionsBySession[sid] ?? []).length > 0;
-  if (!goalActive && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion)) {
+  if (!goalActive && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
     notificationsStore().maybeNotifyCompletion(sid, {
       isUserWatching: isUserWatching(sid),
       sessionTitle: rawState.sessions.find((s) => s.id === sid)?.title ?? '',
@@ -3223,6 +3342,10 @@ function onMainTurnEnd(
         void sessionSelection.selectSession(sid, { source: 'notification' });
       },
     });
+  }
+
+  if (opts.predictionSourceId !== undefined && opts.predictionTurnId !== undefined && Number.isSafeInteger(opts.predictionTurnId)) {
+    promptPredictionController.handleTurnEnded(sid, opts.predictionSourceId, opts.predictionTurnId, status === 'idle');
   }
 }
 
@@ -3307,6 +3430,7 @@ export function useKimiWebClient() {
     activationBadges,
     compaction,
     status,
+    unavailableModelBySession: computed(() => rawState.unavailableModelBySession),
     sessionCost,
     fileDiff,
     selectedDiffPath: computed(() => filesStore().selectedDiffPath),
@@ -3370,6 +3494,25 @@ export function useKimiWebClient() {
     towerMode,
     goalMode,
     queued,
+    promptPrediction: computed(() => {
+      const current = promptPredictionController.suggestion.value;
+      return current !== null && canUsePromptPrediction(current.sessionId) ? current : null;
+    }),
+    promptPredictionHasTurn: computed(() => {
+      const target = promptPredictionController.predictionTarget.value;
+      if (target === undefined || target.sessionId !== rawState.activeSessionId) return false;
+      if (promptPredictionController.active.value !== undefined || promptPredictionController.suggestion.value !== null) return true;
+      return promptPredictionController.canAttemptPrediction();
+    }),
+    promptPredictionPending: computed(() => {
+      const current = promptPredictionController.active.value;
+      return current !== undefined && canUsePromptPrediction(current.sessionId) && hasEmptyPromptPredictionInput(current.sessionId)
+        ? { sessionId: current.sessionId, parked: current.parked }
+        : null;
+    }),
+    acceptPromptPrediction: (key: 'tab' | 'right') => promptPredictionController.accept(key),
+    handlePromptPredictionInput: () => promptPredictionController.handleInput(),
+    handlePromptPredictionSubmit: (text: string) => promptPredictionController.handleSubmit(text),
     warnings,
     questions,
     activity,
@@ -3382,7 +3525,7 @@ export function useKimiWebClient() {
     isStartingFirstPrompt,
 
     models: modelProvider.models,
-    starredModelIds: modelProvider.starredModelIds,
+    recentModelIds: modelProvider.recentModelIds,
     providers: modelProvider.providers,
 
     fontScale: appearance.fontScale,
@@ -3396,6 +3539,7 @@ export function useKimiWebClient() {
 
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
+    openSessionLink: sessionSelection.openSessionLink,
     clearActiveSession: workspacesStore().clearActiveSession,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
@@ -3578,8 +3722,10 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: modelProvider.activateSkill,
     selectModel,
-    setSessionModel: modelProvider.setSessionModel,
-    toggleStarModel: modelProvider.toggleStarModel,
+    setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
+      beginModelSelect(sessionId);
+      return modelProvider.setSessionModel(sessionId, modelId, thinking);
+    },
     addProvider: modelProvider.addProvider,
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,
@@ -3608,6 +3754,9 @@ export function useKimiWebClient() {
     config,
     loadConfig: configStore().loadConfig,
     updateConfig: configStore().updateConfig,
+    loadServerHome: async () => (await getKimiWebApi().getMeta()).homeDir,
+    readHostTextFile: (path: string) => getKimiWebApi().readHostTextFile(path),
+    writeHostTextFile: (path: string, content: string, revision: string | null) => getKimiWebApi().writeHostTextFile(path, content, revision),
 
     checkAuth: () => authStore().checkAuth(),
     probeManagedMembership: () => authStore().probeMembership(),

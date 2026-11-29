@@ -5,7 +5,7 @@ import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
 import { createKimiToast, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 import { clientPinia, notificationsStore } from '@moonshot-ai/app-client/stores';
-import { getIcon, type IconName } from '@moonshot-ai/app-client/icons';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import {
   configureTrace,
   installClientErrorCapture,

@@ -12,6 +12,7 @@ const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
 const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
 const mockTurns = ref<unknown[]>([]);
+const mockTrustReadPending = ref(false);
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
@@ -60,6 +61,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
     useWorkspaceTrust: () => ({
       trustDenied: ref(false),
+      trustReadPending: mockTrustReadPending,
       trustRejected: ref(false),
       trustGateOpen: ref(false),
       busy: ref(false),
@@ -80,7 +82,11 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   return {
     ...actual,
     ChatPane: stub,
-    Composer: stub,
+    Composer: {
+      props: { sessionSubmitBlockedReason: String },
+      setup: (props: { sessionSubmitBlockedReason?: string }) => () =>
+        h('div', { 'data-test-composer': '' }, props.sessionSubmitBlockedReason),
+    },
     ConversationToc: stub,
     KimiCodeWordmark: stub,
     KimiMascotPeek: { setup: (_: unknown, { expose }: { expose: (api: unknown) => void }) => { expose({ playEntrance: vi.fn() }); return () => null; } },
@@ -114,6 +120,7 @@ beforeEach(() => {
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
   mockTurns.value = [];
+  mockTrustReadPending.value = false;
   workspacesStore().workspaces = [];
   hostsStore().byId = {};
   hostsStore().loaded = true;
@@ -164,6 +171,19 @@ function showProjects(): void {
 }
 
 describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane project picker with SSH hosts', (_platform, Pane) => {
+  it('passes the pending project trust reason to the new-session composer only while trust is being checked', async () => {
+    showProjects();
+    mockTrustReadPending.value = true;
+    const { el } = mountPane(Pane);
+    await nextTick();
+    const composer = () => el.querySelector('[data-test-composer]');
+    expect(composer()?.textContent).toBe('正在检查信任状态…');
+
+    mockTrustReadPending.value = false;
+    await nextTick();
+    expect(composer()?.textContent).toBe('');
+  });
+
   it('lists projects with their host and leaves SSH hosts out of the picker', async () => {
     hostsStore().byId = {
       'host-gpu': sshHost('host-gpu', { name: 'GPU 开发机', host: 'ubuntu@10.0.0.8', status: 'ready' }),
@@ -179,9 +199,9 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
 
     const rows = [...el.querySelectorAll<HTMLButtonElement>('.ws-list .ws-row')];
     expect(rows.map((row) => row.querySelector('.ws-name')?.textContent)).toEqual(['local-app', 'trainer']);
-    expect(rows[1]?.querySelector('.ws-path')?.textContent).toBe('GPU 开发机 · /home/ubuntu/trainer');
+    expect(rows[1]?.querySelector('.ui-menu-item__description')?.textContent).toBe('GPU 开发机 · /home/ubuntu/trainer');
 
-    const search = el.querySelector<HTMLInputElement>('.ws-search-input')!;
+    const search = el.querySelector<HTMLInputElement>('.ws-search input')!;
     search.value = '10.0.0.8';
     search.dispatchEvent(new Event('input'));
     await nextTick();
@@ -207,7 +227,7 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
 
     const remoteRow = el.querySelectorAll<HTMLButtonElement>('.ws-list .ws-row')[1]!;
     expect(remoteRow.disabled).toBe(true);
-    expect(remoteRow.querySelector('.ws-path')?.textContent).toContain('GPU 开发机 · /home/ubuntu/trainer');
+    expect(remoteRow.querySelector('.ui-menu-item__description')?.textContent).toContain('GPU 开发机 · /home/ubuntu/trainer');
     remoteRow.click();
     await nextTick();
     expect(onSelectWorkspace).not.toHaveBeenCalled();

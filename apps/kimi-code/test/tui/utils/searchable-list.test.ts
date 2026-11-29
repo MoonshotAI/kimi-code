@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { SearchableList, type SearchableListOptions } from '#/tui/utils/searchable-list';
+import {
+  renderSearchableListStatus,
+  SearchableList,
+  type SearchableListOptions,
+} from '#/tui/utils/searchable-list';
 
 const ESC = String.fromCodePoint(27);
 const UP = `${ESC}[A`;
@@ -98,6 +102,34 @@ describe('SearchableList', () => {
     expect(search.view().query).toBe('');
   });
 
+  it('appends bracketed pastes, chunked pastes, and multi-character text when searchable', () => {
+    const list = make({ searchable: true });
+    expect(list.handleKey(`${ESC}[200~item\r\n09${ESC}[201~`)).toBe(true);
+    expect(list.view().query).toBe('item09');
+    expect(list.selected()).toBe('item09');
+
+    list.clearQuery();
+    expect(list.handleKey(`${ESC}[200~it`)).toBe(true);
+    expect(list.isPasting()).toBe(true);
+    expect(list.handleKey('em\n')).toBe(true);
+    expect(list.handleKey(`03${ESC}[201~`)).toBe(true);
+    expect(list.isPasting()).toBe(false);
+    expect(list.view().query).toBe('item03');
+
+    list.clearQuery();
+    expect(list.handleKey('item05')).toBe(true);
+    expect(list.view().query).toBe('item05');
+    expect(list.handleKey(`${ESC}[1;5D`)).toBe(false);
+    expect(list.view().query).toBe('item05');
+  });
+
+  it('ignores bracketed pastes when not searchable', () => {
+    const list = make({ searchable: false });
+    expect(list.handleKey(`${ESC}[200~item09${ESC}[201~`)).toBe(false);
+    expect(list.isPasting()).toBe(false);
+    expect(list.view().query).toBe('');
+  });
+
   it('setItems replaces the items, keeps the query, and clamps the cursor', () => {
     const list = make({ searchable: true });
     for (const ch of 'zz') list.handleKey(ch);
@@ -114,5 +146,22 @@ describe('SearchableList', () => {
     expect(v.items).toEqual(['item00']);
     expect(v.selectedIndex).toBe(0);
     expect(list.selected()).toBe('item00');
+  });
+
+  it('renderSearchableListStatus renders active query and empty state', () => {
+    const list = make({ searchable: true });
+    expect(renderSearchableListStatus(list.view())).toEqual([]);
+
+    for (const ch of '01') list.handleKey(ch);
+    const matched = renderSearchableListStatus(list.view());
+    expect(matched).toHaveLength(1);
+    expect(matched[0]).toContain('Search: ');
+    expect(matched[0]).toContain('01');
+    expect(renderSearchableListStatus(list.view(), false)).toEqual([]);
+
+    for (const ch of 'zz') list.handleKey(ch);
+    const empty = renderSearchableListStatus(list.view());
+    expect(empty).toHaveLength(2);
+    expect(empty[1]).toContain('No matches');
   });
 });

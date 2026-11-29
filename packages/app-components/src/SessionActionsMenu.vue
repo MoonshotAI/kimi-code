@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Icon, MenuItem } from '@moonshot-ai/app-ui';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
-import type { SessionMenuAction, SessionMenuCopyStatus } from './sessionMenu';
+import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import type { SessionMenuAction, SessionMenuCopyTarget } from './sessionMenu';
 
 const props = withDefaults(
   defineProps<{
     pinned: boolean;
     unread: boolean;
     stateTag?: 'open' | 'done';
-    copyStatus?: SessionMenuCopyStatus;
+    copied?: SessionMenuCopyTarget | null;
+    copyFailed?: SessionMenuCopyTarget | null;
+    linkCopyable?: boolean;
     showUnread?: boolean;
   }>(),
-  { stateTag: undefined, copyStatus: 'idle', showUnread: true },
+  { stateTag: undefined, copied: null, copyFailed: null, linkCopyable: false, showUnread: true },
 );
 
 const emit = defineEmits<{
@@ -24,6 +26,11 @@ const { sidebarTabs } = useSidebarTabs();
 
 function fire(action: SessionMenuAction, event: MouseEvent): void {
   emit('action', action, event);
+}
+
+function copyLabel(target: SessionMenuCopyTarget, idleLabel: string): string {
+  if (props.copyFailed === target) return t('sidebar.copyFailed');
+  return props.copied === target ? t('sidebar.copied') : idleLabel;
 }
 </script>
 
@@ -61,15 +68,13 @@ function fire(action: SessionMenuAction, event: MouseEvent): void {
     {{ t('sidebar.rename') }}
   </MenuItem>
   <MenuItem separator />
-  <MenuItem :danger="props.copyStatus === 'failed'" @click="fire('copyId', $event)">
+  <MenuItem :danger="props.copyFailed === 'id'" @click="fire('copyId', $event)">
     <Icon name="copy" size="sm" />
-    {{
-      props.copyStatus === 'failed'
-        ? t('sidebar.copyFailed')
-        : props.copyStatus === 'copied'
-          ? t('sidebar.copied')
-          : t('sidebar.copySessionId')
-    }}
+    {{ copyLabel('id', t('sidebar.copySessionId')) }}
+  </MenuItem>
+  <MenuItem v-if="props.linkCopyable" :danger="props.copyFailed === 'link'" @click="fire('copyLink', $event)">
+    <Icon name="link" size="sm" />
+    {{ copyLabel('link', t('sidebar.copySessionLink')) }}
   </MenuItem>
   <MenuItem @click="fire('export', $event)">
     <Icon name="download" size="sm" />

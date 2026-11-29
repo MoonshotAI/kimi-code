@@ -16,7 +16,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import { PinScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
@@ -24,7 +24,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '@moonshot-ai/app-markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, PinScrollKey, SelectionContextMenuKey, SessionRatingKey } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
@@ -42,10 +42,10 @@ import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { copyTextToClipboard, formatMessageTime } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -54,7 +54,6 @@ import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditTex
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
 import {
   activityRunTailIndex as getActivityRunTailIndex,
-  formatTokens,
   canCopyUserTurn,
   estimateUserTurnHeight,
   isoMs,
@@ -71,8 +70,9 @@ import {
   turnToMarkdown,
   turnVisibleFinalText,
   userTurnDisplayText,
-} from '@moonshot-ai/app-components';
-import type { AssistantFold, AssistantRenderBlock } from '@moonshot-ai/app-components';
+  type AssistantFold,
+  type AssistantRenderBlock,
+} from '../chatTurnRendering';
 
 const { t } = useI18n();
 const mediaLabels = computed(() => ({
@@ -164,6 +164,11 @@ const props = withDefaults(
     turnRetry: null,
   },
 );
+
+defineSlots<{
+  'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
+  'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
+}>();
 
 const topSentinelRef = ref<HTMLElement | null>(null);
 let topSentinelObserver: IntersectionObserver | null = null;
@@ -480,7 +485,9 @@ const turnErrorDisplayMessage = computed(() => {
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
-const notifyUserEnabled = computed(() => client.experimentalFlags.value['notify_user'] === true);
+const notifyUserEnabled = computed(
+  () => client.experimentalFlags.value['notify_user'] === true,
+);
 provide(NotifyUserEnabledKey, notifyUserEnabled);
 
 const emit = defineEmits<{
@@ -795,7 +802,9 @@ function onQueueDragEnd(): void {
 }
 
 const undoableTurnIds = computed(() => {
-  const afterCompaction = props.turns.slice(props.turns.findLastIndex((turn) => turn.role === 'compaction') + 1);
+  const afterCompaction = props.turns.slice(
+    props.turns.findLastIndex((turn) => turn.role === 'compaction' && turn.compaction?.error === undefined) + 1,
+  );
   return new Set(afterCompaction.flatMap((turn) => (turn.undoTurnId === undefined ? [] : [turn.id])));
 });
 
@@ -835,6 +844,21 @@ function compactionBaseLabel(turn: ChatTurn): string {
   return turn.compaction?.trigger === 'auto'
     ? t('conversation.compactedAuto')
     : t('conversation.compactedPlain');
+}
+
+function compactionFailedTitle(turn: ChatTurn): string {
+  return turn.compaction?.trigger === 'auto'
+    ? t('conversation.compactionFailedAuto')
+    : t('conversation.compactionFailed');
+}
+
+function compactionFailureDetail(turn: ChatTurn): string {
+  const error = turn.compaction?.error;
+  if (!error) return '';
+  const meta = [error.code];
+  if (error.statusCode !== undefined) meta.push(`HTTP ${error.statusCode}`);
+  if (error.requestId !== undefined && error.requestId.length > 0) meta.push(error.requestId);
+  return `${formatProviderErrorMessage(error.message)}\n${meta.join(' · ')}`;
 }
 
 function compactionTokenDelta(turn: ChatTurn): string {
@@ -978,13 +1002,22 @@ function stableAssistantRun(index: number): ChatTurn[] {
   return run;
 }
 
-function assistantRunFinalText(index: number): string {
-  const run = assistantRunEndingAt(index);
-  for (let i = run.length - 1; i >= 0; i -= 1) {
-    const text = turnVisibleFinalText(run[i]!);
-    if (text) return text;
+function assistantRunFinal(index: number): { turn: ChatTurn; text: string } | undefined {
+  for (let position = index; position >= 0; position -= 1) {
+    const turn = props.turns[position];
+    if (turn?.role !== 'assistant') break;
+    const text = turnVisibleFinalText(turn);
+    if (text) return { turn, text };
   }
-  return '';
+}
+
+function assistantRunFinalText(index: number): string {
+  return assistantRunFinal(index)?.text ?? '';
+}
+
+function assistantRunFinalTurn(index: number): ChatTurn | undefined {
+  const last = assistantRunFinal(index);
+  return last?.text.trim() ? last.turn : undefined;
 }
 
 function assistantRunHasOutput(index: number): boolean {
@@ -1354,14 +1387,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       class="top-sentinel"
       :class="{ 'top-sentinel-loading': loadingMore }"
     >
-      <button
+      <Button
         v-if="!loadingMore"
-        type="button"
         class="top-sentinel-btn"
+        variant="secondary"
+        size="xs"
         @click="emit('loadOlderMessages', { manual: true })"
       >
         {{ t('conversation.loadOlder') }}
-      </button>
+      </Button>
       <span v-else class="top-sentinel-text">
         <Spinner size="sm" />
         {{ t('conversation.loadingOlder') }}
@@ -1459,27 +1493,27 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               </span>
             </Tooltip>
             <Tooltip :text="t('filePreview.copy')">
-            <button
+            <IconButton
               v-if="canCopyUserTurn(turn)"
-              type="button"
               class="u-copy"
-              :aria-label="t('filePreview.copy')"
+              size="xs"
+              :label="t('filePreview.copy')"
               @click.stop="copyUserMessage(turn)"
             >
               <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
               <Icon v-else name="check" size="sm" />
-            </button>
+            </IconButton>
             </Tooltip>
             <div v-if="canEditTurn(turn)" class="u-edit-wrap" :class="{ undoing: undoingTurnId === turn.id }">
               <Tooltip :text="t('conversation.undoTooltip')">
-              <button
-                type="button"
+              <IconButton
                 class="u-edit"
-                :aria-label="t('conversation.undoTooltip')"
+                size="xs"
+                :label="t('conversation.undoTooltip')"
                 @click="onUndo(turn)"
               >
                 <Icon name="undo" size="sm" />
-              </button>
+              </IconButton>
               </Tooltip>
             </div>
             <MessageTime v-if="turn.createdAt" :time="turn.createdAt" />
@@ -1492,6 +1526,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
            compaction lookup: where the API is blanked (an embedded subagent
            transcript, whose turns the root lookup cannot resolve) the label
            stays a plain inert divider. -->
+      <div
+        v-else-if="turn.role === 'compaction' && turn.compaction?.error"
+        class="compact-divider compact-divider--failed turn-anchor"
+        :data-turn-id="turn.id"
+        role="separator"
+      >
+        <span class="cd-card cd-failed" :title="compactionFailureDetail(turn)">
+          <span class="cd-chip" aria-hidden="true">
+            <Icon name="collapse" size="sm" />
+          </span>
+          <span class="cd-title">{{ compactionFailedTitle(turn) }}</span>
+          <span class="cd-reason">{{ formatProviderErrorMessage(turn.compaction.error.message) }}</span>
+        </span>
+      </div>
       <div
         v-else-if="turn.role === 'compaction'"
         class="compact-divider compact-divider--compacted turn-anchor"
@@ -1508,9 +1556,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <span class="cd-chip" aria-hidden="true">
             <Icon name="collapse" size="sm" />
           </span>
-          <span class="cd-title">{{ compactionBaseLabel(turn) }}</span>
-          <span v-if="compactionTokenDelta(turn)" class="cd-tokens">{{ compactionTokenDelta(turn) }}</span>
-          <span v-if="compactionSavedLabel(turn)" class="cd-saved">{{ compactionSavedLabel(turn) }}</span>
+          <span class="cd-body">
+            <span class="cd-title">{{ compactionBaseLabel(turn) }}</span>
+            <span v-if="compactionTokenDelta(turn) || compactionSavedLabel(turn)" class="cd-metrics">
+              <span v-if="compactionTokenDelta(turn)" class="cd-tokens">{{ compactionTokenDelta(turn) }}</span>
+              <span v-if="compactionSavedLabel(turn)" class="cd-saved">{{ compactionSavedLabel(turn) }}</span>
+            </span>
+          </span>
           <span v-if="canOpenCompactionSummary(turn)" class="cd-chevron" aria-hidden="true">
             <Icon name="chevron-right" size="sm" />
           </span>
@@ -1605,7 +1657,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <Icon name="git-fork" size="sm" />
             </button>
             </Tooltip>
+            <div v-if="$slots['assistant-reply-actions']" class="a-reply-actions">
+              <slot name="assistant-reply-actions" :turn="assistantRunFinalTurn(ti)" />
+            </div>
             <span v-if="turnTimeLabel(turn)" class="a-time">{{ turnTimeLabel(turn) }}</span>
+            <slot v-if="$slots['assistant-reply-status']" name="assistant-reply-status" :turn="assistantRunFinalTurn(ti)" />
           </div>
           <Transition name="sr-fade">
             <SessionRatingRow
@@ -1726,19 +1782,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               @activate="(att, img) => openRailMedia(att, img, queueClampId(item))"
             />
             <div class="q-clamp u-text-wrap" :class="{ 'is-clamped': isUserTextClamped(queueClampId(item)) }">
-              <button
-                type="button"
-                class="q-body"
-                :title="t('composer.editQueued')"
-                :ref="(el) => registerUserTextEl(queueClampId(item), el)"
-                @click="onQueueBodyTap(qi)"
-              >
-                <span v-if="item.text" class="u-text q-text"><ComposerText :text="item.text" :snapshot="queueSnapshot(item)" :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" /></span>
-                <span v-else class="q-text q-text-placeholder">
-                  <Icon name="file" size="sm" />
-                  {{ t('composer.queuedAttachments', { n: item.attachments?.length ?? 0 }) }}
-                </span>
-              </button>
+              <Tooltip :text="t('composer.editQueued')">
+                <button
+                  type="button"
+                  class="q-body"
+                  :ref="(el) => registerUserTextEl(queueClampId(item), el)"
+                  @click="onQueueBodyTap(qi)"
+                >
+                  <span v-if="item.text" class="u-text q-text"><ComposerText :text="item.text" :snapshot="queueSnapshot(item)" :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" /></span>
+                  <span v-else class="q-text q-text-placeholder">
+                    <Icon name="file" size="sm" />
+                    {{ t('composer.queuedAttachments', { n: item.attachments?.length ?? 0 }) }}
+                  </span>
+                </button>
+              </Tooltip>
               <button
                 v-if="clampableUserTurns.has(queueClampId(item))"
                 type="button"
@@ -1765,23 +1822,24 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           </div>
           <!-- Touch-only explicit edit: on hover devices the body itself is
                tap-to-edit; on touch a stray tap must not dequeue the draft. -->
-          <button
-            type="button"
+          <IconButton
             class="q-edit"
-            :aria-label="t('composer.editQueued')"
+            size="xs"
+            :label="t('composer.editQueued')"
             @click.stop="onQueueEdit(qi)"
           >
             <Icon name="pencil" size="sm" />
-          </button>
+          </IconButton>
           <Tooltip :text="t('composer.remove')">
-          <button
-            type="button"
+          <IconButton
             class="q-rm"
-            :aria-label="t('composer.remove')"
+            size="xs"
+            tone="danger"
+            :label="t('composer.remove')"
             @click.stop="void client.unqueue(qi)"
           >
             <Icon name="close" size="sm" />
-          </button>
+          </IconButton>
           </Tooltip>
         </div>
       </div>
@@ -1834,10 +1892,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   justify-content: center;
   gap: 10px;
   padding: 24px 16px;
-  color: var(--faint);
+  color: var(--color-text-quaternary);
   text-align: center;
 }
-.chat-empty-text { font-size: var(--ui-font-size-sm); }
+.chat-empty-text { font-size: var(--text-sm); }
 
 .chat-loading {
   flex: 1;
@@ -1846,9 +1904,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   justify-content: center;
   gap: 8px;
   padding: 24px 16px;
-  color: var(--muted);
+  color: var(--color-text-faint);
 }
-.chat-loading-text { font-size: var(--ui-font-size-sm); }
+.chat-loading-text { font-size: var(--text-sm); }
 
 .chat {
   text-autospace: normal;
@@ -1933,6 +1991,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   gap: 6px;
   max-width: 78%;
   margin-top: 6px;
+  user-select: none;
 }
 .u-steer-receipt {
   display: inline-flex;
@@ -1980,37 +2039,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   mask-image: linear-gradient(to bottom, black calc(100% - 5lh), transparent calc(100% - 1lh));
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 5lh), transparent calc(100% - 1lh));
 }
-.u-text-wrap.is-clamped > .q-body {
+.u-text-wrap.is-clamped > .ui-tip > .q-body {
   max-height: calc(3 * 1lh);
   overflow: hidden;
   mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent calc(100% - 0.2lh));
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent calc(100% - 0.2lh));
 }
 .u-text-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  align-self: center;
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-4);
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--ui-font-size-sm);
-  line-height: 1;
-  cursor: pointer;
-  user-select: none;
-  transition: box-shadow var(--duration-base) var(--ease-out);
-}
-.u-text-toggle:hover {
-  box-shadow: var(--shadow-md);
-}
-.u-text-toggle:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
 }
 .u-text-wrap.is-clamped .u-text-toggle {
   position: absolute;
@@ -2026,27 +2063,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   transform: rotate(180deg);
 }
 
-.u-edit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  background: none;
-  border: none;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: var(--text-base);
-  line-height: 1;
-  cursor: pointer;
-  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
-}
-.u-edit svg {
-  display: block;
-  flex: none;
-}
-.u-edit:hover { opacity: 1; color: var(--color-accent); background: var(--hover); }
-.u-copy {
+.u-meta .u-edit:hover:not(:disabled),
+.u-meta .u-copy:hover:not(:disabled) { color: var(--color-accent); }
+.a-cpbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2063,8 +2082,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   min-height: 20px;
   box-sizing: border-box;
 }
-.u-copy svg { display: block; flex: none; }
-.u-copy:hover { opacity: 1; color: var(--color-accent); background: var(--hover); }
+.a-cpbtn:hover { opacity: 1; color: var(--color-accent); background: var(--color-hover); }
 .u-edit-wrap { display: flex; justify-content: flex-end; }
 
 .compact-divider {
@@ -2074,6 +2092,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   align-self: stretch;
   width: 100%;
   margin: 0;
+  user-select: none;
 }
 .compact-divider-interrupted {
   margin-top: var(--chat-turn-gap);
@@ -2081,7 +2100,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .cd-line {
   flex: 1;
   height: 1px;
-  background: var(--line);
+  background: var(--color-line);
 }
 .cd-label {
   flex: none;
@@ -2090,24 +2109,29 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   gap: 8px;
   max-width: 80%;
   font-size: var(--text-base);
-  color: var(--muted);
+  color: var(--color-text-faint);
   white-space: nowrap;
 }
 .cd-card {
+  box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
   max-width: 100%;
+  overflow: hidden;
   padding: 4px 8px 4px 5px;
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-bg);
   font: var(--text-xs)/1.25 var(--font-ui);
   color: var(--color-text-muted);
+  text-align: left;
   white-space: nowrap;
 }
 .cd-chip {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2117,14 +2141,37 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   background: color-mix(in srgb, var(--color-context-compaction) 13%, transparent);
   color: var(--color-context-compaction);
 }
+.cd-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 7px;
+  row-gap: 3px;
+  min-width: 0;
+}
+.cd-metrics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 7px;
+  row-gap: 3px;
+  min-width: 0;
+}
 .cd-title {
+  min-width: 0;
   color: var(--color-text);
   font-weight: var(--weight-medium);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .cd-tokens {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 .cd-saved {
+  flex: none;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
   background: var(--color-success-soft);
@@ -2133,7 +2180,22 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
 }
+.cd-failed .cd-chip {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.cd-failed .cd-title {
+  flex: none;
+  color: var(--color-danger);
+  white-space: nowrap;
+}
+.cd-reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cd-chevron {
+  flex: none;
   display: inline-flex;
   color: var(--color-text-faint);
 }
@@ -2171,6 +2233,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   background: var(--color-danger-soft);
   box-shadow: var(--shadow-xs);
   animation: kimi-card-in var(--duration-slow) var(--ease-out);
+}
+.turn-failed :deep(.ui-button) {
+  user-select: none;
 }
 .tf-chip {
   display: inline-flex;
@@ -2226,11 +2291,17 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   height: auto;
   margin-top: 6px;
   overflow: visible;
+  user-select: none;
 }
 .a-msg-meta {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.a-reply-actions { display: contents; }
+.a-msg-meta:has(> .a-reply-actions > *) { gap: 2px; }
+.a-msg-meta:has(> .a-reply-actions > *) .a-time {
+  margin-inline: 6px;
 }
 .chat > .sr-tailrow {
   margin-top: 6px;
@@ -2254,28 +2325,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   line-height: 20px;
 }
 
-.a-cpbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  background: none;
-  border: none;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: var(--text-base);
-  line-height: 1;
-  cursor: pointer;
-  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
-  min-height: 20px;
-  box-sizing: border-box;
-}
-.a-cpbtn:hover {
-  opacity: 1;
-  color: var(--color-accent);
-  background: var(--hover);
-}
 .a-cpbtn svg {
   display: block;
   flex: none;
@@ -2286,13 +2335,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     margin-top: 6px;
   }
   .a-cpbtn {
-    font-size: var(--ui-font-size-sm);
+    font-size: var(--text-sm);
     padding: 8px 10px;
     margin: -4px -6px;
   }
 }
 .a-msg .msg {
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
   line-height: var(--leading-prose);
   color: var(--color-text);
   font-weight: 500;
@@ -2453,6 +2502,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .sending-placeholder {
   align-self: flex-start;
   padding: var(--space-4) 0 10px;
+  user-select: none;
 }
 
 .skill-act {
@@ -2461,20 +2511,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   gap: 2px;
 }
 .skill-act-head {
-  font-size: var(--ui-font-size-sm);
+  font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--color-accent-hover);
+  color: var(--p-pill-fg);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .skill-act-arrow {
-  color: var(--color-accent);
+  color: var(--p-pill-icon);
   font-size: var(--text-base);
 }
 .skill-act-args {
   font-size: var(--text-base);
-  color: var(--muted);
+  color: var(--color-text-faint);
   padding-left: 17px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2514,25 +2564,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .cd-card {
-    flex-wrap: wrap;
-    white-space: normal;
-    row-gap: 4px;
-  }
   .u-edit-confirm {
     flex-wrap: wrap;
     justify-content: flex-end;
     max-width: calc(100vw - 28px);
   }
   .ts {
-    font-size: var(--ui-font-size-sm);
+    font-size: var(--text-sm);
   }
   .chat-empty-text,
   .chat-loading-text {
-    font-size: var(--ui-font-size-lg);
+    font-size: var(--ui-b1);
   }
   .cd-label {
-    font-size: var(--ui-font-size);
+    font-size: var(--text-base);
   }
 }
 
@@ -2547,27 +2592,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .top-sentinel-loading {
   opacity: 0.8;
 }
-.top-sentinel-btn {
-  appearance: none;
-  border: var(--p-hairline) solid var(--border);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--ui-font-size-sm);
-  padding: 4px 12px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-.top-sentinel-btn:hover {
-  color: var(--fg);
-  border-color: var(--fg);
-}
 .top-sentinel-text {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
-  font-size: var(--ui-font-size-sm);
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
 }
 
 .chat { background: transparent; }
@@ -2605,7 +2635,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   gap: 8px;
   padding: 0 6px;
   color: var(--color-text-faint);
-  font-size: var(--ui-font-size-xs);
+  font-size: var(--text-xs);
+  user-select: none;
 }
 .q-title {
   display: inline-flex;
@@ -2637,6 +2668,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text-on-accent);
   box-shadow: var(--shadow-xs);
   cursor: pointer;
+  user-select: none;
   transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 .q-send:hover {
@@ -2663,7 +2695,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   transition: background var(--duration-fast) var(--ease-out);
 }
 .q-bub:hover {
-  background: var(--hover);
+  background: var(--color-hover);
 }
 .q-content {
   display: flex;
@@ -2684,6 +2716,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text-faint);
   cursor: grab;
   opacity: 0.7;
+  user-select: none;
 }
 .q-grip:hover {
   opacity: 1;
@@ -2741,59 +2774,36 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   border-radius: var(--radius-sm);
   border: var(--p-hairline) solid var(--color-line);
   color: var(--color-text-muted);
-  font-size: calc(var(--ui-font-size) - 3px);
+  font-size: calc(var(--text-base) - 3px);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.q-rm {
-  flex: none;
+.q-bub .q-rm,
+.q-bub .q-edit {
   width: 22px;
   height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
   color: var(--color-text-faint);
-  cursor: pointer;
+}
+.q-bub .q-rm {
   opacity: 0;
   transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 .q-bub:hover .q-rm,
 .q-bub:focus-within .q-rm,
-.q-rm:focus-visible {
+.q-bub .q-rm:focus-visible {
   opacity: 1;
 }
-.q-rm:hover {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
+.q-bub .q-edit {
+  display: none;
 }
 
-.q-edit {
-  display: none;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--color-text-faint);
-  cursor: pointer;
-}
-.q-edit:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
 @media (hover: none) {
   .q-grip { display: none; }
-  .q-edit { display: inline-flex; }
-  .q-rm,
-  .q-edit {
+  .q-bub .q-edit { display: inline-flex; }
+  .q-bub .q-rm,
+  .q-bub .q-edit {
     opacity: 1;
     position: relative;
   }
@@ -2826,3 +2836,5 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 </style>
+
+<style scoped src="./clamp-toggle.css"></style>

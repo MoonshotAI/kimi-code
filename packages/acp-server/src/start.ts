@@ -8,10 +8,16 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentPermissionModeService,
+  IAgentStateService,
   ISessionContext,
   IAppendLogStore,
+  IFlagService,
   ISessionIndexMirror,
   logSeed,
+  MAIN_AGENT_ID,
+  planKey,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
@@ -25,9 +31,10 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
+import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
-export interface RunAcpServerOptions extends AcpServerOptions {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -63,6 +70,7 @@ export async function runAcpServerWithStream(
     {
       homeDir,
       configPath,
+      env: process.env,
       clientIdentity: {
         productName: opts.agentInfo?.name ?? 'kimi-code-acp',
         version: opts.agentInfo?.version ?? '0.0.0',
@@ -71,6 +79,7 @@ export async function runAcpServerWithStream(
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],
   );
+  await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
   const acpConnection = core.accessor.get(IAcpConnection);
@@ -91,6 +100,15 @@ export async function runAcpServerWithStream(
     terminalAuthEnv: opts.terminalAuthEnv,
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
+    resolveSessionMode: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) return undefined;
+      const states = main.accessor.get(IAgentStateService);
+      if (states.has(planKey) && states.get(planKey).active) return 'plan';
+      const permission = main.accessor.get(IAgentPermissionModeService).mode;
+      return permission === 'manual' ? DEFAULT_MODE_ID : permission;
+    },
     resolveOriginalsDir: (sessionId) => {
       const handle = getLiveSessionById(core.accessor, sessionId);
       return handle === undefined

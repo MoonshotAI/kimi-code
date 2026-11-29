@@ -8,10 +8,11 @@ export const SESSION_MENU_ACTIONS = [
   'archive',
   'rename',
   'copyId',
+  'copyLink',
   'export',
   'delete',
 ] as const;
 
 export type SessionMenuAction = (typeof SESSION_MENU_ACTIONS)[number];
 
-export type SessionMenuCopyStatus = 'idle' | 'copied' | 'failed';
+export type SessionMenuCopyTarget = 'id' | 'link';

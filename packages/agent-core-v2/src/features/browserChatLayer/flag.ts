@@ -9,8 +9,10 @@ export const browserChatLayerFlag: FlagDefinitionInput = {
   description:
     'In the desktop app, float the chat card over the page when the right panel is expanded on a browser tab.',
   env: BROWSER_CHAT_LAYER_FLAG_ENV,
-  default: false,
-  surface: 'core',
+  stages: {
+    desktop: 'experimental',
+  },
+  effectTiming: 'immediate',
 };
 
 registerFlagDefinition(browserChatLayerFlag);

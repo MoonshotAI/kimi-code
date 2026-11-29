@@ -49,6 +49,19 @@ on:
   # release.yml 通过 workflow_call 调用本 workflow 打发版产物。
   workflow_call:
     inputs:
+      sha:
+        description: 'Exact release commit'
+        required: false
+        type: string
+        default: ''
+      renderer-ci-run-id:
+        description: 'Optional workflow run containing a prebuilt Desktop renderer for this SHA'
+        type: string
+        default: ''
+      pnpm-cache-restore-only:
+        description: 'The CLI native jobs save the pnpm stores for this release'
+        type: boolean
+        default: false
       retention-days:
         required: false
         type: number
@@ -171,8 +184,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.sha || github.sha }}
       - name: Fetch Changesets base branch
-        if: startsWith(github.ref, 'refs/heads/release/') && (inputs.canary || github.event_name == 'push')
+        if: (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/main') && (inputs.canary || github.event_name == 'push')
         run: git fetch --no-tags origin main:refs/heads/main
       - uses: actions/setup-node@v6
         with:
@@ -214,6 +228,9 @@ jobs:
   package:
     name: Build installers (${{ matrix.target }})
     needs: matrix-source
+    permissions:
+      actions: read
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -225,6 +242,8 @@ jobs:
         # desktop 经 workspace import kimi-code 的 packages 源码，必须拉
         # submodule；kimi-code 是公开仓，默认 GITHUB_TOKEN 即可。
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -233,11 +252,37 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          cache: ${{ !inputs.pnpm-cache-restore-only && 'pnpm' || '' }}
+          package-manager-cache: false
+
+      - name: Locate shared pnpm store
+        if: inputs.pnpm-cache-restore-only
+        id: pnpm-store
+        shell: bash
+        run: |
+          store=$(pnpm store path --silent)
+          arch=$(node -p 'process.arch')
+          printf 'path=%s\narch=%s\n' "$store" "$arch" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pnpm store saved by setup-node in CLI native builds
+        if: inputs.pnpm-cache-restore-only
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: node-cache-${{ runner.os }}-${{ steps.pnpm-store.outputs.arch }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install dependencies
         # postinstall 会自动跑 electron-rebuild。
         run: pnpm install --frozen-lockfile
+
+      - name: Download prebuilt Desktop renderer
+        if: inputs.renderer-ci-run-id != ''
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.renderer-ci-run-id }}
+          name: desktop-renderer-${{ inputs.sha || github.sha }}
+          path: apps/desktop/desktop-dist
 
       - name: Setup macOS keychain (Developer ID)
         if: runner.os == 'macOS'
@@ -308,7 +353,8 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: pnpm --filter kimi-code-app run dist --publish never
+          DIST_SCRIPT: ${{ inputs.renderer-ci-run-id && 'dist:prebuilt-renderer' || 'dist' }}
+        run: pnpm --filter kimi-code-app run "$DIST_SCRIPT" --publish never
 
       - name: Set macOS updater minimum system version
         if: runner.os == 'macOS' && !inputs.preview

@@ -16,15 +16,15 @@ import { LifecycleScope } from '#/app/scopes';
 import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test';
 import type { Event2 } from '#/app/event/event2';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { createAgentMediaPolicy } from '#/agent/loop/mediaPolicy';
+import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
 import { createStructureResolver } from '#/agent/loop/projectionPolicy';
 import { AgentLoopProjector } from '#/agent/loop/projector';
+import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildKimiFileUrl } from '#/agent/media/kimiFileUrl';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
-import type { ImageUploader, VideoUploader } from '#/llm-adapter/model/media';
-import type { Model } from '#/llm-adapter/model/catalog';
-import { ProtocolAdapterRegistry } from '#/llm-adapter/protocol/protocolAdapterRegistry';
+import type { ImageUploader, VideoUploader } from '#/provider-catalog/model/media';
+import type { Model } from '#/provider-catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -41,7 +41,8 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type GetResult, IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
-import type { Protocol } from '#/llm-adapter/protocol/protocol';
+import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
+import type { Protocol } from '#/provider-catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -50,7 +51,8 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { registerStateServices } from '../../state/stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
-import { ImageUploadUnsupportedError } from '#/llm-adapter/contract/errors';
+import { ImageUploadUnsupportedError } from '#/provider-catalog/errors';
+import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const FILE_ID = 'file_abc';
 const VIDEO_BYTES = Buffer.from('tiny fake mp4 bytes');
@@ -168,6 +170,9 @@ function stubEnvironmentBinding(environmentId = LOCAL_ENVIRONMENT_ID): IAgentEnv
     bind: () => {
       throw new Error('unused');
     },
+    rebindLocalWorkDir: async () => {
+      throw new Error('unused');
+    },
   };
 }
 
@@ -219,6 +224,7 @@ function requester(opts: {
   uploadVideo?: VideoUploader;
   uploadImage?: ImageUploader;
   credentialProvider?: LlmCredentialProvider;
+  hasFailed?: (id: string) => Promise<boolean>;
 }): TestMediaResolution {
   const model: TestMediaResolution['model'] = {
     id: 'm',
@@ -242,6 +248,7 @@ function requester(opts: {
     providerName: 'p',
     providerType: opts.providerType ?? 'kimi',
   };
+  const hasFailed = opts.hasFailed;
   const files: LlmFiles = {
     kinds: new Set([
       ...(opts.uploadVideo === undefined ? [] : ['video' as const]),
@@ -264,8 +271,9 @@ function requester(opts: {
       }
       throw new Error(`unexpected ${file.kind} upload`);
     },
+    ...(hasFailed === undefined ? {} : { hasFailed: (id: string) => hasFailed(id) }),
   };
-  const initial = new ProtocolAdapterRegistry().request(model);
+  const initial = new ProviderCatalogService().createRequester(model);
   return {
     model,
     requester: initial.with({ endpoint: { files } }),
@@ -278,7 +286,7 @@ function resolveMedia(
   resolution: TestMediaResolution,
   signal?: AbortSignal,
 ): Promise<readonly Message[]> {
-  return service.resolve(messages, resolution.model, resolution.requester, signal);
+  return service.resolve(messages, resolution.requester.request({ content: { messages: [] } }), signal);
 }
 
 function msPart(id: string): VideoURLPart {
@@ -293,6 +301,63 @@ function msImagePart(id: string): ImageURLPart {
     type: 'image_url',
     imageUrl: { url: `ms://${id}`, id },
   };
+}
+
+async function generateKimiMediaRequest(
+  service: IAgentMediaResolverService,
+  messages: readonly Message[],
+  fetch: typeof globalThis.fetch,
+  apiKey = 'YOUR_API_KEY',
+  infiniteRetry = false,
+): Promise<LlmOutcome> {
+  const { model } = requester({
+    providerType: 'kimi',
+    baseUrl: 'https://example.test/v1',
+    credentialProvider: createStaticCredentialProvider(apiKey),
+  });
+  const routed = new ProviderCatalogService()
+    .createRequester(model, { protocol: { stream: false } })
+    .with({
+      endpoint: {
+        fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+          input === 'data:,' ? Promise.resolve(new Response()) : fetch(input, init),
+      },
+    });
+  const policy = createPolicyRegistry();
+  registerAgentMediaTools(policy);
+  registerAgentMediaPolicy(policy, service);
+  const events: LlmRunEvent[] = [];
+  for await (const event of streamLlmRequest(
+    routed.request({
+      profile: { systemPrompt: '' },
+      content: { messages },
+      policy: {
+        ...policy.asPolicy(),
+        retry: { infiniteRetry },
+      },
+    }),
+    { signal: new AbortController().signal },
+  )) {
+    events.push(event);
+  }
+  const ended = events.findLast((event) => event.type === 'llm.ended');
+  if (ended === undefined || ended.type !== 'llm.ended') throw new Error('missing llm.ended');
+  return ended.outcome;
+}
+
+function mockCompletion(): Response {
+  return Response.json({
+    id: 'completion_1',
+    model: 'stub',
+    object: 'chat.completion',
+    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'Done.' } }],
+  });
+}
+
+function multipartFilename(body: string): string {
+  const name = /filename="([^"]+)"/.exec(body)?.[1];
+  if (name === undefined) throw new Error('missing multipart filename');
+  return name;
 }
 
 function fakeJwt(claims: Record<string, unknown>): string {
@@ -1019,10 +1084,12 @@ describe('AgentMediaResolverService image upload', () => {
       baseUrl: 'https://example.test/v1',
       credentialProvider: createStaticCredentialProvider('YOUR_API_KEY'),
     });
-    const routed = new ProtocolAdapterRegistry()
-      .request(model, { protocol: { stream: false } })
+    const routed = new ProviderCatalogService()
+      .createRequester(model, { protocol: { stream: false } })
       .with({ endpoint: { fetch: mockFetch } });
-    const media = createAgentMediaPolicy(resolver(new Map(), sessionDir, mediaStore), model, routed);
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    registerAgentMediaPolicy(policy, resolver(new Map(), sessionDir, mediaStore));
     for (const history of [
       messages,
       [...messages, { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] }] satisfies Message[],
@@ -1031,10 +1098,7 @@ describe('AgentMediaResolverService image upload', () => {
         routed.request({
           profile: { systemPrompt: '' },
           content: { messages: history },
-          policy: {
-            recoveries: [media.recovery],
-            resolvers: [media.toolResolver, media.resolver],
-          },
+          policy: policy.asPolicy(),
         }),
         { signal: new AbortController().signal },
       );
@@ -1056,6 +1120,200 @@ describe('AgentMediaResolverService image upload', () => {
       expect(body).not.toContain('data:image/');
       expect(body).not.toContain(screenshot.toString('base64'));
     }
+  });
+
+  it('replaces only confirmed failed image uploads and retries a repeated 400 once', async () => {
+    const badImageIds = ['status-error', 'extract-error'];
+    const files = new Map(['ready', ...badImageIds].map((id) => [id, { name: `${id}.png`, bytes: PNG_BYTES }]));
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+    );
+    const service = newResolver();
+    const messages = [
+      ...['ready', ...badImageIds, 'status-error'].map((id) => imageMessage(buildKimiFileUrl(id))),
+      imageMessage('ms://no-local-origin'),
+    ];
+    const uploads: string[] = [];
+    const checks: string[] = [];
+    const bodies: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        const id = multipartFilename(await request.text()).replace(/\.png$/, '');
+        uploads.push(id);
+        return Response.json({ id, status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        const id = pathname.slice('/v1/files/'.length);
+        checks.push(id);
+        if (id === 'status-error') return Response.json({ id, status: 'error' });
+        if (id === 'extract-error') return Response.json({ id, status: 'ready', extract_status: 'error' });
+        return Response.json({ id, status: 'ready' });
+      }
+      expect(pathname).toBe('/v1/chat/completions');
+      bodies.push(await request.text());
+      if (bodies.length === 2 || bodies.length === 3) {
+        return Response.json(
+          { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+          { status: 400 },
+        );
+      }
+      return mockCompletion();
+    };
+
+    const first = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(first.type).toBe('done');
+    expect(checks).toEqual([]);
+    expect(uploads).toEqual(['ready', ...badImageIds]);
+    for (const id of ['ready', ...badImageIds]) expect(bodies[0]).toContain(`ms://${id}`);
+
+    const failed = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(failed).toMatchObject({ type: 'failed', error: { message: 'Invalid request Error' } });
+    expect(bodies).toHaveLength(3);
+    expect(checks.toSorted()).toEqual(['extract-error', 'ready', 'status-error']);
+    expect(bodies[2]).toContain('ms://ready');
+    expect(bodies[2]!.split(PNG_DATA_URL)).toHaveLength(4);
+    for (const id of badImageIds) expect(bodies[2]).not.toContain(`ms://${id}`);
+
+    const recovered = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
+    expect(recovered.type).toBe('done');
+    expect(bodies[3]).toContain('ms://no-local-origin');
+    expect(bodies[3]).toContain('ms://ready');
+    expect(bodies[3]!.split(PNG_DATA_URL)).toHaveLength(4);
+    for (const id of badImageIds) expect(bodies[3]).not.toContain(`ms://${id}`);
+    expect(uploads).toEqual(['ready', ...badImageIds]);
+    expect(checks).toHaveLength(3);
+
+    await generateKimiMediaRequest(service, messages, mockFetch, 'ANOTHER_API_KEY');
+    expect(uploads).toEqual(['ready', ...badImageIds, 'ready', ...badImageIds]);
+  });
+
+  it('preserves the original error and upload cache when file checks are inconclusive', async () => {
+    const ids = ['pending', 'unauthorized', 'connection-failed'];
+    const files = new Map(ids.map((id) => [id, { name: `${id}.png`, bytes: PNG_BYTES }]));
+    const service = resolver(files);
+    const messages = ids.map((id) => imageMessage(buildKimiFileUrl(id)));
+    const checks: string[] = [];
+    const uploads: string[] = [];
+    const bodies: string[] = [];
+    const explicitImageError = 'Invalid request: failed to validate image_url content: blob ID example does not exist';
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        const id = multipartFilename(await request.text()).replace(/\.png$/, '');
+        uploads.push(id);
+        return Response.json({ id });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        const id = pathname.slice('/v1/files/'.length);
+        checks.push(id);
+        if (id === 'unauthorized') return Response.json({ status: 'error' }, { status: 401 });
+        if (id === 'connection-failed') throw new TypeError('Network error');
+        return Response.json({ id, extract_status: 'pending' });
+      }
+      bodies.push(await request.text());
+      if (bodies.length <= 4) {
+        const message = bodies.length === 1 ? 'Unsupported sampling option' : explicitImageError;
+        return Response.json({ error: { message, type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+
+    const unrelated = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(unrelated).toMatchObject({ type: 'failed', error: { message: 'Unsupported sampling option' } });
+    expect(checks).toHaveLength(0);
+    const inconclusive = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(inconclusive).toMatchObject({ type: 'failed', error: { message: explicitImageError } });
+    expect(checks.toSorted()).toEqual([...ids].toSorted());
+    const retried = await generateKimiMediaRequest(service, messages, mockFetch, 'YOUR_API_KEY', true);
+    expect(retried.type).toBe('done');
+    expect(uploads).toEqual(ids);
+    expect(checks.toSorted()).toEqual([...ids, ...ids].toSorted());
+    expect(bodies).toEqual(Array.from({ length: 5 }, () => bodies[0]));
+    for (const id of ids) expect(bodies[2]).toContain(`ms://${id}`);
+  });
+
+  it('does not upload an image again after its upload response reports a definitive failure', async () => {
+    const files = new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+    );
+    const service = newResolver();
+    const calls: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      calls.push(`${request.method} ${pathname}`);
+      if (pathname === '/v1/files') {
+        return Response.json({ id: 'failed-image', status: 'error', extract_status: 'pending' });
+      }
+      expect(await request.text()).toContain(PNG_DATA_URL);
+      return mockCompletion();
+    };
+    const messages = [imageMessage(buildKimiFileUrl(FILE_ID))];
+    await generateKimiMediaRequest(service, messages, mockFetch);
+    await generateKimiMediaRequest(service, messages, mockFetch);
+    await generateKimiMediaRequest(newResolver(), messages, mockFetch);
+    expect(calls).toEqual([
+      'POST /v1/files',
+      'POST /v1/chat/completions',
+      'POST /v1/chat/completions',
+      'POST /v1/chat/completions',
+    ]);
+  });
+
+  it('recovers a failed uploaded video reference through the same mechanism', async () => {
+    const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+    );
+    const service = newResolver();
+    const messages = [videoMessage(buildKimiFileUrl(FILE_ID))];
+    const uploads: string[] = [];
+    const checks: string[] = [];
+    const bodies: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        uploads.push(multipartFilename(await request.text()));
+        return Response.json({ id: 'video-1', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        const id = pathname.slice('/v1/files/'.length);
+        checks.push(id);
+        return Response.json({ id, status: 'error' });
+      }
+      expect(pathname).toBe('/v1/chat/completions');
+      bodies.push(await request.text());
+      if (bodies.length === 1) {
+        return Response.json(
+          { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+          { status: 400 },
+        );
+      }
+      return mockCompletion();
+    };
+
+    const recovered = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(recovered.type).toBe('done');
+    expect(uploads).toEqual(['clip.mp4']);
+    expect(checks).toEqual(['video-1']);
+    expect(bodies[0]).toContain('ms://video-1');
+    expect(bodies[1]).not.toContain('ms://video-1');
+    expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
+
+    const persisted = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
+    expect(persisted.type).toBe('done');
+    expect(uploads).toEqual(['clip.mp4']);
+    expect(checks).toEqual(['video-1']);
+    expect(bodies[2]).not.toContain('ms://video-1');
+    expect(bodies[2]).toContain(VIDEO_UNAVAILABLE_TEXT);
   });
 
   it('uploads an image once and serves later resolves from the cached reference', async () => {
@@ -1576,10 +1834,10 @@ describe('AgentMediaResolverService media labels', () => {
       [],
       environmentId,
     );
-    const { model, requester: request } = requester({});
+    const { requester: request } = requester({});
     const [message] = await service.resolve(
       [imageMessage(url, { type: 'image_url', imageUrl: { url, name: 'alias.png' } })],
-      model, request,
+      request.request({ content: { messages: [] } }),
     );
     const path = includeUserPaths ? ` path="${join(sessionDir, 'session', 'media', `${fileId}.png`)}"` : '';
     expect(message!.content).toEqual([
@@ -1625,7 +1883,7 @@ describe('AgentMediaResolverService media labels', () => {
       [],
       environmentId,
     );
-    const { model, requester: base } = requester({ providerType: 'openai', baseUrl: 'https://example.test/v1' });
+    const { requester: base } = requester({ providerType: 'openai', baseUrl: 'https://example.test/v1' });
     const reject = Response.json({
       error: { message: status === 400 ? 'Unsupported image format' : 'Request Entity Too Large' },
     }, { status });
@@ -1636,7 +1894,9 @@ describe('AgentMediaResolverService media labels', () => {
       }),
     );
     const request = base.with({ protocol: { stream: false }, endpoint: { fetch: mockFetch } });
-    const { resolver: resolve, toolResolver, recovery } = createAgentMediaPolicy(service, model, request);
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    registerAgentMediaPolicy(policy, service);
     const contents: (readonly ContentPart[])[] = [];
     const generate = (first: string) => request.generate({
       content: { messages: [{ role: 'user', content: [
@@ -1644,7 +1904,7 @@ describe('AgentMediaResolverService media labels', () => {
         namedImage('f_img', 'second.png'),
         { type: 'image_url', imageUrl: { url: PNG_DATA_URL, name: 'inline.png' } },
       ] }] },
-      policy: { recoveries: [recovery], resolvers: [toolResolver, resolve] },
+      policy: policy.asPolicy(),
     }, {
       signal: new AbortController().signal,
       onAttempt: (attempt) => { contents.push(attempt.content.messages[0]!.content); },
@@ -1681,7 +1941,7 @@ describe('AgentMediaResolverService media labels', () => {
       [],
       environmentId,
     );
-    const { model, requester: base } = requester({ providerType: 'openai', baseUrl: 'https://example.test/v1' });
+    const { requester: base } = requester({ providerType: 'openai', baseUrl: 'https://example.test/v1' });
     const mockFetch = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ error: { message: 'Request Entity Too Large' } }, { status: 413 }))
       .mockImplementation(async () =>
@@ -1691,7 +1951,10 @@ describe('AgentMediaResolverService media labels', () => {
         }),
       );
     const request = base.with({ protocol: { stream: false }, endpoint: { fetch: mockFetch } });
-    const media = createAgentMediaPolicy(service, model, request);
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    policy.addResolver(createStructureResolver(new AgentLoopProjector(() => {})));
+    registerAgentMediaPolicy(policy, service);
     const attempts: (readonly Message[])[] = [];
     const outcome = await request.generate({
       content: { messages: [
@@ -1704,10 +1967,7 @@ describe('AgentMediaResolverService media labels', () => {
         { role: 'tool', toolCallId: 'call_1', content: [{ type: 'image_url', imageUrl: { url: buildKimiFileUrl('f_tool') } }] },
         { role: 'user', content: [namedImage('f_a', 'a.png'), namedImage('f_b', 'b.png')] },
       ] },
-      policy: {
-        recoveries: [media.recovery],
-        resolvers: [media.toolResolver, createStructureResolver(new AgentLoopProjector(() => {})), media.resolver],
-      },
+      policy: policy.asPolicy(),
     }, {
       signal: new AbortController().signal,
       onAttempt: (attempt) => { attempts.push(attempt.content.messages); },

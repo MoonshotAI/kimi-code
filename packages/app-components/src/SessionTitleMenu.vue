@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { applySessionEmoji, copyTextToClipboard, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
+import { applySessionEmoji, copyTextToClipboard, sessionLink, sessionLinksSupported, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, useImeComposition } from '@moonshot-ai/app-ui';
 import SessionActionsMenu from './SessionActionsMenu.vue';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
-import type { SessionMenuAction, SessionMenuCopyStatus } from './sessionMenu';
+import type { SessionMenuAction, SessionMenuCopyTarget } from './sessionMenu';
 
 const props = withDefaults(
   defineProps<{
@@ -19,7 +19,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  action: [action: Exclude<SessionMenuAction, 'rename' | 'emoji' | 'copyId'>];
+  action: [action: Exclude<SessionMenuAction, 'rename' | 'emoji' | 'copyId' | 'copyLink'>];
   rename: [title: string];
   openChange: [open: boolean];
 }>();
@@ -34,7 +34,9 @@ const pickerOpen = ref(false);
 const renaming = ref(false);
 const renameValue = ref('');
 const popStyle = ref<Record<string, string>>({});
-const copyStatus = ref<SessionMenuCopyStatus>('idle');
+const linkCopyable = sessionLinksSupported();
+const copied = ref<SessionMenuCopyTarget | null>(null);
+const copyFailed = ref<SessionMenuCopyTarget | null>(null);
 const emojiSplit = computed(() => splitSessionEmoji(props.title));
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,12 +161,14 @@ function applyEmoji(emoji: string | null): void {
   if (next && next !== props.title) emit('rename', next);
 }
 
-async function copyId(): Promise<void> {
-  const ok = await copyTextToClipboard(props.sessionId);
-  copyStatus.value = ok ? 'copied' : 'failed';
+async function copy(target: SessionMenuCopyTarget): Promise<void> {
+  const ok = await copyTextToClipboard(target === 'id' ? props.sessionId : sessionLink(props.sessionId));
+  copied.value = ok ? target : null;
+  copyFailed.value = ok ? null : target;
   if (copyTimer !== null) clearTimeout(copyTimer);
   copyTimer = setTimeout(() => {
-    copyStatus.value = 'idle';
+    copied.value = null;
+    copyFailed.value = null;
     menuOpen.value = false;
   }, 1500);
 }
@@ -173,7 +177,8 @@ function onAction(action: SessionMenuAction): void {
   switch (action) {
     case 'emoji': void openPicker(); return;
     case 'rename': void startRename(); return;
-    case 'copyId': void copyId(); return;
+    case 'copyId': void copy('id'); return;
+    case 'copyLink': void copy('link'); return;
     default:
       menuOpen.value = false;
       emit('action', action);
@@ -217,19 +222,21 @@ defineExpose({ startRename });
     <Icon class="stm-chevron" name="chevron-down" size="sm" />
   </button>
   <Teleport to="body">
-    <Transition name="menu-pop">
+    <Transition name="ui-menu-pop">
       <Menu v-if="menuOpen" ref="menuRef" class="stm-menu" :style="popStyle" @click.stop @pointerdown.stop>
         <SessionActionsMenu
           :pinned="props.pinned"
           :unread="props.unread"
           :state-tag="props.stateTag"
-          :copy-status="copyStatus"
+          :copied="copied"
+          :copy-failed="copyFailed"
+          :link-copyable="linkCopyable"
           :show-unread="false"
           @action="onAction"
         />
       </Menu>
     </Transition>
-    <Transition name="menu-pop">
+    <Transition name="ui-menu-pop">
       <SessionEmojiPicker
         v-if="pickerOpen"
         ref="pickerRef"
@@ -302,5 +309,3 @@ defineExpose({ startRename });
   z-index: var(--z-dropdown);
 }
 </style>
-
-<style src="./lib/anchored-menu.css"></style>

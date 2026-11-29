@@ -6,6 +6,7 @@ import type { SessionCreatedSource } from '../../../shared/track-events';
 import {
   copyTextToClipboard,
   loadMobileSwitcherViewMode,
+  nativePath,
   saveMobileSwitcherViewMode,
   type SidebarViewMode,
 } from '@moonshot-ai/app-core/lib';
@@ -203,7 +204,7 @@ function toggleWsMenu(id: string): void {
   menuFor.value = null;
 }
 function onCopyWsPath(ws: WorkspaceView): void {
-  void copyTextToClipboard(ws.root);
+  void copyTextToClipboard(nativePath(ws.root));
   wsMenuFor.value = null;
 }
 function onDeleteWorkspace(ws: WorkspaceView): void {
@@ -250,7 +251,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
           <Icon v-else class="mgh-folder" name="folder" size="sm" />
 
           <span class="mgh-name">{{ g.workspace.name }}</span>
-          <Tooltip :text="g.workspace.root">
+          <Tooltip :text="nativePath(g.workspace.root)">
             <span class="mgh-path">{{ g.workspace.shortPath }}</span>
           </Tooltip>
 
@@ -402,9 +403,9 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
   border: none;
   border-radius: var(--radius-md);
   color: var(--color-accent);
-  font-family: var(--sans);
+  font-family: var(--font-ui);
   font-weight: var(--weight-medium);
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
   cursor: pointer;
   text-align: left;
 }
@@ -431,9 +432,9 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
   padding: var(--space-6) var(--space-4);
   text-align: center;
   color: var(--color-text-faint);
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
 }
-.mempty.small { padding: 10px 16px 12px var(--m-indent); text-align: left; font-size: var(--ui-font-size-xs); }
+.mempty.small { padding: 10px 16px 12px var(--m-indent); text-align: left; font-size: var(--text-xs); }
 
 .mgroup { padding-top: var(--space-2); }
 .mgh {
@@ -455,7 +456,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
 .mgh-name {
   flex: none;
   max-width: 50%;
-  font-size: var(--ui-font-size-sm);
+  font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   color: var(--color-text-muted);
   overflow: hidden;
@@ -495,10 +496,10 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
 .srow .t {
   flex: 1;
   min-width: 0;
-  font-size: var(--ui-font-size-sm);
+  font-size: var(--text-sm);
+  color: var(--color-text);
   font-weight: var(--weight-caption);
   line-height: var(--leading-tight);
-  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -543,7 +544,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
 .att {
   flex: none;
   font-family: var(--font-mono);
-  font-size: max(9px, calc(var(--ui-font-size) - 4px));
+  font-size: max(9px, calc(var(--text-base) - 4px));
   color: var(--color-text-on-accent);
   background: var(--color-warning);
   border-radius: var(--radius-full);
@@ -599,7 +600,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
   border: none;
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
   cursor: pointer;
   text-align: left;
 }

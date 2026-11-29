@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { FontTarget } from '@moonshot-ai/app-core';
+import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import type { FontPreviewChrome } from './fontPreviewChrome';
 import { formatMessageTime } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
@@ -102,14 +102,14 @@ const landing = [
   background: var(--color-surface-raised);
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
   font-weight: var(--weight-regular);
   line-height: var(--leading-prose);
   user-select: text;
 }
+.font-preview:focus,
 .font-preview:focus-visible {
   outline: none;
-  box-shadow: var(--p-focus-ring);
 }
 .font-preview strong {
   font-weight: var(--weight-medium);

@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Spinner } from '@moonshot-ai/app-ui';
 
 import { usePanelScroll } from '@moonshot-ai/app-client/composables';
-import { ModelDisplayKey, PinScrollKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { ComposerText } from '@moonshot-ai/app-composer/transcript';
 import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
@@ -220,7 +221,7 @@ const metaLabel = computed(() => {
 
 <template>
   <div class="agent-panel">
-    <div ref="scroller" class="agent-transcript" @scroll.passive="onTranscriptScroll">
+    <div ref="scroller" class="agent-transcript" data-panel-content @scroll.passive="onTranscriptScroll">
       <div class="agent-transcript-inner">
         <div v-if="metaLabel" class="agent-meta" data-row-key="meta">
           <span class="agent-meta-text">{{ metaLabel }}</span>
@@ -366,30 +367,8 @@ const metaLabel = computed(() => {
 }
 
 .agent-prompt-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  align-self: center;
   margin-top: var(--space-1);
   padding: var(--space-1) var(--space-3);
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--ui-font-size-sm);
-  line-height: 1;
-  cursor: pointer;
-  user-select: none;
-  transition: box-shadow var(--duration-base) var(--ease-out);
-}
-.agent-prompt-toggle:hover {
-  box-shadow: var(--shadow-md);
-}
-.agent-prompt-toggle:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
 }
 .agent-prompt-wrap.is-clamped .agent-prompt-toggle {
   position: absolute;
@@ -449,3 +428,5 @@ const metaLabel = computed(() => {
   font-family: var(--font-ui);
 }
 </style>
+
+<style scoped src="./clamp-toggle.css"></style>
