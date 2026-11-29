@@ -1501,7 +1501,10 @@ const chatFloating = computed(() => {
     && type !== 'btw'
     && type !== 'browser';
 });
-const floatingChatArea = computed(() => (browserChatLayerEnabled.value ? activeBrowserViewport() : panelTabsRef.value?.bodyEl ?? null));
+const floatingChatArea = computed(() => {
+  if (!browserChatLayerEnabled.value) return panelTabsRef.value?.bodyEl ?? null;
+  return chatFloating.value && panel.activeTabId.value !== null ? activeBrowserViewport() : null;
+});
 const conversationPaneEl = computed<HTMLElement | null>(() => {
   const el: unknown = conversationPaneRef.value?.$el;
   return el instanceof HTMLElement ? el : null;
