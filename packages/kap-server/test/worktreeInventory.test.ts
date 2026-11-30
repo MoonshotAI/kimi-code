@@ -2,12 +2,11 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { repointSession } from '../src/services/worktrees/sessionRepoint';
 import { commit, git } from './helpers/gitRepo';
 import { useWorktreeServer, withResolvers } from './helpers/worktreeServer';
 
@@ -235,7 +234,9 @@ describe('server-v2 worktree inventory', () => {
     const path = first.worktree!.path!;
     await mkdir(join(path, 'packages', 'app'), { recursive: true });
     const nested = await post<Session>('/sessions', { workspace_id: workspaceId });
-    await repointSession(fixture.server.core, nested.data.id, join(path, 'packages', 'app'));
+    await fixture.server.core.accessor
+      .get(ISessionManager)
+      .move({ sessionId: nested.data.id, workDir: join(path, 'packages', 'app') });
     await post(`/sessions/${nested.data.id}:archive`);
 
     expect((await listedAt(path))?.sessions.map((ref) => ref.id).toSorted()).toEqual(

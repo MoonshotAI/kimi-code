@@ -60,7 +60,7 @@ function sessionActive(core: Scope, sessionId: string): boolean {
   });
 }
 
-async function canonical(path: string): Promise<string> {
+export async function canonical(path: string): Promise<string> {
   return realpath(path).catch(() => path);
 }
 

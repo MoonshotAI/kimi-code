@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  AgentEnvironmentBindingService,
-  AgentLoopService,
   IAgentLifecycleService,
+  ISessionManager,
   MAIN_AGENT_ID,
   SessionMetadata,
   getLiveSessionById,
@@ -225,30 +224,15 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
     const created = withResolvers<string>();
     const finished = withResolvers<T>();
     created.promise.catch(() => undefined);
-    let switching = false;
-    const originalBind = AgentEnvironmentBindingService.prototype.bind;
-    const originalBindProfile = AgentLoopService.prototype.bindProfile;
-    const bind = vi.spyOn(AgentEnvironmentBindingService.prototype, 'bind').mockImplementation(function (
-      this: AgentEnvironmentBindingService,
-      ...args: Parameters<AgentEnvironmentBindingService['bind']>
-    ) {
-      if (args[1]?.startsWith(worktreesHome) === true) switching = true;
-      return originalBind.apply(this, args);
-    });
-    const bindProfile = vi.spyOn(AgentLoopService.prototype, 'bindProfile').mockImplementation(async function (
-      this: AgentLoopService,
-      ...args: Parameters<AgentLoopService['bindProfile']>
-    ) {
-      if (switching) {
-        switching = false;
+    const manager = server.core.accessor.get(ISessionManager);
+    const originalMove = manager.move.bind(manager);
+    const move = vi.spyOn(manager, 'move').mockImplementation(async (options) => {
+      if (options.workDir.startsWith(worktreesHome)) {
         await during(await created.promise).then(finished.resolve, finished.reject);
       }
-      return originalBindProfile.apply(this, args);
+      return originalMove(options);
     });
-    onTestFinished(() => {
-      bind.mockRestore();
-      bindProfile.mockRestore();
-    });
+    onTestFinished(() => move.mockRestore());
     try {
       const sessionId = await start();
       created.resolve(sessionId);

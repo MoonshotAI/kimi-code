@@ -19,7 +19,6 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { repointSession } from '../src/services/worktrees/sessionRepoint';
 import {
   SessionWorktreeService,
   type SessionWorktreeServiceOptions,
@@ -61,47 +60,13 @@ describe('server-v2 session worktrees', () => {
     };
   }
 
-  it('re-points a fresh session at another directory and back to the workspace root', async () => {
-    const { root, workspaceId } = await project('repoint');
-    const worktree = join(fixture.scratch, 'repoint-wt');
-    git(root, 'worktree', 'add', '-q', '-b', 'side', worktree);
-    await writeFile(join(worktree, 'only-here.txt'), 'x\n');
-    const created = await post<Session>('/sessions', { workspace_id: workspaceId });
-    const id = created.data.id;
-    expect(created.data.cwd).toBe(root);
-    expect(agentState(id).prompt).not.toContain(worktree);
-
-    await repointSession(fixture.server.core, id, worktree);
-
-    const moved = await get<Session>(`/sessions/${id}`);
-    expect(moved.data.cwd).toBe(worktree);
-    expect(moved.data.workspace_id).toBe(workspaceId);
-    const status = await post<{ branch: string; entries: Record<string, string> }>(
-      `/sessions/${id}/fs:git_status`,
-      { include_pull_request: false },
-    );
-    expect(status.data.branch).toBe('side');
-    expect(status.data.entries).toEqual({ 'only-here.txt': 'untracked' });
-    const agent = agentState(id);
-    expect(agent).toMatchObject({ cwd: worktree, workDir: worktree });
-    expect(agent.prompt).toContain(worktree);
-
-    await repointSession(fixture.server.core, id, undefined);
-
-    const back = await get<Session>(`/sessions/${id}`);
-    expect(back.data.cwd).toBe(root);
-    expect(await branchOf(id)).toBe('main');
-    const restored = agentState(id);
-    expect(restored.workDir).toBe(root);
-    expect(restored.prompt).not.toContain(worktree);
-  });
-
   it('creates a worktree from a local branch and moves the session into it', async () => {
     const { root, workspaceId } = await project('local-create');
     await post(`/workspaces/${workspaceId}/trust`);
     const events = await sessionEvents();
 
     const created = await createWorktreeSession(workspaceId, { source_branch: 'main' });
+    const promptBefore = agentState(created.id).prompt;
 
     expect(created.cwd).toBe(root);
     expect(created.metadata).toBeUndefined();
@@ -141,8 +106,7 @@ describe('server-v2 session worktrees', () => {
 
     expect(await branchOf(created.id)).toBe(worktree.branch);
     const agent = agentState(created.id);
-    expect(agent.workDir).toBe(worktree.path);
-    expect(agent.prompt).toContain(worktree.path);
+    expect(agent).toMatchObject({ cwd: worktree.path, workDir: worktree.path, prompt: promptBefore });
     const live = getLiveSessionById(fixture.server.core.accessor, created.id)!;
     expect(live.accessor.get(IProjectTrust).isTrusted()).toBe(true);
 

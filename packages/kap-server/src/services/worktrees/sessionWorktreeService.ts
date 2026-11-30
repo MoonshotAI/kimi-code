@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import {
   IBootstrapService,
   ISessionIndex,
+  ISessionManager,
   IProjectService,
   IWorktreeService,
   isError2,
@@ -18,7 +19,6 @@ import type { WorktreeSetup, WorktreeSetupFailure, WorktreeSetupRequest } from '
 import type { ServerLogger } from '../pinoLoggerService';
 import { branchExists } from './gitRefs';
 import { HeldPromptRelease, failInterruptedHeld, type HeldPromptDispatcher } from './heldPrompts';
-import { repointSession } from './sessionRepoint';
 import {
   forgetWorktreeFacts,
   liveWorktreeBranch,
@@ -31,7 +31,7 @@ import {
   type StoredSessionWorktree,
 } from './sessionWorktreeState';
 import { WorktreeError, stateInvalid } from './worktreeError';
-import { WorktreeInventory } from './worktreeInventory';
+import { WorktreeInventory, canonical } from './worktreeInventory';
 import {
   WorktreeCreation,
   plannedRecreationSteps,
@@ -151,6 +151,10 @@ export class SessionWorktreeService {
 
   private get osHomeDir(): string {
     return this.core.accessor.get(IBootstrapService).osHomeDir;
+  }
+
+  private moveSession(sessionId: string, workDir: string): Promise<unknown> {
+    return this.core.accessor.get(ISessionManager).move({ sessionId, workDir });
   }
 
   isActive(sessionId: string): boolean {
@@ -292,7 +296,7 @@ export class SessionWorktreeService {
       included_local_changes: created.includedLocalChanges,
     }));
     if (signal.aborted) return false;
-    await repointSession(this.core, recorder.sessionId, created.path);
+    await this.moveSession(recorder.sessionId, created.path);
     if (signal.aborted) return false;
     await recorder.update((stored) => ({ ...stored, setup: ended(stored.setup, 'ready') }));
     return true;
@@ -306,10 +310,12 @@ export class SessionWorktreeService {
     const meta = await patchSessionMetadata(this.core.accessor, recorder.sessionId, () => undefined).catch(
       () => undefined,
     );
-    if (meta?.environmentCwd === created.path) {
-      await repointSession(this.core, recorder.sessionId, undefined).catch(() =>
+    const movedTo = meta?.environmentCwd;
+    if (movedTo !== undefined && (await canonical(movedTo)) === (await canonical(created.path))) {
+      const root = recorder.current.repo_root;
+      await this.moveSession(recorder.sessionId, root).catch(() =>
         patchSessionMetadata(this.core.accessor, recorder.sessionId, (current) =>
-          current.environmentCwd === created.path ? { environmentCwd: undefined } : undefined,
+          current.environmentCwd === movedTo ? { environmentCwd: undefined, cwd: root } : undefined,
         ).catch(() => undefined),
       );
     }
@@ -445,7 +451,7 @@ export class SessionWorktreeService {
         if (!missing || status === 'running') {
           throw stateInvalid('the session can only leave its worktree when the directory is missing');
         }
-        await repointSession(this.core, sessionId, undefined);
+        await this.moveSession(sessionId, stored.repo_root);
         await writeStoredWorktree(this.core, sessionId, (current) => {
           if (current === undefined) return undefined;
           const { path: _path, branch: _branch, base: _base, included_local_changes: _included, ...rest } = current;
