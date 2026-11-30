@@ -1,12 +1,15 @@
-import type { SessionSummary as V2SessionSummary } from '@moonshot-ai/agent-core-v2';
-import type { GoalChange, GoalSnapshot } from '@moonshot-ai/agent-core-v2/features/goal/types';
+import type {
+  AgentReplayRecordPayload as V2AgentReplayRecordPayload,
+  ModelCapability,
+  SessionSummary as V2SessionSummary,
+} from '@moonshot-ai/agent-core-v2';
+import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
-import type { ModelCapability, ProviderConfig } from '@moonshot-ai/kosong';
-import type { CompactionResult } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/types';
 import type { UsageStatus } from '@moonshot-ai/agent-core-v2/agent/usage/usage';
 
 import type { AgentContextData, ContextMessage } from '#/context';
-import type { PermissionApprovalResultRecord, PermissionData, PermissionMode } from '#/permission';
+import type { ProviderConfig } from '#/model-provider';
+import type { PermissionData } from '#/permission';
 import type { BackgroundTaskInfo } from '#/task';
 import type { ToolInfo } from '#/tool';
 
@@ -16,6 +19,7 @@ export interface AgentConfigData {
   cwd: string;
   provider?: ProviderConfig;
   modelAlias?: string;
+  model?: LlmModelSpec;
   modelCapabilities: ModelCapability;
   profileName?: string;
   subagentNames?: readonly string[];
@@ -55,17 +59,9 @@ export interface SessionMeta {
 }
 
 export type AgentReplayRecordPayload =
-  | { type: 'message'; message: ContextMessage }
-  | { type: 'compaction'; result?: CompactionResult | 'cancelled'; instruction?: string }
-  | {
-      type: 'goal_updated';
-      snapshot: GoalSnapshot;
-      change: GoalChange | { readonly kind: 'created' };
-    }
-  | { type: 'plan_updated'; enabled: boolean }
+  | { type: 'message'; message: ContextMessage; turnId?: number }
   | { type: 'config_updated'; config: AgentConfigUpdateData }
-  | { type: 'permission_updated'; mode: PermissionMode }
-  | { type: 'approval_result'; record: PermissionApprovalResultRecord };
+  | Exclude<V2AgentReplayRecordPayload, { type: 'message' | 'config_updated' }>;
 
 export type AgentReplayRecord = { readonly time: number } & AgentReplayRecordPayload;
 
@@ -75,6 +71,8 @@ export interface ResumedAgentState {
   readonly context: AgentContextData;
   readonly replay: readonly AgentReplayRecord[];
   readonly userTurnCount?: number;
+  readonly replayWarning?: string;
+  readonly replayError?: string;
   readonly permission: PermissionData;
   readonly plan: PlanData;
   readonly swarmMode?: boolean | undefined;
@@ -130,5 +128,7 @@ export function isAgentReplayUserTurnMessage(message: ContextMessage): boolean {
       return false;
     case 'system_trigger':
       return message.origin.name === 'goal_continuation';
+    default:
+      return false;
   }
 }

@@ -43,6 +43,7 @@ export interface ISessionMetadata {
   readonly _serviceBrand: undefined;
 
   readonly ready: Promise<void>;
+  readonly effectiveCwd: string;
   readonly onDidChangeMetadata: Event<SessionMetadataChangedEvent>;
   read(): Promise<SessionMeta>;
   update(patch: SessionMetaPatch, opts?: { readonly touchUpdatedAt?: boolean }): Promise<void>;
@@ -54,6 +55,7 @@ export interface ISessionMetadata {
   ): Promise<boolean>;
   setArchived(archived: boolean): Promise<void>;
   registerAgent(agentId: string, meta: AgentMeta): Promise<void>;
+  unregisterAgent(agentId: string): Promise<void>;
 }
 
 export const ISessionMetadata: ServiceIdentifier<ISessionMetadata> =

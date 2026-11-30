@@ -19,6 +19,13 @@ describe('Event public types', () => {
     expectTypeOf<EventByType<'tool.call.started'>['toolCallId']>().toEqualTypeOf<string>();
     expectTypeOf<EventByType<'tool.call.started'>['name']>().toEqualTypeOf<string>();
     expectTypeOf<EventByType<'tool.call.started'>['args']>().toEqualTypeOf<unknown>();
+    expectTypeOf<EventByType<'tool.updated'>['taskId']>().toEqualTypeOf<string>();
+    expectTypeOf<EventByType<'tool.updated'>['fields']>().toEqualTypeOf<
+      Readonly<Record<string, unknown>>
+    >();
+    expectTypeOf<EventByType<'tool.updated'>['output']>().toEqualTypeOf<
+      { readonly offset: number; readonly text: string } | undefined
+    >();
     expectTypeOf<EventByType<'mcp.server.status'>['server']['nextRetryAt']>().toEqualTypeOf<
       number | undefined
     >();
@@ -67,6 +74,12 @@ describe('Event public types', () => {
     expectTypeOf<QuestionRequest['questions'][number]['question']>().toEqualTypeOf<string>();
   });
 
+  it('exposes optional continuation info on turn.ended', () => {
+    expectTypeOf<EventByType<'turn.ended'>['continuation']>().toEqualTypeOf<
+      'turn' | 'background' | 'none' | undefined
+    >();
+  });
+
   it('exposes optional session scope on approval responses', () => {
     expectTypeOf<ApprovalResponse['scope']>().toEqualTypeOf<'session' | undefined>();
   });
@@ -99,12 +112,13 @@ describe('Event public types', () => {
         case 'turn.step.completed':
         case 'turn.step.retrying':
         case 'turn.step.interrupted':
+        case 'turn.step.stream_reset':
         case 'assistant.delta':
         case 'hook.result':
         case 'thinking.delta':
         case 'tool.call.delta':
         case 'tool.call.started':
-        case 'tool.progress':
+        case 'tool.updated':
         case 'shell.output':
         case 'shell.started':
         case 'shell.completed':
@@ -130,6 +144,7 @@ describe('Event public types', () => {
         case 'prompt.completed':
         case 'prompt.aborted':
         case 'prompt.steered':
+        case 'prompt.queued':
           return;
         default:
           assertNever(event);

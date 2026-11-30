@@ -1,4 +1,4 @@
-import { join, resolve } from 'pathe';
+import { join, relative, resolve } from 'pathe';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
@@ -8,18 +8,19 @@ import { IWireService } from '#/wire/wire';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { IWorkspaceService } from '#/app/workspace/workspace';
 import {
   sessionDirOf,
-  workspacePersistenceScope,
-} from '#/workspace/sessionLifecycle/internal/addressing';
+  projectPersistenceScope,
+} from '#/project/sessionLifecycle/internal/addressing';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { buildExportManifest, type ExportSessionManifestSummary } from './manifest';
 import {
   type ExportSessionPayload,
+  type ExportSessionPreview,
   type ExportSessionResult,
   type ExportSessionOptions,
   ISessionExportService,
@@ -32,8 +33,13 @@ import {
   writeExportZip,
 } from './zip';
 import { openZipSource, type ZipSource } from './file-source';
+import { SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
 
+const EXCLUDED_SESSION_DIRS: ReadonlySet<string> = new Set([
+  FILE_HISTORY_BLOB_PREFIX,
+  SESSION_PRESENCE_DIR,
+]);
 const SESSION_LOG_REL = 'logs/kimi-code.log';
 const GLOBAL_LOG_REL = 'logs/global/kimi-code.log';
 const WEB_LOG_REL = 'logs/kimi-web.jsonl';
@@ -46,7 +52,6 @@ export class SessionExportService implements ISessionExportService {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionIndex private readonly index: ISessionIndex,
     @ISessionManager private readonly sessions: ISessionManager,
-    @IWorkspaceService private readonly workspaces: IWorkspaceService,
     @ILogService private readonly log: ILogService,
   ) {}
 
@@ -64,7 +69,8 @@ export class SessionExportService implements ISessionExportService {
     }
 
     const summary = await this.index.get(input.sessionId);
-    if (summary === undefined) {
+    const globalLogOnly = input.includeGlobalLog === true && input.sessionId.trim().length === 0;
+    if (summary === undefined && !globalLogOnly) {
       throw new Error2(
         ErrorCodes.SESSION_NOT_FOUND,
         `Session "${input.sessionId}" does not exist`,
@@ -72,7 +78,13 @@ export class SessionExportService implements ISessionExportService {
       );
     }
 
-    const liveSummary = await this.flushLiveSession(summary);
+    const liveSummary =
+      summary === undefined
+        ? {
+            id: input.sessionId,
+            sessionDir: join(this.bootstrap.homeDir, '.empty-session'),
+          }
+        : await this.flushLiveSession(summary);
     options.signal?.throwIfAborted();
     if (input.includeGlobalLog === true) {
       await this.warnIfFails('export global log flush failed', () => this.log.flush(), {
@@ -93,17 +105,31 @@ export class SessionExportService implements ISessionExportService {
     });
   }
 
+  async preview(sessionId: string): Promise<ExportSessionPreview | undefined> {
+    const id = sessionId.trim();
+    if (id.length === 0) return undefined;
+    const summary = await this.index.get(id);
+    if (summary === undefined) return undefined;
+    const liveSummary = await this.flushLiveSession(summary);
+    const files = await collectFilesRecursive(liveSummary.sessionDir, EXCLUDED_SESSION_DIRS);
+    return {
+      sessionId: liveSummary.id,
+      sessionDir: liveSummary.sessionDir,
+      files: files.map((file) => relative(liveSummary.sessionDir, file).split(/[\\/]/).join('/')),
+      requestId: liveSummary.lastRequestId,
+    };
+  }
+
   private async flushLiveSession(summary: SessionSummary): Promise<ExportSessionDirectorySummary> {
-    const workspace = await this.workspaces.get(summary.workspaceId);
     const sessionDir = sessionDirOf(
       this.bootstrap.homeDir,
-      workspacePersistenceScope(this.bootstrap.scope('sessions'), summary.workspaceId),
+      projectPersistenceScope(this.bootstrap.scope('sessions'), summary.workspaceId),
       summary.id,
     );
     let exportSummary: ExportSessionDirectorySummary = {
       id: summary.id,
       title: summary.title,
-      workspaceDir: workspace?.root,
+      workspaceDir: summary.cwd,
       sessionDir,
     };
     const handle = this.liveSession(summary.id);
@@ -118,7 +144,7 @@ export class SessionExportService implements ISessionExportService {
       exportSummary = {
         id: meta.id,
         title: meta.title,
-        workspaceDir: workspace?.root,
+        workspaceDir: summary.cwd,
         sessionDir,
       };
     } catch (error) {
@@ -136,6 +162,14 @@ export class SessionExportService implements ISessionExportService {
         agentHandle.accessor.get(IWireService).flush(),
       );
     }
+    try {
+      const lastRequestId = handle.accessor
+        .get(ISessionRequestAttributionService)
+        .of('main').lastRequestId;
+      if (lastRequestId !== undefined) {
+        exportSummary = { ...exportSummary, lastRequestId };
+      }
+    } catch {}
 
     return exportSummary;
   }
@@ -164,6 +198,7 @@ export class SessionExportService implements ISessionExportService {
 
 export interface ExportSessionDirectorySummary extends ExportSessionManifestSummary {
   readonly sessionDir: string;
+  readonly lastRequestId?: string;
 }
 
 export async function exportSessionDirectory(input: {
@@ -192,8 +227,12 @@ export async function exportSessionDirectory(input: {
     if (input.desktopLogPath !== undefined) {
       desktopSource = await openOptionalZipSource(input.desktopLogPath, input.signal);
     }
-    const sessionFiles = await collectFilesRecursive(sessionDir);
-    if (sessionFiles.length === 0 && sessionLogSource === undefined) {
+    const sessionFiles = await collectFilesRecursive(sessionDir, EXCLUDED_SESSION_DIRS);
+    if (
+      !input.request.includeGlobalLog &&
+      sessionFiles.length === 0 &&
+      sessionLogSource === undefined
+    ) {
       throw new Error2(
         ErrorCodes.SESSION_EXPORT_NOT_FOUND,
         `Session "${input.summary.id}" has no exportable directory at "${sessionDir}"`,
@@ -205,7 +244,10 @@ export async function exportSessionDirectory(input: {
     const stableSessionLog = sessionLogSource;
     const selectedSessionFiles: SessionZipEntry[] = sessionFiles.filter(
       (file) =>
-        file !== sessionLogPath && !file.split(/[\\/]/).includes(FILE_HISTORY_BLOB_PREFIX),
+        file !== sessionLogPath &&
+        !relative(sessionDir, file)
+          .split(/[\\/]/)
+          .some((part) => EXCLUDED_SESSION_DIRS.has(part)),
     );
     if (stableSessionLog !== undefined) {
       selectedSessionFiles.push({ path: sessionLogPath, source: stableSessionLog });

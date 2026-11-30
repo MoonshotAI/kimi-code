@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentCronService } from '#/features/cron/cronService';
 import { CronCursor } from '#/features/cron/cronOps';
@@ -83,7 +87,7 @@ describe('session cron wire persistence', () => {
     ]);
     try {
       expect(withInherited.get(IAgentCronService).list()).toEqual([]);
-      const reminder = withInherited.get(IAgentContextMemoryService).get().at(-1);
+      const reminder = withInherited.get(IAgentLoopService).history().at(-1);
       expect(reminder?.origin).toEqual({ kind: 'injection', variant: 'cron_fork_cleared' });
       const text = JSON.stringify(reminder?.content);
       expect(text).toContain('This fork does not have any scheduled cron tasks.');
@@ -95,7 +99,7 @@ describe('session cron wire persistence', () => {
     const noTasks = await restoreCronRecords([{ type: 'forked' }]);
     try {
       expect(noTasks.get(IAgentCronService).list()).toEqual([]);
-      expect(noTasks.get(IAgentContextMemoryService).get()).toEqual([]);
+      expect(noTasks.get(IAgentLoopService).history()).toEqual([]);
     } finally {
       await noTasks.dispose();
     }
@@ -127,7 +131,7 @@ describe('session cron wire persistence', () => {
       },
     ]);
     try {
-      expect(delivered.get(IAgentContextMemoryService).get()).toHaveLength(1);
+      expect(delivered.get(IAgentLoopService).history()).toHaveLength(1);
     } finally {
       await delivered.dispose();
     }
@@ -159,6 +163,9 @@ describe('session cron wire persistence', () => {
   });
 
   it('stops the poll timer on dispose without unhandled rejections', async () => {
+    const clockDir = mkdtempSync(join(tmpdir(), 'kimi-cron-dispose-'));
+    const frozenClockFile = join(clockDir, 'clock.txt');
+    writeFileSync(frozenClockFile, String(Date.UTC(2026, 0, 1, 0, 0, 30)));
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
       unhandled.push(reason);
@@ -174,6 +181,7 @@ describe('session cron wire persistence', () => {
         disabled: false,
         manualTick: false,
         pollIntervalMs: 10,
+        clock: `file:${frozenClockFile}`,
       },
     };
     let disposed = false;
@@ -189,6 +197,7 @@ describe('session cron wire persistence', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
       if (!disposed) await ctx.dispose();
+      rmSync(clockDir, { recursive: true, force: true });
     }
   });
 });

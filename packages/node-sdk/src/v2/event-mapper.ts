@@ -44,12 +44,12 @@ function projectToolResultOutput(output: unknown): unknown {
  *   `task.notified`, `plan.revision`, and the `permission.approval.*` pair
  *   (v1 surfaces approvals through the `requestApproval` callback, never as
  *   events).
- * - `prompt.*` other than `prompt.completed`: the v2 prompt service publishes
- *   them on the agent bus, but in v1 they are synthesized by the daemon
- *   services layer onto the global `IEventService` — the in-process SDK client
- *   never sees them. Only `prompt.completed(blocked)` remains visible because
- *   a pre-turn hook rejection has no `turn.ended` counterpart that could
- *   settle the UI.
+ * - `prompt.*` other than `prompt.queued` and `prompt.completed`: the v2 prompt
+ *   service publishes them on the agent bus, but in v1 they are synthesized by
+ *   the daemon services layer onto the global `IEventService` — the in-process
+ *   SDK client never sees them. `prompt.queued` lets hosts reconcile local
+ *   queues. `prompt.completed(blocked|failed)` remains visible because a
+ *   pre-turn rejection has no `turn.ended` counterpart that could settle the UI.
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
@@ -86,11 +86,9 @@ export function translateDomainEvent(
   sessionId: string,
   agentId: string,
 ): Event | undefined {
-  if (
-    event.type === 'prompt.completed' &&
-    (event as { readonly reason?: string }).reason !== 'blocked'
-  ) {
-    return undefined;
+  if (event.type === 'prompt.completed') {
+    const reason = (event as { readonly reason?: string }).reason;
+    if (reason !== 'blocked' && reason !== 'failed') return undefined;
   }
   if (DROPPED_DOMAIN_EVENT_TYPES.has(event.type)) return undefined;
   const type = RENAMED_DOMAIN_EVENT_TYPES[event.type] ?? event.type;

@@ -1,4 +1,8 @@
 import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
+import {
+  ExperimentalBucketSchema as CoreExperimentalBucketSchema,
+  ExperimentalConfigSchema as CoreExperimentalConfigSchema,
+} from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
@@ -29,6 +33,7 @@ export const ProviderTypeSchema = z.enum([
   'kimi',
   'google-genai',
   'openai_responses',
+  'bedrock',
   'vertexai',
 ]);
 
@@ -49,6 +54,8 @@ export const ProviderConfigSchema = z.object({
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().optional(),
   baseUrl: z.string().optional(),
+  searchUrl: z.string().optional(),
+  feedbackUrl: z.string().optional(),
   defaultModel: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
@@ -73,7 +80,7 @@ const ModelAliasBaseSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
-  protocol: z.enum(['anthropic', 'openai_responses']).optional(),
+  protocol: z.enum(['anthropic', 'openai', 'openai_responses']).optional(),
   adaptiveThinking: z.boolean().optional(),
   supportEfforts: z.array(z.string()).optional(),
   defaultEffort: z.string().optional(),
@@ -198,7 +205,11 @@ export const ModelCatalogConfigSchema = z.object({
 
 export type ModelCatalogConfig = z.infer<typeof ModelCatalogConfigSchema>;
 
-export const ExperimentalConfigSchema = z.record(z.string(), z.boolean());
+export const ExperimentalBucketSchema = CoreExperimentalBucketSchema;
+
+export type ExperimentalBucketConfig = z.infer<typeof ExperimentalBucketSchema>;
+
+export const ExperimentalConfigSchema = CoreExperimentalConfigSchema;
 
 export type ExperimentalConfig = z.infer<typeof ExperimentalConfigSchema>;
 
@@ -293,17 +304,21 @@ export const McpServerConfigSchema = z.preprocess((raw) => {
 
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 
+const sessionModeFields = {
+  planMode: z.boolean().optional(),
+  yolo: z.boolean().optional(),
+  defaultPermissionMode: PermissionModeSchema.optional(),
+  defaultPlanMode: z.boolean().optional(),
+  autoSessionTitle: z.boolean().optional(),
+};
+
 export const KimiConfigSchema = z.object({
   providers: z.record(z.string(), ProviderConfigSchema).default({}),
   defaultProvider: z.string().optional(),
   defaultModel: z.string().optional(),
   models: z.record(z.string(), ModelAliasSchema).optional(),
   thinking: ThinkingConfigSchema.optional(),
-  planMode: z.boolean().optional(),
-  yolo: z.boolean().optional(),
-  defaultPermissionMode: PermissionModeSchema.optional(),
-  defaultPlanMode: z.boolean().optional(),
-  autoSessionTitle: z.boolean().optional(),
+  ...sessionModeFields,
   permission: PermissionConfigSchema.optional(),
   hooks: z.array(HookDefSchema).optional(),
   services: ServicesConfigSchema.optional(),
@@ -351,11 +366,7 @@ export const KimiConfigPatchSchema = z
     defaultModel: z.string().optional(),
     models: z.record(z.string(), ModelAliasPatchSchema).optional(),
     thinking: ThinkingConfigPatchSchema.optional(),
-    planMode: z.boolean().optional(),
-    yolo: z.boolean().optional(),
-    defaultPermissionMode: PermissionModeSchema.optional(),
-    defaultPlanMode: z.boolean().optional(),
-    autoSessionTitle: z.boolean().optional(),
+    ...sessionModeFields,
     permission: PermissionConfigPatchSchema.optional(),
     hooks: z.array(HookDefSchema).optional(),
     services: ServicesConfigPatchSchema.optional(),

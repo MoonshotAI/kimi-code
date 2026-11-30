@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KeyedResourceLeasePool } from '#/_base/lifecycle/keyedResource';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { appendContext } from '../../agent/contextMemory/stubs';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { TodoFeature } from '#/features/todo/todoFeature';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import type { TodoItem } from '#/features/todo/todoItem';
@@ -21,21 +21,31 @@ import {
   type TestAgentContext,
 } from '../../harness';
 
-function reminderCount(memory: IAgentContextMemoryService): number {
-  return memory.get().filter(
+function reminderCount(memory: IAgentLoopService): number {
+  return memory.history().filter(
     (message) =>
       message.origin?.kind === 'injection' && message.origin.variant === TODO_LIST_REMINDER_VARIANT,
   ).length;
 }
 
-function appendAssistantTurns(memory: IAgentContextMemoryService, count: number): void {
+function appendAssistantTurns(memory: IAgentLoopService, count: number): void {
   for (let i = 0; i < count; i += 1) {
-    memory.append({
+    appendContext(memory, {
       role: 'assistant',
       content: [{ type: 'text', text: `turn ${i}` }],
       toolCalls: [],
     });
   }
+}
+
+async function runReminderStep(memory: IAgentLoopService): Promise<void> {
+  await memory.hooks.onWillBeginStep.run({
+    turnId: 0,
+    step: 0,
+    firstStepOfTurn: false,
+    signal: new AbortController().signal,
+  });
+  memory.flushReminders();
 }
 
 describe('AgentTodoService', () => {
@@ -185,30 +195,29 @@ describe('AgentTodoService', () => {
   it('reminds the main agent only while its list has open items', async () => {
     const lifecycle = ctx.get(IAgentLifecycleService);
     const todo = ctx.get(IAgentTodoService);
-    const reminder = ctx.get(IAgentReminderService);
 
     appendAssistantTurns(ctx.context, 10);
-    await reminder.reconcileWhenIdle(TODO_LIST_REMINDER_VARIANT);
+    await runReminderStep(ctx.context);
     expect(reminderCount(ctx.context)).toBe(0);
 
     await todo.replace([{ title: 'track me', status: 'pending' }]);
     appendAssistantTurns(ctx.context, 10);
-    await reminder.reconcileWhenIdle(TODO_LIST_REMINDER_VARIANT);
+    await runReminderStep(ctx.context);
     expect(reminderCount(ctx.context)).toBe(1);
 
     await todo.replace([{ title: 'track me', status: 'done' }]);
     appendAssistantTurns(ctx.context, 10);
-    await reminder.reconcileWhenIdle(TODO_LIST_REMINDER_VARIANT);
+    await runReminderStep(ctx.context);
     expect(reminderCount(ctx.context)).toBe(1);
 
     const sub = await lifecycle.create({ agentId: 'agent-1' });
     const subTodo = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentTodoService);
-    const subReminder = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentReminderService);
-    const subMemory = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentContextMemoryService);
+    const subMemory = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentLoopService);
+    const remindersBeforeSubTodo = reminderCount(subMemory);
     await subTodo.replace([{ title: 'sub task', status: 'pending' }]);
     appendAssistantTurns(subMemory, 10);
-    await subReminder.reconcileWhenIdle(TODO_LIST_REMINDER_VARIANT);
-    expect(reminderCount(subMemory)).toBe(0);
+    await runReminderStep(subMemory);
+    expect(reminderCount(subMemory)).toBe(remindersBeforeSubTodo);
     await lifecycle.remove(sub);
   });
 
@@ -226,7 +235,7 @@ describe('AgentTodoService', () => {
         { title: 'update callers', status: 'in_progress' },
       ]);
       appendAssistantTurns(tracked.context, 10);
-      await tracked.get(IAgentReminderService).reconcileWhenIdle(TODO_LIST_REMINDER_VARIANT);
+      await runReminderStep(tracked.context);
       bus.publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
       bus.publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: { kind: 'user' } }));
       bus.publish(new TurnEnded({ agentId: 'main', turnId: 2, reason: 'cancelled' }));

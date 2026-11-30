@@ -6,7 +6,11 @@ import {
 } from '#/tui/commands/index';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { resolveUserInput } from '#/tui/commands/resolve';
+import {
+  resolveHostUserInput,
+  resolveUserInput,
+  skillVariantPathsForInput,
+} from '#/tui/commands/resolve';
 
 function resolve(
   input: string,
@@ -18,6 +22,7 @@ function resolve(
     pluginCommandMap: new Map<string, string>(),
     isStreaming: false,
     isCompacting: false,
+    tuiMode: 'regular',
     ...overrides,
   });
 }
@@ -26,6 +31,7 @@ describe('resolveUserInput', () => {
   const options = {
     isStreaming: false,
     isCompacting: false,
+    tuiMode: 'regular' as const,
     skillCommandMap: new Map([
       ['skill:review', 'review'],
       ['quick', 'review'],
@@ -59,7 +65,137 @@ describe('resolveUserInput', () => {
     { input: '/example:deploy /skill:review', skills: [] },
     { input: 'check src/app.ts https://example.com/review and 1/2', skills: [] },
   ])('resolves $input without changing argument or command precedence', ({ input, skills }) => {
-    expect(resolveUserInput({ ...options, input }).activations).toEqual(skills);
+    expect(resolveUserInput({ ...options, input }).activations.map(({ start: _start, occurrences: _occurrences, ...activation }) => activation)).toEqual(skills);
+  });
+
+  it('attaches selected variant paths to every matching activation', () => {
+    const paths: Record<string, string> = {
+      'skill:review': '/work/B/review/SKILL.md',
+      'skill:security': '/work/B/security/SKILL.md',
+    };
+    const skillVariantPathForCommand = (commandName: string, start: number) =>
+      start === 0 ? paths[commandName] : undefined;
+    expect(
+      resolveUserInput({ ...options, input: '/skill:review src/app.ts', skillVariantPathForCommand }).activations,
+    ).toEqual([{ skillName: 'review', path: paths['skill:review'], start: 0, args: 'src/app.ts' }]);
+    expect(
+      resolveUserInput({
+        ...options,
+        input: '/skill:security /skill:review',
+        skillVariantPathForCommand,
+      }).activations,
+    ).toEqual([
+      { skillName: 'security', path: paths['skill:security'], start: 0 },
+      { skillName: 'review', start: 16 },
+    ]);
+  });
+
+  it('keeps different variants of the same skill at their own token positions', () => {
+    const text = '/skill:review /skill:review';
+    const activations = resolveUserInput({
+      ...options,
+      input: text,
+      skillVariantPathForCommand: (_commandName, start) => `/work/${start === 0 ? 'A' : 'B'}/review/SKILL.md`,
+    }).activations;
+
+    expect(activations).toEqual([
+      { skillName: 'review', path: '/work/A/review/SKILL.md', start: 0 },
+      { skillName: 'review', path: '/work/B/review/SKILL.md', start: 14 },
+    ]);
+    expect(skillVariantPathsForInput(text, activations, options.skillCommandMap)).toEqual([
+      { commandName: 'skill:review', path: '/work/A/review/SKILL.md', start: 0 },
+      { commandName: 'skill:review', path: '/work/B/review/SKILL.md', start: 14 },
+    ]);
+    const deduplicated = resolveUserInput({
+      ...options,
+      input: text,
+      skillVariantPathForCommand: () => '/work/A/review/SKILL.md',
+    }).activations;
+    expect(deduplicated).toEqual([
+      {
+        skillName: 'review',
+        path: '/work/A/review/SKILL.md',
+        start: 0,
+        occurrences: [
+          { commandName: 'skill:review', start: 0 },
+          { commandName: 'skill:review', start: 14 },
+        ],
+      },
+    ]);
+    expect(skillVariantPathsForInput(text, deduplicated, options.skillCommandMap)).toEqual([
+      { commandName: 'skill:review', path: '/work/A/review/SKILL.md', start: 0 },
+      { commandName: 'skill:review', path: '/work/A/review/SKILL.md', start: 14 },
+    ]);
+  });
+
+  it('restores command aliases for every deduplicated occurrence', () => {
+    const text = '/quick /skill:review';
+    const path = '/work/B/review/SKILL.md';
+    const activations = resolveUserInput({
+      ...options,
+      input: text,
+      skillVariantPathForCommand: () => path,
+    }).activations;
+
+    expect(skillVariantPathsForInput(text, activations, options.skillCommandMap)).toEqual([
+      { commandName: 'skill:quick', path, start: 0 },
+      { commandName: 'skill:review', path, start: 7 },
+    ]);
+  });
+
+  it('passes selected paths through /btw without treating the builtin as a skill', () => {
+    const resolved = resolveUserInput({
+      ...options,
+      input: '/btw compare /skill:review',
+      skillVariantPathForCommand: () => '/work/B/review/SKILL.md',
+    });
+
+    expect(resolved.intent).toMatchObject({ kind: 'builtin', name: 'btw' });
+    expect(resolved.activations).toEqual([
+      { skillName: 'review', path: '/work/B/review/SKILL.md', start: 13 },
+    ]);
+  });
+
+  it('preserves token offsets when the input starts with whitespace', () => {
+    const resolved = resolveUserInput({
+      ...options,
+      input: '  /skill:review',
+      skillVariantPathForCommand: (_commandName, start) =>
+        start === 2 ? '/work/B/review/SKILL.md' : undefined,
+    });
+
+    expect(resolved.activations).toEqual([
+      { skillName: 'review', path: '/work/B/review/SKILL.md', start: 2 },
+    ]);
+  });
+
+  it('excludes the leading builtin when a skill is named btw', () => {
+    const resolved = resolveUserInput({
+      ...options,
+      skillCommandMap: new Map([...options.skillCommandMap, ['skill:btw', 'btw']]),
+      input: '/btw /skill:review',
+      skillVariantPathForCommand: (_commandName, start) =>
+        start === 5 ? '/work/B/review/SKILL.md' : undefined,
+    });
+
+    expect(resolved.intent).toMatchObject({ kind: 'builtin', name: 'btw' });
+    expect(resolved.activations).toEqual([
+      { skillName: 'review', path: '/work/B/review/SKILL.md', start: 5 },
+    ]);
+  });
+
+  it('maps returned activations back to their command names', () => {
+    const path = '/work/B/review/SKILL.md';
+    expect(skillVariantPathsForInput('/review', [{ skillName: 'review', path }], options.skillCommandMap)).toEqual([
+      { commandName: 'skill:review', path, start: 0 },
+    ]);
+    expect(skillVariantPathsForInput('/skill:security /skill:review', [
+      { skillName: 'security', path: '/work/B/security/SKILL.md' },
+      { skillName: 'review', path },
+    ], options.skillCommandMap)).toEqual([
+      { commandName: 'skill:security', path: '/work/B/security/SKILL.md', start: 0 },
+      { commandName: 'skill:review', path, start: 16 },
+    ]);
   });
 });
 
@@ -98,9 +234,14 @@ describe('resolveSlashCommandInput', () => {
       name: 'btw',
       args: 'what are you doing?',
     });
+    expect(resolve('/lab')).toMatchObject({
+      kind: 'builtin',
+      name: 'lab',
+      args: '',
+    });
     expect(resolve('/experiments')).toMatchObject({
       kind: 'builtin',
-      name: 'experiments',
+      name: 'lab',
       args: '',
     });
   });
@@ -146,6 +287,11 @@ describe('resolveSlashCommandInput', () => {
       commandName: 'add-dir',
       reason: 'streaming',
     });
+    expect(resolve('/lab', { isStreaming: true })).toEqual({
+      kind: 'blocked',
+      commandName: 'lab',
+      reason: 'streaming',
+    });
     expect(resolve('/experiments', { isStreaming: true })).toEqual({
       kind: 'blocked',
       commandName: 'experiments',
@@ -182,6 +328,11 @@ describe('resolveSlashCommandInput', () => {
     expect(resolve('/add-dir ../shared', { isCompacting: true })).toEqual({
       kind: 'blocked',
       commandName: 'add-dir',
+      reason: 'compacting',
+    });
+    expect(resolve('/lab', { isCompacting: true })).toEqual({
+      kind: 'blocked',
+      commandName: 'lab',
       reason: 'compacting',
     });
     expect(resolve('/experiments', { isCompacting: true })).toEqual({
@@ -319,6 +470,101 @@ describe('resolveSlashCommandInput', () => {
     });
   });
 
+  it('resolves /worktree to the builtin command without an experimental flag', () => {
+    expect(resolve('/worktree')).toMatchObject({ kind: 'builtin', name: 'worktree' });
+  });
+
+  it('hides /find in regular mode and lets it fall through to a message or same-named skill', () => {
+    expect(resolve('/find')).toEqual({ kind: 'message', input: '/find' });
+    expect(resolve('/find needle', { tuiMode: 'regular' })).toEqual({
+      kind: 'message',
+      input: '/find needle',
+    });
+
+    const skillCommandMap = new Map([['skill:find', 'find']]);
+    expect(resolve('/find needle', { tuiMode: 'regular', skillCommandMap })).toEqual({
+      kind: 'skill',
+      commandName: 'find',
+      skillName: 'find',
+      args: 'needle',
+    });
+  });
+
+  it('resolves /find as an always-available builtin in fullscreen mode', () => {
+    expect(resolve('/find', { tuiMode: 'fullscreen' })).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: '',
+    });
+    expect(resolve('/find needle', { tuiMode: 'fullscreen' })).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+    expect(
+      resolve('/find needle', { tuiMode: 'fullscreen', isStreaming: true }),
+    ).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+    expect(
+      resolve('/find needle', { tuiMode: 'fullscreen', isCompacting: true }),
+    ).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+
+    const skillCommandMap = new Map([['skill:find', 'find']]);
+    expect(
+      resolve('/find needle', { tuiMode: 'fullscreen', skillCommandMap }),
+    ).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+  });
+
+});
+
+describe('resolveHostUserInput', () => {
+  const makeHost = (mode: 'regular' | 'fullscreen') => ({
+    state: {
+      appState: {
+        streamingPhase: 'idle' as const,
+        isCompacting: false,
+      },
+      ui: { mode },
+    },
+    skillCommandMap: new Map<string, string>(),
+    pluginCommandMap: new Map<string, string>(),
+  });
+
+  it('resolves built-in visibility from host.state.ui.mode', () => {
+    expect(resolveHostUserInput(makeHost('regular'), '/find needle').intent).toEqual({
+      kind: 'message',
+      input: '/find needle',
+    });
+    expect(resolveHostUserInput(makeHost('fullscreen'), '/find needle').intent).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+  });
+
+  it('applies streaming overrides when resolving host input', () => {
+    expect(resolveHostUserInput(makeHost('fullscreen'), '/new', { isStreaming: true }).intent).toEqual({
+      kind: 'blocked',
+      commandName: 'new',
+      reason: 'streaming',
+    });
+    expect(resolveHostUserInput(makeHost('fullscreen'), '/find needle', { isStreaming: true }).intent).toMatchObject({
+      kind: 'builtin',
+      name: 'find',
+      args: 'needle',
+    });
+  });
 });
 
 describe('goal command resolution', () => {

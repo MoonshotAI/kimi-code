@@ -1,13 +1,15 @@
 import type { Event } from '@moonshot-ai/kimi-code-sdk';
 
+import { getUserMessage } from '../../shared/errors';
 import type {
   DisplayBlock,
   LegacyWireEvent,
+  RunResult,
   StatusUpdate,
   TokenUsage,
   TurnBegin,
 } from '../../shared/legacy-sdk';
-import type { ErrorPhase, UIStreamEvent } from '../../shared/types';
+import type { ErrorPhase, StreamError, UIStreamEvent } from '../../shared/types';
 import { toLegacyDisplay } from './tool-display';
 
 const DEFAULT_MAIN_AGENT_ID = 'main';
@@ -15,7 +17,7 @@ const DEFAULT_MAIN_AGENT_ID = 'main';
 export interface AdapterTokenUsage {
   readonly inputOther: number;
   readonly output: number;
-  readonly inputCacheRead: number;
+  readonly inputCacheRead?: number;
   readonly inputCacheCreation: number;
 }
 
@@ -33,7 +35,6 @@ export interface EventAdapterState {
 export interface AdaptedToolCallPartEvent {
   readonly type: 'ToolCallPart';
   readonly payload: {
-    /** Lets the Webview update the right call when tool arguments interleave. */
     readonly tool_call_id: string;
     readonly arguments_part?: string | null;
   };
@@ -45,7 +46,6 @@ export type AdaptedUIStreamEvent = UIStreamEvent | AdaptedToolCallPartEvent;
 type SdkTurnEndedEvent = Extract<Event, { type: 'turn.ended' }>;
 
 export interface TurnTerminalMetadata {
-  /** Stable within one adapter stream and suitable for terminal-event de-duplication. */
   readonly key: string;
   readonly sessionId: string;
   readonly agentId: string;
@@ -54,15 +54,19 @@ export interface TurnTerminalMetadata {
   readonly error?: NonNullable<SdkTurnEndedEvent['error']>;
 }
 
+export type TurnOutcome = Pick<TurnTerminalMetadata, 'reason' | 'error'>;
+
+export type TurnOutcomeEvent =
+  | { readonly type: 'stream_complete'; readonly result: RunResult; readonly _sessionId: string }
+  | (StreamError & { readonly detail: string; readonly _sessionId: string });
+
 export interface EventAdapterResult {
   readonly state: EventAdapterState;
   readonly event?: AdaptedUIStreamEvent;
-  /** SessionRuntime owns conversion of this metadata to exactly one complete/error event. */
   readonly terminal?: TurnTerminalMetadata;
 }
 
 export interface AdaptSdkEventOptions {
-  /** The SDK turn-start event intentionally does not repeat prompt content. */
   readonly pendingInput?: TurnBegin['user_input'];
   readonly mainAgentId?: string;
   readonly errorPhase?: ErrorPhase;
@@ -76,10 +80,6 @@ export function createEventAdapterState(): EventAdapterState {
   };
 }
 
-/**
- * Purely projects one public Node SDK event into the released Webview protocol.
- * The returned state must be passed into the next call; the input state is never mutated.
- */
 export function adaptSdkEvent(
   state: EventAdapterState,
   sdkEvent: Event,
@@ -117,7 +117,7 @@ export function adaptSdkEvent(
       event: withSessionId(
         {
           type: 'TurnBegin',
-          payload: { user_input: options.pendingInput },
+          payload: { user_input: options.pendingInput, turnIndex: sdkEvent.turnId },
         },
         sdkEvent.sessionId,
       ),
@@ -169,6 +169,28 @@ export function adaptSdkEvent(
     state: mapped.state,
     event: withSessionId(routed, sdkEvent.sessionId),
   };
+}
+
+export function turnOutcomeEvent({ reason, error }: TurnOutcome, sessionId: string): TurnOutcomeEvent {
+  switch (reason) {
+    case 'completed':
+      return { type: 'stream_complete', result: { status: 'finished' }, _sessionId: sessionId };
+    case 'cancelled':
+      return { type: 'stream_complete', result: { status: 'cancelled' }, _sessionId: sessionId };
+    case 'failed':
+    case 'blocked': {
+      const code = error?.code ?? `turn.${reason}`;
+      const detail = error?.message ?? `Turn ended with reason: ${reason}`;
+      return {
+        type: 'error',
+        code,
+        message: getUserMessage(code, detail),
+        detail,
+        phase: 'runtime',
+        _sessionId: sessionId,
+      };
+    }
+  }
 }
 
 export function toLegacyToolName(name: string): string {
@@ -377,7 +399,10 @@ function usageDelta(current: AdapterTokenUsage, previous: AdapterTokenUsage | un
   return {
     input_other: delta(current.inputOther, previous?.inputOther),
     output: delta(current.output, previous?.output),
-    input_cache_read: delta(current.inputCacheRead, previous?.inputCacheRead),
+    input_cache_read:
+      previous === undefined
+        ? current.inputCacheRead
+        : optionalDelta(current.inputCacheRead, previous.inputCacheRead),
     input_cache_creation: delta(
       current.inputCacheCreation,
       previous?.inputCacheCreation,
@@ -388,6 +413,11 @@ function usageDelta(current: AdapterTokenUsage, previous: AdapterTokenUsage | un
 function delta(current: number, previous: number | undefined): number {
   if (previous === undefined || current < previous) return current;
   return current - previous;
+}
+
+function optionalDelta(current: number | undefined, previous: number | undefined): undefined | number {
+  if (current === undefined || previous === undefined) return undefined;
+  return delta(current, previous);
 }
 
 function resetTurnUsage(state: EventAdapterState, agentId: string): EventAdapterState {

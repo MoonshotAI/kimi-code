@@ -7,7 +7,7 @@ import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -16,10 +16,12 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  BeforeToolExecuteEvent,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import {
+  legacyExecutionContext,
+  legacyStartingDecision,
+  type LegacyDecisionContext,
+} from '#/agent/toolExecutor/legacyHooks';
+import type { ToolStartingDecision } from '#/tool/executor';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -52,7 +54,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private readonly review: ExitPlanModeReview;
 
   constructor(
-    @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
+    @IAgentLoopService private readonly context: IAgentLoopService,
     @IHostEnvironment private readonly hostEnvironment: IHostEnvironment,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @IBlobStore private readonly blobs: IBlobStore,
@@ -88,60 +90,81 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
     this._register(new PlanModeInjection(reminder, this, this.context, agentState));
     this._register(this.registerPlanGuard(toolExecutor));
+    this._register(this.context.hooks.onDidFinishStep.register('plan-rejection-stop', (context, next) => {
+      for (const tool of context.tools) {
+        if (tool.toolCall.name !== 'ExitPlanMode') continue;
+        const text = tool.outcome.message.content
+          .map((part) => part.type === 'text' ? part.text : '')
+          .join('\n');
+        if (
+          text === 'Plan rejected by user. Plan mode deactivated.' ||
+          text === 'Plan rejected by user. Plan mode remains active.'
+        ) context.stopTurn = true;
+      }
+      return next();
+    }));
   }
 
   private registerPlanGuard(toolExecutor: IAgentToolExecutorService): IDisposable {
-    return toolExecutor.onBeforeExecuteTool((event) => this.guardToolExecution(event));
+    return toolExecutor.registerHook({
+      starting: (context) => this.guardToolExecution(context),
+    });
   }
 
-  private async guardToolExecution(event: BeforeToolExecuteEvent): Promise<void> {
-    const toolName = event.toolCall.name;
+  private async guardToolExecution(
+    context: LegacyDecisionContext,
+  ): Promise<ToolStartingDecision | void> {
+    const toolName = context.call.name;
     const plan = await this.status();
 
     if (toolName === 'ExitPlanMode') {
-      if (plan !== null) {
-        event.waitUntil(() => this.review.requestApproval(event));
+      if (plan === null) return undefined;
+      const decision = await this.review.requestApproval(legacyExecutionContext(context));
+      if (decision?.veto !== undefined || decision?.allow === true) {
+        return legacyStartingDecision(context, decision);
       }
-      return;
+      if (decision?.executionMetadata !== undefined) {
+        (context.context as { metadata?: unknown }).metadata = decision.executionMetadata;
+        return { skipPermitting: true };
+      }
+      return undefined;
     }
 
-    if (plan === null) {
-      return;
-    }
+    if (plan === null) return undefined;
 
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
-      if (target !== undefined && (await this.writesOnlyPlanFile(event, target))) {
-        event.allow();
-        return;
+      if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
+        return { skipPermitting: true };
       }
-      event.veto(
-        denyToolExecution(this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path))),
-      );
-      return;
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
+          this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
+        ),
+      });
     }
 
     if (toolName === 'TaskStop') {
-      event.veto(
-        denyToolExecution(
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'TaskStop is not available in plan mode. Call ExitPlanMode to exit plan mode before stopping a background task.',
           ),
         ),
-      );
-      return;
+      });
     }
 
     if (toolName === 'CronCreate' || toolName === 'CronDelete') {
-      event.veto(
-        denyToolExecution(
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(
             `${toolName} is not available in plan mode because it would mutate scheduled work that runs after plan exit. Call ExitPlanMode first.`,
           ),
         ),
-      );
-      return;
+      });
     }
+
+    return undefined;
   }
 
   private get isActive(): boolean {
@@ -276,10 +299,11 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async writesOnlyPlanFile(
-    context: ResolvedToolExecutionHookContext,
+    context: LegacyDecisionContext,
     target: PlanFileTarget,
   ): Promise<boolean> {
-    const writeAccesses = (context.execution.accesses ?? []).filter(
+    if (context.prepared.kind !== 'execute') return false;
+    const writeAccesses = (context.prepared.execution.accesses ?? []).filter(
       (access): access is ToolFileAccess =>
         access.kind === 'file' &&
         (access.operation === 'write' || access.operation === 'readwrite'),

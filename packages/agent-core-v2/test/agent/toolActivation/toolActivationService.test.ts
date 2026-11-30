@@ -15,8 +15,10 @@ import {
 } from '#/_base/di/scope';
 import { createServices } from '#/_base/di/test';
 import { IEventBus } from '#/app/event/eventBus';
+import { IFlagService } from '#/app/flag/flag';
 import { Emitter, Event } from '#/_base/event';
-import { IAgentProfileService, type ProfileData } from '#/agent/profile/profile';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
@@ -172,7 +174,7 @@ describe('AgentToolActivationService', () => {
     const ix = createServices(disposables, {
       strict: true,
       additionalServices: (reg) => {
-        reg.definePartialInstance(IAgentProfileService, {
+        reg.definePartialInstance(IAgentLoopService, {
           data: () => profileData as ProfileData,
         });
         reg.definePartialInstance(IEventBus, {
@@ -292,24 +294,25 @@ describe('AgentToolActivationService', () => {
     expect(alphaConstructions).toBe(0);
   });
 
-  it('withdraws Agent when process becomes unavailable and restores it later', async () => {
+  it('keeps Agent registered with the same identity when process availability changes', async () => {
     const agentOptions = savedContributions.find((record) => record.options.name === 'Agent')!.options;
     registerAgentToolService(IAgentStubTool, AgentStubTool, agentOptions);
     const ix = createActivationHost();
     const registry = ix.get(IAgentToolRegistryService);
     await ix.get(IAgentToolActivationService).activate();
-    expect(registry.resolve('Agent')).toBeInstanceOf(AgentStubTool);
+    const tool = registry.resolve('Agent');
+    expect(tool).toBeInstanceOf(AgentStubTool);
 
     environmentData.capabilities.delete('process');
     environmentChangeEmitter.fire();
-    expect(registry.resolve('Agent')).toBeUndefined();
+    expect(registry.resolve('Agent')).toBe(tool);
 
     environmentData.capabilities.add('process');
     environmentChangeEmitter.fire();
-    expect(registry.resolve('Agent')).toBeInstanceOf(AgentStubTool);
+    expect(registry.resolve('Agent')).toBe(tool);
   });
 
-  it('withdraws and restores only environment-bound tools on capability and status changes', async () => {
+  it('freezes environment-bound tool registrations on capability and status changes', async () => {
     registerAgentToolService(IAlphaTool, AlphaTool, {
       name: 'Alpha',
       requiredEnvironmentCapabilities: ['fs'],
@@ -322,27 +325,22 @@ describe('AgentToolActivationService', () => {
     const ix = createActivationHost();
     const registry = ix.get(IAgentToolRegistryService);
     await ix.get(IAgentToolActivationService).activate();
+    const before = registry.list();
+    const instances = before.map((info) => registry.resolve(info.name));
 
     environmentData.capabilities.delete('fs');
     environmentChangeEmitter.fire();
-    expect(registry.resolve('Alpha')).toBeUndefined();
-    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
-    expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
-
-    environmentData.capabilities.add('fs');
-    environmentChangeEmitter.fire();
-    expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
+    expect(registry.list()).toEqual(before);
 
     environmentData.available = false;
     environmentChangeEmitter.fire();
-    expect(registry.resolve('Alpha')).toBeUndefined();
-    expect(registry.resolve('Beta')).toBeUndefined();
-    expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+    expect(registry.list()).toEqual(before);
+    expect(before.every((info, index) => registry.resolve(info.name) === instances[index])).toBe(true);
 
     environmentData.available = true;
+    environmentData.capabilities.add('fs');
     environmentChangeEmitter.fire();
-    expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
-    expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+    expect(registry.list()).toEqual(before);
   });
 
   it('keeps environment-bound tools registered while the environment is unavailable but reconnectable', async () => {
@@ -536,7 +534,7 @@ describe('AgentToolActivationService', () => {
 
     function agentSeeds(extra: ScopeSeed = []): ScopeSeed {
       return [
-        [IAgentProfileService, { data: () => profileData as ProfileData }],
+        [IAgentLoopService, { data: () => profileData as ProfileData }],
         [IEventBus, { subscribe: () => toDisposable(() => {}) }],
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
         ...extra,
@@ -629,6 +627,66 @@ describe('AgentToolActivationService', () => {
       await agent.accessor.get(IAgentToolActivationService).activate();
       const registered = agent.accessor.get(IAgentToolRegistryService).list();
       expect(registered.map((tool) => tool.name)).toEqual([SELECT_TOOLS_TOOL_NAME]);
+      app.dispose();
+    });
+
+    it('dynamically registers and unregisters reconcileOnFlagChange contributions when flags change', async () => {
+      let flagEnabled = false;
+      const flagChangeEmitter = new Emitter<void>();
+      registerAgentToolService(IGammaTool, GammaTool, {
+        name: 'Gamma',
+        when: (accessor) => accessor.get(IFlagService).enabled('wait_for'),
+        reconcileOnFlagChange: true,
+      });
+
+      const app = createAppScope({
+        seeds: [
+          [
+            IFlagService,
+            {
+              _serviceBrand: undefined,
+              onDidChangeFlags: flagChangeEmitter.event,
+              enabled: (id: string) => id === 'wait_for' && flagEnabled,
+            } as unknown as IFlagService,
+          ],
+        ],
+      });
+      const session = app.createChild(LifecycleScope.Session, 'session', {
+        seeds: [
+          [
+            ISessionToolPolicyGate,
+            {
+              _serviceBrand: undefined,
+              get disabledTools() {
+                return gateData.disabledTools;
+              },
+              onDidChange: Event.None as Event<void>,
+            } satisfies ISessionToolPolicyGate,
+          ],
+        ],
+      });
+      const agent = session.createChild(LifecycleScope.Agent, 'agent', {
+        seeds: agentSeeds(),
+      });
+
+      const registry = agent.accessor.get(IAgentToolRegistryService);
+      await agent.accessor.get(IAgentToolActivationService).activate();
+      expect(registry.resolve('Gamma')).toBeUndefined();
+
+      flagEnabled = true;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+
+      flagEnabled = false;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeUndefined();
+      expect(registry.list().map((tool) => tool.name)).not.toContain('Gamma');
+
+      flagEnabled = true;
+      flagChangeEmitter.fire();
+      expect(registry.resolve('Gamma')).toBeInstanceOf(GammaTool);
+
+      flagChangeEmitter.dispose();
       app.dispose();
     });
   });

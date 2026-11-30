@@ -45,10 +45,10 @@ import {
 import { writeExportZip } from '#/app/sessionExport/zip';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type UnguardedSessionLifecycle } from '#/app/sessionManager/sessionManager';
-import { ISessionLifecycleService } from '#/workspace/sessionLifecycle/sessionLifecycle';
-import { IWorkspaceService } from '#/app/workspace/workspace';
+import { ISessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycle';
 import { Error2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 
 import { stubBootstrap } from '../bootstrap/stubs';
@@ -728,6 +728,56 @@ describe('sessionExport', () => {
       code: 'session.not_found',
       details: { sessionId: 'ses_missing' },
     } satisfies Partial<Error2>);
+
+    await mkdir(join(tmp, 'logs'), { recursive: true });
+    await writeFile(join(tmp, 'logs', 'kimi-code.log'), 'global log\n', 'utf8');
+    const fallbackZip = join(tmp, 'fallback-global.zip');
+    const fallbackResult = await ix.get(ISessionExportService).export({
+      sessionId: '',
+      outputPath: fallbackZip,
+      includeGlobalLog: true,
+      version: '1.0.0-test',
+    });
+    expect(fallbackResult.entries).toEqual(['manifest.json', 'logs/global/kimi-code.log']);
+  });
+
+  it('previews session files excluding file-history and resolves the latest main requestId', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-preview-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_live', 'ses_live');
+    await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
+    await mkdir(join(sessionDir, 'file-history'), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(join(sessionDir, 'file-history', 'blob-1'), 'secret\n', 'utf8');
+    await writeFile(join(sessionDir, 'agents', 'main', 'wire.jsonl'), '{}\n', 'utf8');
+    ix = createTestServices(tmp, {
+      summary: {
+        id: 'ses_live',
+        workspaceId: 'ws_live',
+        title: 'Live',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: false,
+      },
+      lifecycleHandle: liveSessionHandle({
+        meta: {
+          id: 'ses_live',
+          title: 'Live',
+          createdAt: 1,
+          updatedAt: 2,
+          archived: false,
+        },
+        sessionLog: stubLog(),
+        agentWire: { flush: async () => {} },
+        lastRequestId: 'req-turn-2',
+      }),
+    });
+
+    await expect(ix.get(ISessionExportService).preview!('ses_live')).resolves.toEqual({
+      sessionId: 'ses_live',
+      sessionDir,
+      files: ['agents/main/wire.jsonl', 'state.json'],
+      requestId: 'req-turn-2',
+    });
   });
 
   it('flushes live session and agent state before packaging', async () => {
@@ -847,6 +897,40 @@ describe('sessionExport', () => {
     ]);
   });
 
+  it('excludes session presence markers from both preview and exported archives', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_live', 'ses_presence');
+    await mkdir(join(sessionDir, 'presence'), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf-8');
+    await writeFile(
+      join(sessionDir, 'presence', '1234-marker.json'),
+      JSON.stringify({ version: 1, pid: 1234, hostname: 'secret-host.example.test', startedAt: 1 }),
+      'utf-8',
+    );
+    const outputPath = join(tmp, 'presence.zip');
+    ix = createTestServices(tmp, {
+      summary: {
+        id: 'ses_presence',
+        workspaceId: 'ws_live',
+        title: 'Presence test',
+        createdAt: 1,
+        updatedAt: 1,
+        archived: false,
+      },
+      lifecycleHandle: undefined,
+    });
+
+    const preview = await ix.get(ISessionExportService).preview?.('ses_presence');
+    const result = await ix.get(ISessionExportService).export({
+      sessionId: 'ses_presence',
+      outputPath,
+      version: '1.0.0-test',
+    });
+
+    expect(preview?.files).toEqual(['state.json']);
+    expect(result.entries).toEqual(['manifest.json', 'state.json']);
+  });
+
   function createTestServices(
     homeDir: string,
     options: {
@@ -890,6 +974,9 @@ function registerSessionExportServices(
     create: async () => {
       throw new Error('create should not be called by session export');
     },
+    move: async () => {
+      throw new Error('move should not be called by session export');
+    },
     resume: async () => options.lifecycleHandle,
     get: () => options.lifecycleHandle,
     status: async () => options.summary,
@@ -911,42 +998,6 @@ function registerSessionExportServices(
       throw new Error('createChild should not be called by session export');
     },
   });
-  reg.defineInstance(IWorkspaceService, {
-    _serviceBrand: undefined,
-    list: async () => [],
-    get: async (id) => ({
-      id,
-      root: `/workspaces/${id}`,
-      name: id,
-      kind: 'implicit',
-      additionalDirs: [],
-      createdAt: 1,
-      lastOpenedAt: 2,
-    }),
-    create: async (input) => ({
-      id: 'ws_created',
-      root: input.root,
-      name: 'created',
-      kind: 'implicit',
-      additionalDirs: [],
-      createdAt: 1,
-      lastOpenedAt: 2,
-    }),
-    createOrTouch: async (root) => ({
-      id: 'ws_created',
-      root,
-      name: 'created',
-      kind: 'implicit',
-      additionalDirs: [],
-      createdAt: 1,
-      lastOpenedAt: 2,
-    }),
-    touch: async () => undefined,
-    update: async () => undefined,
-    setPrimary: async () => undefined,
-    readProjectConfigDirs: async () => [],
-    delete: async () => {},
-  });
   reg.define(ISessionExportService, SessionExportService);
 }
 
@@ -954,6 +1005,7 @@ function liveSessionHandle(options: {
   readonly meta: SessionMeta;
   readonly sessionLog: LogService;
   readonly agentWire: Pick<ReturnType<typeof stubAgentWire>, 'flush'>;
+  readonly lastRequestId?: string;
 }): ISessionScopeHandle {
   const agentHandle = testAgentHandle(options.agentWire);
   const lifecycle = stubAgentLifecycle([agentHandle]);
@@ -964,6 +1016,18 @@ function liveSessionHandle(options: {
       [ISessionMetadata, stubSessionMetadata(options.meta)],
       [ILogService, options.sessionLog],
       [IAgentLifecycleService, lifecycle],
+      [
+        ISessionRequestAttributionService,
+        {
+          _serviceBrand: undefined,
+          of: () => ({ lastRequestId: options.lastRequestId }),
+          noteUserInput: () => {},
+          noteActiveRequest: () => {},
+          noteSubagentDispatch: () => ({}),
+          noteModel: () => {},
+          finishModelSteps: () => undefined,
+        } satisfies ISessionRequestAttributionService,
+      ],
     ]),
     dispose: () => {},
   };
@@ -996,6 +1060,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
   return {
     _serviceBrand: undefined,
     ready: Promise.resolve(),
+    effectiveCwd: meta.cwd ?? '',
     onDidChangeMetadata: noopEvent,
     read: async () => meta,
     update: async () => {},
@@ -1004,6 +1069,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
     setGeneratedTitleIfUncustomized: async () => false,
     setArchived: async () => {},
     registerAgent: async () => {},
+    unregisterAgent: async () => {},
   };
 }
 
