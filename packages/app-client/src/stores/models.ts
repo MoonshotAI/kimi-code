@@ -1,9 +1,9 @@
 
+import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { PROVIDER_PRESETS, safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
 
@@ -57,7 +57,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     if (catalogState.value === 'loading') return;
     catalogState.value = 'loading';
     try {
-      const items = await getKimiWebApi().listCatalogProviders();
+      const items = await getClientApi().listCatalogProviders();
       catalogProviders.value = items.filter((e) => PRESET_CATALOG_IDS.has(e.id));
       catalogState.value = 'ready';
     } catch {
@@ -194,7 +194,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     request.promise = (async (): Promise<boolean> => {
       let cancelled = false;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const list = await (options === undefined
           ? api.listSkills(sessionId)
           : api.listSkills(sessionId, options));
@@ -232,7 +232,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     request.promise = (async (): Promise<boolean> => {
       let cancelled = false;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const list = await (options === undefined
           ? api.listSkillsForWorkspace(workspaceId)
           : api.listSkillsForWorkspace(workspaceId, options));

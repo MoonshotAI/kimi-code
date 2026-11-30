@@ -1,4 +1,5 @@
 
+import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
@@ -46,7 +47,7 @@ import {
   type SessionUrlMode,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi, t } from '../client/deps';
+import { t } from '../client/deps';
 import { track } from '../contracts';
 import { sessionsStore } from './sessions';
 import { pinnedOrderStore } from './pinnedOrder';
@@ -460,7 +461,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     for (const id of unseen) requestedWorkspaceIds.add(id);
     const requestedAt = removalClock;
     try {
-      const list = await getKimiWebApi().listWorkspaces();
+      const list = await getClientApi().listWorkspaces();
       for (const { id } of list) requestedWorkspaceIds.delete(id);
       showRelistedWorkspaces(list, requestedAt);
       const known = new Set([...workspaces.value.map((w) => w.id), ...hiddenWorkspaceIds.value]);
@@ -538,7 +539,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   ): Promise<void> {
     const requestedAt = removalClock;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const [list, home] = await Promise.all([
         (trace?.('list', () => api.listWorkspaces()) ?? api.listWorkspaces()).catch(() => undefined),
         (trace?.('home', () => api.getFsHome()) ?? api.getFsHome()).catch(() => ({ home: '', recentRoots: [] })),
@@ -794,7 +795,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         ? createAttempt
         : { fingerprint, idempotencyKey: uuidv4() };
     createAttempt = attempt;
-    const api = getKimiWebApi();
+    const api = getClientApi();
     try {
       const ws = await api.addWorkspace({ root: trimmed, idempotencyKey: attempt.idempotencyKey });
       upsertWorkspacePreserveOrder(ws);
@@ -849,7 +850,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         : { fingerprint, idempotencyKey: uuidv4() };
     createAttempt = attempt;
     try {
-      const ws = await getKimiWebApi().addWorkspace({
+      const ws = await getClientApi().addWorkspace({
         root,
         name: input.name,
         additionalDirs: additionalDirs.length > 0 ? additionalDirs : undefined,
@@ -897,7 +898,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     const previousDirs = new Set((previousWorkspace?.additionalDirs ?? []).map(workspaceRootKey));
     const projectConfigDirs = new Set((input.projectConfigDirs ?? []).map(workspaceRootKey));
     try {
-      const ws = await getKimiWebApi().updateWorkspace(input.id, patch);
+      const ws = await getClientApi().updateWorkspace(input.id, patch);
       const overrides = loadWorkspaceNameOverridesById();
       if (input.id in overrides) {
         delete overrides[input.id];
@@ -944,7 +945,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   async function setWorkspacePrimary(input: { id: string; path: string }): Promise<boolean> {
     const previousWorkspace = workspaces.value.find((w) => w.id === input.id);
     try {
-      const ws = await getKimiWebApi().setWorkspacePrimary(input.id, input.path);
+      const ws = await getClientApi().setWorkspacePrimary(input.id, input.path);
       upsertWorkspacePreserveOrder(ws);
       if (workspaceRootsChanged(previousWorkspace, ws)) {
         workspacesHooks?.refreshWorkspaceSkills(ws, previousWorkspace);
@@ -987,7 +988,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     removalSettledAt.set(id, Number.POSITIVE_INFINITY);
     let removed = false;
     try {
-      await getKimiWebApi().deleteWorkspace(id);
+      await getClientApi().deleteWorkspace(id);
       removed = true;
       settleRemoval(id);
     } catch (err) {
@@ -1032,7 +1033,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setTrustLoading(workspaceId, true);
     request.promise = (async (): Promise<WorkspaceTrustResult> => {
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const { trusted } = options === undefined
           ? await api.getWorkspaceTrust(workspaceId)
           : await api.getWorkspaceTrust(workspaceId, options);
@@ -1061,7 +1062,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   async function trustWorkspace(workspaceId: string): Promise<WorkspaceTrustResult> {
     try {
-      const { trusted } = await getKimiWebApi().trustWorkspace(workspaceId);
+      const { trusted } = await getClientApi().trustWorkspace(workspaceId);
       trustInflight.delete(workspaceId);
       setTrustLoading(workspaceId, false);
       trustByWorkspaceId.value = { ...trustByWorkspaceId.value, [workspaceId]: trusted };

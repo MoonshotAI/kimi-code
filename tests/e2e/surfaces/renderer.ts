@@ -91,6 +91,7 @@ const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run comma
 const COMMAND_PROMPT = '$ ';
 const FEEDBACK_BOX = 'Explain why you are rejecting…';
 const MANUALLY_STOPPED = 'Manually stopped';
+const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const STEER_RECEIPT = /^(?:Unread|Read)$/;
@@ -484,12 +485,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async dismissQuestion(): Promise<void> {
     const card = await this.pendingQuestion('dismissQuestion()');
-    const dismissed = (await this.unansweredQuestions()).length;
+    const dismissed = await this.dismissedQuestions();
     const pressed = await card.getByRole('button', { name: DISMISS, exact: true }).last().elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`dismissQuestion() lost the question before it could dismiss it.\n${await this.describe()}`);
     await pressed.click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
-    await this.wait('the conversation to record that the question was dismissed', async () => ((await this.unansweredQuestions()).length > dismissed ? true : undefined));
+    await this.wait('the conversation to record that the question was dismissed', async () => ((await this.dismissedQuestions()) > dismissed ? true : undefined));
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -571,16 +572,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     if (await this.idle()) throw new Error(`stop() needs a running turn, but the product is idle.\n${await this.describe()}`);
     await this.press('stop()', 'Interrupt', this.interruptButton());
-    await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
-    const replied = (await this.turnItems().count()) > 0;
-    if (replied && (await this.stoppedMarks()) === 0) {
+    const replied = await this.wait('the turn to stop', async () => ((await this.idle()) ? (await this.turnItems().count()) > 0 : undefined));
+    if (replied && (await this.stoppedMarkOutcome()) === 'over') {
       throw new Error(`stop() did not interrupt the turn: it ended on its own before the stop took effect.\n${await this.describe()}`);
     }
   }
 
   async expectStopped(): Promise<void> {
-    const settled = await this.settle(`the ${JSON.stringify(MANUALLY_STOPPED)} mark of the latest turn`, async () => (await this.stoppedMarks()) > 0);
-    if (settled === 'over') {
+    if ((await this.stoppedMarkOutcome()) === 'over') {
       throw new Error(`expectStopped() found the latest turn ended without being stopped: it has no ${JSON.stringify(MANUALLY_STOPPED)} mark.\n${await this.describe()}`);
     }
   }
@@ -885,10 +884,18 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = (shown: readonly SessionBadge[]): boolean => (badge === 'none' ? shown.length === 0 : shown.includes(badge));
     let previous: string | undefined;
     const shown = await this.wait(`the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}`, async () => {
+      if ((await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) > 0) {
+        previous = undefined;
+        return undefined;
+      }
       const now = await marks();
       const reading = JSON.stringify(now);
       if (wanted(now)) return now;
-      const settled = reading === previous && (await this.idle()) && (await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) === 0;
+      if (!(await this.idle())) {
+        previous = undefined;
+        return undefined;
+      }
+      const settled = reading === previous;
       previous = reading;
       return settled ? now : undefined;
     });
@@ -1052,8 +1059,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.page.setViewportSize(viewport);
     let previous: string | undefined;
     await this.wait(`the message input, approval or question to settle inside a window ${viewport.width} pixels wide`, async () => {
+      if (!(await area.isVisible())) {
+        previous = undefined;
+        return undefined;
+      }
       const box = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
-      if (box === null || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
+      if (box === null || box.width <= 0 || box.height <= 0 || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
         previous = undefined;
         return undefined;
       }
@@ -1092,11 +1103,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async leavePlanMode(): Promise<void> {
     const armed = this.composer().locator('xpath=..').getByRole('button', { name: EXIT_MODE, exact: true });
-    if (await armed.isVisible()) {
+    const pill = this.page.getByRole('button', { name: PLAN_PILL, exact: true });
+    const shown = await this.wait(`the ${PLAN_PILL} mode controls to become visible`, async () => {
+      if (await armed.isVisible()) return 'armed' as const;
+      if (await pill.isVisible()) return 'panel' as const;
+      return undefined;
+    });
+    if (shown === 'armed') {
       await this.press('setPlanMode()', EXIT_MODE, armed);
       return;
     }
-    await this.press('setPlanMode()', `the ${PLAN_PILL} pill`, this.page.getByRole('button', { name: PLAN_PILL, exact: true }));
+    await this.press('setPlanMode()', `the ${PLAN_PILL} pill`, pill);
     const exit = this.page.getByRole('button', { name: EXIT_MODE, exact: true });
     await this.press('setPlanMode()', EXIT_MODE, exit);
     await this.wait(`the plan panel to drop its ${EXIT_MODE} button`, async () => ((await exit.count()) === 0 ? true : undefined));
@@ -1255,6 +1272,26 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.turnItems().locator(STATE).filter({ hasText: MANUALLY_STOPPED }).count();
   }
 
+  private async stoppedMarkOutcome(): Promise<'found' | 'over'> {
+    let previous: string | undefined;
+    let quietSince = 0;
+    return this.wait(`the ${JSON.stringify(MANUALLY_STOPPED)} mark of the latest turn`, async () => {
+      if ((await this.stoppedMarks()) > 0) return 'found';
+      const items = this.turnItems();
+      if (!(await this.idle()) || (await items.locator(`${STATE}[aria-label="running"]${SHOWN}`).count()) > 0) {
+        previous = undefined;
+        return undefined;
+      }
+      const shown = (await items.allTextContents()).join('\n');
+      if (shown !== previous) {
+        previous = shown;
+        quietSince = Date.now();
+        return undefined;
+      }
+      return Date.now() - quietSince >= STOP_MARK_QUIET_MS ? 'over' : undefined;
+    });
+  }
+
   private async stopWhileAsking(): Promise<void> {
     const rejections = await this.turnItems().getByText(REJECTION_NOTICE).count();
     await this.press('stop()', 'Minimize', this.minimizeButton());
@@ -1267,7 +1304,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.turnItems().getByText(REJECTION_NOTICE).count()) > rejections) {
       throw new Error(`stop() was meant to leave the approval unanswered, but the approval was rejected.\n${await this.describe()}`);
     }
-    if ((await this.stoppedMarks()) === 0) {
+    if ((await this.stoppedMarkOutcome()) === 'over') {
       throw new Error(`stop() folded the approval away and pressed Esc twice, but the turn ended without being stopped.\n${await this.describe()}`);
     }
   }
@@ -1497,7 +1534,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async collectedAnswers(answer: string): Promise<number> {
+    await this.unfoldGroups();
     return (await this.askedAnswers()).filter((row) => row.answer === answer).length;
+  }
+
+  private async dismissedQuestions(): Promise<number> {
+    await this.unfoldGroups();
+    return (await this.unansweredQuestions()).length;
   }
 
   private async unansweredQuestions(): Promise<string[]> {
