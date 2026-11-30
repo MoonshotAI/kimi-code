@@ -247,7 +247,7 @@ importers:
         specifier: 4.3.1
         version: 4.3.1
       tar:
-        specifier: 7.5.19
+        specifier: ^7.5.13
         version: 7.5.19
       tsdown:
         specifier: 0.22.0
@@ -788,7 +788,7 @@ importers:
         version: 2.8.9
       tar:
         specifier: ^7.5.13
-        version: 7.5.13
+        version: 7.5.19
       ulid:
         specifier: ^3.0.1
         version: 3.0.2
