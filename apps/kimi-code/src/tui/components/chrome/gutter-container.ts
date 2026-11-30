@@ -72,8 +72,12 @@ export class GutterContainer extends Container {
     return undefined;
   }
 
-  selectionExclusions() {
-    return [{ start: 0, end: this.leftPad }];
+  selectionExclusions(width: number) {
+    const exclusions = [{ start: 0, end: this.leftPad }];
+    if (this.rightPad > 0) {
+      exclusions.push({ start: Math.max(0, width - this.rightPad), end: width });
+    }
+    return exclusions;
   }
 
   override render(width: number): string[] {

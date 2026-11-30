@@ -152,7 +152,11 @@ export function toolTranscriptGutterWidths(lines: readonly TuiRenderLine[]): num
   const widths: number[] = [];
   for (const key of Object.keys(lines)) {
     const index = Number(key);
-    widths[index] = lines[index]!.selectionExclusions?.find((range) => range.start === 0)?.end ?? 0;
+    const line = lines[index]!;
+    const width = visibleWidth(line.text);
+    widths[index] = line.selectionExclusions?.find((range) =>
+      range.start === 0 && (width === 0 || range.end < width)
+    )?.end ?? 0;
   }
   return widths;
 }

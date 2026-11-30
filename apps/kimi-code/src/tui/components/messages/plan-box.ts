@@ -6,6 +6,7 @@ import {
   RENDER_LINES,
   renderComponentLines,
   renderLineTexts,
+  stripTerminalSequences,
   textRenderLine,
   truncateRenderLine,
   truncateToWidth,
@@ -94,7 +95,10 @@ export class PlanBoxComponent implements Component {
     for (const raw of rawLines) {
       const prefixed = decorateRenderLine(raw, indent + paint('│') + ' ');
       const pad = Math.max(0, contentWidth - visibleWidth(raw.text));
-      const contentEnd = visibleWidth(prefixed.text);
+      const contentEnd =
+        visibleWidth(prefixed.text) -
+        visibleWidth(raw.text) +
+        Math.max(1, visibleWidth(stripTerminalSequences(raw.text).trimEnd()));
       const text = truncateToWidth(prefixed.text + ' '.repeat(pad) + ' ' + paint('│'), safeWidth, '…');
       lines.push(
         withRenderLineSelectionExclusions(withRenderLineText(prefixed, text), [

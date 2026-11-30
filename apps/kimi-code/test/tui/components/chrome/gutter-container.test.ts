@@ -1,4 +1,4 @@
-import type { Component, TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { renderComponentLines, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, vi } from 'vitest';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
@@ -99,6 +99,27 @@ describe('GutterContainer', () => {
     c.addChild(new FakeChild(seenWidth));
     c.render(20);
     expect(seenWidth).toHaveBeenCalledWith(15);
+  });
+
+  it('excludes left and right padding from selections', () => {
+    const c = new GutterContainer(2, 3);
+    c.addChild(new FakeChild(() => ['hello']));
+    expect(renderComponentLines(c, 20)[0]?.selectionExclusions).toEqual([
+      { start: 0, end: 2 },
+      { start: 17, end: 20 },
+    ]);
+  });
+
+  it('omits the right selection exclusion when right padding is zero', () => {
+    const c = new GutterContainer(2, 0);
+    c.addChild(new FakeChild(() => ['hello']));
+    expect(renderComponentLines(c, 20)[0]?.selectionExclusions).toEqual([{ start: 0, end: 2 }]);
+  });
+
+  it('clamps the right selection exclusion at narrow widths', () => {
+    const c = new GutterContainer(5, 5);
+    c.addChild(new FakeChild(() => ['x']));
+    expect(renderComponentLines(c, 2)[0]?.selectionExclusions).toEqual([{ start: 0, end: 5 }]);
   });
 
   it('clamps inner width to at least 1 when gutters would otherwise consume it', () => {

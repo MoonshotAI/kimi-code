@@ -1274,6 +1274,26 @@ describe('ToolCallComponent', () => {
     expect(after).not.toContain('/tmp/refactor.md');
   });
 
+  it('preserves fully excluded Plan frame rows in transcript layout', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_exit_frame_rows', name: 'ExitPlanMode', args: { plan: '# Plan\n\nshort\n\nnext' } },
+      undefined,
+    );
+    const lines = flattenTranscriptRow(component.renderTranscriptRow(60), 60).map((line) => strip(line.text));
+    expect(lines).toHaveLength(9);
+    const frames = [
+      [2, '┐'],
+      [4, '│'],
+      [6, '│'],
+      [8, '┘'],
+    ] as const;
+    for (const [index, suffix] of frames) {
+      expect(visibleWidth(lines[index]!)).toBe(60);
+      expect(lines[index]?.at(-1)).toBe(suffix);
+    }
+    component.dispose();
+  });
+
   it('renders the full plan preview', () => {
     const longPlan = `# Refactor session\n\n${Array.from({ length: 40 }, (_, i) => `- step ${String(i + 1)}`).join('\n')}`;
     const component = new ToolCallComponent(

@@ -3,6 +3,7 @@ import {
   Text,
   VStack,
   ScrollView,
+  sliceByColumn,
   type Component,
   type Focusable,
   type TuiMouseEvent,
@@ -712,6 +713,67 @@ describe('fullscreen layout', () => {
     const plan = new PlanBoxComponent(source, createMarkdownTheme(), darkColors.success);
 
     await expectComponentCopyGestures(plan, 24, source, logicalLineRange, 'S');
+  });
+
+  it('keeps Plan virtual padding out of dragged selection highlights', async () => {
+    clipboardText.copyTextToClipboard.mockClear();
+    const source = [
+      '# Plan',
+      '',
+      'short',
+      '',
+      '中文',
+      '',
+      ...Array.from({ length: 40 }, (_, index) => `step ${String(index + 1)}`),
+    ].join('\n');
+    const tool = new ToolCallComponent({ id: 'plan-selection-padding', name: 'ExitPlanMode', args: {} }, undefined);
+    tool.setPlanInfo({ plan: source });
+    const { state, vt } = await mountFullscreen();
+    try {
+      groupTranscript(state);
+      state.transcriptContainer.addChild(tool);
+      const alt = state.ui as TuiAltScreen;
+      alt.setCopyOnSelect(false);
+      alt.renderNow();
+      alt.scrollToTop();
+      await vt.waitForRender();
+      vt.sendInput(`\u001B[<35;${WIDTH};2M`);
+      await vt.waitForRender();
+      const rows = screenRows(vt);
+      const firstRow = rows.findIndex((row) => row.includes('Current plan'));
+      const planTopRow = rows.findIndex((row) => row.includes('┌'));
+      const shortRow = rows.findIndex((row) => row.includes('short'));
+      const blankRow = shortRow + 1;
+      const lastRow = rows.findIndex((row) => row.includes('中文'));
+      expect(firstRow).toBeGreaterThanOrEqual(0);
+      expect(planTopRow).toBeGreaterThan(firstRow);
+      expect(shortRow).toBeGreaterThan(planTopRow);
+      expect(lastRow).toBeGreaterThan(blankRow);
+      const firstColumn = rows[firstRow]!.indexOf('Current plan');
+      const rightBorderColumn = rows[shortRow]!.lastIndexOf('│', WIDTH - 2);
+      expect(rightBorderColumn).toBeGreaterThan(0);
+      expect(sliceByColumn(rows[planTopRow]!, rightBorderColumn, 1, true)).toBe('┐');
+      expect(sliceByColumn(rows[blankRow]!, rightBorderColumn, 1, true)).toBe('│');
+
+      vt.sendInput(`\u001B[<0;${firstColumn + 1};${firstRow + 1}M`);
+      vt.sendInput(`\u001B[<32;${WIDTH};${lastRow + 1}M`);
+      vt.sendInput(`\u001B[<0;${WIDTH};${lastRow + 1}m`);
+      await vt.waitForRender();
+
+      const lines = alt.getScreenLines();
+      expect(sliceByColumn(stripAnsi(lines[planTopRow]!), rightBorderColumn, 1, true)).toBe('┐');
+      expect(sliceByColumn(stripAnsi(lines[blankRow]!), rightBorderColumn, 1, true)).toBe('│');
+      expect(highlightedText(lines[shortRow]!)).toEqual(['short']);
+      expect(highlightedText(lines[blankRow]!)).toEqual([' ']);
+      expect(highlightedText(lines[lastRow]!)).toEqual(['中文']);
+      expect(await alt.copyActiveSelectionToClipboard()).toBe(true);
+      const copied = clipboardText.copyTextToClipboard.mock.calls.at(-1)?.[0];
+      expect(copied).toContain('short\n\n中文');
+      expect(copied).not.toMatch(/[│┃]/u);
+    } finally {
+      tool.dispose();
+      state.ui.stop();
+    }
   });
 
   it('copies a Worktree logical line without visual wrapping or generated indentation', async () => {
