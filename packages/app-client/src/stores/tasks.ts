@@ -10,6 +10,11 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
   const tasksBySession = ref<Record<string, Record<string, readonly SessionTask[]>>>({});
   const pendingTaskCancellations = ref<Record<string, true>>({});
   const pendingTaskDetachments = ref<Record<string, true>>({});
+  const actionGenerationBySession = new Map<string, number>();
+
+  function actionGeneration(sessionId: string): number {
+    return actionGenerationBySession.get(sessionId) ?? 0;
+  }
 
   function tasksOf(sessionId: string, agentId: string): readonly SessionTask[] {
     return tasksBySession.value[sessionId]?.[agentId] ?? NO_TASKS;
@@ -41,6 +46,7 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
   }
 
   function $resetSession(sessionId: string): void {
+    actionGenerationBySession.set(sessionId, actionGeneration(sessionId) + 1);
     const sessionTasks = Object.values(tasksBySession.value[sessionId] ?? {}).flat();
     const taskIds = new Set(sessionTasks.map((task) => task.taskId));
     const toolCallIds = new Set(
@@ -70,6 +76,7 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
     tasksOf,
     replaceRunningTasks,
     upsertTask,
+    actionGeneration,
     $resetSession,
     resetTasks,
   };

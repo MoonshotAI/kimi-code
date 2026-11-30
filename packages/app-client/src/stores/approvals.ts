@@ -10,6 +10,11 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
   const pendingApprovalActions = ref<Record<string, true>>({});
   const answeredApprovalsBySession = ref<Record<string, Record<string, true>>>({});
   const pendingQuestionActions = ref<Record<string, 'answer' | 'dismiss'>>({});
+  const actionGenerationBySession = new Map<string, number>();
+
+  function actionGeneration(sessionId: string): number {
+    return actionGenerationBySession.get(sessionId) ?? 0;
+  }
 
   function applyApprovalsDiff(next: Record<string, AppApprovalRequest[]>): void {
     applyRecordDiff(approvalsBySession.value, next);
@@ -71,6 +76,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
   }
 
   function $resetSession(sessionId: string): void {
+    actionGenerationBySession.set(sessionId, actionGeneration(sessionId) + 1);
     const approvalIds = new Set((approvalsBySession.value[sessionId] ?? []).map((a) => a.approvalId));
     const questionIds = new Set((questionsBySession.value[sessionId] ?? []).map((q) => q.questionId));
     for (const id of Object.keys(pendingApprovalActions.value)) {
@@ -99,6 +105,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     markApprovalAnswered,
     clearApprovalAnswered,
     isApprovalAnswered,
+    actionGeneration,
     $resetSession,
   };
 });

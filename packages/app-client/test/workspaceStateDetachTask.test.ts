@@ -79,6 +79,32 @@ describe('detachTask', () => {
     await actions.detachTask('call-1');
     expect(pushOperationFailure).toHaveBeenCalledOnce();
   });
+
+  it('keeps a post-reset detach pending when the pre-reset detach settles', async () => {
+    tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1' }));
+    let resolveFirst!: (value: TaskCommandResult) => void;
+    let resolveSecond!: (value: TaskCommandResult) => void;
+    connection.backgroundTask
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
+    const actions = useTaskActions();
+
+    const first = actions.detachTask('call-1');
+    tasksStore().$resetSession('s1');
+    tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1' }));
+    const second = actions.detachTask('call-1');
+
+    resolveFirst({ code: 0 });
+    await first;
+
+    expect(tasksStore().pendingTaskDetachments['call-1']).toBe(true);
+    await actions.detachTask('call-1');
+    expect(connection.backgroundTask).toHaveBeenCalledTimes(2);
+
+    resolveSecond({ code: 0 });
+    await second;
+    expect(tasksStore().pendingTaskDetachments['call-1']).toBeUndefined();
+  });
 });
 
 describe('task list replacement', () => {

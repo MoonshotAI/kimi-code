@@ -1014,6 +1014,33 @@ describe('useApprovalActions — respondQuestion', () => {
     await first;
     expect(approvalsStore().questionsBySession['sess_1']).toEqual([]);
   });
+
+  it('keeps a post-reset submission pending when the pre-reset respond settles', async () => {
+    let resolveFirst!: (value: InteractionRespondResult) => void;
+    let resolveSecond!: (value: InteractionRespondResult) => void;
+    apiMock.respondQuestion
+      .mockReturnValueOnce(new Promise<InteractionRespondResult>((r) => { resolveFirst = r; }))
+      .mockReturnValueOnce(new Promise<InteractionRespondResult>((r) => { resolveSecond = r; }));
+    createState();
+    approvalsStore().setSessionQuestions('sess_1', [questionRequest('q_1')]);
+    const actions = useApprovalActions();
+
+    const first = actions.respondQuestion('q_1', response);
+    approvalsStore().$resetSession('sess_1');
+    approvalsStore().setSessionQuestions('sess_1', [questionRequest('q_1')]);
+    const second = actions.respondQuestion('q_1', response);
+
+    resolveFirst({ outcome: 'approved', endedAt: '2026-01-01T00:00:00.000Z' });
+    await first;
+
+    expect(approvalsStore().pendingQuestionActions['q_1']).toBe('answer');
+    await actions.respondQuestion('q_1', response);
+    expect(apiMock.respondQuestion).toHaveBeenCalledTimes(2);
+
+    resolveSecond({ outcome: 'approved', endedAt: '2026-01-01T00:00:00.000Z' });
+    await second;
+    expect(approvalsStore().pendingQuestionActions['q_1']).toBeUndefined();
+  });
 });
 
 describe('useApprovalActions — respondApproval', () => {
@@ -1034,6 +1061,34 @@ describe('useApprovalActions — respondApproval', () => {
     expect(apiMock.respondApproval).toHaveBeenCalledOnce();
     expect(approvalsStore().approvalsBySession['sess_1']).toEqual([]);
     expect(pushFailureSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not roll back a post-reset submission when the pre-reset respond fails', async () => {
+    let rejectFirst!: (reason: unknown) => void;
+    let resolveSecond!: (value: InteractionRespondResult) => void;
+    apiMock.respondApproval
+      .mockReturnValueOnce(new Promise<InteractionRespondResult>((_r, rej) => { rejectFirst = rej; }))
+      .mockReturnValueOnce(new Promise<InteractionRespondResult>((r) => { resolveSecond = r; }));
+    createState();
+    approvalsStore().setSessionApprovals('sess_1', [approvalRequest('a_1')]);
+    const actions = useApprovalActions();
+
+    const first = actions.respondApproval('a_1', { decision: 'approved' });
+    approvalsStore().$resetSession('sess_1');
+    approvalsStore().setSessionApprovals('sess_1', [approvalRequest('a_1')]);
+    const second = actions.respondApproval('a_1', { decision: 'approved' });
+
+    rejectFirst(new DaemonApiError({ code: 50001, msg: 'boom', requestId: 'r' }));
+    await first;
+
+    expect(approvalsStore().pendingApprovalActions['a_1']).toBe(true);
+    expect(approvalsStore().isApprovalAnswered('sess_1', 'a_1')).toBe(true);
+    await actions.respondApproval('a_1', { decision: 'approved' });
+    expect(apiMock.respondApproval).toHaveBeenCalledTimes(2);
+
+    resolveSecond({ outcome: 'approved', endedAt: '2026-01-01T00:00:00.000Z' });
+    await second;
+    expect(approvalsStore().pendingApprovalActions['a_1']).toBeUndefined();
   });
 });
 
