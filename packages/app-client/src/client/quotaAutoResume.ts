@@ -97,6 +97,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   const withLock = host.withLock ?? withSchedulerLock;
   let pending: PendingResume | undefined;
   let running: PendingResume | undefined;
+  const checkingSessions = new Map<string, number>();
+  let checkSeq = 0;
   let ticker: ReturnType<typeof setInterval> | undefined;
   let consumedResetAtMs: number[] = [];
   let lastNullResetAtMs: number | undefined;
@@ -302,11 +304,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }, Math.max(0, dueAtMs - now()));
   }
 
-  async function refreshSchedule(task: PendingResume): Promise<void> {
+  async function refreshSchedule(task: PendingResume, opts: { managedVerified?: boolean } = {}): Promise<void> {
     if (!isCurrent(task) || task.refreshing) return;
     task.refreshing = true;
     try {
-      if (!(await host.isManagedKimiSession(task.sessionId))) {
+      if (opts.managedVerified !== true && !(await host.isManagedKimiSession(task.sessionId))) {
         dropPending(task);
         return;
       }
@@ -345,7 +347,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         dropPending(task);
         return;
       }
-      scheduleAt(task, new Date(resetAtMs).toISOString(), resetAtMs, Math.max(currentNow + jitterMs(), resetAtMs + jitterMs()));
+      const dueAtMs = Math.min(
+        Math.max(currentNow, resetAtMs) + jitterMs(),
+        resetAtMs + QUOTA_AUTO_RESUME_GRACE_MS,
+      );
+      scheduleAt(task, new Date(resetAtMs).toISOString(), resetAtMs, dueAtMs);
     } catch {
       if (isCurrent(task)) scheduleFallbackPoll(task);
     } finally {
@@ -468,35 +474,53 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function handleTurnFailed(sessionId: string, failedTurnId: string, error: ConversationError | undefined): void {
     if (!host.enabled() || pending !== undefined || running !== undefined) return;
     if (!isManagedQuotaError(error)) return;
-    const task: PendingResume = {
-      sessionId,
-      failedTurnId,
-      promptId: stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`),
-      failedAt: now(),
-      resetAt: null,
-      resetAtMs: null,
-      recoveredAtMs: undefined,
-      dueAtMs: null,
-      pollDueAtMs: null,
-      pollAttempt: 0,
-      retryAttempt: 0,
-      refreshing: false,
-      cancelled: false,
-      timer: undefined,
-    };
-    pending = task;
-    startWatchdog();
+    const failedAt = now();
+    const token = (checkSeq += 1);
+    checkingSessions.set(sessionId, token);
     void (async () => {
+      let managed = false;
+      let lookupFailed = false;
+      try {
+        managed = await host.isManagedKimiSession(sessionId);
+      } catch {
+        lookupFailed = true;
+      }
+      if (checkingSessions.get(sessionId) !== token) return;
+      checkingSessions.delete(sessionId);
+      if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) return;
+      const task: PendingResume = {
+        sessionId,
+        failedTurnId,
+        promptId: stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`),
+        failedAt,
+        resetAt: null,
+        resetAtMs: null,
+        recoveredAtMs: undefined,
+        dueAtMs: null,
+        pollDueAtMs: null,
+        pollAttempt: 0,
+        retryAttempt: 0,
+        refreshing: false,
+        cancelled: false,
+        timer: undefined,
+      };
+      pending = task;
+      startWatchdog();
       if (!(await claimReservation(task))) {
         if (isCurrent(task)) dropPending(task, { release: false });
         return;
       }
       if (!isCurrent(task)) return;
-      await refreshSchedule(task);
+      if (lookupFailed) {
+        scheduleFallbackPoll(task);
+        return;
+      }
+      await refreshSchedule(task, { managedVerified: true });
     })();
   }
 
   function cancelSession(sessionId: string): void {
+    checkingSessions.delete(sessionId);
     if (pending?.sessionId === sessionId) dropPending(pending);
     if (running?.sessionId === sessionId) {
       running.cancelled = true;
@@ -505,6 +529,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function clearAll(): void {
+    checkingSessions.clear();
     if (pending !== undefined) dropPending(pending);
     if (running !== undefined) {
       running.cancelled = true;

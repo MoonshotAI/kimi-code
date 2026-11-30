@@ -145,6 +145,58 @@ describe('createQuotaAutoResume', () => {
     rig.controller.handleTurnFailed('s1', 't1', { code: 'provider.api_error', status_code: 500, message: 'boom' });
     await flushAsync();
     expect(rig.getUsage).not.toHaveBeenCalled();
+    expect(rig.controller.hasPending()).toBe(false);
+  });
+
+  it('admits a managed quota failure arriving while a custom-provider generic 429 is still being verified', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let resolveCustomManaged!: (value: boolean) => void;
+    const rig = controllerRig({
+      managed: (sessionId) => {
+        if (sessionId !== 'custom') return true;
+        return new Promise<boolean>((resolve) => {
+          resolveCustomManaged = resolve;
+        });
+      },
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+    });
+    const generic429: ConversationError = {
+      code: 'provider.api_error',
+      name: 'APIProviderQuotaExhaustedError',
+      status_code: 429,
+      message: 'quota exhausted',
+    };
+    rig.controller.handleTurnFailed('custom', 't-custom', generic429);
+    rig.controller.handleTurnFailed('kimi', 't-kimi', generic429);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    resolveCustomManaged(false);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.submitResume).toHaveBeenCalledWith('kimi', {
+      turnId: 't-kimi',
+      resetAt,
+      promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
+    });
+  });
+
+  it('does not arm if the session is cancelled while provider eligibility is still resolving', async () => {
+    let resolveManaged!: (value: boolean) => void;
+    const rig = controllerRig({
+      managed: () => new Promise<boolean>((resolve) => {
+        resolveManaged = resolve;
+      }),
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    rig.controller.cancelSession('s1');
+    resolveManaged(true);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.getUsage).not.toHaveBeenCalled();
   });
 
   it('fires once after the 5h resetAt plus jitter', async () => {
@@ -402,6 +454,40 @@ describe('createQuotaAutoResume', () => {
     vi.setSystemTime(BASE_MS + 60 * 60 * 1000 + 10 * 60 * 1000);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(awake.submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps catch-up jitter within the remaining 30-minute reset grace window', async () => {
+    const resetAtMs = BASE_MS + 60 * 60 * 1000;
+    const resetAt = new Date(resetAtMs).toISOString();
+    let resolveUsage!: (value: ManagedQuotaResult) => void;
+    const usageReady = new Promise<ManagedQuotaResult>((resolve) => {
+      resolveUsage = resolve;
+    });
+    let markUsageStarted!: () => void;
+    const usageStarted = new Promise<void>((resolve) => {
+      markUsageStarted = resolve;
+    });
+    const rig = controllerRig();
+    rig.getUsage.mockImplementationOnce(async () => {
+      markUsageStarted();
+      return usageReady;
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await usageStarted;
+    vi.setSystemTime(resetAtMs + QUOTA_AUTO_RESUME_GRACE_MS - 2_000);
+    resolveUsage(quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(rig.submitResume).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.submitResume).toHaveBeenCalledWith('s1', {
+      turnId: 't1',
+      resetAt,
+      promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
+    });
   });
 
   it('skips submission when the session is busy before firing', async () => {
