@@ -2391,6 +2391,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
+  if (opening) void client.refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeCtxCard();
@@ -3013,6 +3014,7 @@ const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
+let menuAnchorModelId: string | undefined;
 let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
@@ -3040,6 +3042,13 @@ const menuProviders = computed(() =>
   orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t) })),
 );
 
+function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: string | undefined): void {
+  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], anchorModelId);
+  providerModelsSnapshot.value = menuProvider.value
+    ? providerModelsForMenu(catalog, menuProvider.value, anchorModelId)
+    : [];
+}
+
 function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
   menuOpenedSessionId = sessionId.value;
@@ -3052,14 +3061,25 @@ function prepareModelMenu(targetSid?: string): void {
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
     : status.value?.modelId;
   const initialModel = catalog.find((model) => model.id === initialModelId);
+  menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
-  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], initialModelId);
-  providerModelsSnapshot.value = menuProvider.value
-    ? providerModelsForMenu(catalog, menuProvider.value, initialModelId)
-    : [];
+  syncModelMenuSnapshots(catalog, initialModelId);
 }
+
+watch(models, (catalog) => {
+  if (!dropdownOpen.value) return;
+  const nextCatalog = catalog ?? [];
+  if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
+    menuProvider.value =
+      nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
+      currentProvider.value ||
+      orderedModelProviders(nextCatalog)[0] ||
+      '';
+  }
+  syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
+});
 
 const menuEffortDescriptions = computed<Record<string, string>>(() => {
   if (menuModel.value?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return {};

@@ -16,24 +16,11 @@ const clientState = vi.hoisted(() => ({
   }),
   setSessionModel: vi.fn(),
   setThinking: vi.fn(),
+  refreshAllProviders: vi.fn(async () => {}),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const vue = await import('vue');
-  clientState.activeSessionId = vue.ref<string | null>('sess-1');
-  clientState.working = vue.ref(true);
-  clientState.status = vue.ref<ConversationStatus | null>({
-    connected: true,
-    model: 'GPT-6.1 Sol',
-    modelId: 'gpt-6.1-sol',
-    permission: 'yolo',
-    ctxUsed: 76200,
-    ctxMax: 262144,
-  });
-  clientState.thinking = vue.ref('max');
-  clientState.recentModelIds = vue.ref<string[]>([]);
-  clientState.models = vue.ref<AppModel[]>([
+function defaultModels(): AppModel[] {
+  return [
     {
       id: 'gpt-6-astra',
       provider: 'openai',
@@ -54,7 +41,25 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       supportEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       defaultEffort: 'max',
     },
-  ]);
+  ];
+}
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>('sess-1');
+  clientState.working = vue.ref(true);
+  clientState.status = vue.ref<ConversationStatus | null>({
+    connected: true,
+    model: 'GPT-6.1 Sol',
+    modelId: 'gpt-6.1-sol',
+    permission: 'yolo',
+    ctxUsed: 76200,
+    ctxMax: 262144,
+  });
+  clientState.thinking = vue.ref('max');
+  clientState.recentModelIds = vue.ref<string[]>([]);
+  clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -94,6 +99,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       setPermission: vi.fn(),
       selectModel: clientState.selectModel,
       setSessionModel: clientState.setSessionModel,
+      refreshAllProviders: clientState.refreshAllProviders,
     }),
     getKimiWebApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
@@ -148,6 +154,7 @@ beforeAll(async () => {
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   isMobileViewport = true;
+  clientState.models!.value = defaultModels();
   clientState.recentModelIds!.value = [];
   menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 390, permHeight: 180, ctxWidth: 268, ctxHeight: 210 };
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
@@ -285,6 +292,63 @@ describe('Composer recent model menu', () => {
     clientState.selectModel.mockClear();
     clientState.setSessionModel.mockClear();
     clientState.setThinking.mockClear();
+    clientState.refreshAllProviders.mockReset();
+    clientState.refreshAllProviders.mockResolvedValue(undefined);
+  });
+
+  it('refreshes providers on every open without blocking and updates the open menu with refreshed models', async () => {
+    await mountComposer(1200, 820);
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.model-dropdown')).not.toBeNull();
+    const providerRows = (): string[] =>
+      [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row .mqm-name')].map(
+        (el) => el.textContent?.trim() ?? '',
+      );
+    expect(providerRows()).toEqual(['GPT-6.1 Sol', 'GPT-6 Astra']);
+
+    host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.click();
+    await nextTick();
+
+    clientState.models!.value = [
+      ...clientState.models!.value,
+      {
+        id: 'gpt-6.2-nova',
+        provider: 'openai',
+        model: 'gpt-6.2-nova',
+        displayName: 'GPT-6.2 Nova',
+        maxContextSize: 262144,
+        capabilities: ['thinking'],
+        supportEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'high',
+      },
+    ];
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    expect(providerRows()).toEqual(['GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-6.2 Nova']);
+    expect(
+      host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.getAttribute('aria-checked'),
+    ).toBe('true');
+
+    modelPill.click();
+    await nextTick();
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(1);
+
+    clientState.refreshAllProviders.mockResolvedValue(undefined);
+    modelPill.click();
+    await nextTick();
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(2);
   });
 
   it('stages model and effort clicks without applying them, freezes row order, and commits on outside click', async () => {
