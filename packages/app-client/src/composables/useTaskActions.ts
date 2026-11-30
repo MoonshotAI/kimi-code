@@ -31,16 +31,15 @@ export function useTaskActions() {
   async function cancelTask(taskId: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    if (tasks.pendingTaskCancellations[taskId]) return;
+    if (!tasks.beginTaskCancellation(sid, taskId)) return;
     const generation = tasks.actionGeneration(sid);
-    tasks.pendingTaskCancellations[taskId] = true;
     try {
       await runTaskCommand('cancelTask', sid, (connection) =>
         connection.stopTask(sid, MAIN_AGENT_ID, taskId),
       );
     } finally {
       if (tasks.actionGeneration(sid) === generation) {
-        delete tasks.pendingTaskCancellations[taskId];
+        tasks.endTaskCancellation(taskId);
       }
     }
   }
@@ -53,15 +52,15 @@ export function useTaskActions() {
       (task) => task.parentToolCallId === toolCallId && task.state === 'running' && !task.detached,
     );
     if (target === undefined) return;
+    if (!tasks.beginTaskDetachment(sid, toolCallId)) return;
     const generation = tasks.actionGeneration(sid);
-    tasks.pendingTaskDetachments[toolCallId] = true;
     try {
       await runTaskCommand('detachTask', sid, (connection) =>
         connection.backgroundTask(sid, MAIN_AGENT_ID, target.taskId),
       );
     } finally {
       if (tasks.actionGeneration(sid) === generation) {
-        delete tasks.pendingTaskDetachments[toolCallId];
+        tasks.endTaskDetachment(toolCallId);
       }
     }
   }

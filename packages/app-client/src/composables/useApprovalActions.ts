@@ -20,9 +20,8 @@ export function useApprovalActions() {
   ): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    if (approvals.pendingApprovalActions[approvalId]) return;
+    if (!approvals.beginApprovalAction(sid, approvalId)) return;
     const generation = approvals.actionGeneration(sid);
-    approvals.pendingApprovalActions[approvalId] = true;
     approvals.markApprovalAnswered(sid, approvalId);
     try {
       const fullResponse: ApprovalResponse = {
@@ -44,7 +43,7 @@ export function useApprovalActions() {
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
-        delete approvals.pendingApprovalActions[approvalId];
+        approvals.endApprovalAction(approvalId);
       }
     }
   }
@@ -55,9 +54,8 @@ export function useApprovalActions() {
   ): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    if (approvals.pendingQuestionActions[questionId]) return;
+    if (!approvals.beginQuestionAction(sid, questionId, 'answer')) return;
     const generation = approvals.actionGeneration(sid);
-    approvals.pendingQuestionActions[questionId] = 'answer';
     try {
       await getClientApi().respondQuestion(sid, questionId, response);
       approvals.removePendingQuestion(sid, questionId);
@@ -69,7 +67,7 @@ export function useApprovalActions() {
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
-        delete approvals.pendingQuestionActions[questionId];
+        approvals.endQuestionAction(questionId);
       }
     }
   }
@@ -77,9 +75,8 @@ export function useApprovalActions() {
   async function dismissQuestion(questionId: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    if (approvals.pendingQuestionActions[questionId]) return;
+    if (!approvals.beginQuestionAction(sid, questionId, 'dismiss')) return;
     const generation = approvals.actionGeneration(sid);
-    approvals.pendingQuestionActions[questionId] = 'dismiss';
     try {
       await getClientApi().dismissQuestion(sid, questionId);
       approvals.removePendingQuestion(sid, questionId);
@@ -91,7 +88,7 @@ export function useApprovalActions() {
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
-        delete approvals.pendingQuestionActions[questionId];
+        approvals.endQuestionAction(questionId);
       }
     }
   }
