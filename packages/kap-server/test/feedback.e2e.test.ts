@@ -526,6 +526,37 @@ default_model = "alternate"
     backend.verify();
   });
 
+  it('passes through a dispatcher returned directly by the feedback proxy resolver', async ({ onTestFinished }) => {
+    const path = join(home, 'pac-failover-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = createKimiServices({ accessToken: token });
+    const seenDispatchers: unknown[] = [];
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seenDispatchers.push((init as RequestInit & { dispatcher?: unknown } | undefined)?.dispatcher);
+      return backend.fetch(input, init);
+    });
+    onTestFinished(async () => {
+      vi.unstubAllGlobals();
+      await backend.close();
+    });
+    const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'pac failover upload', version: '1.0.0', os: 'win32', model: null });
+    assert(submitted.kind === 'ok');
+    const pacDispatcher = { dispatch: vi.fn(), close: async () => {} };
+    const feedback = new FeedbackGateway(new URL(`${backend.baseUrl}/feedback`), token, async () => pacDispatcher as never);
+    expect(feedback.proxyUsed).toBe(false);
+    seenDispatchers.length = 0;
+
+    await feedback.upload(submitted.feedbackId, file);
+
+    expect(feedback.proxyUsed).toBe(true);
+    expect(seenDispatchers.length).toBeGreaterThanOrEqual(3);
+    for (const dispatcher of seenDispatchers) {
+      expect(dispatcher).toBe(pacDispatcher);
+    }
+    backend.verify();
+  });
+
   async function connectRemoteFeedbackHost({ onTestFinished }: TestContext) {
     const remoteToken = 'test-remote-feedback-access-token';
     const remoteKimi = await startKimiServices({ accessToken: remoteToken });

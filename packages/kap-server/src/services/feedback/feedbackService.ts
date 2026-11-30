@@ -52,7 +52,8 @@ export class FeedbackError extends Error {
   }
 }
 
-export type FeedbackProxyResolver = (url: string) => Promise<string | undefined>;
+export type FeedbackProxyDispatcher = NonNullable<ReturnType<typeof createProxyDispatcher>>;
+export type FeedbackProxyResolver = (url: string) => Promise<string | FeedbackProxyDispatcher | undefined>;
 
 export const FEEDBACK_PART_TIMEOUT_MS = 5 * 60_000;
 const FEEDBACK_COMPLETE_MAX_RETRIES = 2;
@@ -186,10 +187,14 @@ export class FeedbackGateway {
     return this.partRetriesValue;
   }
 
-  private async dispatcherFor(target: string): Promise<ReturnType<typeof createProxyDispatcher>> {
+  private async dispatcherFor(target: string): Promise<FeedbackProxyDispatcher | undefined> {
     if (this.resolveProxy === undefined) return undefined;
     const proxy = await this.resolveProxy(target);
     if (proxy === undefined) return undefined;
+    if (typeof proxy !== 'string') {
+      this.proxyUsedValue = true;
+      return proxy;
+    }
     if (!this.dispatchers.has(proxy)) {
       this.dispatchers.set(proxy, createProxyDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy }));
     }

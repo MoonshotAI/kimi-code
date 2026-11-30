@@ -1,10 +1,49 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
   session: { defaultSession: { resolveProxy: vi.fn(async () => 'DIRECT') } },
 }));
 
-import { createDesktopFeedbackProxyResolver, proxyUrlFromPacResult } from '../../../src/main/server/feedback-proxy';
+const proxyMocks = vi.hoisted(() => ({
+  createPacProxyDispatcher: vi.fn((chain: readonly (string | undefined)[]) =>
+    chain.some((entry) => entry !== undefined) ? { kind: 'pac-dispatcher', chain } : undefined,
+  ),
+}));
+
+vi.mock('@moonshot-ai/agent-core-v2/_base/utils/proxy', () => ({
+  createPacProxyDispatcher: proxyMocks.createPacProxyDispatcher,
+}));
+
+import {
+  createDesktopFeedbackProxyResolver,
+  proxyChainFromPacResult,
+  proxyUrlFromPacResult,
+} from '../../../src/main/server/feedback-proxy';
+
+beforeEach(() => {
+  proxyMocks.createPacProxyDispatcher.mockClear();
+});
+
+describe('proxyChainFromPacResult', () => {
+  it('preserves the full PAC failover chain including DIRECT', () => {
+    expect(proxyChainFromPacResult('PROXY 127.0.0.1:7890; PROXY proxy.example.test:8080; DIRECT')).toEqual([
+      'http://127.0.0.1:7890',
+      'http://proxy.example.test:8080',
+      undefined,
+    ]);
+  });
+
+  it('skips unsupported or malformed entries and deduplicates repeated candidates', () => {
+    expect(
+      proxyChainFromPacResult(
+        'QUIC proxy.example.test:443; PROXY user:pass@127.0.0.1:7890; PROXY 127.0.0.1:7890; PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:1080; DIRECT; DIRECT',
+      ),
+    ).toEqual(['http://127.0.0.1:7890', 'socks5://127.0.0.1:1080', undefined]);
+    expect(proxyChainFromPacResult('DIRECT')).toEqual([undefined]);
+    expect(proxyChainFromPacResult('')).toEqual([]);
+    expect(proxyChainFromPacResult('QUIC proxy.example.test:443; DIRECT')).toEqual([undefined]);
+  });
+});
 
 describe('proxyUrlFromPacResult', () => {
   it('returns undefined for direct or empty PAC results', () => {
@@ -29,14 +68,35 @@ describe('proxyUrlFromPacResult', () => {
 });
 
 describe('createDesktopFeedbackProxyResolver', () => {
-  it('resolves proxy URLs through the provided Electron resolver and falls back to direct on failure', async () => {
-    const resolveProxy = vi.fn(async (url: string) => url.includes('storage') ? 'SOCKS5 127.0.0.1:1080' : 'DIRECT');
+  it('builds failover dispatchers from the full PAC chain and caches them per PAC result', async () => {
+    const resolveProxy = vi.fn(async (url: string) =>
+      url.includes('storage')
+        ? 'PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:1080; DIRECT'
+        : 'PROXY 127.0.0.1:7890; PROXY 127.0.0.1:7891; DIRECT',
+    );
     const resolver = createDesktopFeedbackProxyResolver(resolveProxy);
 
-    await expect(resolver('https://storage.example.test/part')).resolves.toBe('socks5://127.0.0.1:1080');
-    await expect(resolver('https://api.example.test/feedback')).resolves.toBeUndefined();
+    const apiDispatcher = await resolver('https://api.example.test/feedback');
+    expect(apiDispatcher).toEqual({
+      kind: 'pac-dispatcher',
+      chain: ['http://127.0.0.1:7890', 'http://127.0.0.1:7891', undefined],
+    });
+    await expect(resolver('https://api.example.test/feedback/upload_url')).resolves.toBe(apiDispatcher);
+
+    const storageDispatcher = await resolver('https://storage.example.test/part');
+    expect(storageDispatcher).toEqual({
+      kind: 'pac-dispatcher',
+      chain: ['http://127.0.0.1:7890', 'socks5://127.0.0.1:1080', undefined],
+    });
+    expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves DIRECT-only PAC results and resolver failures to undefined', async () => {
+    const direct = createDesktopFeedbackProxyResolver(vi.fn(async () => 'DIRECT'));
+    await expect(direct('https://api.example.test/feedback')).resolves.toBeUndefined();
 
     const failing = createDesktopFeedbackProxyResolver(vi.fn(async () => { throw new Error('resolver unavailable'); }));
     await expect(failing('https://api.example.test/feedback')).resolves.toBeUndefined();
+    expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(1);
   });
 });

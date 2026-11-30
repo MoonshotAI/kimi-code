@@ -1,6 +1,8 @@
+import type { Socket } from 'node:net';
 import {
   Agent,
   buildConnector,
+  Client,
   type Dispatcher,
   EnvHttpProxyAgent,
   setGlobalDispatcher as undiciSetGlobalDispatcher,
@@ -203,6 +205,137 @@ export function createProxyDispatcher(
     process.stderr.write(`kimi: ignoring invalid proxy configuration (${reason}); connecting directly\n`);
     return undefined;
   }
+}
+
+export interface PacProxyDispatcherOptions {
+  readonly connectTimeoutMs?: number;
+  readonly noProxy?: string;
+}
+
+const DEFAULT_PAC_CONNECT_TIMEOUT_MS = 5_000;
+
+type ProxyTransportOpener = (
+  options: buildConnector.Options,
+  targetPort: number,
+) => Promise<Socket>;
+
+export function createPacProxyDispatcher(
+  candidates: readonly (string | undefined)[],
+  options: PacProxyDispatcherOptions = {},
+): Dispatcher | undefined {
+  if (!candidates.some((candidate) => candidate !== undefined)) return undefined;
+  const timeout = options.connectTimeoutMs ?? DEFAULT_PAC_CONNECT_TIMEOUT_MS;
+  const directConnect = buildConnector({ timeout });
+  const tlsConnect = buildConnector({ timeout });
+  const directTransport = openDirectTransport(directConnect);
+  const transports = candidates.map((candidate) =>
+    candidate === undefined ? directTransport : openProxyTransport(candidate, timeout),
+  );
+  const bypass = makeNoProxyMatcher(options.noProxy ?? resolveNoProxy({}));
+  let preferredIndex = 0;
+
+  const connect: buildConnector.connector = (connectOptions, callback) => {
+    const targetPort =
+      Number(connectOptions.port) || (connectOptions.protocol === 'https:' ? 443 : 80);
+    const normalized = { ...connectOptions, port: String(targetPort) };
+    if (bypass(connectOptions.hostname, targetPort)) {
+      directConnect(connectOptions, callback);
+      return;
+    }
+    const order = [
+      preferredIndex,
+      ...transports.map((_, index) => index).filter((index) => index !== preferredIndex),
+    ];
+    void (async () => {
+      let lastError: Error | undefined;
+      for (const index of order) {
+        const openTransport = transports[index];
+        if (openTransport === undefined) continue;
+        let transport: Socket;
+        try {
+          transport = await openTransport(normalized, targetPort);
+        } catch (error) {
+          lastError = error instanceof Error ? error : new Error(String(error));
+          continue;
+        }
+        const finish = (error: Error | null, socket: Socket | null): void => {
+          if (error === null && socket !== null) preferredIndex = index;
+          callback(error, socket);
+        };
+        if (connectOptions.protocol !== 'https:') {
+          transport.setNoDelay(true);
+          finish(null, transport);
+          return;
+        }
+        tlsConnect({ ...normalized, httpSocket: transport }, (error, socket) => {
+          if (error !== null) {
+            transport.on('error', () => {}).destroy();
+            finish(error, null);
+            return;
+          }
+          finish(null, socket);
+        });
+        return;
+      }
+      callback(lastError ?? new Error('No usable PAC proxy candidate'), null);
+    })();
+  };
+
+  return new Agent({ connect });
+}
+
+function openDirectTransport(directConnect: buildConnector.connector): ProxyTransportOpener {
+  return (options, targetPort) =>
+    new Promise<Socket>((resolve, reject) => {
+      directConnect({ ...options, protocol: 'http:', port: String(targetPort) }, (error, socket) => {
+        if (error !== null) reject(error);
+        else resolve(socket);
+      });
+    });
+}
+
+function openProxyTransport(proxy: string, timeout: number): ProxyTransportOpener {
+  const socks = resolveSocksProxy({ ALL_PROXY: proxy });
+  if (socks !== undefined) {
+    return async (options, targetPort) => {
+      const { socket } = await SocksClient.createConnection({
+        proxy: socks,
+        command: 'connect',
+        destination: { host: options.hostname, port: targetPort },
+        timeout,
+      });
+      return socket;
+    };
+  }
+  const proxyUrl = new URL(proxy);
+  const proxyHostname = proxyUrl.hostname.replaceAll(/^\[|\]$/g, '');
+  const proxyConnect = buildConnector({ timeout });
+  return async (options, targetPort) => {
+    const host = options.hostname.includes(':') ? `[${options.hostname}]` : options.hostname;
+    const authority = `${host}:${targetPort}`;
+    const client = new Client(proxyUrl.origin, {
+      connect: proxyConnect,
+      headersTimeout: timeout,
+      bodyTimeout: timeout,
+    });
+    try {
+      const { socket, statusCode } = await client.connect({
+        port: targetPort,
+        path: authority,
+        headers: { host: authority, 'proxy-connection': 'keep-alive' },
+        servername: proxyHostname,
+      });
+      if (statusCode !== 200) {
+        socket.on('error', () => {}).destroy();
+        throw Object.assign(new Error(`Proxy CONNECT returned HTTP ${statusCode}`), {
+          code: 'UND_ERR_PROXY',
+        });
+      }
+      return socket as Socket;
+    } finally {
+      await client.close().catch(() => {});
+    }
+  };
 }
 
 export interface InstallProxyDeps {

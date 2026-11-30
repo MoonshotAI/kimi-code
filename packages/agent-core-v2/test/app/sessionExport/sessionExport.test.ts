@@ -677,6 +677,136 @@ describe('sessionExport', () => {
     }
   });
 
+  it('reopens pre-opened optional logs after a locked non-core file forces a retry', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_locked_media_with_logs');
+    const sessionLogPath = join(sessionDir, 'logs', 'kimi-code.log');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+    const lockedMediaPath = join(sessionDir, 'media', 'locked.png');
+    const globalLogPath = join(tmp, 'logs', 'global.log');
+    const desktopLogPath = join(tmp, 'logs', 'desktop.log');
+    const outputPath = join(tmp, 'locked-media-with-logs.zip');
+    await mkdir(dirname(sessionLogPath), { recursive: true });
+    await mkdir(dirname(wirePath), { recursive: true });
+    await mkdir(dirname(lockedMediaPath), { recursive: true });
+    await mkdir(dirname(globalLogPath), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(sessionLogPath, 'session log\n', 'utf8');
+    await writeFile(wirePath, `${JSON.stringify({ type: 'metadata', time: 1_700_000_000_000 })}\n`, 'utf8');
+    await writeFile(lockedMediaPath, 'locked media\n', 'utf8');
+    await writeFile(globalLogPath, 'global log\n', 'utf8');
+    await writeFile(desktopLogPath, 'desktop log\n', 'utf8');
+
+    const openedLogHandles: FileHandle[] = [];
+    fsOpenHook.afterOpen = async (path, handle) => {
+      if (path === sessionLogPath || path === globalLogPath || path === desktopLogPath) {
+        openedLogHandles.push(handle);
+        return;
+      }
+      if (path !== lockedMediaPath) return;
+      await handle.close();
+      throw Object.assign(new Error('media locked'), { code: 'EBUSY', path });
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = exportSessionDirectory({
+        request: { sessionId: 'ses_locked_media_with_logs', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
+        summary: { id: 'ses_locked_media_with_logs', sessionDir },
+        globalLogPath,
+        desktopLogPath,
+      });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result.entries).toEqual([
+        'manifest.json',
+        'agents/main/wire.jsonl',
+        'logs/kimi-code.log',
+        'state.json',
+        'logs/global/kimi-code.log',
+        'logs/kimi-desktop.log',
+      ]);
+      expect(result.skippedFiles).toBe(1);
+      expect(result.lockRetries).toBe(3);
+      expect(result.manifest).toMatchObject({
+        sessionLogPath: 'logs/kimi-code.log',
+        globalLogPath: 'logs/global/kimi-code.log',
+        desktopLogPath: 'logs/kimi-desktop.log',
+        skippedFiles: 1,
+      });
+      await expect(readZipEntry(outputPath, 'logs/kimi-code.log')).resolves.toEqual(Buffer.from('session log\n'));
+      await expect(readZipEntry(outputPath, 'logs/global/kimi-code.log')).resolves.toEqual(Buffer.from('global log\n'));
+      await expect(readZipEntry(outputPath, 'logs/kimi-desktop.log')).resolves.toEqual(Buffer.from('desktop log\n'));
+      expect(openedLogHandles.length).toBeGreaterThanOrEqual(6);
+      for (const handle of openedLogHandles) {
+        await expect(handle.stat()).rejects.toMatchObject({ code: 'EBADF' });
+      }
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('omits an optional log that becomes locked while reopening for a retry pass', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_retry_locked_global');
+    const sessionLogPath = join(sessionDir, 'logs', 'kimi-code.log');
+    const scratchPath = join(sessionDir, 'scratch.tmp');
+    const globalLogPath = join(tmp, 'logs', 'global.log');
+    const outputPath = join(tmp, 'retry-locked-global.zip');
+    await mkdir(dirname(sessionLogPath), { recursive: true });
+    await mkdir(dirname(globalLogPath), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(sessionLogPath, 'session log\n', 'utf8');
+    await writeFile(scratchPath, 'scratch\n', 'utf8');
+    await writeFile(globalLogPath, 'global log\n', 'utf8');
+
+    let globalLockFailures = 0;
+    let scratchLockFailures = 0;
+    fsOpenHook.afterOpen = async (path, handle) => {
+      if (path === scratchPath) {
+        scratchLockFailures += 1;
+        await handle.close();
+        throw Object.assign(new Error('scratch vanished'), { code: 'ENOENT', path });
+      }
+      if (path === globalLogPath && scratchLockFailures > 0) {
+        globalLockFailures += 1;
+        await handle.close();
+        throw Object.assign(new Error('global locked on retry'), { code: 'EPERM', path });
+      }
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = exportSessionDirectory({
+        request: { sessionId: 'ses_retry_locked_global', outputPath, includeGlobalLog: true, version: '1.0.0-test' },
+        summary: { id: 'ses_retry_locked_global', sessionDir },
+        globalLogPath,
+      });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(scratchLockFailures).toBe(1);
+      expect(globalLockFailures).toBe(4);
+      expect(result.entries).toEqual(['manifest.json', 'logs/kimi-code.log', 'state.json']);
+      expect(result.skippedFiles).toBe(2);
+      expect(result.manifest.sessionLogPath).toBe('logs/kimi-code.log');
+      expect(result.manifest.globalLogPath).toBeUndefined();
+      expect(result.manifest.skippedFiles).toBe(2);
+      const archivedManifest = JSON.parse((await readZipEntry(outputPath, 'manifest.json')).toString('utf8')) as Record<string, unknown>;
+      expect(archivedManifest['sessionLogPath']).toBe('logs/kimi-code.log');
+      expect(archivedManifest['globalLogPath']).toBeUndefined();
+      expect(archivedManifest['skippedFiles']).toBe(2);
+      await expect(readZipEntry(outputPath, 'logs/kimi-code.log')).resolves.toEqual(Buffer.from('session log\n'));
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { rel: 'agents/main/wire.jsonl', code: 'EPERM' },
     { rel: 'state.json', code: 'EBUSY' },

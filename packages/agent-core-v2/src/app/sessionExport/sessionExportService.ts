@@ -217,12 +217,22 @@ export async function exportSessionDirectory(input: {
   input.signal?.throwIfAborted();
   const sessionDir = input.summary.sessionDir;
   const sessionLogPath = join(sessionDir, SESSION_LOG_REL);
-  let sessionLogSource: ZipSource | undefined;
-  let sessionLogSourceTransferred = false;
-  let globalSource: ZipSource | undefined;
-  let globalSourceTransferred = false;
-  let desktopSource: ZipSource | undefined;
-  let desktopSourceTransferred = false;
+  const sessionLogSlot: OptionalLogSlot = {
+    path: sessionLogPath,
+    source: undefined,
+    transferred: false,
+  };
+  const globalLogSlot: OptionalLogSlot = {
+    path: input.request.includeGlobalLog === true ? input.globalLogPath : undefined,
+    source: undefined,
+    transferred: false,
+  };
+  const desktopLogSlot: OptionalLogSlot = {
+    path: input.desktopLogPath,
+    source: undefined,
+    transferred: false,
+  };
+  const logSlots = [sessionLogSlot, globalLogSlot, desktopLogSlot] as const;
 
   let skippedFiles = 0;
   let lockRetries = 0;
@@ -235,20 +245,23 @@ export async function exportSessionDirectory(input: {
       skippedFiles += 1;
     },
   };
+  const openOptionalLog = async (slot: OptionalLogSlot): Promise<void> => {
+    slot.source = undefined;
+    slot.transferred = false;
+    if (slot.path !== undefined) {
+      slot.source = await openOptionalZipSource(slot.path, input.signal, optionalLockPolicy);
+    }
+  };
 
   try {
-    sessionLogSource = await openOptionalZipSource(sessionLogPath, input.signal, optionalLockPolicy);
-    if (input.request.includeGlobalLog === true && input.globalLogPath !== undefined) {
-      globalSource = await openOptionalZipSource(input.globalLogPath, input.signal, optionalLockPolicy);
-    }
-    if (input.desktopLogPath !== undefined) {
-      desktopSource = await openOptionalZipSource(input.desktopLogPath, input.signal, optionalLockPolicy);
+    for (const slot of logSlots) {
+      await openOptionalLog(slot);
     }
     const sessionFiles = await collectFilesRecursive(sessionDir, EXCLUDED_SESSION_DIRS);
     if (
       !input.request.includeGlobalLog &&
       sessionFiles.length === 0 &&
-      sessionLogSource === undefined
+      sessionLogSlot.source === undefined
     ) {
       throw new Error2(
         ErrorCodes.SESSION_EXPORT_NOT_FOUND,
@@ -258,20 +271,13 @@ export async function exportSessionDirectory(input: {
     }
 
     const sessionScan = await scanSessionWire(sessionDir, input.signal, { onRetry: onLockRetry });
-    const stableSessionLog = sessionLogSource;
-    const selectedSessionFiles: SessionZipEntry[] = sessionFiles.filter(
+    const selectedSessionFiles = sessionFiles.filter(
       (file) =>
         file !== sessionLogPath &&
         !relative(sessionDir, file)
           .split(/[\\/]/)
           .some((part) => EXCLUDED_SESSION_DIRS.has(part)),
     );
-    if (stableSessionLog !== undefined) {
-      selectedSessionFiles.push({ path: sessionLogPath, source: stableSessionLog });
-      selectedSessionFiles.sort((left, right) =>
-        sessionZipEntryPath(left).localeCompare(sessionZipEntryPath(right)),
-      );
-    }
     const bundledWebLog = input.webLog !== undefined;
     const now = new Date();
     const baseManifest = buildExportManifest({
@@ -279,7 +285,6 @@ export async function exportSessionDirectory(input: {
       now,
       version: input.request.version,
       sessionScan,
-      sessionLogPath: stableSessionLog === undefined ? undefined : SESSION_LOG_REL,
       webLogPath: bundledWebLog ? WEB_LOG_REL : undefined,
       desktopVersion: input.request.desktopVersion,
       installSource: input.request.installSource,
@@ -289,36 +294,47 @@ export async function exportSessionDirectory(input: {
       input.request.outputPath !== undefined
         ? resolve(input.request.outputPath)
         : resolve(defaultExportZipName(input.summary.id, now));
-    const extras: ExtraZipEntry[] = [];
+    const staticExtras: ExtraZipEntry[] = [];
     if (input.webLog !== undefined) {
-      extras.push({ data: Buffer.from(input.webLog, 'utf8'), target: WEB_LOG_REL });
-    }
-    if (globalSource !== undefined) {
-      extras.push({ source: globalSource, target: GLOBAL_LOG_REL });
-    }
-    if (desktopSource !== undefined) {
-      extras.push({ source: desktopSource, target: DESKTOP_LOG_REL });
+      staticExtras.push({ data: Buffer.from(input.webLog, 'utf8'), target: WEB_LOG_REL });
     }
     const omitted = new Set<string>();
     for (;;) {
+      const attemptSessionFiles: SessionZipEntry[] = selectedSessionFiles.filter(
+        (entry) => !omitted.has(entry),
+      );
+      if (sessionLogSlot.source !== undefined) {
+        attemptSessionFiles.push({ path: sessionLogPath, source: sessionLogSlot.source });
+        attemptSessionFiles.sort((left, right) =>
+          sessionZipEntryPath(left).localeCompare(sessionZipEntryPath(right)),
+        );
+      }
+      const attemptExtras: ExtraZipEntry[] = [...staticExtras];
+      if (globalLogSlot.source !== undefined) {
+        attemptExtras.push({ source: globalLogSlot.source, target: GLOBAL_LOG_REL });
+      }
+      if (desktopLogSlot.source !== undefined) {
+        attemptExtras.push({ source: desktopLogSlot.source, target: DESKTOP_LOG_REL });
+      }
       const manifest = {
         ...baseManifest,
-        globalLogPath: globalSource === undefined ? undefined : GLOBAL_LOG_REL,
-        desktopLogPath: desktopSource === undefined ? undefined : DESKTOP_LOG_REL,
+        sessionLogPath: sessionLogSlot.source === undefined ? undefined : SESSION_LOG_REL,
+        globalLogPath: globalLogSlot.source === undefined ? undefined : GLOBAL_LOG_REL,
+        desktopLogPath: desktopLogSlot.source === undefined ? undefined : DESKTOP_LOG_REL,
         ...(skippedFiles === 0 ? {} : { skippedFiles }),
       };
       const writing = writeExportZip({
         outputPath,
         manifest,
         sessionDir,
-        sessionFiles: selectedSessionFiles.filter((entry) => !omitted.has(sessionZipEntryPath(entry))),
-        extraEntries: extras,
+        sessionFiles: attemptSessionFiles,
+        extraEntries: attemptExtras,
         signal: input.signal,
         lockRetry: { onRetry: onLockRetry },
       });
-      sessionLogSourceTransferred = sessionLogSource !== undefined;
-      globalSourceTransferred = globalSource !== undefined;
-      desktopSourceTransferred = desktopSource !== undefined;
+      for (const slot of logSlots) {
+        slot.transferred = slot.source !== undefined;
+      }
       try {
         const entries = await writing;
         return {
@@ -337,19 +353,26 @@ export async function exportSessionDirectory(input: {
         if (failed === undefined) throw error;
         omitted.add(failed);
         skippedFiles += 1;
+        for (const slot of logSlots) {
+          if (slot.transferred) {
+            await openOptionalLog(slot);
+          }
+        }
       }
     }
   } finally {
-    if (sessionLogSource !== undefined && !sessionLogSourceTransferred) {
-      await sessionLogSource.close().catch(() => {});
-    }
-    if (globalSource !== undefined && !globalSourceTransferred) {
-      await globalSource.close().catch(() => {});
-    }
-    if (desktopSource !== undefined && !desktopSourceTransferred) {
-      await desktopSource.close().catch(() => {});
+    for (const slot of logSlots) {
+      if (slot.source !== undefined && !slot.transferred) {
+        await slot.source.close().catch(() => {});
+      }
     }
   }
+}
+
+interface OptionalLogSlot {
+  readonly path: string | undefined;
+  source: ZipSource | undefined;
+  transferred: boolean;
 }
 
 function defaultExportZipName(sessionId: string, now: Date): string {

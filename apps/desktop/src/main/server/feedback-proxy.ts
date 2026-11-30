@@ -1,13 +1,20 @@
 import { session } from 'electron';
+import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 
-export function proxyUrlFromPacResult(pac: string): string | undefined {
+const MAX_CACHED_PAC_DISPATCHERS = 16;
+
+export function proxyChainFromPacResult(pac: string): readonly (string | undefined)[] {
+  const chain: (string | undefined)[] = [];
   for (const rawEntry of pac.split(';')) {
     const entry = rawEntry.trim();
     if (entry === '') continue;
     const match = /^(DIRECT|PROXY|HTTPS|SOCKS5?|SOCKS4|QUIC)(?:\s+(.+))?$/i.exec(entry);
     if (match === null) continue;
     const kind = match[1]!.toUpperCase();
-    if (kind === 'DIRECT') return undefined;
+    if (kind === 'DIRECT') {
+      if (!chain.includes(undefined)) chain.push(undefined);
+      continue;
+    }
     const authority = match[2]?.trim();
     if (authority === undefined || authority === '' || kind === 'QUIC' || /[/?#\s]/.test(authority)) continue;
     const scheme = kind === 'PROXY' ? 'http' : kind === 'HTTPS' ? 'https' : kind === 'SOCKS4' ? 'socks4' : 'socks5';
@@ -15,22 +22,33 @@ export function proxyUrlFromPacResult(pac: string): string | undefined {
     try {
       const parsed = new URL(candidate);
       if (parsed.hostname === '' || parsed.username !== '' || parsed.password !== '') continue;
-      return candidate;
+      if (!chain.includes(candidate)) chain.push(candidate);
     } catch {
       continue;
     }
   }
-  return undefined;
+  return chain;
+}
+
+export function proxyUrlFromPacResult(pac: string): string | undefined {
+  return proxyChainFromPacResult(pac)[0];
 }
 
 export function createDesktopFeedbackProxyResolver(
   resolveProxy: (url: string) => Promise<string> = (url) => session.defaultSession.resolveProxy(url),
-): (url: string) => Promise<string | undefined> {
+): (url: string) => Promise<ReturnType<typeof createPacProxyDispatcher>> {
+  const dispatchers = new Map<string, ReturnType<typeof createPacProxyDispatcher>>();
   return async (url: string) => {
+    let pac: string;
     try {
-      return proxyUrlFromPacResult(await resolveProxy(url));
+      pac = await resolveProxy(url);
     } catch {
       return undefined;
     }
+    if (!dispatchers.has(pac)) {
+      if (dispatchers.size >= MAX_CACHED_PAC_DISPATCHERS) dispatchers.clear();
+      dispatchers.set(pac, createPacProxyDispatcher(proxyChainFromPacResult(pac)));
+    }
+    return dispatchers.get(pac);
   };
 }
