@@ -705,6 +705,70 @@ describe('createPacProxyDispatcher', () => {
     expect(directUsage.used()).toBe(false);
   });
 
+  async function startTlsConnectProxy(credentials: { key: string; cert: string }): Promise<{ port: number; authorities: string[]; connections: () => number }> {
+    const authorities: string[] = [];
+    let connections = 0;
+    const server = createHttpsServer(credentials);
+    server.on('connection', () => { connections += 1; });
+    server.on('connect', (req, clientSocket: Socket, head: Buffer) => {
+      const authority = req.url ?? '';
+      authorities.push(authority);
+      const split = authority.lastIndexOf(':');
+      const target = connect(Number(authority.slice(split + 1)), authority.slice(0, split), () => {
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head.length > 0) target.write(head);
+        clientSocket.pipe(target);
+        target.pipe(clientSocket);
+      });
+      target.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => target.destroy());
+    });
+    return { port: await listen(server), authorities, connections: () => connections };
+  }
+
+  it('continues PAC failover when an HTTPS proxy fails its own TLS certificate validation', async () => {
+    const credentials = createEphemeralCertificate();
+    const target = await startTlsTarget(credentials);
+    const untrustedPrimary = await startTlsConnectProxy(createEphemeralCertificate());
+    const secondary = await startConnectProxy();
+    const dispatcher = createPacProxyDispatcher(
+      [`https://127.0.0.1:${untrustedPrimary.port}`, `http://127.0.0.1:${secondary.port}`, undefined],
+      { noProxy: '', ca: credentials.cert },
+    );
+    closers.push(async () => { await dispatcher?.close(); });
+
+    const usage = trackUsage(dispatcher);
+    await expect(fetchText(`https://localhost:${target.port}/https-proxy-failover`, dispatcher)).resolves.toBe('pac-ok');
+    usage.stop();
+    expect(untrustedPrimary.connections()).toBe(1);
+    expect(untrustedPrimary.authorities).toEqual([]);
+    expect(secondary.authorities).toEqual([`localhost:${target.port}`]);
+    expect(target.paths).toEqual(['/https-proxy-failover']);
+    expect(usage.used()).toBe(true);
+
+    const directFallback = createPacProxyDispatcher(
+      [`https://127.0.0.1:${untrustedPrimary.port}`, undefined],
+      { noProxy: '', ca: credentials.cert },
+    );
+    closers.push(async () => { await directFallback?.close(); });
+    const directUsage = trackUsage(directFallback);
+    await expect(fetchText(`https://localhost:${target.port}/https-proxy-direct`, directFallback)).resolves.toBe('pac-ok');
+    directUsage.stop();
+    expect(directUsage.used()).toBe(false);
+    expect(target.paths).toEqual(['/https-proxy-failover', '/https-proxy-direct']);
+
+    const unreachableTarget = await closedPort();
+    const noSecondary = createPacProxyDispatcher(
+      [`https://127.0.0.1:${untrustedPrimary.port}`],
+      { noProxy: '', ca: credentials.cert },
+    );
+    closers.push(async () => { await noSecondary?.close(); });
+    await expect(
+      fetch(`https://localhost:${unreachableTarget}/no-secondary`, { dispatcher: noSecondary as never }),
+    ).rejects.toMatchObject({ cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+    expect(untrustedPrimary.connections()).toBe(3);
+  });
+
   it('does not fail over to later proxies or DIRECT when target TLS certificate validation fails', async () => {
     const credentials = createEphemeralCertificate();
     const target = await startTlsTarget(credentials);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  feedbackActionUrl,
   fetchSubmitFeedback,
   kimiCodeFeedbackUrl,
   type SubmitFeedbackBody,
@@ -30,6 +31,12 @@ describe('kimiCodeFeedbackUrl', () => {
   it('honours KIMI_CODE_BASE_URL and trims trailing slashes', () => {
     vi.stubEnv('KIMI_CODE_BASE_URL', 'https://example.test/v9///');
     expect(kimiCodeFeedbackUrl()).toBe('https://example.test/v9/feedback');
+  });
+
+  it('builds stage URLs from the feedback endpoint and trims trailing slashes', () => {
+    expect(feedbackActionUrl('https://example.test/v9/feedback///', 'update')).toBe('https://example.test/v9/feedback/update');
+    expect(feedbackActionUrl('https://example.test/v9/feedback', 'upload_url')).toBe('https://example.test/v9/feedback/upload_url');
+    expect(feedbackActionUrl('https://example.test/v9/feedback/', 'upload_complete')).toBe('https://example.test/v9/feedback/upload_complete');
   });
 });
 

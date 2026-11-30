@@ -166,11 +166,13 @@ export type {
 export {
   FEEDBACK_PRESIGN_TIMEOUT_MS,
   FEEDBACK_REQUEST_TIMEOUT_MS,
+  feedbackActionUrl,
   fetchSubmitFeedback,
   fetchUpdateFeedback,
   kimiCodeFeedbackUrl,
 } from './managed-feedback';
 export type {
+  FeedbackAction,
   FetchSubmitFeedbackError,
   FetchSubmitFeedbackOk,
   FetchSubmitFeedbackResult,

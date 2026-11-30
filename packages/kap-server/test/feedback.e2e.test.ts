@@ -24,6 +24,7 @@ import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/serv
 import { afterAll, afterEach, assert, beforeAll, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
+import type { ConversationService } from '../src/services/conversation/conversationService';
 import { classifyFeedbackUploadError, FEEDBACK_PART_TIMEOUT_MS, FeedbackGateway, readFeedbackFile } from '../src/services/feedback/feedbackService';
 import type { HostSession } from '../src/services/hosts/hostSession';
 import { type RunningServer, startServer } from '../src/start';
@@ -774,6 +775,55 @@ default_model = "alternate"
     await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(abortAttempts).toBe(1);
+    backend.verify();
+  });
+
+  it('resolves the proxy with the exact stage URL requested for submit, update, presign, storage, and completion', async ({ onTestFinished }) => {
+    const path = join(home, 'stage-url-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    onTestFinished(() => backend.close());
+    const seen: Array<{ url: string; dispatcher?: unknown }> = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
+      seen.push({ url, dispatcher });
+      return realFetch(input, rest);
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const endpoint = new URL(`${backend.baseUrl}/feedback`);
+    const stageDispatcher = { dispatch: vi.fn(), close: async () => {} };
+    const resolveProxy = vi.fn(async (url: string) =>
+      url === endpoint.href ? undefined : (stageDispatcher as never),
+    );
+    const gateway = new FeedbackGateway(endpoint, token, resolveProxy);
+    const conversations = {
+      feed: () => { throw new Error('Global feedback does not read conversations.'); },
+    } as unknown as ConversationService;
+
+    const feedbackId = await gateway.create(
+      { kind: 'global', source: 'sidebar', category: 'bug', content: 'stage URLs' },
+      { kind: 'desktop', version: '1.0.0', os: 'darwin' },
+      conversations,
+    );
+    await gateway.update(feedbackId, { kind: 'details', content: 'more detail', reasons: ['other'] });
+    await expect(gateway.upload(feedbackId, file)).resolves.toBe(1);
+
+    expect(resolveProxy.mock.calls.map(([url]) => url)).toEqual(seen.map((entry) => entry.url));
+    expect(seen[0]?.dispatcher).toBeUndefined();
+    for (const entry of seen.slice(1)) expect(entry.dispatcher).toBe(stageDispatcher);
+    const presignSuffix = ['upload', 'url'].join('_');
+    const completeSuffix = ['upload', 'complete'].join('_');
+    const basePath = endpoint.pathname;
+    expect(seen.map((entry) => new URL(entry.url).pathname)).toEqual([
+      basePath,
+      `${basePath}/update`,
+      `${basePath}/${presignSuffix}`,
+      '/storage/1',
+      `${basePath}/${completeSuffix}`,
+    ]);
     backend.verify();
   });
 

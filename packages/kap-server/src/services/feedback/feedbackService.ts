@@ -30,6 +30,7 @@ import {
   FEEDBACK_COMPLETE_TIMEOUT_MS,
   FEEDBACK_PRESIGN_TIMEOUT_MS,
   FEEDBACK_REQUEST_TIMEOUT_MS,
+  feedbackActionUrl,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   fetchSubmitFeedback,
@@ -323,7 +324,7 @@ export class FeedbackGateway {
 
   async update(feedbackId: number, input: UpdateFeedback): Promise<void> {
     await this.withProxyTracking(async (track) => {
-      const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_REQUEST_TIMEOUT_MS);
+      const dispatcher = await this.dispatcherFor(feedbackActionUrl(this.url.href, 'update'), FEEDBACK_REQUEST_TIMEOUT_MS);
       track(dispatcher);
       const result = await fetchUpdateFeedback(this.url.href, this.token, {
         feedback_id: feedbackId,
@@ -344,7 +345,7 @@ export class FeedbackGateway {
       onStage?.('presign');
       return uploadArchive({
         createUploadUrl: async (input) => {
-          const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_PRESIGN_TIMEOUT_MS, signal);
+          const dispatcher = await this.dispatcherFor(feedbackActionUrl(this.url.href, 'upload_url'), FEEDBACK_PRESIGN_TIMEOUT_MS, signal);
           track(dispatcher);
           const result = await fetchCreateFeedbackUploadUrl(this.token, {
             file_hash: input.sha256,
@@ -377,7 +378,7 @@ export class FeedbackGateway {
             signal?.throwIfAborted();
             let result: Awaited<ReturnType<typeof fetchCompleteFeedbackUpload>>;
             try {
-              const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_COMPLETE_TIMEOUT_MS, signal);
+              const dispatcher = await this.dispatcherFor(feedbackActionUrl(this.url.href, 'upload_complete'), FEEDBACK_COMPLETE_TIMEOUT_MS, signal);
               track(dispatcher);
               result = await fetchCompleteFeedbackUpload(this.token, body, {
                 feedbackUrl: this.url.href,

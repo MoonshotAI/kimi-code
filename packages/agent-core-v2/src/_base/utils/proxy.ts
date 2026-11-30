@@ -293,11 +293,14 @@ const TLS_CERTIFICATE_ERROR_CODES = new Set([
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
 ]);
 
-function isTerminalPacConnectError(error: Error): boolean {
-  if (error.name === 'AbortError') return true;
+function isPacAbortError(error: Error): boolean {
+  return error.name === 'AbortError' || (error as NodeJS.ErrnoException).code === 'ABORT_ERR';
+}
+
+function isTerminalPacTlsError(error: Error): boolean {
+  if (isPacAbortError(error)) return true;
   const code: unknown = (error as NodeJS.ErrnoException).code;
-  if (typeof code !== 'string') return false;
-  return code === 'ABORT_ERR' || TLS_CERTIFICATE_ERROR_CODES.has(code) || code.startsWith('ERR_OSSL_X509');
+  return typeof code === 'string' && (TLS_CERTIFICATE_ERROR_CODES.has(code) || code.startsWith('ERR_OSSL_X509'));
 }
 
 function upgradePacTls(
@@ -367,22 +370,32 @@ export function createPacProxyDispatcher(
       for (const index of order) {
         const openTransport = transports[index];
         if (openTransport === undefined) continue;
-        let socket: Socket;
+        let transport: Socket;
         try {
-          const transport = await openTransport(normalized, targetPort);
-          if (connectOptions.protocol === 'https:') {
-            socket = await upgradePacTls(tlsConnect, normalized, transport);
-          } else {
-            transport.setNoDelay(true);
-            socket = transport;
-          }
+          transport = await openTransport(normalized, targetPort);
         } catch (error) {
           lastError = error instanceof Error ? error : new Error(String(error));
-          if (isTerminalPacConnectError(lastError)) {
+          if (isPacAbortError(lastError)) {
             callback(lastError, null);
             return;
           }
           continue;
+        }
+        let socket: Socket;
+        if (connectOptions.protocol === 'https:') {
+          try {
+            socket = await upgradePacTls(tlsConnect, normalized, transport);
+          } catch (error) {
+            lastError = error instanceof Error ? error : new Error(String(error));
+            if (isTerminalPacTlsError(lastError)) {
+              callback(lastError, null);
+              return;
+            }
+            continue;
+          }
+        } else {
+          transport.setNoDelay(true);
+          socket = transport;
         }
         if (candidates[index] !== undefined) {
           if (index === 0) {

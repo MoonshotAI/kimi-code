@@ -1,4 +1,4 @@
-import { kimiCodeFeedbackUrl, postFeedbackJson, type FeedbackRequestOptions } from './managed-feedback';
+import { feedbackActionUrl, kimiCodeFeedbackUrl, postFeedbackJson, type FeedbackRequestOptions } from './managed-feedback';
 
 export interface CreateFeedbackUploadUrlBody {
   readonly file_hash: string;
@@ -49,11 +49,11 @@ export type FetchCompleteFeedbackUploadResult =
   | FetchFeedbackUploadError;
 
 export function kimiCodeFeedbackUploadUrl(baseUrl?: string): string {
-  return `${kimiCodeFeedbackUrl(baseUrl)}/upload_url`;
+  return feedbackActionUrl(kimiCodeFeedbackUrl(baseUrl), 'upload_url');
 }
 
 export function kimiCodeFeedbackUploadCompleteUrl(baseUrl?: string): string {
-  return `${kimiCodeFeedbackUrl(baseUrl)}/upload_complete`;
+  return feedbackActionUrl(kimiCodeFeedbackUrl(baseUrl), 'upload_complete');
 }
 
 export const FEEDBACK_COMPLETE_TIMEOUT_MS = 60_000;
@@ -66,7 +66,7 @@ export async function fetchCreateFeedbackUploadUrl(
   const url =
     opts.feedbackUrl === undefined
       ? kimiCodeFeedbackUploadUrl(opts.baseUrl)
-      : `${opts.feedbackUrl.replace(/\/+$/, '')}/upload_url`;
+      : feedbackActionUrl(opts.feedbackUrl, 'upload_url');
   const result = await postFeedbackJson(url, accessToken, body, opts, 'upload');
   if (result.kind === 'error') return result;
   const parsed = readUpload(result.payload);
@@ -84,7 +84,7 @@ export async function fetchCompleteFeedbackUpload(
   const url =
     opts.feedbackUrl === undefined
       ? kimiCodeFeedbackUploadCompleteUrl(opts.baseUrl)
-      : `${opts.feedbackUrl.replace(/\/+$/, '')}/upload_complete`;
+      : feedbackActionUrl(opts.feedbackUrl, 'upload_complete');
   const result = await postFeedbackJson(url, accessToken, body, { timeoutMs: FEEDBACK_COMPLETE_TIMEOUT_MS, ...opts }, 'upload');
   if (result.kind === 'error') return result;
   return { kind: 'ok' };

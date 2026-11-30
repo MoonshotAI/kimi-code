@@ -30,6 +30,12 @@ export function kimiCodeFeedbackUrl(baseUrl?: string): string {
   return `${(baseUrl ?? kimiCodeBaseUrl()).replace(/\/+$/, '')}/feedback`;
 }
 
+export type FeedbackAction = 'update' | 'upload_url' | 'upload_complete';
+
+export function feedbackActionUrl(feedbackUrl: string, action: FeedbackAction): string {
+  return `${feedbackUrl.replace(/\/+$/, '')}/${action}`;
+}
+
 export interface FeedbackRequestOptions {
   readonly timeoutMs?: number;
   readonly headers?: Readonly<Record<string, string>>;
@@ -65,7 +71,7 @@ export async function fetchUpdateFeedback(
   body: UpdateFeedbackBody,
   opts: FeedbackRequestOptions = {},
 ): Promise<{ readonly kind: 'ok' } | FetchSubmitFeedbackError> {
-  const result = await postFeedbackJson(`${url.replace(/\/+$/, '')}/update`, accessToken, body, { ...opts, redirect: 'error' }, 'update');
+  const result = await postFeedbackJson(feedbackActionUrl(url, 'update'), accessToken, body, { ...opts, redirect: 'error' }, 'update');
   return result.kind === 'error' ? result : { kind: 'ok' };
 }
 
