@@ -161,6 +161,6 @@ export class StdioHostSession implements HostSession {
     this.pendingHttp.clear();
     for (const handlers of this.wsChannels.values()) handlers.onClose(1001, 'host connection closed');
     this.wsChannels.clear();
-    this.rpc.dispose();
+    this.rpc.close(error);
   }
 }
