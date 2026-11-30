@@ -322,7 +322,7 @@ test('only desktop-host prompts widen CLI sessions, and web/RC creates and forks
     await cliWeb.client.prompt(cliA.id, 'follow up from cli web');
     await cliWeb.client.waitIdle(cliA.id);
     const cliTurns = await cliWeb.client.turns(cliA.id);
-    expect(cliTurns[0]?.error).toBeUndefined();
+    expect(cliTurns[0]?.['error']).toBeUndefined();
     expect(cliTurns).toMatchObject([
       { status: 'ended', outcome: 'completed' },
     ]);
