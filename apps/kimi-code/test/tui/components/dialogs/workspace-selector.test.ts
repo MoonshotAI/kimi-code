@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe('WorkspaceSelectorComponent', () => {
-  it('focuses the current workspace, disambiguates duplicate business names, and marks disabled entries', () => {
+  it('focuses the current workspace, omits business id suffixes on duplicate names, and marks disabled entries', () => {
     const selector = new WorkspaceSelectorComponent({
       workspaces: sampleWorkspaces,
       onSelect: vi.fn(),
@@ -91,8 +91,10 @@ describe('WorkspaceSelectorComponent', () => {
     expect(out).toContain('Switch workspace  (type to search)');
     expect(out).toContain('↑↓ navigate · Enter select · Esc cancel');
     expect(out).toMatch(/Alice\s+Personal workspace/);
-    expect(out).toMatch(/❯ Acme Corp\s+Business workspace · 6b62410d ← current/);
-    expect(out).toMatch(/Acme Corp\s+Business workspace · 6321ed0b\s+disabled/);
+    expect(out).toMatch(/❯ Acme Corp\s+Business workspace ← current/);
+    expect(out).toMatch(/Acme Corp\s+Business workspace\s+disabled/);
+    expect(out).not.toContain('6b62410d');
+    expect(out).not.toContain('6321ed0b');
   });
 
   it('blocks selecting a disabled business workspace and shows an inline warning', () => {
@@ -130,6 +132,10 @@ describe('WorkspaceSelectorComponent', () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(renderPlain(selector)).not.toContain('Search:');
 
+    for (const ch of '6b62410d') selector.handleInput(ch);
+    expect(renderPlain(selector)).toContain('No matches');
+    selector.handleInput(ESC);
+
     selector.handleInput(ESC);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
@@ -150,7 +156,7 @@ describe('WorkspaceSelectorComponent', () => {
 
     const plainLines = focusedLines.map(strip);
     const personalRow = plainLines.findIndex((line) => line.includes('Personal workspace'));
-    const disabledRow = plainLines.findIndex((line) => line.includes('6321ed0b'));
+    const disabledRow = plainLines.findIndex((line) => line.includes('disabled'));
 
     expect(selector.handleMouse(mouse('click', personalRow))).toEqual({
       handled: true,

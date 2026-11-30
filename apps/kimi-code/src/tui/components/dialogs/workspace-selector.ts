@@ -39,34 +39,13 @@ export interface WorkspaceSelectorOptions {
 const DISABLED_WORKSPACE_WARNING =
   'This business workspace is disabled and cannot be selected.';
 
-function shortBusinessId(businessId: string): string {
-  return businessId.length <= 8 ? businessId : businessId.slice(-8);
-}
-
 function buildWorkspaceChoices(workspaces: readonly ManagedWorkspace[]): readonly WorkspaceChoice[] {
-  const businessNameCounts = new Map<string, number>();
-  for (const ws of workspaces) {
-    if (ws.kind !== 'business') continue;
-    businessNameCounts.set(ws.name, (businessNameCounts.get(ws.name) ?? 0) + 1);
-  }
-
-  return workspaces.map((ws) => {
-    const duplicate =
-      ws.kind === 'business' && (businessNameCounts.get(ws.name) ?? 0) > 1;
-    const secondaryLabel = duplicate
-      ? `${ws.kindLabel} · ${shortBusinessId(ws.businessId)}`
-      : ws.kindLabel;
-    const searchText =
-      ws.kind === 'business'
-        ? `${ws.name} ${ws.kindLabel} ${ws.businessId}`
-        : `${ws.name} ${ws.kindLabel}`;
-    return {
-      workspace: ws,
-      name: ws.name,
-      secondaryLabel,
-      searchText,
-    };
-  });
+  return workspaces.map((ws) => ({
+    workspace: ws,
+    name: ws.name,
+    secondaryLabel: ws.kindLabel,
+    searchText: `${ws.name} ${ws.kindLabel}`,
+  }));
 }
 
 export class WorkspaceSelectorComponent implements Component, Focusable {
