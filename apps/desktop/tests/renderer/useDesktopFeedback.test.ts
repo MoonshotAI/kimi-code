@@ -73,6 +73,7 @@ describe('feedback account ownership', () => {
       await feedback.chooseRating(reply, 'down');
       await feedback.submitDetails(reply, details);
     }
+    await vi.waitFor(() => expect(api.uploadFeedbackSession).toHaveBeenCalledTimes(2));
     const [firstUpload, secondUpload] = api.uploadFeedbackSession.mock.calls.map(call => call[2] as AbortSignal);
     const profileCalls = hostUserId.mock.calls.length;
     hosts.value = { first: { status: 'signedIn' }, second: { status: 'signedIn' } };
@@ -304,6 +305,66 @@ describe('feedback submission and upload telemetry', () => {
       expect.objectContaining({ kind: 'turn_details', outcome: 'failed', feedback_id: 1, upload_session: true, error_class: 'api', error_code: '50001' }),
       expect.objectContaining({ kind: 'turn_details', outcome: 'succeeded', feedback_id: 1, upload_session: true, session_id: 'local' }),
     ]);
+  });
+
+  it('tracks SSH turn-details session upload with ssh host kind while keeping host routing', async () => {
+    const { feedback } = setup();
+    const reply = target('first');
+    api.uploadFeedbackSession.mockResolvedValueOnce({ upload_id: 21 });
+    await feedback.chooseRating(reply, 'down');
+    await expect(feedback.submitDetails(reply, details)).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(trackedEvents('feedback_attachment_upload')).toHaveLength(1));
+    expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'first', expect.any(AbortSignal), undefined);
+    expect(trackedEvents('feedback_submit_result')).toEqual([
+      expect.objectContaining({ kind: 'turn_details', outcome: 'succeeded', feedback_id: 1, upload_session: true, session_id: 'first', host_kind: 'ssh' }),
+    ]);
+    expect(trackedEvents('feedback_attachment_upload')).toEqual([
+      expect.objectContaining({
+        emitter: 'client', attachment_kind: 'session', stage: 'upload', outcome: 'succeeded', attempt: 'initial',
+        feedback_id: 1, upload_id: 21, session_id: 'first', host_kind: 'ssh',
+      }),
+    ]);
+  });
+
+  it('aborts an SSH turn-details session upload when the host account changes after saving details', async () => {
+    const { feedback, userIds } = setup();
+    const reply = target('first');
+    await feedback.chooseRating(reply, 'down');
+    let finishUpdate!: () => void;
+    api.updateFeedback.mockImplementationOnce(() => new Promise<void>(resolve => { finishUpdate = resolve; }));
+    const pending = feedback.submitDetails(reply, details);
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledOnce());
+    userIds['first'] = 'other-user';
+    finishUpdate();
+    await expect(pending).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(trackedEvents('feedback_attachment_upload')).toHaveLength(1));
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+    expect(feedback.state(reply)).toBeUndefined();
+    expect(trackedEvents('feedback_attachment_upload')).toEqual([
+      expect.objectContaining({
+        emitter: 'client', attachment_kind: 'session', stage: 'authorize', outcome: 'aborted',
+        attempt: 'initial', feedback_id: 1, session_id: 'first', host_kind: 'ssh', error_class: 'aborted',
+      }),
+    ]);
+  });
+
+  it('re-checks SSH host ownership before retrying a failed turn-details session upload', async () => {
+    const { feedback, userIds } = setup();
+    const reply = target('first');
+    await feedback.chooseRating(reply, 'down');
+    api.uploadFeedbackSession.mockRejectedValueOnce(new Error('Offline'));
+    await feedback.submitDetails(reply, details);
+    await vi.waitFor(() => expect(shown()).toHaveLength(2));
+    expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'first', expect.any(AbortSignal), undefined);
+    userIds['first'] = 'other-user';
+    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await vi.waitFor(() => expect(trackedEvents('feedback_attachment_upload')).toHaveLength(2));
+    expect(api.uploadFeedbackSession).toHaveBeenCalledOnce();
+    expect(feedback.state(reply)).toBeUndefined();
+    expect(trackedEvents('feedback_attachment_upload')[1]).toMatchObject({
+      emitter: 'client', attachment_kind: 'session', stage: 'authorize', outcome: 'aborted',
+      attempt: 'retry', feedback_id: 1, session_id: 'first', host_kind: 'ssh', error_class: 'aborted',
+    });
   });
 });
 

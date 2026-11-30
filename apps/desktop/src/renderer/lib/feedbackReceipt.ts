@@ -49,7 +49,11 @@ export function showFeedbackReceipt(
   attachments: readonly FeedbackAttachment[],
   signal: AbortSignal,
   handleLoginError: (error: unknown, sessionId?: string) => boolean,
-  globalFeedback?: { hostId?: string; authorizeSession?: () => Promise<AbortSignal | undefined> },
+  sessionUpload?: {
+    hostId?: string;
+    authorizeSession?: () => Promise<AbortSignal | undefined>;
+    globalFeedback?: boolean;
+  },
 ): void {
   showFeedbackToast({
     variant: 'success',
@@ -64,7 +68,7 @@ export function showFeedbackReceipt(
     for (const item of files) {
       const startedAt = Date.now();
       const sessionId = item.kind === 'session' ? item.sessionId : undefined;
-      const hostKind = item.kind === 'session' ? (globalFeedback?.hostId === undefined ? ('local' as const) : ('ssh' as const)) : undefined;
+      const hostKind = item.kind === 'session' ? (sessionUpload?.hostId === undefined ? ('local' as const) : ('ssh' as const)) : undefined;
       const mediaKind = item.kind === 'media' ? (item.file.type.startsWith('video/') ? ('video' as const) : ('image' as const)) : undefined;
       let sizeBytes = item.kind === 'media' ? item.file.size : undefined;
       const base = () => ({
@@ -87,8 +91,8 @@ export function showFeedbackReceipt(
       try {
         const api = getKimiWebApi();
         if (item.kind === 'session') {
-          if (globalFeedback?.authorizeSession !== undefined) {
-            const host = await globalFeedback.authorizeSession();
+          if (sessionUpload?.authorizeSession !== undefined) {
+            const host = await sessionUpload.authorizeSession();
             if (host === undefined) {
               track('feedback_attachment_upload', {
                 ...base(),
@@ -103,7 +107,8 @@ export function showFeedbackReceipt(
           }
           uploadSignal.throwIfAborted();
           stage = 'upload';
-          const uploaded = await api.uploadFeedbackSession(feedbackId, item.sessionId, uploadSignal, globalFeedback && { hostId: globalFeedback.hostId });
+          const routing = sessionUpload?.globalFeedback === true ? { hostId: sessionUpload.hostId } : undefined;
+          const uploaded = await api.uploadFeedbackSession(feedbackId, item.sessionId, uploadSignal, routing);
           track('feedback_attachment_upload', {
             ...base(), stage, outcome: 'succeeded',
             ...(uploaded?.upload_id === undefined ? {} : { upload_id: uploaded.upload_id }),
