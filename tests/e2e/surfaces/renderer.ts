@@ -566,10 +566,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     if (await this.idle()) throw new Error(`stop() needs a running turn, but the product is idle.\n${await this.describe()}`);
     await this.press('stop()', 'Interrupt', this.interruptButton());
-    await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
-    const replied = (await this.turnItems().count()) > 0;
-    if (replied && (await this.stoppedMarks()) === 0) {
-      throw new Error(`stop() did not interrupt the turn: it ended on its own before the stop took effect.\n${await this.describe()}`);
+    const replied = await this.wait('the turn to stop', async () => ((await this.idle()) ? (await this.turnItems().count()) > 0 : undefined));
+    if (replied) {
+      const settled = await this.settle(`the ${JSON.stringify(MANUALLY_STOPPED)} mark of the stopped turn`, async () => (await this.stoppedMarks()) > 0);
+      if (settled === 'over') {
+        throw new Error(`stop() did not interrupt the turn: it ended on its own before the stop took effect.\n${await this.describe()}`);
+      }
     }
   }
 
@@ -859,10 +861,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = (shown: readonly SessionBadge[]): boolean => (badge === 'none' ? shown.length === 0 : shown.includes(badge));
     let previous: string | undefined;
     const shown = await this.wait(`the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}`, async () => {
+      if (!(await this.idle()) || (await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) > 0) {
+        previous = undefined;
+        return undefined;
+      }
       const now = await marks();
       const reading = JSON.stringify(now);
       if (wanted(now)) return now;
-      const settled = reading === previous && (await this.idle()) && (await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) === 0;
+      const settled = reading === previous;
       previous = reading;
       return settled ? now : undefined;
     });
@@ -1026,8 +1032,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.page.setViewportSize(viewport);
     let previous: string | undefined;
     await this.wait(`the message input, approval or question to settle inside a window ${viewport.width} pixels wide`, async () => {
+      if (!(await area.isVisible())) {
+        previous = undefined;
+        return undefined;
+      }
       const box = await area.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
-      if (box === null || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
+      if (box === null || box.width <= 0 || box.height <= 0 || box.width === before.width || box.x < 0 || box.x + box.width > viewport.width) {
         previous = undefined;
         return undefined;
       }
@@ -1066,11 +1076,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async leavePlanMode(): Promise<void> {
     const armed = this.composer().locator('xpath=..').getByRole('button', { name: EXIT_MODE, exact: true });
-    if (await armed.isVisible()) {
+    const pill = this.page.getByRole('button', { name: PLAN_PILL, exact: true });
+    const shown = await this.wait(`the ${PLAN_PILL} mode controls to become visible`, async () => {
+      if (await armed.isVisible()) return 'armed' as const;
+      if (await pill.isVisible()) return 'panel' as const;
+      return undefined;
+    });
+    if (shown === 'armed') {
       await this.press('setPlanMode()', EXIT_MODE, armed);
       return;
     }
-    await this.press('setPlanMode()', `the ${PLAN_PILL} pill`, this.page.getByRole('button', { name: PLAN_PILL, exact: true }));
+    await this.press('setPlanMode()', `the ${PLAN_PILL} pill`, pill);
     const exit = this.page.getByRole('button', { name: EXIT_MODE, exact: true });
     await this.press('setPlanMode()', EXIT_MODE, exit);
     await this.wait(`the plan panel to drop its ${EXIT_MODE} button`, async () => ((await exit.count()) === 0 ? true : undefined));
@@ -1217,7 +1233,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.turnItems().getByText(REJECTION_NOTICE).count()) > rejections) {
       throw new Error(`stop() was meant to leave the approval unanswered, but the approval was rejected.\n${await this.describe()}`);
     }
-    if ((await this.stoppedMarks()) === 0) {
+    const settled = await this.settle(`the ${JSON.stringify(MANUALLY_STOPPED)} mark of the stopped turn`, async () => (await this.stoppedMarks()) > 0);
+    if (settled === 'over') {
       throw new Error(`stop() folded the approval away and pressed Esc twice, but the turn ended without being stopped.\n${await this.describe()}`);
     }
   }
