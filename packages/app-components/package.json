@@ -45,7 +45,18 @@
       "test/composerUndoDraft.test.ts",
       "test/selectionActionBubble.test.ts",
       "test/hostsPanel.test.ts",
-      "test/browserReceipts.test.ts"
+      "test/browserReceipts.test.ts",
+      "test/sessionRowWorkspaceLabel.test.ts",
+      "test/fileContextMenu.test.ts",
+      "test/fontFamilyMenu.test.ts",
+      "test/fontSettingsSubpage.test.ts",
+      "test/pluginsPanel.test.ts",
+      "test/sessionRatingStandalone.test.ts",
+      "test/authMedia.test.ts",
+      "test/browserActivityRun.test.ts",
+      "test/numberInput.test.ts",
+      "test/sessionRatingRow.test.ts",
+      "test/transcriptList.test.ts"
     ]
   }
 }
