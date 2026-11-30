@@ -28,7 +28,7 @@ export default {
   fieldId: '名称',
   fieldProviderId: 'ID',
   editProviderId: '修改',
-  providerIdHint: 'ID 用在配置文件和命令行里，创建后不能修改',
+  providerIdHint: 'ID 写在 config.toml 里，也是模型键的前缀（如 kimi -m DeepSeek/deepseek-v4-pro），创建后不能修改',
   fieldType: 'API 协议',
   types: {
     kimi: 'Kimi',
