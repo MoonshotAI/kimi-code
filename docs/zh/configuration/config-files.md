@@ -511,6 +511,8 @@ require_trust = false
 
 在任一子表中，`beta = true` 会启用该档案下的全部 `Beta` 阶段功能，且不会覆盖子功能的单项配置；`Experimental`（实验性）阶段功能需逐项单独开启。
 
+在桌面端「设置 → 实验室」中打开 Beta 分区的「全部」开关需要二次确认，开启后后续新增的 Beta 功能也会默认启用；在「全部」开启时单独关闭某个 Beta 功能，会同步关闭「全部」，并将其余已开启的 Beta 功能保留为单项配置。
+
 ```toml
 [experimental.cli]
 beta = true
