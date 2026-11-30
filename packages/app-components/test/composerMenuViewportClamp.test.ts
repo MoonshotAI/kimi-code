@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
+import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -16,24 +17,11 @@ const clientState = vi.hoisted(() => ({
   }),
   setSessionModel: vi.fn(),
   setThinking: vi.fn(),
+  refreshAllProviders: vi.fn(async () => {}),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const vue = await import('vue');
-  clientState.activeSessionId = vue.ref<string | null>('sess-1');
-  clientState.working = vue.ref(true);
-  clientState.status = vue.ref<ConversationStatus | null>({
-    connected: true,
-    model: 'GPT-6.1 Sol',
-    modelId: 'gpt-6.1-sol',
-    permission: 'yolo',
-    ctxUsed: 76200,
-    ctxMax: 262144,
-  });
-  clientState.thinking = vue.ref('max');
-  clientState.recentModelIds = vue.ref<string[]>([]);
-  clientState.models = vue.ref<AppModel[]>([
+function defaultModels(): AppModel[] {
+  return [
     {
       id: 'gpt-6-astra',
       provider: 'openai',
@@ -54,7 +42,25 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       supportEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       defaultEffort: 'max',
     },
-  ]);
+  ];
+}
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>('sess-1');
+  clientState.working = vue.ref(true);
+  clientState.status = vue.ref<ConversationStatus | null>({
+    connected: true,
+    model: 'GPT-6.1 Sol',
+    modelId: 'gpt-6.1-sol',
+    permission: 'yolo',
+    ctxUsed: 76200,
+    ctxMax: 262144,
+  });
+  clientState.thinking = vue.ref('max');
+  clientState.recentModelIds = vue.ref<string[]>([]);
+  clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -94,8 +100,9 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       setPermission: vi.fn(),
       selectModel: clientState.selectModel,
       setSessionModel: clientState.setSessionModel,
+      refreshAllProviders: clientState.refreshAllProviders,
     }),
-    getKimiWebApi: () => ({
+    getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
         session_id: 'sess-1',
         agent_id: 'main',
@@ -148,6 +155,7 @@ beforeAll(async () => {
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   isMobileViewport = true;
+  clientState.models!.value = defaultModels();
   clientState.recentModelIds!.value = [];
   menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 390, permHeight: 180, ctxWidth: 268, ctxHeight: 210 };
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
@@ -228,6 +236,46 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
   await nextTick();
 }
 
+async function mountComposerWithNativeMenu(): Promise<{
+  dispatchModelAction: (action: QuickModelMenuAction) => void;
+  closeMenu: () => void;
+}> {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
+  const [{ default: Composer }, { ComposerNativeMenuHostKey }] = await Promise.all([
+    import('../src/composer/Composer.vue'),
+    import('../src/composer/nativeMenus'),
+  ]);
+  let dispatchModelAction: (action: QuickModelMenuAction) => void = () => {};
+  let closeMenu: () => void = () => {};
+  app = createApp({
+    render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
+  });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.provide(ComposerNativeMenuHostKey, {
+    register: (options) => {
+      const open = ref(false);
+      if (options.modelMenu !== undefined) {
+        dispatchModelAction = (action) => options.onModelAction?.(action);
+        closeMenu = () => options.onClose?.({ reason: 'blur' });
+      }
+      return {
+        available: true,
+        open,
+        toggle: () => { open.value = !open.value; },
+        close: () => { open.value = false; },
+        refresh: () => {},
+      };
+    },
+  });
+  app.mount(host);
+  await nextTick();
+  return {
+    dispatchModelAction: (action) => dispatchModelAction(action),
+    closeMenu: () => closeMenu(),
+  };
+}
+
 async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
   const { useContextInspector } = await import('@moonshot-ai/app-core/composables');
   useContextInspector().setContextInspectorEnabled(enabled);
@@ -285,6 +333,201 @@ describe('Composer recent model menu', () => {
     clientState.selectModel.mockClear();
     clientState.setSessionModel.mockClear();
     clientState.setThinking.mockClear();
+    clientState.refreshAllProviders.mockReset();
+    clientState.refreshAllProviders.mockResolvedValue(undefined);
+  });
+
+  it('refreshes providers on every open without blocking and updates the open menu with refreshed models', async () => {
+    await mountComposer(1200, 820);
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.model-dropdown')).not.toBeNull();
+    const providerRows = (): string[] =>
+      [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row .mqm-name')].map(
+        (el) => el.textContent?.trim() ?? '',
+      );
+    expect(providerRows()).toEqual(['GPT-6.1 Sol', 'GPT-6 Astra']);
+
+    host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.click();
+    await nextTick();
+
+    clientState.models!.value = [
+      ...clientState.models!.value,
+      {
+        id: 'gpt-6.2-nova',
+        provider: 'openai',
+        model: 'gpt-6.2-nova',
+        displayName: 'GPT-6.2 Nova',
+        maxContextSize: 262144,
+        capabilities: ['thinking'],
+        supportEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'high',
+      },
+    ];
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    expect(providerRows()).toEqual(['GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-6.2 Nova']);
+    expect(
+      host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.getAttribute('aria-checked'),
+    ).toBe('true');
+
+    modelPill.click();
+    await nextTick();
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(1);
+
+    clientState.refreshAllProviders.mockResolvedValue(undefined);
+    modelPill.click();
+    await nextTick();
+    expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the anchor model without committing when refresh removes the staged model', async () => {
+    await mountComposer(1200, 820);
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.click();
+    await nextTick();
+    host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')]
+      .find((row) => row.textContent?.trim() === 'Low')!
+      .click();
+    await nextTick();
+
+    clientState.models!.value = clientState.models!.value.filter((m) => m.id !== 'gpt-6-astra');
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    const checked = [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')].filter(
+      (row) => row.getAttribute('aria-checked') === 'true',
+    );
+    expect(checked.map((row) => row.querySelector('.mqm-name')?.textContent?.trim())).toEqual(['GPT-6.1 Sol']);
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('clears the staged model without committing when refresh removes it and the anchor model is unavailable', async () => {
+    await mountComposer(1200, 820);
+    const { sessionsStore } = await import('@moonshot-ai/app-client/stores');
+    sessionsStore().sessions = [
+      { id: 'sess-1', model: 'gpt-6.1-sol', cwd: '/project' },
+      { id: 'sess-bg', model: 'missing/model', cwd: '/project' },
+    ] as ReturnType<typeof sessionsStore>['sessions'];
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    composerInstance?.openModelMenu?.('sess-bg');
+    await nextTick();
+    await nextTick();
+
+    [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')]
+      .find((row) => row.querySelector('.mqm-name')?.textContent?.trim() === 'GPT-6 Astra')!
+      .click();
+    await nextTick();
+
+    clientState.models!.value = clientState.models!.value.filter((m) => m.id !== 'gpt-6-astra');
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.setSessionModel).not.toHaveBeenCalled();
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+  });
+
+  it('drops a staged effort that refreshed model metadata no longer supports', async () => {
+    await mountComposer(1200, 820);
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')]
+      .find((row) => row.textContent?.trim() === 'Low')!
+      .click();
+    await nextTick();
+    expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).toBe('Low');
+
+    clientState.models!.value = clientState.models!.value.map((m) =>
+      m.id === 'gpt-6.1-sol' ? { ...m, supportEfforts: ['high', 'max'], defaultEffort: 'max' } : m,
+    );
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).not.toBe('Low');
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('ignores delayed native menu actions for models and efforts removed by refresh', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    clientState.models!.value = clientState.models!.value
+      .filter((m) => m.id !== 'gpt-6-astra')
+      .map((m) => (m.id === 'gpt-6.1-sol' ? { ...m, supportEfforts: ['high', 'max'] } : m));
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6.1-sol', effort: 'low' });
+    nativeMenu.dispatchModelAction({ type: 'select-effort', effort: 'low' });
+    nativeMenu.dispatchModelAction({ type: 'select-provider', providerId: 'removed-provider' });
+    nativeMenu.closeMenu();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
   });
 
   it('stages model and effort clicks without applying them, freezes row order, and commits on outside click', async () => {

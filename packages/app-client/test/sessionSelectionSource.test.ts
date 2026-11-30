@@ -2,13 +2,13 @@ import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 
-const getKimiWebApiMock = vi.fn();
 const trackMock = vi.fn();
 
 function deferred<T>() {
@@ -51,12 +51,12 @@ function createWorkspaceState(
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>,
 ) {
   const state = { sessionLoading: false };
-  getKimiWebApiMock.mockReturnValue({
+  initClientApi({
     getSession,
     getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
     getSessionGoal: vi.fn(async () => null),
     getSessionWarnings: vi.fn(async () => []),
-  });
+  } as never);
 
   const selection = createSessionSelection({
     modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
@@ -78,16 +78,16 @@ function createWorkspaceState(
 
 describe('session selection source', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
     trackMock.mockReset();
     sessionsStore().setSessions([]);
     sessionsStore().setActiveSessionId(undefined);
     warningsStore().resetWarnings();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
     setProductTracker({ track: trackMock });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
   });

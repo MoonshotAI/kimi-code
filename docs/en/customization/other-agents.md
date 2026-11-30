@@ -1,4 +1,4 @@
-# Using in Other Agents (Agent to Agent)
+# Working with Other Agents
 
 Kimi Code CLI and the Kimi Code desktop app include a built-in **Kimi Agent Protocol (KAP)** local server, allowing other AI agents — such as Claude Code, Codex, and Cursor — to interact directly with your local Kimi Code: handing off sessions in either direction, organizing session history across workspaces, or assembling an Agent Team for multi-round plan discussions.
 
@@ -13,7 +13,7 @@ Kimi Code CLI and the Kimi Code desktop app include a built-in **Kimi Agent Prot
 ## Prerequisites
 
 - **Version requirements**: Kimi Code CLI >= v2.7.0; Kimi Code Desktop >= v1.4.0;
-- **Logged in or model configured**: Complete login (`kimi login`) or configure a model provider beforehand — see [Getting Started](./getting-started.md).
+- **Logged in or model configured**: Complete login (`kimi login`) or configure a model provider beforehand — see [Getting Started](../guides/getting-started.md).
 
 ## Usage scenarios
 

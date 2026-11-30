@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppHost } from '@moonshot-ai/app-core/api';
 
+import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 import { hostsStore, setHostsHooks } from '../src/stores/hosts';
 import { modelsStore } from '../src/stores/models';
@@ -43,7 +44,8 @@ beforeEach(() => {
   remote.getAuth.mockResolvedValue(auth(null));
   remote.listModels.mockResolvedValue([]);
   remote.getConfig.mockResolvedValue({});
-  setKimiClientDeps({ api: () => api as never, t: (key) => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key) => key });
   setHostsHooks(null);
   const store = hostsStore();
   store.applySnapshot([]);

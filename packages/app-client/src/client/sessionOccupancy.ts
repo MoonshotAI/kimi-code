@@ -1,3 +1,4 @@
+import { getClientApi } from './api';
 import {
   isSessionOccupiedError,
   isSessionStaleError,
@@ -9,7 +10,7 @@ import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { sessionOccupiedMessage } from '../lib/sessionConflictErrors';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { getKimiWebApi, t } from './deps';
+import { t } from './deps';
 
 function openerClient(): 'web' | 'desktop' {
   return isDesktop ? 'desktop' : 'web';
@@ -55,7 +56,7 @@ async function confirmSessionTakeover(err: unknown, sessionId: string): Promise<
     confirmLabel: t('warnings.sessionOccupied.takeover'),
     variant: 'danger',
     initialFocus: 'cancel',
-    action: () => getKimiWebApi().takeoverSessionLock(sessionId),
+    action: () => getClientApi().takeoverSessionLock(sessionId),
   });
   track('occupied_choice', { choice: ok ? 'takeover' : 'cancel' });
   return ok && sessionsStore().activeSessionId === sessionId;

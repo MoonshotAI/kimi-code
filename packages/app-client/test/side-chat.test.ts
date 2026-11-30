@@ -155,7 +155,7 @@ function createSideChat(
   let optimisticId = 0;
   const pushOperationFailure = vi.fn();
   const sideChat = useSideChat(state, {
-    api,
+    api: () => api,
     conversations,
     pushOperationFailure,
     nextOptimisticMsgId: () => `msg_opt_${++optimisticId}`,
