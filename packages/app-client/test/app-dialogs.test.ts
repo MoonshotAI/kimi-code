@@ -157,17 +157,25 @@ it('returns an empty path list when the workspace folder picker is cancelled', a
   expect(picker.folderPickerResolve.value).toBeNull();
 });
 
-it('refreshes provider catalogs before opening the quick model menu without navigating to a background session', async () => {
+it('delegates opening the quick model menu without navigating to a background session or double-refreshing', async () => {
   client.activeSessionId.value = 'active-session';
   const openQuickModelMenu = vi.fn();
   const dialogs = useAppDialogs({ restorePendingComposer: vi.fn(), openQuickModelMenu });
 
   await dialogs.openModelPicker('background-session');
 
-  expect(client.refreshAllProviders).toHaveBeenCalledOnce();
+  expect(client.refreshAllProviders).not.toHaveBeenCalled();
   expect(client.selectSession).not.toHaveBeenCalled();
   expect(client.activeSessionId.value).toBe('active-session');
   expect(openQuickModelMenu).toHaveBeenCalledWith('background-session');
+});
+
+it('refreshes provider catalogs when no quick model menu handler is registered', async () => {
+  const dialogs = useAppDialogs({ restorePendingComposer: vi.fn() });
+
+  await dialogs.openModelPicker();
+
+  expect(client.refreshAllProviders).toHaveBeenCalledOnce();
 });
 
 it('sets and clears settingsHighlightKey across desktop and mobile agent settings deep links', async () => {
