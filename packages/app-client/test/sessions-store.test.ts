@@ -9,8 +9,9 @@ vi.stubGlobal('localStorage', {
   clear: () => memStorage.clear(),
 });
 
-import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '@moonshot-ai/app-core/api';
 import { loadPinnedSessions } from '@moonshot-ai/app-core/lib';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionsStore } from '../src/stores/sessions';
 
@@ -120,7 +121,8 @@ describe('facade bridge (rawState accessors → store)', () => {
   const clientApiMock: Record<string, unknown> = {};
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(clientApiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     clientApiMock.connectEvents = vi.fn(() => ({
       subscribeConversation: vi.fn(),
       unsubscribeConversation: vi.fn(),
@@ -130,11 +132,14 @@ describe('facade bridge (rawState accessors → store)', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
   it('facade view computeds track store state (read direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore: freshSessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
@@ -151,6 +156,8 @@ describe('facade bridge (rawState accessors → store)', () => {
 
   it('facade actions write through to the store (write direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore: freshSessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();

@@ -41,7 +41,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
       models: vue.ref([]),
-      starredModelIds: vue.ref([]),
+      recentModelIds: vue.ref([]),
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
@@ -112,6 +112,8 @@ afterEach(() => {
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
+  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  initClientApi({} as never);
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),

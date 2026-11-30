@@ -2,14 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import {
   onToast,
   resetKimiClientDeps,
   setKimiClientDeps,
   toast,
   useKimiWebClient,
-  type ToastEvent,
+  type ToastEvent, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
 import { warningsStore } from '@moonshot-ai/app-client/stores';
 import AppToasts from '../src/AppToasts.vue';
@@ -19,7 +18,8 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.connectEvents = vi.fn(() => ({
     subscribeConversation: vi.fn(),
@@ -45,6 +45,7 @@ afterEach(() => {
   host.remove();
   warningsStore().setWarnings([]);
   vi.unstubAllGlobals();
+  resetClientApi();
   resetKimiClientDeps();
 });
 

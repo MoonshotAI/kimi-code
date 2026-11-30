@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonKimiWebApi, type AppSession, type AppSessionRatingOffer, type KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { approvalsStore } from '../src/stores/approvals';
 import { connectionStore } from '../src/stores/connection';
@@ -44,7 +45,8 @@ beforeEach(() => {
   });
   vi.spyOn(api, 'evaluateSessionRating').mockImplementation(evaluate);
   vi.spyOn(api, 'reportSessionRating').mockImplementation(report);
-  setKimiClientDeps({ api: () => api, t: (key) => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key) => key });
   promptStore().inFlightBySession = {};
   promptStore().queuedBySession = {};
   approvalsStore().approvalsBySession = {};
@@ -57,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   sessionRatingStore().$reset();
+  resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

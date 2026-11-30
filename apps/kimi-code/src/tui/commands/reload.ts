@@ -2,12 +2,18 @@ import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
 import { TuiAltScreen } from '@moonshot-ai/pi-tui';
 
 import { currentTheme, lightColors } from '#/tui/theme';
-import { DEFAULT_MARKDOWN_CONFIG, loadTuiConfig, resolveTuiMode, type TuiConfig } from '../config';
+import {
+  DEFAULT_MARKDOWN_CONFIG,
+  loadTuiConfig,
+  resolveTuiMode,
+  resolveWheelScrollLines,
+  type TuiConfig,
+} from '../config';
 import { TUI_MODE_RESTART_NOTICE } from '../constant/kimi-tui';
 import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
 import { applyTranscriptPresentation } from './config';
-import { isExperimentalFlagEnabled, setExperimentalFeatures } from './experimental-flags';
+import { setExperimentalFeatures } from './experimental-flags';
 
 export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<void> {
   const tuiConfig = await loadTuiConfig(undefined, (message) =>
@@ -32,9 +38,7 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   }
 
   const config = await host.harness.getConfig({ reload: true });
-  const worktreeWasEnabled = isExperimentalFlagEnabled('worktree');
   setExperimentalFeatures(await host.harness.getExperimentalFeatures());
-  if (isExperimentalFlagEnabled('worktree') !== worktreeWasEnabled) await host.refreshWorkLocation();
   if (session === undefined) {
     await host.refreshSkillCommands();
     await host.refreshPluginCommands();
@@ -71,6 +75,7 @@ export async function applyReloadedTuiConfig(
     tuiMode: config.tuiMode,
     disablePasteBurst: config.disablePasteBurst,
     copyOnSelect: config.copyOnSelect,
+    wheelScrollLines: config.wheelScrollLines,
     renderLatex: config.renderLatex,
     cacheExpiryHint: config.cacheExpiryHint,
     autoSessionTitle: config.autoSessionTitle,
@@ -85,6 +90,7 @@ export async function applyReloadedTuiConfig(
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
   if (host.state.ui instanceof TuiAltScreen) {
     host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
+    host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
   }
   if (resolveTuiMode(config.tuiMode).mode !== host.state.ui.mode) {
     host.showNotice(TUI_MODE_RESTART_NOTICE);
