@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, type App, type Ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSkill } from '@moonshot-ai/app-core/api';
+
+const clientState = vi.hoisted(() => ({
+  activeSessionId: null as null | Ref<string | null>,
+  skills: null as null | Ref<AppSkill[]>,
+}));
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>('sess-inline');
+  clientState.skills = vue.ref<AppSkill[]>([]);
+  return {
+    ...actual,
+    useKimiWebClient: () => ({
+      activeSessionId: clientState.activeSessionId!,
+      activeWorkspaceId: vue.ref('ws-1'),
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      queued: vue.ref([]),
+      searchFiles: vi.fn(async () => []),
+      uploadImage: vi.fn(),
+      status: vue.ref({}),
+      thinking: vue.ref('high'),
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      goal: vue.ref(null),
+      activationBadges: vue.ref([]),
+      models: vue.ref([]),
+      recentModelIds: vue.ref([]),
+      skills: clientState.skills!,
+      skillsLoaded: vue.ref(true),
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn(async () => []),
+      chatGateVerdict: vue.ref(null),
+      experimentalFlags: vue.ref({}),
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+      notify: vi.fn(),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+      setThinking: vi.fn(),
+      setPermission: vi.fn(),
+      selectModel: vi.fn(),
+    }),
+  };
+});
+
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { liveComposerEditorFor, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import Composer from '../src/composer/Composer.vue';
+
+const SKILLS: AppSkill[] = [
+  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
+  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'project' },
+];
+
+let app: App | undefined;
+let host: HTMLDivElement;
+let mobileViewport = false;
+let submitted: string[] = [];
+let sessionSeq = 0;
+let currentSid = '';
+
+function mountComposer(): void {
+  submitted = [];
+  app = createApp({
+    render: () => h(Composer, {
+      onSubmit: (payload: { text: string }) => { submitted.push(payload.text); },
+    }),
+  });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+}
+
+function editorApi(): ComposerEditorApi {
+  const api = liveComposerEditorFor(currentSid);
+  if (!api) throw new Error('composer editor is not registered');
+  return api;
+}
+
+function inputEl(): HTMLElement {
+  return host.querySelector<HTMLElement>('[aria-label="消息输入框"]')!;
+}
+
+function slashMenuEl(): HTMLElement | null {
+  return host.querySelector<HTMLElement>('#composer-slash-menu');
+}
+
+function optionNames(): string[] {
+  return [...document.querySelectorAll('#composer-slash-menu [role="option"] .slash-name')].map((el) => el.textContent ?? '');
+}
+
+function pressKey(key: string): void {
+  inputEl().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
+beforeEach(() => {
+  mobileViewport = false;
+  const createStorage = (): Storage => {
+    const storage = new Map<string, string>();
+    return {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+      clear: () => storage.clear(),
+      key: (index: number) => [...storage.keys()][index] ?? null,
+      get length() { return storage.size; },
+    };
+  };
+  vi.stubGlobal('localStorage', createStorage());
+  vi.stubGlobal('sessionStorage', createStorage());
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value: () => [new DOMRect(0, 0, 10, 20)],
+  });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 10, 20),
+  });
+  window.scrollBy = () => {};
+  HTMLElement.prototype.scrollIntoView = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: mobileViewport && query.includes('max-width'),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  currentSid = `sess-inline-${++sessionSeq}`;
+  clientState.activeSessionId!.value = currentSid;
+  clientState.skills!.value = [...SKILLS];
+  host = document.createElement('div');
+  document.body.append(host);
+  mountComposer();
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  host.remove();
+  document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
+  vi.unstubAllGlobals();
+});
+
+describe('Composer inline slash menu', () => {
+  it('opens a skills-only menu after a Chinese draft and 、 and inserts the pill mid-draft', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查一下');
+    ed.insertTextAt(ed.getText().length, ' 、');
+    await nextTick();
+
+    const menu = slashMenuEl();
+    expect(menu).not.toBeNull();
+    const names = optionNames();
+    expect(names).toEqual(['review', 'release-notes']);
+    expect(host.querySelector('.slash-section-label')?.textContent).toBe('技能');
+    expect(names).not.toContain('clear');
+    expect(names).not.toContain('plan');
+    expect(names).not.toContain('status');
+
+    ed.insertTextAt(ed.getText().length, ' 这段代码');
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+
+    ed.setSelectionRange('帮我检查一下 、'.length, '帮我检查一下 、'.length);
+    ed.insertTextAt('帮我检查一下 、'.length, 'rev');
+    await nextTick();
+    expect(optionNames()[0]).toBe('review');
+
+    pressKey('Enter');
+    await nextTick();
+
+    expect(slashMenuEl()).toBeNull();
+    const skillPill = inputEl().querySelector('.mention-pill.mention-skill');
+    expect(skillPill?.getAttribute('data-mention-name')).toBe('review');
+    expect(inputEl().textContent).toBe('帮我检查一下 review 这段代码');
+    expect(ed.getSkillMentions()).toEqual([{ name: 'review', path: '/skills/review/SKILL.md' }]);
+    expect(ed.getText()).toContain('这段代码');
+    expect(ed.getText()).toContain('帮我检查一下 ');
+  });
+
+  it('keeps existing mention pills intact when completing an inline skill with Tab', async () => {
+    const ed = editorApi();
+    ed.insertMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' }, { start: 0, end: 0 });
+    ed.insertTextAt(ed.getText().length, '看看 /rel');
+    await nextTick();
+
+    expect(optionNames()[0]).toBe('release-notes');
+    pressKey('Tab');
+    await nextTick();
+
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+    expect(ed.getText()).toContain('/skill:release-notes');
+
+    pressKey('Enter');
+    await nextTick();
+
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.getAttribute('data-mention-name')).toBe('release-notes');
+    expect(ed.getSkillMentions()).toEqual([{ name: 'release-notes', path: '/skills/release-notes/SKILL.md' }]);
+  });
+
+  it('opens skills after a newline and keeps /var/log and prose slashes silent', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '第一行\n/');
+    await nextTick();
+    expect(optionNames()).toEqual(['review', 'release-notes']);
+
+    pressKey('Escape');
+    await nextTick();
+    expect(host.querySelector('.slash-menu')).toBeNull();
+
+    ed.replaceTextRange({ start: 0, end: ed.getText().length }, '请看 /var/log 和 11/30 以及 a/b');
+    await nextTick();
+    expect(host.querySelector('.slash-menu')).toBeNull();
+  });
+
+  it('closes an inline zero-match menu so Enter submits the draft instead of being swallowed', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我 /notaskill');
+    await nextTick();
+    expect(host.querySelector('.slash-menu')).toBeNull();
+
+    pressKey('Enter');
+    await nextTick();
+    expect(submitted).toEqual(['帮我 /notaskill']);
+  });
+
+  it('keeps leading / listing builtin commands alongside skills', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '/');
+    await nextTick();
+    const names = optionNames();
+    expect(names).toContain('clear');
+    expect(names).toContain('plan');
+    expect(names).toContain('status');
+    expect(names).toContain('review');
+    expect(names).toContain('release-notes');
+  });
+
+  it('preserves the draft when priming / from the mobile Add menu', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '已有草稿');
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    expect(slashEntry).toBeDefined();
+    slashEntry!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(ed.getText()).toBe('已有草稿 /');
+    expect(optionNames()).toEqual(['review', 'release-notes']);
+  });
+});

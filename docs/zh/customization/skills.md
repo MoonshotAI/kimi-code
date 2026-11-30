@@ -117,6 +117,8 @@ extra_skill_dirs = ["~/team-skills", ".agents/team-skills"]
 /skill:git-commits 修复登录接口的并发问题
 ```
 
+在桌面端和 Web UI 的输入框中，除了在开头输入斜杠命令，还可以在已有文字的空格或换行后输入 `/` 或 `、` 打开 Skill 列表；选中后会在光标处插入 Skill 标签，并保留前后文字。
+
 模型也可以根据 `description` 和 `whenToUse` 自动调用 Skill。`disableModelInvocation` 设为 true 或 `type` 设为 flow 时不自动调用。Skill 调用最多允许嵌套 3 层，超过后会被终止。
 
 ## 完整示例

@@ -15,62 +15,122 @@ export interface SlashMenuDeps {
     entry: { kind: 'skill'; name: string; path: string },
     range: { start: number; end: number },
   ) => void;
+  replaceText?: (text: string, range: { start: number; end: number }) => void;
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
 }
 
-const SLASH_MENU_TOKEN = /^[/、](\S*)$/;
+export interface SlashMenuToken {
+  query: string;
+  trigger: '/' | '、';
+  start: number;
+  end: number;
+  inline: boolean;
+}
 
-export function slashMenuQuery(text: string): string | null {
-  return SLASH_MENU_TOKEN.exec(text)?.[1] ?? null;
+export function resolveSlashMenuToken(text: string, caret: number): SlashMenuToken | null {
+  const end = Math.max(0, Math.min(caret, text.length));
+  let start = end;
+  while (start > 0 && !/\s/.test(text[start - 1]!)) start--;
+  if (start === end) return null;
+  const trigger = text[start];
+  if (trigger !== '/' && trigger !== '、') return null;
+  return { query: text.slice(start + 1, end), trigger, start, end, inline: start > 0 };
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, resolveDesc, towerEnabled, extraBuiltins } = deps;
+  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
   const ranges = ref<SlashMatchRanges[]>([]);
   const active = ref(0);
+  const query = ref('');
 
-  let dismissed = false;
-  let completed: SlashCommand | null = null;
+  let dismissedStart: number | null = null;
+  let completed: { item: SlashCommand; text: string; start: number } | null = null;
 
   watch(
     text,
     (val) => {
-      if (slashMenuQuery(val) === null) dismissed = false;
-      if (completed !== null && val !== completed.name) completed = null;
+      if (dismissedStart !== null && val[dismissedStart] !== '/' && val[dismissedStart] !== '、') dismissedStart = null;
+      if (completed !== null && val !== completed.text) completed = null;
     },
     { flush: 'sync' },
   );
 
+  watch(
+    () => skills(),
+    () => {
+      if (getToken() !== null) update();
+    },
+  );
+
+  function getToken(): SlashMenuToken | null {
+    return resolveSlashMenuToken(text.value, editorRef.value?.selectionStart ?? text.value.length);
+  }
+
   function update(): void {
-    const val = text.value;
-    const query = slashMenuQuery(val);
-    if (query === null || dismissed) {
+    const token = getToken();
+    if (token === null) {
+      dismissedStart = null;
+      completed = null;
+      query.value = '';
+      items.value = [];
+      ranges.value = [];
+      active.value = 0;
       open.value = false;
       return;
     }
-    const matches = filterCommandMatches(`/${query}`, buildSlashItems(skills(), { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() }), resolveDesc);
+    if (token.start === dismissedStart) {
+      open.value = false;
+      return;
+    }
+    dismissedStart = null;
+    query.value = token.query;
+    const all = buildSlashItems(skills(), { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() });
+    const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all;
+    if (token.query.includes('/') && !candidates.some((item) => item.name.startsWith(`/${token.query}`))) {
+      items.value = [];
+      ranges.value = [];
+      active.value = 0;
+      open.value = false;
+      return;
+    }
+    const matches = filterCommandMatches(`/${token.query}`, candidates, resolveDesc);
     items.value = matches.map((match) => match.item);
     ranges.value = matches.map((match) => match.ranges);
-    const kept = completed;
+    const kept = completed !== null && completed.start === token.start ? completed.item : null;
     active.value = kept === null
       ? 0
       : Math.max(0, items.value.findIndex((item) => item.name === kept.name && item.skillPath === kept.skillPath));
-    open.value = val.startsWith('/') || matches.length > 0;
+    open.value = !token.inline && token.trigger === '/' ? true : matches.length > 0;
   }
 
   function close(): void {
-    dismissed = false;
+    dismissedStart = null;
     open.value = false;
   }
 
   function dismiss(): void {
-    dismissed = slashMenuQuery(text.value) !== null;
+    dismissedStart = getToken()?.start ?? null;
     open.value = false;
+  }
+
+  function replaceRange(value: string, range: { start: number; end: number }): void {
+    if (replaceText) {
+      replaceText(value, range);
+      return;
+    }
+    text.value = text.value.slice(0, range.start) + value + text.value.slice(range.end);
+    void nextTick(() => {
+      const el = editorRef.value;
+      if (!el) return;
+      const pos = range.start + value.length;
+      el.setSelectionRange(pos, pos);
+      el.focus();
+    });
   }
 
   function complete(item: SlashCommand): void {
@@ -78,14 +138,21 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       select(item);
       return;
     }
-    completed = item;
-    if (text.value === item.name) return;
-    text.value = item.name;
+    const token = getToken();
+    if (token === null) return;
+    const nextText = text.value.slice(0, token.start) + item.name + text.value.slice(token.end);
+    completed = { item, text: nextText, start: token.start };
+    if (text.value === nextText) return;
+    if (replaceText) {
+      replaceText(item.name, { start: token.start, end: token.end });
+      return;
+    }
+    text.value = nextText;
     update();
     void nextTick(() => {
       const el = editorRef.value;
       if (!el) return;
-      const pos = text.value.length;
+      const pos = token.start + item.name.length;
       el.setSelectionRange(pos, pos);
       el.focus();
     });
@@ -93,22 +160,18 @@ export function useSlashMenu(deps: SlashMenuDeps) {
 
   function select(item: SlashCommand): void {
     open.value = false;
+    const token = getToken();
+    if (token === null || (token.inline && item.isSkill !== true)) return;
+    const range = { start: token.start, end: token.end };
     if (item.isSkill === true && insertSkillMention) {
       insertSkillMention(
         { kind: 'skill', name: stripSkillPrefix(item.name), path: item.skillPath ?? '' },
-        { start: 0, end: text.value.length },
+        range,
       );
       return;
     }
     if (item.acceptsInput) {
-      text.value = `${item.name} `;
-      void nextTick(() => {
-        const el = editorRef.value;
-        if (!el) return;
-        const pos = text.value.length;
-        el.setSelectionRange(pos, pos);
-        el.focus();
-      });
+      replaceRange(`${item.name} `, range);
       return;
     }
     if (deps.beforeExecute?.(item.name) === false) return;
@@ -118,5 +181,5 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     emitCommand(item.name);
   }
 
-  return { open, items, ranges, active, update, close, dismiss, select, complete };
+  return { open, items, ranges, active, query, update, close, dismiss, select, complete, getToken };
 }

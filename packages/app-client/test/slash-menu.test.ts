@@ -22,7 +22,7 @@ function setup(
 ) {
   const editor: MockEditor = {
     value: initialText,
-    selectionStart: 0,
+    selectionStart: initialText.length,
     setSelectionRange(start: number) {
       this.selectionStart = start;
     },
@@ -277,6 +277,295 @@ describe('useSlashMenu — select', () => {
     expect(text.value).toBe('/skill:deploy ');
     expect(emitted).toEqual([]);
     expect(pushed).toEqual([]);
+    await nextTick();
+  });
+});
+
+describe('useSlashMenu — inline skills', () => {
+  const SKILLS: AppSkill[] = [
+    { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
+    { name: 'deploy', description: 'Deploy the release', path: '/skills/deploy/SKILL.md', source: 'plugin' },
+    { name: 'update-config', description: 'Edit config', path: '/builtin/update-config/SKILL.md', source: 'builtin' },
+    { name: 'var', description: 'Variable helper', path: '/skills/var/SKILL.md', source: 'project' },
+    { name: 'write goal', description: 'Write a goal', path: '/skills/write-goal/SKILL.md', source: 'project' },
+  ];
+
+  function setupInline(
+    initialText: string,
+    options: { caret?: number; withReplaceText?: boolean } = {},
+  ) {
+    const inserted: Array<{
+      entry: { kind: 'skill'; name: string; path: string };
+      range: { start: number; end: number };
+    }> = [];
+    const editor: MockEditor = {
+      value: initialText,
+      selectionStart: options.caret ?? initialText.length,
+      setSelectionRange(start: number) {
+        this.selectionStart = start;
+      },
+      focus: () => {},
+    };
+    const text = ref(initialText);
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const emitted: string[] = [];
+    const pushed: string[] = [];
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => SKILLS,
+      emitCommand: (cmd) => emitted.push(cmd),
+      historyPush: (entry) => pushed.push(entry),
+      insertSkillMention: (entry, range) => inserted.push({ entry, range }),
+      ...(options.withReplaceText === true
+        ? {
+            replaceText: (value: string, range: { start: number; end: number }) => {
+              text.value = text.value.slice(0, range.start) + value + text.value.slice(range.end);
+              editor.setSelectionRange(range.start + value.length, range.start + value.length);
+              slash.update();
+            },
+          }
+        : {}),
+    });
+    return { text, editor, emitted, pushed, inserted, slash };
+  }
+
+  it.each([
+    ['space + /', '帮我 /'],
+    ['space + 、', '帮我 、'],
+    ['newline + /', '帮我检查一下\n/'],
+    ['newline + 、', '帮我检查一下\n、'],
+    ['tab + /', '帮我\t/'],
+  ])('opens for %s and lists only skills, never builtin commands', (_label, draft) => {
+    const { slash } = setupInline(draft);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    const names = slash.items.value.map((item) => item.name);
+    expect(names).toHaveLength(SKILLS.length);
+    expect(names).toEqual(expect.arrayContaining(['/skill:review', '/skill:deploy', '/update-config', '/skill:var', '/skill:write goal']));
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+    for (const builtin of ['/new', '/clear', '/login', '/plan', '/swarm', '/goal', '/btw', '/compact', '/undo', '/fork', '/reload', '/export', '/status']) {
+      expect(names).not.toContain(builtin);
+    }
+  });
+
+  it('filters inline skills by prefix after 、 without surfacing builtin commands', () => {
+    const { slash } = setupInline('帮我 、re');
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).toContain('/skill:review');
+    expect(slash.items.value.map((item) => item.name)).not.toContain('/reload');
+  });
+
+  it('does not offer builtin mode or panel commands for inline prefixes', () => {
+    for (const prefix of ['/plan', '/goal', '/status', '/clear', '/compact', '/swarm']) {
+      const { slash } = setupInline(`draft ${prefix}`);
+      slash.update();
+      expect(slash.items.value.some((item) => item.name === prefix)).toBe(false);
+    }
+  });
+
+  it.each([
+    ['a/b'],
+    ['11/30'],
+    ['src/foo'],
+    ['http://example.com'],
+    ['hello http://example.com/a'],
+    ['hello/path'],
+    ['hello/path、'],
+  ])('stays closed for non-whitespace slash in %s', (draft) => {
+    const { slash } = setupInline(draft);
+    slash.update();
+    expect(slash.open.value).toBe(false);
+  });
+
+  it('stays closed when the caret sits before the trigger character', () => {
+    const { slash } = setupInline('/review', { caret: 0 });
+    slash.update();
+    expect(slash.open.value).toBe(false);
+  });
+
+  it.each([
+    ['check /var/log please', 13],
+    ['/var/log', 8],
+    ['open /Users/example/repo', 23],
+  ])('closes immediately when the token is a path %s', (draft, caret) => {
+    const { slash } = setupInline(draft, { caret });
+    slash.update();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+  });
+
+  it('closes an open inline menu as soon as a second slash is typed', () => {
+    const { text, editor, slash } = setupInline('check /var');
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    text.value = 'check /var/log';
+    editor.setSelectionRange(text.value.length, text.value.length);
+    slash.update();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+  });
+
+  it('closes silently on zero inline matches instead of showing an empty menu', () => {
+    const { slash } = setupInline('hello /zzzznotaskill');
+    slash.update();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+  });
+
+  it('closes inline / when no skills are available', () => {
+    const { slash } = setup('hello /', []);
+    slash.update();
+    expect(slash.open.value).toBe(false);
+  });
+
+  it('inserts the selected skill pill only over the inline token and preserves surrounding draft', () => {
+    const draft = '帮我 /rev 这段代码';
+    const caret = '帮我 /rev'.length;
+    const { text, editor, emitted, pushed, inserted, slash } = setupInline(draft, { caret });
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    slash.select(slash.items.value.find((item) => item.skillPath === '/skills/review/SKILL.md')!);
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+        range: { start: 3, end: caret },
+      },
+    ]);
+    expect(text.value).toBe(draft);
+    expect(editor.selectionStart).toBe(caret);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+    expect(slash.open.value).toBe(false);
+  });
+
+  it('replaces an inline 、 token with the selected skill pill', () => {
+    const draft = '帮我 、dep 一下';
+    const { inserted, slash } = setupInline(draft, { caret: '帮我 、dep'.length });
+    slash.update();
+    slash.select(slash.items.value[0]!);
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'skill', name: 'deploy', path: '/skills/deploy/SKILL.md' },
+        range: { start: 3, end: 7 },
+      },
+    ]);
+  });
+
+  it('inserts a multi-word inline skill pill directly on Tab completion', () => {
+    const draft = 'please /wri now';
+    const { inserted, slash } = setupInline(draft, { caret: 'please /wri'.length });
+    slash.update();
+    slash.complete({ name: '/skill:write goal', desc: '', isSkill: true, acceptsInput: true, skillPath: '/skills/write-goal/SKILL.md' });
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'skill', name: 'write goal', path: '/skills/write-goal/SKILL.md' },
+        range: { start: 7, end: 11 },
+      },
+    ]);
+  });
+
+  it('completes an inline skill token in place via replaceText without touching surrounding draft', async () => {
+    const draft = '帮我 /rev 这段代码';
+    const { text, editor, slash } = setupInline(draft, { caret: 7, withReplaceText: true });
+    slash.update();
+    slash.complete(slash.items.value[0]!);
+    expect(text.value).toBe('帮我 /skill:review 这段代码');
+    expect(editor.selectionStart).toBe('帮我 /skill:review'.length);
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value[slash.active.value]?.name).toBe('/skill:review');
+    await nextTick();
+  });
+
+  it('completes an inline skill token in place without replaceText and preserves trailing text', async () => {
+    const draft = '帮我 /dep 一下';
+    const { text, editor, slash } = setupInline(draft, { caret: 7 });
+    slash.update();
+    slash.complete(slash.items.value[0]!);
+    expect(text.value).toBe('帮我 /skill:deploy 一下');
+    expect(slash.open.value).toBe(true);
+    await nextTick();
+    expect(editor.selectionStart).toBe('帮我 /skill:deploy'.length);
+  });
+
+  it('keeps the completed inline skill variant active when two skills share a name', () => {
+    const skills: AppSkill[] = [
+      { name: 'review', description: 'First', path: '/a/review/SKILL.md', source: 'project' },
+      { name: 'review', description: 'Second', path: '/b/review/SKILL.md', source: 'project' },
+    ];
+    const editor: MockEditor = {
+      value: 'check /rev',
+      selectionStart: 10,
+      setSelectionRange(start: number) { this.selectionStart = start; },
+      focus: () => {},
+    };
+    const text = ref('check /rev');
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => skills,
+      emitCommand: () => {},
+      historyPush: () => {},
+    });
+    slash.update();
+    const second = slash.items.value.find((item) => item.skillPath === '/b/review/SKILL.md')!;
+    slash.complete(second);
+    expect(text.value).toBe('check /skill:review');
+    expect(slash.items.value[slash.active.value]?.skillPath).toBe('/b/review/SKILL.md');
+    slash.update();
+    expect(slash.items.value[slash.active.value]?.skillPath).toBe('/b/review/SKILL.md');
+    text.value = 'check /skill:revie';
+    slash.update();
+    expect(slash.active.value).toBe(0);
+  });
+
+  it('keeps a dismissed inline token closed while editing it and reopens for a new token', () => {
+    const { text, editor, slash } = setupInline('hello /re');
+    const type = (value: string): void => {
+      text.value = value;
+      editor.setSelectionRange(value.length, value.length);
+      slash.update();
+    };
+    slash.update();
+    slash.dismiss();
+    expect(slash.open.value).toBe(false);
+    type('hello /rev');
+    expect(slash.open.value).toBe(false);
+    type('hello /rev /');
+    expect(slash.open.value).toBe(true);
+  });
+
+  it('reopens an inline token after its trigger is deleted and typed again', () => {
+    const { text, editor, slash } = setupInline('hello /re');
+    const type = (value: string): void => {
+      text.value = value;
+      editor.setSelectionRange(value.length, value.length);
+      slash.update();
+    };
+    slash.update();
+    slash.dismiss();
+    type('hello ');
+    type('hello /');
+    expect(slash.open.value).toBe(true);
+  });
+
+  it('ignores programmatic builtin selection while an inline token is active', () => {
+    const draft = 'draft /status';
+    const { text, emitted, pushed, slash } = setupInline(draft);
+    slash.update();
+    slash.select({ name: '/status', desc: '', noArgs: true });
+    expect(text.value).toBe(draft);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+  });
+
+  it('falls back to inline plain-text skill completion when pill insertion is unavailable', async () => {
+    const { text, slash } = setup('draft /dep', SKILLS);
+    slash.update();
+    slash.select({ name: '/skill:deploy', desc: '', isSkill: true, acceptsInput: true });
+    expect(text.value).toBe('draft /skill:deploy ');
     await nextTick();
   });
 });

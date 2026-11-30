@@ -82,8 +82,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode } from '@moonshot-ai/app-client/composables';
-import { slashMenuQuery, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
@@ -932,16 +931,19 @@ const {
   items: slashItems,
   ranges: slashRanges,
   active: slashActive,
+  query: slashQuery,
   update: updateSlashMenu,
   close: closeSlashMenu,
   dismiss: dismissSlashMenu,
   select: selectSlashCommand,
   complete: completeSlashCommand,
+  getToken: getSlashToken,
 } = useSlashMenu({
   text,
   editorRef,
   skills: () => skills.value,
   insertSkillMention: insertMentionEntry,
+  replaceText: (value, range) => editor?.replaceTextRange(range, value),
   beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
     if (cmd === '/plan') {
@@ -968,8 +970,6 @@ const {
   extraBuiltins: () => props.extraBuiltinCommands,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
-
-const slashQuery = computed(() => slashMenuQuery(text.value) ?? '');
 
 const menuAriaControls = computed(() => {
   if (slashOpen.value) return 'composer-slash-menu';
@@ -1025,8 +1025,21 @@ const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('me
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
   set: (v) => {
-    text.value = `/${v}`;
-    updateSlashMenu();
+    const token = getSlashToken();
+    if (token === null || !token.inline) {
+      text.value = `/${v}`;
+      updateSlashMenu();
+      return;
+    }
+    const val = text.value;
+    let end = token.end;
+    while (end < val.length && !/\s/.test(val[end]!)) end++;
+    text.value = `${val.slice(0, token.start)}${token.trigger}${v}${val.slice(end)}`;
+    void nextTick(() => {
+      const pos = token.start + 1 + v.length;
+      editorRef.value?.setSelectionRange(pos, pos);
+      updateSlashMenu();
+    });
   },
 });
 const mentionSheetStart = ref<number | null>(null);
@@ -2564,13 +2577,29 @@ function onConfigureScreenshotShortcut(): void {
 
 function primeComposerToken(token: '/' | '@'): void {
   closeAddMenu();
-  text.value = token;
+  const ed = editor;
+  if (!ed) {
+    text.value = token;
+    void nextTick(() => {
+      const end = text.value.length;
+      editorRef.value?.setSelectionRange(end, end);
+      if (token === '/') updateSlashMenu();
+      else updateMentionMenu();
+    });
+    return;
+  }
+  const start = ed.selectionStart ?? text.value.length;
+  const end = ed.selectionEnd ?? start;
+  const before = start > 0 ? text.value[start - 1] : undefined;
+  const prefix = before !== undefined && !/\s/.test(before) ? ' ' : '';
+  ed.replaceTextRange({ start, end }, `${prefix}${token}`);
   void nextTick(() => {
-    const ed = editorRef.value;
-    const end = text.value.length;
-    ed?.setSelectionRange(end, end);
-    if (token === '/') updateSlashMenu();
-    else updateMentionMenu();
+    if (isMobile.value) {
+      if (token === '/') slashSearchRef.value?.focus();
+      else mentionSearchRef.value?.focus();
+      return;
+    }
+    ed.focus();
   });
 }
 function onAddSlashMenu(): void {
