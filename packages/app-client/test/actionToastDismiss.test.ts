@@ -36,7 +36,9 @@ afterEach(() => {
 async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
   initFreshClientApi(clientApiMock as never);
+  setFreshKimiClientDeps({ t: (key) => key, onSessionDestroyed: destroyed });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { dismissToastByKey, onToast } = await import('../src/client/toast');
   const events: ToastEvent[] = [];

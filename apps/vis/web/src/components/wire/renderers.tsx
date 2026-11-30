@@ -759,40 +759,6 @@ export const WIRE_RENDERERS: RendererMap = {
     },
   },
 
-  'auto_review.ancestry_recorded': {
-    tone: 'meta',
-    label: 'review',
-    headline: (r) => ({
-      main: (
-        <span className="flex items-center gap-2 min-w-0">
-          <Dim>inherited</Dim>
-          <Mono>{r.authorization.length}</Mono>
-          <Dim>instructions ·</Dim>
-          <Mono>{r.approvedToolCallIds.length}</Mono>
-          <Dim>approved calls</Dim>
-        </span>
-      ),
-    }),
-  },
-
-  'auto_review.decision': {
-    tone: 'approval',
-    label: 'review',
-    headline: (r) => ({
-      main: (
-        <span className="flex items-center gap-2 min-w-0">
-          <Mono>
-            {r.toolName}#{r.toolCallId.slice(-8)}
-          </Mono>
-          <Pill tone={r.decision === 'allow' ? 'success' : 'error'} variant="soft">
-            {r.decision}
-          </Pill>
-          {r.risk === undefined ? null : <Dim>{r.risk}</Dim>}
-        </span>
-      ),
-    }),
-  },
-
   'permission.set_mode': {
     tone: 'approval',
     label: 'perm',
@@ -1259,6 +1225,19 @@ export const WIRE_RENDERERS: RendererMap = {
             +{r.added.length} / −{r.removed.length}
           </Mono>
           <Dim>runtime change</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'tools.settled': {
+    tone: 'tools',
+    label: 'tools·baseline',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>loop baseline</Dim>
         </span>
       ),
     }),

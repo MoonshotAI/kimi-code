@@ -143,8 +143,7 @@ export interface SlashCommandHost {
   waitForSessionAssembly(): Promise<void>;
   readonly sessionReplacementInFlight: boolean;
   switchToSession(session: Session, message: string): Promise<void>;
-  reloadCurrentSessionView(session: Session, message: string): Promise<void>;
-  refreshWorkLocation(): Promise<void>;
+  reloadCurrentSessionView(session: Session, message?: string): Promise<void>;
   beginSessionRequest(): void;
   failSessionRequest(message: string): void;
   sendQueuedMessage(session: Session, item: QueuedMessage): void;
@@ -408,7 +407,7 @@ async function handleBuiltInSlashCommand(
     case 'add-dir':
       await handleAddDirCommand(host, args);
       return;
-    case 'experiments':
+    case 'lab':
       await showExperimentsPanel(host);
       return;
     case 'reload':
