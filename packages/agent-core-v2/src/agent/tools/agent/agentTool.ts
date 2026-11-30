@@ -565,7 +565,11 @@ export class SubagentTool implements ISubagentTool {
         const child = this.agentLifecycle.handleOf(handle.agentId);
         const childTasks = child?.accessor.get(IAgentTaskService);
         if (childTasks === undefined) return;
-        for (const task of childTasks.list(true)) {
+        const active = childTasks.list(true);
+        if (active.length === 0) return;
+        const childLoop = child?.accessor.get(IAgentLoopService);
+        childLoop?.suppressTaskNotifications(active.map((task) => task.taskId));
+        for (const task of active) {
           void childTasks.stop(task.taskId, stopReasonText);
         }
       };
