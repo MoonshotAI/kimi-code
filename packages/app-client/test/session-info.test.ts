@@ -4,6 +4,7 @@ import type { AppSession, AppWorkspace, GitStatusEntry, GitStatusBatchResult, Pu
 import type { WorkspaceFolder } from '@moonshot-ai/app-core/client';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { useSessionInfo } from '../src/composables/useSessionInfo';
 import { sessionInfoStore } from '../src/stores/sessionInfo';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -44,11 +45,11 @@ beforeEach(() => {
   setKimiClientDeps({ t: (key) => key });
   sessionsStore().setSessions([]);
   workspacesStore().workspaces = [];
-  for (const id of ['s1', 's2', 's3']) sessionInfoStore().discard(id);
+  for (const id of ['s1', 's2', 's3']) sessionInfoStore().$resetSession(id);
 });
 
 afterEach(() => {
-  for (const id of ['s1', 's2', 's3']) sessionInfoStore().discard(id);
+  for (const id of ['s1', 's2', 's3']) sessionInfoStore().$resetSession(id);
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -59,15 +60,15 @@ describe('sessionInfoStore', () => {
     workspacesStore().workspaces = [seedWorkspace('ws1', '/shared', ['/one']), seedWorkspace('ws2', '/shared', ['/two'])];
     workspacesStore().selectWorkspace('ws2');
 
-    expect(sessionInfoStore().foldersForSession('s1')).toEqual(folders('/shared', '/one'));
-    expect(sessionInfoStore().foldersForSession('missing')).toEqual([]);
+    expect(useSessionInfo().foldersForSession('s1')).toEqual(folders('/shared', '/one'));
+    expect(useSessionInfo().foldersForSession('missing')).toEqual([]);
   });
 
   it('resolves a historical session workspace by cwd when workspaceId is missing', () => {
     sessionsStore().setSessions([{ id: 's1', cwd: '/shared' } as AppSession]);
     workspacesStore().workspaces = [seedWorkspace('ws1', '/shared', ['/one'])];
 
-    expect(sessionInfoStore().foldersForSession('s1')).toEqual(folders('/shared', '/one'));
+    expect(useSessionInfo().foldersForSession('s1')).toEqual(folders('/shared', '/one'));
   });
 
   it('lists the working directory of a worktree session first instead of the project root', () => {
@@ -77,8 +78,8 @@ describe('sessionInfoStore', () => {
     ]);
     workspacesStore().workspaces = [seedWorkspace('wd_repo', '/repo', ['/shared'])];
 
-    expect(sessionInfoStore().foldersForSession('s1')).toEqual(folders('/repo-wt', '/shared'));
-    expect(sessionInfoStore().foldersForSession('s2')).toEqual(folders('/repo', '/shared'));
+    expect(useSessionInfo().foldersForSession('s1')).toEqual(folders('/repo-wt', '/shared'));
+    expect(useSessionInfo().foldersForSession('s2')).toEqual(folders('/repo', '/shared'));
   });
 
   it('loads independent git state for every folder in two batch requests', async () => {
@@ -86,7 +87,7 @@ describe('sessionInfoStore', () => {
     const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({ '/a': null, '/b': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
-    await sessionInfoStore().observe('s1', folders('/a', '/b'));
+    await useSessionInfo().observe('s1', folders('/a', '/b'));
 
     expect(getGitStatusBatch).toHaveBeenCalledExactlyOnceWith('s1', { roots: ['/a', '/b'], includePullRequest: false }, undefined);
     expect(getPullRequestBatch).toHaveBeenCalledExactlyOnceWith('s1', { roots: ['/a', '/b'] }, undefined);
@@ -105,7 +106,7 @@ describe('sessionInfoStore', () => {
       },
     )));
 
-    await sessionInfoStore().observe('s1', folders('/a', '/b', '/c'));
+    await useSessionInfo().observe('s1', folders('/a', '/b', '/c'));
 
     expect(sessionInfoStore().rows('s1').map(row => row.state.status)).toEqual(['non-git', 'error', 'ready']);
   });
@@ -121,8 +122,8 @@ describe('sessionInfoStore', () => {
       .mockReturnValueOnce(third.promise)
       .mockReturnValueOnce(fourth.promise));
 
-    const oldSession = sessionInfoStore().observe('s1', folders('/old'));
-    const newSession = sessionInfoStore().observe('s2', folders('/new'));
+    const oldSession = useSessionInfo().observe('s1', folders('/old'));
+    const newSession = useSessionInfo().observe('s2', folders('/new'));
     first.resolve(statusBatch({ '/old': gitStatus('old') }));
     await oldSession;
     expect(sessionInfoStore().rows('s1').map(row => [row.path, row.state.status])).toEqual([['/old', 'loading']]);
@@ -130,8 +131,8 @@ describe('sessionInfoStore', () => {
     await newSession;
     expect(sessionInfoStore().rows('s2')[0]?.state).toEqual({ status: 'ready', value: gitStatus('new') });
 
-    const oldFolders = sessionInfoStore().observe('s2', folders('/old-set'));
-    const newFolders = sessionInfoStore().observe('s2', folders('/new-set'));
+    const oldFolders = useSessionInfo().observe('s2', folders('/old-set'));
+    const newFolders = useSessionInfo().observe('s2', folders('/new-set'));
     third.resolve(statusBatch({ '/old-set': gitStatus('old-set') }));
     await oldFolders;
     expect(sessionInfoStore().rows('s2').map(row => [row.path, row.state.status])).toEqual([['/new-set', 'loading']]);
@@ -147,8 +148,8 @@ describe('sessionInfoStore', () => {
     mockBatches(getGitStatusBatch, getPullRequestBatch);
     const list = folders('/a', '/b', '/c', '/d');
 
-    const first = sessionInfoStore().observe('s1', list);
-    const second = sessionInfoStore().observe('s1', list);
+    const first = useSessionInfo().observe('s1', list);
+    const second = useSessionInfo().observe('s1', list);
     await Promise.resolve();
     expect(getGitStatusBatch).toHaveBeenCalledTimes(1);
 
@@ -161,11 +162,11 @@ describe('sessionInfoStore', () => {
   it('does not refresh after unobserving', async () => {
     const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
     mockBatches(getGitStatusBatch);
-    await sessionInfoStore().observe('s1', folders('/a'));
+    await useSessionInfo().observe('s1', folders('/a'));
     getGitStatusBatch.mockClear();
 
-    sessionInfoStore().unobserve('s1');
-    await sessionInfoStore().refresh('s1');
+    useSessionInfo().unobserve('s1');
+    await useSessionInfo().refresh('s1');
 
     expect(getGitStatusBatch).not.toHaveBeenCalled();
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
@@ -174,12 +175,12 @@ describe('sessionInfoStore', () => {
   it('keeps ready data on reobserve while refreshing in the background', async () => {
     const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
     mockBatches(getGitStatusBatch);
-    await sessionInfoStore().observe('s1', folders('/a'));
-    sessionInfoStore().unobserve('s1');
+    await useSessionInfo().observe('s1', folders('/a'));
+    useSessionInfo().unobserve('s1');
     const next = deferred<GitStatusBatchResult>();
     getGitStatusBatch.mockReturnValue(next.promise);
 
-    const refreshed = sessionInfoStore().observe('s1', folders('/a'));
+    const refreshed = useSessionInfo().observe('s1', folders('/a'));
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
     next.resolve(statusBatch({ '/a': gitStatus('feature') }));
     await refreshed;
@@ -192,7 +193,7 @@ describe('sessionInfoStore', () => {
     const getPullRequestBatch = vi.fn().mockReturnValue(pr.promise);
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
-    const pending = sessionInfoStore().observe('s1', folders('/a'));
+    const pending = useSessionInfo().observe('s1', folders('/a'));
     await vi.waitFor(() => expect(sessionInfoStore().rows('s1')[0]?.state.status).toBe('ready'));
     expect(getGitStatusBatch).toHaveBeenCalledExactlyOnceWith('s1', { roots: ['/a'], includePullRequest: false }, undefined);
     expect(getPullRequestBatch).toHaveBeenCalledExactlyOnceWith('s1', { roots: ['/a'] }, undefined);
@@ -216,9 +217,9 @@ describe('sessionInfoStore', () => {
       .mockRejectedValueOnce(new Error('offline'));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
-    await sessionInfoStore().observe('s1', folders('/a'));
-    await sessionInfoStore().refresh('s1');
-    await sessionInfoStore().refresh('s1');
+    await useSessionInfo().observe('s1', folders('/a'));
+    await useSessionInfo().refresh('s1');
+    await useSessionInfo().refresh('s1');
 
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({
       status: 'ready',
@@ -235,12 +236,12 @@ describe('sessionInfoStore', () => {
     const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({ '/a': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
-    await sessionInfoStore().observe('s1', folders('/a'));
-    await sessionInfoStore().refresh('s1');
-    await sessionInfoStore().refresh('s1');
+    await useSessionInfo().observe('s1', folders('/a'));
+    await useSessionInfo().refresh('s1');
+    await useSessionInfo().refresh('s1');
 
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
-    await sessionInfoStore().refresh('s1');
+    await useSessionInfo().refresh('s1');
     expect(sessionInfoStore().rows('s1')[0]?.state.status).toBe('non-git');
   });
 
@@ -254,9 +255,9 @@ describe('sessionInfoStore', () => {
       .mockResolvedValueOnce(prBatch({ '/a': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
-    const initial = sessionInfoStore().observe('s1', folders('/a'));
+    const initial = useSessionInfo().observe('s1', folders('/a'));
     await vi.waitFor(() => expect(getPullRequestBatch).toHaveBeenCalledTimes(1));
-    const refreshed = sessionInfoStore().refresh('s1');
+    const refreshed = useSessionInfo().refresh('s1');
     firstPr.resolve(prBatch({ '/a': null }));
     await Promise.all([initial, refreshed]);
 
@@ -283,18 +284,18 @@ describe('sessionInfoStore', () => {
       .mockReturnValueOnce(nextSummary.promise);
     initClientApi({ getSessionContextSummary } as never);
 
-    await sessionInfoStore().observeContext('s1');
+    await useSessionInfo().observeContext('s1');
     expect(getSessionContextSummary).toHaveBeenCalledExactlyOnceWith('s1', undefined, { background: true });
     expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'ready', value: summary1 });
 
-    const refreshing = sessionInfoStore().refresh('s1');
+    const refreshing = useSessionInfo().refresh('s1');
     expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'loading', value: summary1 });
     nextSummary.resolve(summary2);
     await refreshing;
     expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'ready', value: summary2 });
 
-    sessionInfoStore().unobserveContext('s1');
-    await sessionInfoStore().refresh('s1');
+    useSessionInfo().unobserveContext('s1');
+    await useSessionInfo().refresh('s1');
     expect(getSessionContextSummary).toHaveBeenCalledTimes(2);
   });
 
@@ -312,11 +313,48 @@ describe('sessionInfoStore', () => {
       .mockResolvedValueOnce(summary);
     initClientApi({ getSessionContextSummary } as never);
 
-    await sessionInfoStore().observeContext('s1');
-    await sessionInfoStore().refreshContext('s1');
+    await useSessionInfo().observeContext('s1');
+    await useSessionInfo().refreshContext('s1');
     expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'error', message: 'offline', value: summary });
 
-    await sessionInfoStore().refreshContext('s1');
+    await useSessionInfo().refreshContext('s1');
     expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'ready', value: summary });
+  });
+});
+
+describe('sessionInfoStore $resetSession', () => {
+  it('clears folder and context state, drops in-flight writes and leaves other sessions intact', async () => {
+    const pendingGit = deferred<GitStatusBatchResult>();
+    const getGitStatusBatch = vi.fn()
+      .mockReturnValueOnce(pendingGit.promise)
+      .mockResolvedValueOnce(statusBatch({ '/b': gitStatus('main') }));
+    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const summary = {
+      session_id: 's1',
+      agent_id: 'main',
+      captured_at: 1,
+      tokens: { used: 1200, max: 10000 },
+      groups: [{ role: 'user', count: 1, tokens: 1200 }],
+    };
+    const getSessionContextSummary = vi.fn().mockResolvedValue(summary);
+    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+
+    const sessionInfo = useSessionInfo();
+    const inFlight = sessionInfo.observe('s1', folders('/a'));
+    await sessionInfo.observeContext('s1');
+    sessionInfo.unobserve('s1');
+    await sessionInfo.observe('s2', folders('/b'));
+    await sessionInfo.observeContext('s2');
+
+    sessionInfoStore().$resetSession('s1');
+    pendingGit.resolve(statusBatch({ '/a': gitStatus('stale') }));
+    await inFlight;
+    await useSessionInfo().refresh('s1');
+
+    expect(sessionInfoStore().rows('s1')).toEqual([]);
+    expect(sessionInfoStore().contextState('s1')).toBeUndefined();
+    expect(getGitStatusBatch).toHaveBeenCalledTimes(2);
+    expect(sessionInfoStore().rows('s2')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
+    expect(sessionInfoStore().contextState('s2')).toEqual({ status: 'ready', value: summary });
   });
 });

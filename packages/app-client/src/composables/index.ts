@@ -42,4 +42,5 @@ export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
 export * from './useGoalActions';
+export * from './useSessionInfo';
 export * from './useTaskActions';
