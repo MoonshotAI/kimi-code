@@ -1647,7 +1647,10 @@ describe('useWorkspaceState — first-load auth gate', () => {
   function createLoadDeps(): WorkspaceRigDeps {
     return {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
     } as unknown as WorkspaceRigDeps;
   }
 
@@ -1765,7 +1768,10 @@ describe('useWorkspaceState — session list loading', () => {
     state.activeSessionId = sessions[0]?.id ?? null;
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
     } as unknown as WorkspaceRigDeps;
     setSessionListHooks({
       pushOperationFailure: (...args) => pushFailureSpy(...args),
@@ -2042,7 +2048,10 @@ describe('useWorkspaceState — session list loading', () => {
     state.activeSessionId = rows[0]!.id;
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
       forgetSession: (id: string) => {
         state.sessions = state.sessions.filter((s) => s.id !== id);
       },
@@ -4528,7 +4537,10 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
     });
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
       updateSession: (id: string, update: (s: AppSession) => AppSession) => {
         state.sessions = state.sessions.map((s) => (s.id === id ? update(s) : s));
       },
@@ -4992,6 +5004,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
       ...createLoadDeps(state),
       modelProvider: {
         loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn().mockResolvedValue(undefined),

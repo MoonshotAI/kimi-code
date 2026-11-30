@@ -104,6 +104,20 @@ describe('ModelQuickMenu states', () => {
     expect(host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] svg')).toHaveLength(1);
   });
 
+  it('names providers from the supplied labels when the provider catalog is not loaded', async () => {
+    mountMenu(initialState({ providers: [{ id: 'managed:kimi-code', label: 'Kimi 订阅' }, { id: 'openrouter', label: 'My Router' }] }));
+    expect(rows('.mqm-recent-scroll .mqm-row')[1]?.querySelector('.mqm-provider')?.textContent).toBe('My Router');
+    host.querySelector<HTMLElement>('[data-row-key="recent:openrouter/sonnet"]')!.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(501);
+    await nextTick();
+    expect(host.querySelector('.mqm-hover-card .model-cap-info__provider')?.textContent).toBe('My Router');
+    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
+    input.value = 'my router';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(rows().map((row) => row.querySelector('.mqm-name')?.textContent)).toEqual(['Claude Sonnet 4.5', 'GPT-5.1', 'Claude 3.5 Haiku']);
+  });
+
   it('hides the recent section entirely when empty', () => {
     mountMenu(initialState({ recentModels: [] }));
     expect(host.textContent).not.toContain('最近使用');
