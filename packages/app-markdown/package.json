@@ -40,7 +40,8 @@
   "kimi": {
     "vitestSuites": [
       "src/MarkdownAsyncHeight.test.ts",
-      "src/MarkdownCodeWrap.test.ts"
+      "src/MarkdownCodeWrap.test.ts",
+      "src/Markdown.test.ts"
     ]
   }
 }
