@@ -3303,9 +3303,13 @@ async function deleteWorktreeSessionWithToast(
   path: string,
   branch: string | undefined,
 ): Promise<boolean> {
+  let branchRequested = false;
   const outcome = await useWorktreeManageDialogs().requestSessionDeletion(
     { sessionId: id, title, path, ...(branch === undefined ? {} : { branch }) },
-    ({ deleteBranch }) => sessionListStore().deleteSessionWithOptions(id, { removeWorktree: true, deleteBranch }),
+    ({ deleteBranch }) => {
+      branchRequested = deleteBranch;
+      return sessionListStore().deleteSessionWithOptions(id, { removeWorktree: true, deleteBranch });
+    },
   );
   if (!outcome.confirmed) return outcome.directoryMissing !== true;
   const result = outcome.value;
@@ -3316,7 +3320,8 @@ async function deleteWorktreeSessionWithToast(
       path,
       sessionTitle: title,
       branch,
-      reason: 'in_use',
+      deleteBranch: branchRequested,
+      reason: result.worktree.reason,
       output: result.worktree.output,
     });
     if (worktrees.loaded) void worktrees.load();

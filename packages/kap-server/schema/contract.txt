@@ -3455,6 +3455,7 @@ POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree.bra
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree.other_sessions: integer minimum=0 maximum=9007199254740991 optional
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree.outcome: enum "failed"|"kept_in_use"|"missing"|"removed"
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree.output: string optional
+POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree.reason: enum "in_use"|"session_busy"|"unknown" optional
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data.worktree: object closed optional
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:delete response 200<code=0>.details: any optional

@@ -20184,6 +20184,14 @@
                                 },
                                 "output": {
                                   "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "in_use",
+                                    "session_busy",
+                                    "unknown"
+                                  ],
+                                  "type": "string"
                                 }
                               },
                               "required": [

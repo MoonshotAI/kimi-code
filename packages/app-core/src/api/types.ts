@@ -279,6 +279,7 @@ export interface DeleteSessionWorktreeOutcome {
   outcome: DeleteSessionWorktreeOutcomeKind;
   branchDeleted?: boolean;
   otherSessions?: number;
+  reason?: WorktreeRemoveFailureReason;
   output?: string;
 }
 

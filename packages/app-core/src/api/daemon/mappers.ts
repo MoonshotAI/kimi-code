@@ -299,6 +299,7 @@ export function toDeleteSessionResult(wire: WireDeleteSessionResponse): DeleteSe
       outcome: wire.worktree.outcome,
       branchDeleted: wire.worktree.branch_deleted,
       otherSessions: wire.worktree.other_sessions,
+      reason: wire.worktree.reason,
       output: wire.worktree.output,
     },
   };

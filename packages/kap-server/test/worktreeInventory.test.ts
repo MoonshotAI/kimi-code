@@ -301,7 +301,7 @@ describe('server-v2 worktree inventory', () => {
     const deleted = await deleteSession(viaSession.id, { remove_worktree: true });
     expect(deleted.code).toBe(0);
     expect(deleted.data.deleted).toBe(true);
-    expect(deleted.data.worktree?.outcome).toBe('failed');
+    expect(deleted.data.worktree).toMatchObject({ outcome: 'failed', reason: 'in_use' });
     expect(deleted.data.worktree?.output).toMatch(/locked|permission|EACCES/i);
     expect((await get<Session>(`/sessions/${viaSession.id}`)).code).toBe(ErrorCode.SESSION_NOT_FOUND);
 

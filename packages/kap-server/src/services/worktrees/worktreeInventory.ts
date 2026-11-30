@@ -343,6 +343,7 @@ export class WorktreeInventory {
       const details = error instanceof WorktreeError ? (error.details as WorktreeRemoveFailedDetails) : undefined;
       return {
         outcome: 'failed',
+        reason: details?.reason ?? 'unknown',
         output: details?.output ?? (error instanceof Error ? error.message : String(error)),
       };
     }

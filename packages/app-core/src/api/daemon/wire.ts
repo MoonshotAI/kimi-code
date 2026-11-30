@@ -235,6 +235,7 @@ export interface WireDeleteSessionResponse {
     outcome: 'removed' | 'kept_in_use' | 'missing' | 'failed';
     branch_deleted?: boolean;
     other_sessions?: number;
+    reason?: 'in_use' | 'session_busy' | 'unknown';
     output?: string;
   };
 }

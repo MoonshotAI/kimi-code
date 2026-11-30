@@ -135,11 +135,15 @@ describe('deleting a worktree session', () => {
   it('reports a directory that could not be deleted and keeps it for the management page', async () => {
     clientApiMock.deleteSession = vi
       .fn()
-      .mockResolvedValue({ deleted: true, worktree: { outcome: 'failed', output: 'Directory not empty' } });
+      .mockResolvedValue({
+        deleted: true,
+        worktree: { outcome: 'failed', reason: 'unknown', output: 'Directory not empty' },
+      });
     const opened = vi.fn();
     const facade = await freshFacade();
     facade.registerWorktreeSettingsOpener(opened);
     const { sessions, dialogs, worktrees, toasts, pending } = await openDeleteDialog(facade);
+    dialogs.setDeleteBranch(true);
     dialogs.confirmDeletion();
     await pending;
 
@@ -156,6 +160,8 @@ describe('deleting a worktree session', () => {
     expect(worktrees.removalFor('/wt/a')).toMatchObject({
       state: 'failed',
       branch: 'kimi/a',
+      deleteBranch: true,
+      reason: 'unknown',
       output: 'Directory not empty',
     });
     expect(worktrees.deletedSessionTitles).toEqual({ '/wt/a': 'title-s1' });

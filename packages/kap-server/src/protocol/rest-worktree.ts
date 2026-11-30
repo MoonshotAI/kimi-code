@@ -51,8 +51,10 @@ export const removeWorktreeResponseSchema = z.object({
 });
 export type RemoveWorktreeResponse = z.infer<typeof removeWorktreeResponseSchema>;
 
+const worktreeRemoveFailureReasonSchema = z.enum(['in_use', 'session_busy', 'unknown']);
+
 export const worktreeRemoveFailedDetailsSchema = z.object({
-  reason: z.enum(['in_use', 'session_busy', 'unknown']),
+  reason: worktreeRemoveFailureReasonSchema,
   output: z.string(),
 });
 export type WorktreeRemoveFailedDetails = z.infer<typeof worktreeRemoveFailedDetailsSchema>;
@@ -98,6 +100,7 @@ export const deleteSessionWorktreeOutcomeSchema = z.object({
   outcome: z.enum(['removed', 'kept_in_use', 'missing', 'failed']),
   branch_deleted: z.boolean().optional(),
   other_sessions: z.number().int().nonnegative().optional(),
+  reason: worktreeRemoveFailureReasonSchema.optional(),
   output: z.string().optional(),
 });
 export type DeleteSessionWorktreeOutcome = z.infer<typeof deleteSessionWorktreeOutcomeSchema>;
