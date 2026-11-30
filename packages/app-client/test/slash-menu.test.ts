@@ -846,6 +846,48 @@ describe('useSlashMenu — inline skills', () => {
     slash.update();
     expect(slash.open.value).toBe(false);
   });
+
+  it('preserves existing suffix words when Tab-completing a freshly inserted inline slash', () => {
+    const { text, editor, slash } = setupInline('hello world', { caret: 6 });
+    slash.update();
+    text.value = 'hello /world';
+    editor.setSelectionRange(7, 7);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+
+    slash.complete(slash.items.value.find((item) => item.name === '/update-config')!);
+    expect(text.value).toBe('hello /update-configworld');
+  });
+
+  it('preserves existing suffix words when Tab-completing a fresh inline query typed before prose via replaceText', () => {
+    const { text, editor, slash } = setupInline('hello world', { caret: 6, withReplaceText: true });
+    slash.update();
+    text.value = 'hello /updworld';
+    editor.setSelectionRange(10, 10);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+
+    slash.complete(slash.items.value[0]!);
+    expect(text.value).toBe('hello /update-configworld');
+  });
+
+  it('replaces the whole leading token when selecting a command or skill from an interior caret', () => {
+    const { text, editor, slash } = setupInline('/compact');
+    editor.setSelectionRange(4, 4);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+
+    slash.select(slash.items.value.find((item) => item.name === '/compact')!);
+    expect(text.value).toBe('/compact ');
+
+    const skillSetup = setupInline('/review');
+    skillSetup.editor.setSelectionRange(3, 3);
+    skillSetup.slash.update();
+    skillSetup.slash.select(skillSetup.slash.items.value.find((item) => item.name === '/skill:review')!);
+    expect(skillSetup.inserted).toEqual([
+      { entry: { kind: 'skill', name: 'review', path: '/skills/review/SKILL.md' }, range: { start: 0, end: 7 } },
+    ]);
+  });
 });
 
 describe('useSlashMenu — skills refresh', () => {

@@ -60,6 +60,9 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   let lastCaret: number | null = null;
   let explicitInlineStart: number | null = null;
   let explicitInlinePending = false;
+  let lastText: string | null = null;
+  let tokenStart: number | null = null;
+  let typedWordEnd: number | null = null;
 
   watch(
     text,
@@ -106,6 +109,15 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   function update(): void {
     lastCaret = currentCaret();
     const token = getToken();
+    if (lastText === null) {
+      typedWordEnd = token?.wordEnd ?? null;
+    } else if (token === null || token.start !== tokenStart) {
+      typedWordEnd = token?.end ?? null;
+    } else if (text.value !== lastText && typedWordEnd !== null) {
+      typedWordEnd = Math.max(token.end, typedWordEnd + text.value.length - lastText.length);
+    }
+    lastText = text.value;
+    tokenStart = token?.start ?? null;
     const explicitPending = explicitInlinePending;
     explicitInlinePending = false;
     if (token === null) {
@@ -171,6 +183,9 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     explicitInlineStart = null;
     dismissedStart = null;
     lastCaret = null;
+    lastText = null;
+    tokenStart = null;
+    typedWordEnd = null;
     open.value = false;
   }
 
@@ -207,11 +222,12 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     }
     const token = getToken();
     if (token === null) return;
-    const nextText = text.value.slice(0, token.start) + item.name + text.value.slice(token.wordEnd);
+    const end = Math.min(token.wordEnd, typedWordEnd ?? token.wordEnd);
+    const nextText = text.value.slice(0, token.start) + item.name + text.value.slice(end);
     completed = { item, text: nextText, start: token.start };
     if (text.value === nextText) return;
     if (replaceText) {
-      replaceText(item.name, { start: token.start, end: token.wordEnd });
+      replaceText(item.name, { start: token.start, end });
       return;
     }
     text.value = nextText;
@@ -229,7 +245,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     open.value = false;
     const token = getToken();
     if (token === null || (token.inline && item.isSkill !== true)) return;
-    const range = { start: token.start, end: token.end };
+    const range = { start: token.start, end: token.inline ? token.end : token.wordEnd };
     if (item.isSkill === true && insertSkillMention) {
       insertSkillMention(
         { kind: 'skill', name: stripSkillPrefix(item.name), path: item.skillPath ?? '' },

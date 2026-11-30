@@ -583,4 +583,19 @@ describe('Composer inline slash menu', () => {
     expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');
   });
+
+  it('preserves the following draft word when Tab-completing / inserted directly before an existing word', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查 world');
+    const offset = '帮我检查 '.length;
+    ed.setSelectionRange(offset, offset);
+    ed.insertTextAt(offset, '/');
+    await nextTick();
+    expect(optionNames()).toContain('release-notes');
+
+    pressKey('Tab');
+    await nextTick();
+    expect(ed.getText()).toContain('world');
+    expect(ed.getText()).toContain('/skill:review');
+  });
 });
