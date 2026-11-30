@@ -91,8 +91,12 @@ const effortValueLabel = computed(() => {
   return effortLabel(currentSegments.value.includes(currentEffortValue.value) ? currentEffortValue.value : currentSegments.value[0] ?? 'off');
 });
 
+function providerLabel(providerId: string): string {
+  return props.providers.find((provider) => provider.id === providerId)?.label ?? providerDisplayName(providerId, t);
+}
+
 const searchResults = computed(() =>
-  searchModelsForMenu(props.models, query.value, (provider) => providerDisplayName(provider, t)).slice(0, SEARCH_MENU_MAX_ITEMS),
+  searchModelsForMenu(props.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
 
 const navRows = computed<NavRow[]>(() => {
@@ -554,7 +558,7 @@ defineExpose({
             @click="onRowClick({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false })"
           >
             <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
-            <span class="mqm-provider">{{ providerDisplayName(model.provider, t) }}</span>
+            <span class="mqm-provider">{{ providerLabel(model.provider) }}</span>
             <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
@@ -717,7 +721,7 @@ defineExpose({
 
       <template v-else-if="activeSubmenuModel !== undefined">
         <div class="mqm-flyout-model-info">
-          <ModelCapabilityInfo :model="activeSubmenuModel" />
+          <ModelCapabilityInfo :model="activeSubmenuModel" :provider-name="providerLabel(activeSubmenuModel.provider)" />
         </div>
         <div class="mqm-divider" />
         <div class="mqm-label">{{ t('status.statusThinking') }}</div>
@@ -761,7 +765,7 @@ defineExpose({
       role="tooltip"
       :style="flyoutStyle"
     >
-      <ModelCapabilityInfo :model="hoverModel.model" />
+      <ModelCapabilityInfo :model="hoverModel.model" :provider-name="providerLabel(hoverModel.model.provider)" />
     </div>
   </div>
 </template>

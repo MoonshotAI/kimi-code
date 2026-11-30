@@ -233,4 +233,19 @@ describe('startDesktopServer', () => {
     );
   });
 
+  it('forwards recoverHosts to the embedded server hostBridges', async () => {
+    const recover = vi.fn();
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      hostBridges: { recover },
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = await startDesktopServer({});
+    handle.recoverHosts();
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
 });

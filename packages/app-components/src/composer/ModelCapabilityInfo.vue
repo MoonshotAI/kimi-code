@@ -2,18 +2,17 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelCapabilityItems } from '@moonshot-ai/app-client/lib';
 import { Icon } from '@moonshot-ai/app-ui';
 import { modelCapabilityText } from './modelMenuShared';
 
 const props = defineProps<{
   model: AppModel;
+  providerName: string;
 }>();
 
 const { t } = useI18n();
 const modelName = computed(() => props.model.displayName ?? props.model.model);
-const providerName = computed(() => providerDisplayName(props.model.provider, t));
 const capabilities = computed(() => modelCapabilityItems(props.model));
 </script>
 
@@ -21,7 +20,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   <div class="model-cap-info">
     <div class="model-cap-info__names">
       <p class="model-cap-info__model" :title="modelName">{{ modelName }}</p>
-      <p class="model-cap-info__provider" :title="providerName">{{ providerName }}</p>
+      <p class="model-cap-info__provider" :title="props.providerName">{{ props.providerName }}</p>
     </div>
     <div v-if="capabilities.length > 0" class="model-cap-info__divider" />
     <ul v-if="capabilities.length > 0" class="model-cap-info__list">
