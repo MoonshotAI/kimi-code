@@ -174,6 +174,22 @@ describe('cleanTelemetryString (absolute path redaction)', () => {
     expect(cleanTelemetryString(String.raw`C:\Users\alice\node_modules\pkg (index.js)`)).toBe('node_modules/pkg (index.js)');
   });
 
+  it('does not keep a quoted dependency tail that lists a second root', () => {
+    for (const separator of [';', ',', '&&']) {
+      expect(cleanTelemetryString(`"C:\\Users\\alice\\node_modules\\pkg${separator}/home/bob/private"`)).toBe(
+        `"${REDACTED}"`,
+      );
+    }
+  });
+
+  it('redacts a root attached to a command-line option', () => {
+    expect(cleanTelemetryString('clang -I/home/alice/project/include')).toBe(`clang -I${REDACTED}`);
+    expect(cleanTelemetryString('cc -isystem/home/alice/inc -L/home/alice/lib')).toBe(
+      `cc -isystem${REDACTED} -L${REDACTED}`,
+    );
+    expect(cleanTelemetryString('see I/O and A/B testing')).toBe('see I/O and A/B testing');
+  });
+
   it('splits shell-delimited POSIX paths before preserving dependency tails', () => {
     for (const separator of [';', '&&', '&', '||', '|']) {
       expect(cleanTelemetryString('/home/alice/node_modules/pkg' + separator + '/home/bob/private')).toBe(

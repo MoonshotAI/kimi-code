@@ -52,7 +52,8 @@ const POSIX_GENERIC_ATOM = String.raw`(?:(?![,:] |${POSIX_LIST_SPLIT})[^/\s'"\u0
 const POSIX_GENERIC_COMPONENT = String.raw`${POSIX_GENERIC_ATOM}(?:'(?=[^\s/])${POSIX_GENERIC_ATOM})*`;
 const POSIX_SPACED_NAME = String.raw`(?:[ \t]+(?=[\p{Lu}\p{Lt}])${POSIX_GENERIC_COMPONENT})*`;
 const POSIX_GENERIC_PATH = String.raw`\/+${POSIX_GENERIC_COMPONENT}(?:[ \t]*\/+${POSIX_GENERIC_COMPONENT})+${POSIX_SPACED_NAME}\/*(?=$|[\s'"\u0000-\u001F\u0060]|[,;:] |${POSIX_LIST_SPLIT})`;
-const POSIX_PATH = String.raw`(?<![\p{L}\p{M}\p{N}.$_~+\\/-])(?:${POSIX_EXTENSION_PATH}|${POSIX_GENERIC_PATH})`;
+// A root may follow an attached option such as `-I` or `-isystem` directly.
+const POSIX_PATH = String.raw`(?:(?<=(?:^|[\s'"])--?[A-Za-z][A-Za-z0-9_]*)|(?<![\p{L}\p{M}\p{N}.$_~+\\/-]))(?:${POSIX_EXTENSION_PATH}|${POSIX_GENERIC_PATH})`;
 const WINDOWS_PATH = `${WINDOWS_DEVICE_DRIVE}|${WINDOWS_UNC_OR_LONG}|${WINDOWS_DRIVE}`;
 const WINDOWS_QUOTED_PATH = `'(?:${WINDOWS_PATH.replaceAll(WINDOWS_FINAL_COMPONENT, WINDOWS_QUOTED_FINAL_COMPONENT).replaceAll(WINDOWS_COMPONENT, WINDOWS_QUOTED_COMPONENT)})'`;
 // Inside double quotes, spaces and diagnostic punctuation belong to the filename.
@@ -72,7 +73,7 @@ function redactAbsolutePath(match: string, windowsPath: boolean): string {
     : /\/node_modules\//.exec(normalized);
   if (markerMatch === null) return REDACTED_PATH;
   const tail = normalized.slice(markerMatch.index + 1);
-  return /[A-Za-z]:[\\/]/.test(tail) || /(?:^|\s|=)[([{<]*(?:\/|[\\/]{2})/.test(tail) || tail.split(/[\\/]/).includes('..')
+  return /[A-Za-z]:[\\/]/.test(tail) || /(?:^|[\s=;,&|])[([{<]*(?:\/|[\\/]{2})/.test(tail) || tail.split(/[\\/]/).includes('..')
     ? REDACTED_PATH
     : tail;
 }
