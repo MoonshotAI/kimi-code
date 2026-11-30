@@ -89,6 +89,7 @@ describe('Workspace MCP initialization', () => {
         });
         reg.definePartialInstance(IPluginService, {
           enabledMcpServers: async () => ({}),
+          enabledManagedMcpServers: async () => ({}),
           mcpServerEntries: async () => [],
           onDidReload: Event.None as Event<PluginReloadEvent>,
         });

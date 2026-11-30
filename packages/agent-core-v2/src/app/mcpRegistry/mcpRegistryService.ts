@@ -4,10 +4,16 @@ import { canonicalProjectRoot } from '#/_base/utils/paths';
 
 import { ErrorCodes, Error2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { loadMcpServersDetailed } from '#/app/mcpConfig/configLoader';
+import {
+  IManagedPolicyService,
+  isMcpServerAllowedByPolicy,
+} from '#/app/managedPolicy/managedPolicy';
+import { loadMcpServersDetailed, mergeMcpServerEntries } from '#/app/mcpConfig/configLoader';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IProjectService } from '#/app/project/project';
+import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
@@ -27,22 +33,44 @@ export class McpRegistryService implements IMcpRegistryService {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IProjectTrustStore private readonly trust: IProjectTrustStore,
     @IProjectService private readonly projects: IProjectService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {}
 
   async list(query: McpRegistryQuery = {}): Promise<readonly McpRegistryEntry[]> {
     const out: McpRegistryEntry[] = [];
+    const policy = this.managedPolicy?.policy.mcp ?? {};
+    const managedPath = this.managedPolicy?.mcpPath;
     const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(canonicalProjectRoot(query.cwd));
 
     if (dir === undefined) {
-      const userEntries = await this.store.list();
-      for (const server of userEntries) {
-        const { name, ...config } = server;
+      const userServers: Record<string, McpServerConfig> = {};
+      if (policy.allowManagedOnly !== true) {
+        for (const server of await this.store.list()) {
+          if (!isMcpServerAllowedByPolicy(policy, server.name, false)) continue;
+          const { name, ...config } = server;
+          userServers[name] = config;
+        }
+      }
+      const origins: Record<string, string> = {};
+      for (const name of Object.keys(userServers)) origins[name] = this.store.path;
+      const layers: Record<string, McpServerConfigEntry>[] = [userServers];
+      if (managedPath !== undefined) {
+        const managedServers = Object.fromEntries(
+          Object.entries(this.managedPolicy?.mcpServers ?? {}).filter(([name]) =>
+            isMcpServerAllowedByPolicy(policy, name, true),
+          ),
+        );
+        for (const name of Object.keys(managedServers)) origins[name] = managedPath;
+        layers.push(managedServers);
+      }
+      for (const [name, config] of Object.entries(mergeMcpServerEntries(layers))) {
+        const origin = origins[name] ?? this.store.path;
         out.push({
           name,
           config,
           source: 'global',
-          origin: this.store.path,
-          mutable: true,
+          origin,
+          mutable: origin === this.store.path,
         });
       }
     } else {
@@ -50,6 +78,11 @@ export class McpRegistryService implements IMcpRegistryService {
         fs: this.fs,
         cwd: dir,
         homeDir: this.bootstrap.homeDir,
+        managed:
+          managedPath === undefined
+            ? undefined
+            : { path: managedPath, servers: this.managedPolicy?.mcpServers ?? {} },
+        policy,
       });
       for (const [name, config] of Object.entries(detailed.servers)) {
         const origin = detailed.origins[name] ?? this.store.path;
@@ -64,6 +97,7 @@ export class McpRegistryService implements IMcpRegistryService {
     }
 
     for (const entry of await this.plugins.mcpServerEntries()) {
+      if (!isMcpServerAllowedByPolicy(policy, entry.name, entry.managed === true)) continue;
       out.push({
         name: entry.name,
         config: entry.config,

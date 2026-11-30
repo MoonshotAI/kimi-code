@@ -844,6 +844,7 @@ export interface AppConfig {
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
+  warnings?: readonly { domain?: string; message: string }[];
 }
 
 export interface EditableTextFile {
@@ -915,6 +916,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
   origin: AppPluginOrigin;

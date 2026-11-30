@@ -185,6 +185,10 @@ GET /api/v1/config response 200.data.services: any optional
 GET /api/v1/config response 200.data.subagent: any optional
 GET /api/v1/config response 200.data.telemetry: boolean optional
 GET /api/v1/config response 200.data.thinking: any optional
+GET /api/v1/config response 200.data.warnings: array optional
+GET /api/v1/config response 200.data.warnings[].domain: string optional
+GET /api/v1/config response 200.data.warnings[].message: string
+GET /api/v1/config response 200.data.warnings[]: object closed
 GET /api/v1/config response 200.data.yolo: boolean optional
 GET /api/v1/config response 200.data: object
 GET /api/v1/config response 200.data{*}: any optional
@@ -502,6 +506,7 @@ GET /api/v1/plugins response 200.data.plugins[].hook_count: number
 GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installed_at: string
 GET /api/v1/plugins response 200.data.plugins[].long_description: string optional
+GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].mcp_server_count: number
 GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketplace"|"unknown"
 GET /api/v1/plugins response 200.data.plugins[].original_source: string optional
@@ -584,6 +589,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.hook_count: number
 GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installed_at: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.long_description: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifest_kind: enum "kimi-plugin-dir"|"kimi-plugin-root" optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifest_path: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.mcp_server_count: number
@@ -1657,6 +1663,10 @@ POST /api/v1/config response 200<code=0>.data.services: any optional
 POST /api/v1/config response 200<code=0>.data.subagent: any optional
 POST /api/v1/config response 200<code=0>.data.telemetry: boolean optional
 POST /api/v1/config response 200<code=0>.data.thinking: any optional
+POST /api/v1/config response 200<code=0>.data.warnings: array optional
+POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
+POST /api/v1/config response 200<code=0>.data.warnings[].message: string
+POST /api/v1/config response 200<code=0>.data.warnings[]: object closed
 POST /api/v1/config response 200<code=0>.data.yolo: boolean optional
 POST /api/v1/config response 200<code=0>.data: object
 POST /api/v1/config response 200<code=0>.data{*}: any optional
@@ -2185,6 +2195,7 @@ POST /api/v1/plugins response 200<code=0>.data.hook_count: number
 POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installed_at: string
 POST /api/v1/plugins response 200<code=0>.data.long_description: string optional
+POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.mcp_server_count: number
 POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplace"|"unknown"
 POST /api/v1/plugins response 200<code=0>.data.original_source: string optional
@@ -4293,6 +4304,10 @@ ws server message session_event<config>.config.services: any optional
 ws server message session_event<config>.config.subagent: any optional
 ws server message session_event<config>.config.telemetry: boolean optional
 ws server message session_event<config>.config.thinking: any optional
+ws server message session_event<config>.config.warnings: array optional
+ws server message session_event<config>.config.warnings[].domain: string optional
+ws server message session_event<config>.config.warnings[].message: string
+ws server message session_event<config>.config.warnings[]: object
 ws server message session_event<config>.config.yolo: boolean optional
 ws server message session_event<config>.config: object
 ws server message session_event<config>.config{*}: any optional
