@@ -44,6 +44,7 @@ interface PendingResume {
   readonly failedAt: number;
   resetAt: string | null;
   resetAtMs: number | null;
+  recoveredAtMs: number | undefined;
   dueAtMs: number | null;
   pollDueAtMs: number | null;
   pollAttempt: number;
@@ -105,13 +106,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function isExpiredReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
-    if (currentNow - record.updatedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) return true;
-    if (record.resetAt === null) {
-      return currentNow - record.updatedAt > 2 * QUOTA_AUTO_RESUME_MAX_POLL_MS;
+    if (record.resetAt !== null) {
+      const resetAtMs = parseResetMs(record.resetAt);
+      if (resetAtMs === null) return true;
+      return resetAtMs - record.updatedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS || currentNow - resetAtMs > QUOTA_AUTO_RESUME_GRACE_MS;
     }
-    const resetAtMs = parseResetMs(record.resetAt);
-    if (resetAtMs === null) return true;
-    return resetAtMs - currentNow > QUOTA_AUTO_RESUME_MAX_WAIT_MS || currentNow - resetAtMs > QUOTA_AUTO_RESUME_GRACE_MS;
+    return (
+      currentNow - record.updatedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+      currentNow - record.updatedAt > 2 * QUOTA_AUTO_RESUME_MAX_POLL_MS
+    );
   }
 
   function parseStoredReservation(raw: string | null): QuotaAutoResumePendingRecord | null {
@@ -233,10 +236,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function isExpired(task: PendingResume, atMs: number): boolean {
-    return (
-      atMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
-      (task.resetAtMs !== null && atMs - task.resetAtMs > QUOTA_AUTO_RESUME_GRACE_MS)
-    );
+    const anchorMs = task.resetAtMs ?? task.recoveredAtMs;
+    if (anchorMs !== undefined) {
+      return anchorMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS || atMs - anchorMs > QUOTA_AUTO_RESUME_GRACE_MS;
+    }
+    return atMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS;
   }
 
   function clearTaskTimer(task: PendingResume): void {
@@ -317,10 +321,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const exhausted = known.filter((entry) => entry.usedRatio >= 1);
       const currentNow = now();
       if (exhausted.length === 0) {
-        if (isNullResetCoolingDown(currentNow)) {
+        if (isNullResetCoolingDown(currentNow) || currentNow - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
           dropPending(task);
           return;
         }
+        task.recoveredAtMs = currentNow;
         scheduleAt(task, null, null, currentNow + jitterMs());
         return;
       }
@@ -470,6 +475,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       failedAt: now(),
       resetAt: null,
       resetAtMs: null,
+      recoveredAtMs: undefined,
       dueAtMs: null,
       pollDueAtMs: null,
       pollAttempt: 0,

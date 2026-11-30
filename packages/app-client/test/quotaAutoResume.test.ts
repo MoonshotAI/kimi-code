@@ -304,6 +304,58 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
   });
 
+  it('resumes and retries when resetAt is within 24h even if jittered firing lands past the cutoff', async () => {
+    const resetAt = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS - 2_000).toISOString();
+    const rig = controllerRig({ usages: [quotaOk({ limit7d: { usedRatio: 1, resetAt } })] });
+    rig.submitResume.mockRejectedValueOnce(new Error('network offline'));
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MAX_WAIT_MS - 2_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(2);
+    expect(rig.onGiveUp).not.toHaveBeenCalled();
+    expect(rig.controller.hasPending()).toBe(false);
+  });
+
+  it('resumes when recovery is observed within 24h even if jittered firing lands past the cutoff', async () => {
+    let resolveUsage!: (value: ManagedQuotaResult) => void;
+    const usageReady = new Promise<ManagedQuotaResult>((resolve) => {
+      resolveUsage = resolve;
+    });
+    let markUsageStarted!: () => void;
+    const usageStarted = new Promise<void>((resolve) => {
+      markUsageStarted = resolve;
+    });
+    const rig = controllerRig();
+    rig.getUsage.mockImplementationOnce(async () => {
+      markUsageStarted();
+      return usageReady;
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await usageStarted;
+    vi.setSystemTime(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS - 1_000);
+    resolveUsage(quotaOk({ limit5h: { usedRatio: 0.2 } }));
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS + 2_000);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.submitResume).toHaveBeenCalledWith('s1', {
+      turnId: 't1',
+      resetAt: null,
+      promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
+    });
+    expect(rig.controller.hasPending()).toBe(false);
+  });
+
   it('skips registration and polling when credits reset 24h01m after the failure', async () => {
     const beyond = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000).toISOString();
     const skipped = controllerRig({ usages: [quotaOk({ limit7d: { usedRatio: 1, resetAt: beyond } })] });
@@ -1429,6 +1481,25 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(submitResume).toHaveBeenCalledTimes(1);
     expect(submitResume.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('keeps a near-24h resetAt reservation until the jittered fire past the cutoff', async () => {
+    const resetAt = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS - 2_000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit7d: { usedRatio: 1, resetAt } }));
+    const tabA = makeTab('s1', 't1');
+    tabA.arm();
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MAX_WAIT_MS + 1_000);
+    makeTab('s2', 't2');
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('s1');
+    expect(storedPending()).toBeNull();
   });
 
   it('does not submit if the stored reservation was replaced before firing', async () => {
