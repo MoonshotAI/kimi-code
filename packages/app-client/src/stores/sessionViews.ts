@@ -14,6 +14,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { PinnedEntry, Session, WorkspaceGroup } from '@moonshot-ai/app-core/client/types';
 import { createSessionRowMemo, createWorkspaceGroupMemo } from '@moonshot-ai/app-core/client';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { approvalsStore } from './approvals';
@@ -23,7 +24,7 @@ import { promptStore } from './prompt';
 import { sessionsStore } from './sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from './workspaces';
 
-export function formatTime(iso: string): string {
+export function formatTime(t: Translator, iso: string): string {
   try {
     const d = new Date(iso);
     const now = Date.now();
@@ -293,7 +294,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     return {
       id: s.id,
       title: rowTitle(s),
-      time: formatTime(s.updatedAt),
+      time: formatTime(t, s.updatedAt),
       busy: isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
@@ -452,7 +453,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const toRow = (s: AppSession, doneAt?: string): Session => ({
       id: s.id,
       title: rowTitle(s),
-      time: formatTime(doneAt ?? s.updatedAt),
+      time: formatTime(t, doneAt ?? s.updatedAt),
       busy: doneAt === undefined && isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
       lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,

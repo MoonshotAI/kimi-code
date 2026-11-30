@@ -4,6 +4,10 @@ import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
 import { appSession, sessionWorktree } from '../src/testing/worktreeFixtures';
+import {
+  setSessionLifecycleHandlers,
+  type SessionLifecycleHandlers,
+} from '../src/client/sessionLifecycle';
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -29,16 +33,19 @@ beforeEach(() => {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
+  setSessionLifecycleHandlers(null);
   vi.unstubAllGlobals();
 });
 
-async function freshFacade(overrides?: Partial<KimiClientDeps>) {
+async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle?: SessionLifecycleHandlers }) {
   vi.stubGlobal('WebSocket', class { close(): void {} });
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
+  const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
   initFreshClientApi(clientApiMock as never);
-  setFreshKimiClientDeps({ t: (key) => key, ...overrides });
+  setFreshKimiClientDeps({ t: (key) => key, ...options?.deps });
+  setFreshSessionLifecycleHandlers(options?.lifecycle ?? null);
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { worktreesStore } = await import('../src/stores/worktrees');
@@ -221,7 +228,9 @@ describe('session deletion hook', () => {
     const destroyed = vi.fn();
     const deleted = vi.fn();
     clientApiMock.archiveSession = vi.fn().mockResolvedValue(undefined);
-    const { client, sessions, confirmDialog } = await freshFacade({ onSessionDestroyed: destroyed, onSessionDeleted: deleted });
+    const { client, sessions, confirmDialog } = await freshFacade({
+      lifecycle: { onSessionDestroyed: destroyed, onSessionDeleted: deleted },
+    });
     sessions.setSessions([session('s1'), session('s2'), session('s3')]);
 
     await client.archiveSessionWithToast('s2');
@@ -379,7 +388,7 @@ describe('deleteSessionWithToast', () => {
 
   it('prefers the caller-provided title over the raw id in the confirm message', async () => {
     const { client, sessions, confirmDialog } = await freshFacade({
-      t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}`,
+      deps: { t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}` },
     });
     sessions.setSessions([session('s1')]);
 
