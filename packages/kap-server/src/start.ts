@@ -9,6 +9,7 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFeatureManager,
   IFlagService,
   IMcpOAuthService,
   IProviderDiscoveryService,
@@ -38,6 +39,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-oauth';
+import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -92,6 +94,8 @@ import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from 
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
 import {
   createRemoteControlManager,
@@ -133,6 +137,7 @@ export interface ServerStartOptions {
   readonly webTitle?: string;
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
+  readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -246,6 +251,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  const featureManager = core.accessor.get(IFeatureManager);
+  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
   const legacyAcpBindingSubscription = core.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
     const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -467,6 +474,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     hostNotifyTimer.unref?.();
   };
 
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => broadcaster.publishUiPreferencesChanged(event),
+    onRecovered: (backupPath) =>
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over'),
+  });
+
   const configService = core.accessor.get(IConfigService);
   const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
     const warnings: ConfigWarningItem[] = diagnostics.map((diagnostic) =>
@@ -669,6 +684,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       hostBridges,
       conversations,
       sessionRating,
+      uiPreferences,
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,

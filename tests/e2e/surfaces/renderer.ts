@@ -95,6 +95,7 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const STEER_RECEIPT = /^(?:Unread|Read)$/;
+const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
 const SUBMIT = 'Submit';
@@ -123,6 +124,11 @@ const SIDE_CHAT = /^Side Chat(?: \d+)?$/;
 const CLOSE_TAB = 'Close tab';
 const CLOSE_SIDE_CHAT_DIALOG = 'Close side chat?';
 const CLOSE_SIDE_CHAT = 'Close side chat';
+const SESSION_OPTIONS = 'Options';
+const PIN = 'Pin';
+const UNPIN = 'Unpin';
+const PINNED_SECTION = /^(?:Collapse|Expand) pinned$/;
+const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
 
 export type MenuPage = () => Promise<Page>;
 
@@ -317,6 +323,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       );
     }
     const latest = await this.latestUserPosition();
+    await this.expectDockComposerGeometry('before steer');
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
@@ -331,6 +338,54 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
+    await this.expectDockComposerGeometry('after steer');
+  }
+
+  private async expectDockComposerGeometry(when: string): Promise<void> {
+    const workbar = this.page.locator(`.dock-workbar${SHOWN}`).first();
+    if (!(await workbar.isVisible())) return;
+    const card = this.page.locator(`.composer-card${SHOWN}`).first();
+    const tip = this.page
+      .getByRole('status')
+      .and(this.page.locator(SHOWN))
+      .filter({ hasText: RUNNING_STEER_TIP })
+      .first();
+    let previous = '';
+    const { problem } = await this.wait(`the composer geometry below the work pills to settle ${when}`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+      const workbarBox = await workbar.boundingBox();
+      const cardBox = await card.boundingBox();
+      if (workbarBox === null || cardBox === null) return undefined;
+      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
+      if (reading !== previous) {
+        previous = reading;
+        return undefined;
+      }
+      if (tipBox === null) {
+        const gap = cardBox.y - (workbarBox.y + workbarBox.height);
+        const problem =
+          Math.abs(gap - 4) < 1
+            ? null
+            : `steer() expected a 4px gap from the work pills to the message input without the steer tip ${when}, got ${gap}px (${reading}).`;
+        return { problem };
+      }
+      const leftDiff = tipBox.x - cardBox.x;
+      const widthDiff = tipBox.width - cardBox.width;
+      const rightDiff = tipBox.x + tipBox.width - (cardBox.x + cardBox.width);
+      const topGap = tipBox.y - (workbarBox.y + workbarBox.height);
+      const bottomGap = cardBox.y - (tipBox.y + tipBox.height);
+      if (Math.abs(leftDiff) >= 1 || Math.abs(widthDiff) >= 1 || Math.abs(rightDiff) >= 1) {
+        return {
+          problem: `steer() expected the steer tip to match the message input width ${when}, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
+        };
+      }
+      const problem =
+        Math.abs(topGap - 8) < 1 && Math.abs(bottomGap - 8) < 1
+          ? null
+          : `steer() expected 8px gaps above and below the steer tip ${when}, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
+      return { problem };
+    });
+    if (problem !== null) throw new Error(problem);
   }
 
   async background(): Promise<void> {
@@ -654,6 +709,27 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (card === null || pressed === null) throw new Error(`continue() lost the failed turn before it could press Continue.\n${await this.describe()}`);
     await pressed.click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+  }
+
+  async pinSession(): Promise<void> {
+    const offered = await this.openPinChoice('pinSession()');
+    if (offered === UNPIN) {
+      await this.closeSessionMenu();
+      throw new Error(`pinSession() found the open session already pinned: its ${SESSION_OPTIONS} menu offers ${UNPIN}.\n${await this.describe()}`);
+    }
+    await this.press('pinSession()', PIN, (await this.menus()).getByRole('menuitem', { name: PIN, exact: true }));
+    await this.wait('the sidebar to show the Pinned section', async () => ((await this.pinnedSection().isVisible()) ? true : undefined));
+  }
+
+  async expectPinned(): Promise<void> {
+    const offered = await this.openPinChoice('expectPinned()');
+    await this.closeSessionMenu();
+    if (offered === PIN) {
+      throw new Error(`expectPinned() found the open session not pinned: its ${SESSION_OPTIONS} menu offers ${PIN}.\n${await this.describe()}`);
+    }
+    if (!(await this.pinnedSection().isVisible())) {
+      throw new Error(`expectPinned() found the open session marked pinned, but the sidebar shows no Pinned section.\n${await this.describe()}`);
+    }
   }
 
   async expectTranscript(text: string): Promise<void> {
@@ -1162,6 +1238,30 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private expandButton(): Locator {
     return this.page.getByRole('button', { name: 'Expand', exact: true });
+  }
+
+  private async openPinChoice(verb: string): Promise<typeof PIN | typeof UNPIN> {
+    const options = this.page.getByRole('button', { name: SESSION_OPTIONS, exact: true }).and(this.page.locator(OUTSIDE_SIDEBARS));
+    await this.press(verb, `the ${SESSION_OPTIONS} button of the conversation`, options);
+    const menus = await this.menus();
+    const pin = menus.getByRole('menuitem', { name: PIN, exact: true });
+    const unpin = menus.getByRole('menuitem', { name: UNPIN, exact: true });
+    return this.wait(`the ${SESSION_OPTIONS} menu to offer ${PIN} or ${UNPIN}`, async () => {
+      if (await pin.isVisible()) return PIN;
+      if (await unpin.isVisible()) return UNPIN;
+      return undefined;
+    });
+  }
+
+  private async closeSessionMenu(): Promise<void> {
+    const menus = await this.menus();
+    await menus.keyboard.press('Escape');
+    const items = menus.getByRole('menuitem', { name: new RegExp(`^(?:${PIN}|${UNPIN})$`) });
+    await this.wait(`the ${SESSION_OPTIONS} menu to close`, async () => ((await items.isVisible()) ? undefined : true));
+  }
+
+  private pinnedSection(): Locator {
+    return this.page.getByRole('button', { name: PINNED_SECTION });
   }
 
   private modeButton(name: string): Locator {

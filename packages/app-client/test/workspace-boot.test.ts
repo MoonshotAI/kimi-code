@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
-import { sessionUrl, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../src/client/boot';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -355,6 +355,21 @@ describe('workspace boot cancellation', () => {
     await boot.load();
     await vi.waitFor(() => expect(deps.unpinSessions).toHaveBeenCalledWith(['gone']));
     expect(deps.unpinSessions).toHaveBeenCalledOnce();
+  });
+
+  it('loads a pinned session that is not in the list when the shared preferences pin it after startup', async () => {
+    const { boot, deps } = setup();
+    await boot.load();
+    deps.sessionSelection.backfillPinnedSession.mockClear();
+    uiPreferences.bind('http://127.0.0.1:58627');
+    try {
+      uiPreferences.applySnapshot({ revision: 1, values: { [UI_PREFERENCE_KEYS.sidebarPinnedSessions]: ['recent', 'older'] } });
+
+      expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledOnce();
+      expect(deps.sessionSelection.backfillPinnedSession).toHaveBeenCalledWith('older', { background: true, signal: expect.any(AbortSignal) });
+    } finally {
+      uiPreferences.fallBackToLocal();
+    }
   });
 
   it('cancels the first auth retry without marking the app initialized', async () => {
