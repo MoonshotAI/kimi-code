@@ -403,6 +403,38 @@ while IFS= read -r line; do :; done
     ),
   10_000);
 
+  it.skipIf(process.platform === 'win32')('keeps retrying after a transient DNS lookup failure on startup or during reconnect', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh
+echo x >> '${join(dir, 'count')}'
+attempt=$(wc -l < '${join(dir, 'count')}' | tr -d ' ')
+if [ "$attempt" = 1 ] || [ "$attempt" = 3 ]; then
+  echo 'ssh: Could not resolve hostname dev: nodename nor servname provided, or not known' >&2
+  exit 255
+fi
+echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'
+if [ "$attempt" = 2 ]; then exit 1; fi
+while IFS= read -r line; do :; done
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          bridge.start();
+          await vi.waitFor(
+            () => {
+              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(4);
+              expect(bridge.session).toBeDefined();
+              expect(bridge.status).toBe('ready');
+            },
+            { timeout: 15_000, interval: 50 },
+          );
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  20_000);
+
   it.skipIf(process.platform === 'win32')('does not retry a first connection that failed authentication', () =>
     withFakeSsh(
       (dir) => `#!/bin/sh\necho x >> '${join(dir, 'count')}'\necho 'dev: Permission denied (publickey).' >&2\nexit 255\n`,

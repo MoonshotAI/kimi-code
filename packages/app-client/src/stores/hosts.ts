@@ -1,6 +1,6 @@
 import { computed, ref, shallowReactive } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppHost, AppHostDefinition, AppHostTestResult, AppProviderCopyResult, AppSshConfigHosts, KimiWebApi, OAuthLoginStartResult, OAuthRegion } from '@moonshot-ai/app-core/api';
+import type { AppHost, AppHostConnectFailure, AppHostDefinition, AppHostTestResult, AppProviderCopyResult, AppSshConfigHosts, KimiWebApi, OAuthLoginStartResult, OAuthRegion } from '@moonshot-ai/app-core/api';
 import { hostDisplayName, hostDisplayState, isHostBlocked, logWarn, type HostDisplayState } from '@moonshot-ai/app-core/lib';
 import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import { modelsStore } from './models';
@@ -9,6 +9,12 @@ import { clientPinia } from './pinia';
 export type { HostDisplayState };
 
 const HOST_META_RETRY_DELAY_MS = 1_000;
+const HOST_AUTO_RECONNECT_COOLDOWN_MS = 15_000;
+const NON_RECOVERABLE_HOST_FAILURES: ReadonlySet<AppHostConnectFailure> = new Set([
+  'host_key_changed',
+  'executor_not_found',
+  'executor_outdated',
+]);
 
 export type HostProviderCopy =
   | { readonly status: 'copying' | 'failed' }
@@ -49,6 +55,7 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
   const focusHostId = ref<string | null>(null);
   const addIfEmpty = ref(false);
   const accountLoads = new Map<string, number>();
+  const autoReconnectAt = new Map<string, number>();
 
   const hosts = computed(() => Object.values(byId.value));
 
@@ -68,12 +75,19 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
       if (byId.value[hostId]?.status !== 'ready') setAccount(hostId, undefined);
     }
     if (loginHostId.value !== null && byId.value[loginHostId.value]?.status !== 'ready') loginHostId.value = null;
-    for (const hostId of removed) feedbackSupport.delete(hostId);
+    for (const hostId of removed) {
+      feedbackSupport.delete(hostId);
+      autoReconnectAt.delete(hostId);
+    }
+    if (list.length === 0) autoReconnectAt.clear();
     for (const { id } of list) {
       if (displayState(id) !== 'ready') feedbackSupport.delete(id);
       else if (!feedbackSupport.has(id)) void loadFeedbackSupport(id);
     }
-    for (const hostId of becameReady) void loadAccount(hostId);
+    for (const hostId of becameReady) {
+      autoReconnectAt.delete(hostId);
+      void loadAccount(hostId);
+    }
     for (const hostId of Object.keys(providerCopies.value)) {
       if (byId.value[hostId] === undefined) setProviderCopy(hostId, undefined);
     }
@@ -91,18 +105,43 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
 
   const connectFlights = new Map<string, Promise<AppHost>>();
 
-  async function connect(hostId: string): Promise<AppHost> {
+  function startConnectFlight(hostId: string): Promise<AppHost> {
     const flight = connectFlights.get(hostId);
     if (flight !== undefined) return flight;
-    connecting.value = { ...connecting.value, [hostId]: true };
-    const pending = getKimiWebApi().connectHost(hostId).finally(() => {
+    const pending = (async () => getKimiWebApi().connectHost(hostId))().finally(() => {
       connectFlights.delete(hostId);
-      const next = { ...connecting.value };
-      delete next[hostId];
-      connecting.value = next;
     });
     connectFlights.set(hostId, pending);
     return pending;
+  }
+
+  async function connect(hostId: string): Promise<AppHost> {
+    connecting.value = { ...connecting.value, [hostId]: true };
+    try {
+      return await startConnectFlight(hostId);
+    } finally {
+      if (!connectFlights.has(hostId)) {
+        const next = { ...connecting.value };
+        delete next[hostId];
+        connecting.value = next;
+      }
+    }
+  }
+
+  function reconnectDisconnected(ignoreCooldown = false): void {
+    if (!loaded.value) return;
+    const now = Date.now();
+    for (const host of hosts.value) {
+      if (host.enabled === false || host.status !== 'disconnected') continue;
+      if (host.connectFailure !== undefined && NON_RECOVERABLE_HOST_FAILURES.has(host.connectFailure)) continue;
+      if (connectFlights.has(host.id)) continue;
+      const lastAttemptAt = autoReconnectAt.get(host.id);
+      if (!ignoreCooldown && lastAttemptAt !== undefined && now - lastAttemptAt < HOST_AUTO_RECONNECT_COOLDOWN_MS) {
+        continue;
+      }
+      autoReconnectAt.set(host.id, now);
+      void startConnectFlight(host.id).catch(() => undefined);
+    }
   }
 
   async function save(hostId: string, definition: AppHostDefinition): Promise<void> {
@@ -305,7 +344,7 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
     return pending;
   }
 
-  return { byId, hosts, loaded, connecting, accounts, loginHostId, focusHostId, addIfEmpty, requestFocus, takeAddIfEmpty, loadAccount, signOut, openLogin, closeLogin, startLogin, pollLogin, cancelLogin, loginRegion, finishLogin, needsLogin, supportsFeedback, applySnapshot, load, connect, save, remove, test, loadSshConfig, providerCopies, copyProviders, hostFor, displayState, displayName, hostLabel, searchTerms, workspacePathLabel, unavailable, blocked };
+  return { byId, hosts, loaded, connecting, accounts, loginHostId, focusHostId, addIfEmpty, requestFocus, takeAddIfEmpty, loadAccount, signOut, openLogin, closeLogin, startLogin, pollLogin, cancelLogin, loginRegion, finishLogin, needsLogin, supportsFeedback, applySnapshot, load, connect, reconnectDisconnected, save, remove, test, loadSshConfig, providerCopies, copyProviders, hostFor, displayState, displayName, hostLabel, searchTerms, workspacePathLabel, unavailable, blocked };
 });
 
 export function hostsStore() {

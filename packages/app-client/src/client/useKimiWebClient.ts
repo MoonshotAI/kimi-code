@@ -470,7 +470,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-function recoverStaleConnection(): void {
+function recoverStaleConnection(online = false): void {
   const conn = getEventConn();
   if (conn !== null && conn.health().stale) {
     traceKeyEvent('ws:stale-reconnect', {
@@ -482,6 +482,7 @@ function recoverStaleConnection(): void {
     });
     conn.reconnect();
   }
+  hostsStore().reconnectDisconnected(online);
 }
 
 if (typeof document !== 'undefined') {
@@ -492,8 +493,8 @@ if (typeof document !== 'undefined') {
   });
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('focus', recoverStaleConnection);
-  window.addEventListener('online', recoverStaleConnection);
+  window.addEventListener('focus', () => recoverStaleConnection());
+  window.addEventListener('online', () => recoverStaleConnection(true));
 }
 
 function setActiveSessionId(id: string | undefined): void {

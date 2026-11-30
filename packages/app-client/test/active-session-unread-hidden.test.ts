@@ -186,4 +186,118 @@ describe('active session unread on turn end', () => {
       connection.close();
     }
   });
+
+  it('reconnects recoverable disconnected SSH hosts on focus, visibility restore, and online events', { timeout: 30_000 }, async () => {
+    vi.resetModules();
+    setVisibility('visible');
+    window.localStorage.clear();
+
+    const target = session('host-reconnect-target');
+    let handlers: KimiEventHandlers | undefined;
+    const connectHost = vi.fn(async (id: string) => ({
+      id,
+      host: `${id}.example.test`,
+      status: 'disconnected' as const,
+      connectFailure: 'authentication_failed' as const,
+    }));
+    const connection: KimiEventConnection = {
+      subscribeConversation: vi.fn((sid: string, agentId: string) => {
+        queueMicrotask(() => handlers?.onConversation?.(sid, agentId, { type: 'turns', turns: [], has_more: false }));
+      }),
+      unsubscribeConversation: vi.fn(),
+      health: () => ({ connected: true, open: true, stale: false }),
+      reconnect: vi.fn(),
+      close: vi.fn(),
+    };
+    const api: Partial<KimiWebApi> = {
+      getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
+      getHealth: vi.fn(async () => ({ status: 'ok', uptimeSec: 1 })),
+      getMeta: vi.fn(async () => ({
+        serverVersion: '0.0.0',
+        serverId: 'server-1',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        capabilities: {},
+        openInApps: [],
+        dangerousBypassAuth: false,
+        backend: 'v2',
+      })),
+      getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
+      listModels: vi.fn(async () => []),
+      listProviders: vi.fn(async () => []),
+      listWorkspaces: vi.fn(async () => [
+        { id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: 1 },
+      ]),
+      getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
+      listSessions: vi.fn(async () => ({ items: [target], hasMore: false, nextPageToken: null, total: 1 })),
+      listSessionGroups: vi.fn(async () => ({
+        groups: [{ workspaceId: 'workspace-1', sessions: [listedOf(target)], total: 1 }],
+        hasMore: false,
+        nextPageToken: null,
+        total: 1,
+      })),
+      getSession: vi.fn(async (id: string) => ({ id, archived: false, workspaceId: 'workspace-1' })),
+      getSessionGoal: vi.fn(async () => null),
+      getSessionWarnings: vi.fn(async () => []),
+      getGitStatus: vi.fn(async () => ({
+        branch: '',
+        ahead: 0,
+        behind: 0,
+        entries: {},
+        additions: 0,
+        deletions: 0,
+        pullRequest: null,
+      })),
+      listSkills: vi.fn(async () => []),
+      listSkillsForWorkspace: vi.fn(async () => []),
+      getFileUrl: (fileId: string) => `file:${fileId}`,
+      connectHost,
+      connectEvents: vi.fn((nextHandlers) => {
+        handlers = nextHandlers;
+        return connection;
+      }),
+    };
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(clientApiMock, api);
+
+    try {
+      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const client = useKimiWebClient();
+      await client.load();
+      vi.useFakeTimers();
+
+      handlers!.onEvent(
+        {
+          type: 'hostsChanged',
+          hosts: [
+            { id: 'devbox', host: 'devbox.example.test', status: 'disconnected', connectFailure: 'authentication_failed' },
+            { id: 'untrusted', host: 'untrusted.example.test', status: 'disconnected', connectFailure: 'host_key_changed' },
+          ],
+        },
+        { sessionId: '' },
+      );
+
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connectHost).toHaveBeenCalledExactlyOnceWith('devbox');
+
+      setVisibility('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      setVisibility('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connectHost).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connectHost).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connectHost).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+      connection.close();
+    }
+  });
 });

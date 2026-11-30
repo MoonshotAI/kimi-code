@@ -62,6 +62,7 @@ const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RETRYABLE: ReadonlySet<HostConnectFailure> = new Set([
+  'host_not_found',
   'connection_refused',
   'host_unreachable',
   'connect_timeout',
