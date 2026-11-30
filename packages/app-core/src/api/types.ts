@@ -633,6 +633,7 @@ export interface AppModel {
 
 export interface AppProvider {
   id: string;
+  displayName?: string;
   type: string;
   baseUrl?: string;
   defaultModel?: string;
@@ -656,11 +657,14 @@ export interface ProviderRefreshResult {
   failed: Array<{ provider: string; reason: string }>;
 }
 
+export type ProviderModelProtocol = 'anthropic' | 'openai' | 'openai_responses';
+
 export interface AddProviderModelInput {
   model: string;
   maxContextSize: number;
   displayName?: string;
   capabilities?: string[];
+  protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
   supportEfforts?: string[];
   adaptiveThinking?: boolean;
@@ -668,6 +672,7 @@ export interface AddProviderModelInput {
 
 export interface AddProviderInput {
   id?: string;
+  displayName?: string;
   type: string;
   apiKey?: string;
   baseUrl?: string;
@@ -680,7 +685,7 @@ export interface DeleteProviderResult {
 }
 
 export interface UpdateProviderInput {
-  newId?: string;
+  displayName?: string;
   type: string;
   apiKey?: string;
   baseUrl?: string;
@@ -718,6 +723,7 @@ export interface ImportCatalogProviderInput {
   apiKey?: string;
   baseUrl?: string;
   id?: string;
+  displayName?: string;
 }
 
 export interface ImportCatalogProviderResult {
