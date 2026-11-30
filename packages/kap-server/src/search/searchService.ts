@@ -12,6 +12,7 @@ import {
   ILogService,
   ISessionIndex,
   isVisibleToClient,
+  visibilityClientKind,
   LifecycleScope,
   ScopeActivation,
   registerScopedService,
@@ -439,7 +440,7 @@ export class GlobalSearchService implements IGlobalSearchService {
       }
     }
 
-    const clientKind = this.bootstrap.clientKind;
+    const clientKind = visibilityClientKind(this.bootstrap.clientKind);
     if (clientKind === undefined || q.container?.sessionId !== undefined) {
       const result = await this.searchBackendPage(q, pageToken);
       if (!('kind' in result)) return result;

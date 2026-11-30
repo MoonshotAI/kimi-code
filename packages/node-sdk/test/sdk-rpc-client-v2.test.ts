@@ -307,6 +307,72 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         await cliAgain.close();
       }
     });
+
+    it('filters listSessionsPage by host visibility with lossless pagination while keeping sessionId lookup open', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-work-'));
+      tempDirs.push(homeDir, workDir);
+
+      const createdByKind = new Map<ClientKind | 'legacy', string>();
+      for (const kind of ['cli', 'vscode', 'acp', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'] as const) {
+        const writer = new SDKRpcClientV2({
+          homeDir,
+          identity: TEST_IDENTITY,
+          ...(kind === 'legacy' ? {} : { clientKind: kind }),
+        });
+        try {
+          const session = await writer.createSession({ workDir });
+          createdByKind.set(kind, session.id);
+        } finally {
+          await writer.close();
+        }
+      }
+
+      const cliReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      try {
+        const seen: string[] = [];
+        let before: string | undefined;
+        for (;;) {
+          const page = await cliReader.listSessionsPage({ limit: 2, before });
+          expect(page.items.length).toBeLessThanOrEqual(2);
+          seen.push(...page.items.map((s) => s.id));
+          if (page.nextCursor === undefined) break;
+          before = page.nextCursor;
+        }
+        const expectedCli = ['cli', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'].map(
+          (k) => createdByKind.get(k as ClientKind | 'legacy')!,
+        );
+        expect(seen.toSorted()).toEqual(expectedCli.toSorted());
+        expect(new Set(seen).size).toBe(seen.length);
+
+        const workdirScoped = await cliReader.listSessions({ workDir });
+        expect(workdirScoped.map((s) => s.id).toSorted()).toEqual(expectedCli.toSorted());
+
+        const direct = await cliReader.listSessionsPage({ sessionId: createdByKind.get('vscode')! });
+        expect(direct.items.map((s) => s.id)).toEqual([createdByKind.get('vscode')!]);
+      } finally {
+        await cliReader.close();
+      }
+
+      const vscodeReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'vscode' });
+      try {
+        const listed = await vscodeReader.listSessions();
+        expect(listed.map((s) => s.id).toSorted()).toEqual(
+          [createdByKind.get('vscode')!, createdByKind.get('legacy')!].toSorted(),
+        );
+      } finally {
+        await vscodeReader.close();
+      }
+
+      const sdkReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      try {
+        expect((await sdkReader.listSessions()).map((s) => s.id).toSorted()).toEqual(
+          [...createdByKind.values()].toSorted(),
+        );
+      } finally {
+        await sdkReader.close();
+      }
+    });
   });
 
   it('forwards process-stop authorization through harness and session capability installs', async () => {

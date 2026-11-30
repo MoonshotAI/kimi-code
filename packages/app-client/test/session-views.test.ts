@@ -168,8 +168,14 @@ describe('client visibility filtering', () => {
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
 
     setServerHostProfile('cli');
-    sessionsStore().setSessions([hidden, own]);
+    const vscodeOnly: AppSession = {
+      ...sessionRow('s-vscode', { updatedAt: T3 }),
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    };
+    sessionsStore().setSessions([hidden, own, vscodeOnly]);
     expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
   });
 });

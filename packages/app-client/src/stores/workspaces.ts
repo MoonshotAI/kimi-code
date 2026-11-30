@@ -276,9 +276,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspaceViewRows = createRowMemo<WorkspaceView>((view) => view.id);
 
   const workspacesView = computed<WorkspaceView[]>(() => {
-    const desktopHost = useHostProfile().isDesktopHost.value;
+    const kind = useHostProfile().visibilityKind.value;
     const views = mergedWorkspaces.value
-      .filter((w) => !desktopHost || isVisibleToClient(w.visibility, 'desktop'))
+      .filter((w) => isVisibleToClient(w.visibility, kind))
       .map((w) => ({
         id: w.id,
         name: w.name,

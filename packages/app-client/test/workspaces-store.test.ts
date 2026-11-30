@@ -101,6 +101,7 @@ describe('workspacesView ordering', () => {
       makeWorkspace('wd_cli', '/cli', { clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] }),
       makeWorkspace('wd_desktop', '/desktop', { clientKind: 'desktop' }),
       makeWorkspace('wd_legacy', '/legacy'),
+      makeWorkspace('wd_vscode', '/vscode', { clientKind: 'vscode', visibility: ['vscode'] }),
       makeWorkspace('wd_widened', '/widened', {
         clientKind: 'cli',
         visibility: ['cli', 'vscode', 'acp', 'desktop'],
@@ -110,8 +111,9 @@ describe('workspacesView ordering', () => {
     expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(false);
 
     setServerHostProfile('cli');
-    expect(store.workspacesView.map((w) => w.id)).toHaveLength(4);
+    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_cli', 'wd_desktop', 'wd_legacy', 'wd_widened']);
     expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(true);
+    expect(store.visibleWorkspaceIds.has('wd_vscode')).toBe(false);
   });
 
   it('manual mode follows the persisted order, unplaced workspaces first', () => {

@@ -3722,13 +3722,25 @@
         ],
         "type": "object"
       },
+      "GetWorkspacesResponseItemClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
       "GetWorkspacesResponseItemVisibility": {
         "items": {
           "enum": [
+            "desktop",
             "cli",
             "vscode",
-            "acp",
-            "desktop"
+            "acp"
           ],
           "type": "string"
         },
@@ -5998,13 +6010,7 @@
                 "type": "array"
               },
               "client_kind": {
-                "enum": [
-                  "cli",
-                  "vscode",
-                  "acp",
-                  "desktop"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
               },
               "created_at": {},
               "id": {
@@ -6134,13 +6140,7 @@
           },
           "archived_at": {},
           "client_kind": {
-            "enum": [
-              "cli",
-              "vscode",
-              "acp",
-              "desktop"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
           },
           "created_at": {},
           "cwd": {
@@ -20541,13 +20541,7 @@
                                 "type": "array"
                               },
                               "client_kind": {
-                                "enum": [
-                                  "cli",
-                                  "vscode",
-                                  "acp",
-                                  "desktop"
-                                ],
-                                "type": "string"
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
                               },
                               "created_at": {},
                               "host_id": {

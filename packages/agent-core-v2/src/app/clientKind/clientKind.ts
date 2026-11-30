@@ -36,9 +36,29 @@ export function resolveKapClientKind(
   return hostKind;
 }
 
-export function isVisibleToClient(
-  visibility: readonly ClientKind[] | undefined,
+export function visibilityClientKind(
   clientKind: ClientKind | undefined,
+): VisibilityClientKind | undefined {
+  switch (clientKind) {
+    case undefined:
+      return undefined;
+    case 'desktop':
+    case 'desktop/rc':
+      return 'desktop';
+    case 'cli':
+    case 'cli/web':
+    case 'cli/rc':
+      return 'cli';
+    case 'vscode':
+      return 'vscode';
+    case 'acp':
+      return 'acp';
+  }
+}
+
+export function isVisibleToClient(
+  visibility: readonly VisibilityClientKind[] | undefined,
+  clientKind: VisibilityClientKind | undefined,
 ): boolean {
   if (visibility === undefined || clientKind === undefined) return true;
   return visibility.includes(clientKind);

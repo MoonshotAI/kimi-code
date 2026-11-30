@@ -207,22 +207,22 @@ describe('SessionMetadata', () => {
 
   it('addVisibleClients widens state.json, mirror, session_index.jsonl, and parent project without touching updatedAt', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
-    const projects = stubProjects(['cli', 'vscode', 'acp']);
+    const projects = stubProjects(['cli']);
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     const before = await meta.read();
-    expect(before.visibility).toEqual(['cli', 'vscode', 'acp']);
+    expect(before.visibility).toEqual(['cli']);
 
     const widened = await meta.addVisibleClients(['desktop']);
-    expect(widened).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(widened).toEqual(['cli', 'desktop']);
 
     const after = await meta.read();
-    expect(after.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(after.visibility).toEqual(['cli', 'desktop']);
     expect(after.updatedAt).toBe(before.updatedAt);
-    expect(mirror.recorded.at(-1)?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(mirror.recorded.at(-1)?.visibility).toEqual(['cli', 'desktop']);
 
     const onDisk = await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json');
-    expect(onDisk?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(onDisk?.visibility).toEqual(['cli', 'desktop']);
 
     const entries = await readSessionIndexEntries(ix.get(IFileSystemStorageService));
     expect(entries).toHaveLength(1);
@@ -231,17 +231,17 @@ describe('SessionMetadata', () => {
       workDir: makeContext().cwd,
       projectRoot: '/tmp/project',
       clientKind: 'cli',
-      visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      visibility: ['cli', 'desktop'],
     });
     expect(projects.calls).toEqual([{ id: 'wd_test', clientKinds: ['desktop'] }]);
-    expect(projects.current().visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(projects.current().visibility).toEqual(['cli', 'desktop']);
 
     expect(await meta.addVisibleClients(['desktop', 'cli'])).toBeUndefined();
     expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
     expect(projects.calls).toHaveLength(1);
   });
 
-  it('addVisibleClients leaves unrestricted legacy or desktop sessions untouched', async () => {
+  it('addVisibleClients leaves unrestricted legacy sessions and already-visible desktop sessions untouched', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'desktop' }));
     const projects = stubProjects();
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
@@ -249,14 +249,14 @@ describe('SessionMetadata', () => {
     await meta.ready;
 
     expect(await meta.addVisibleClients(['cli'])).toBeUndefined();
-    expect((await meta.read()).visibility).toBeUndefined();
+    expect((await meta.read()).visibility).toEqual(['desktop', 'cli']);
     expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(0);
     expect(projects.calls).toHaveLength(0);
   });
 
   it('applyPromptMetadataUpdate widens visibility for the prompting client including attachment-only prompts', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
-    stubProjects(['cli', 'vscode', 'acp']);
+    stubProjects(['cli']);
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
@@ -266,8 +266,8 @@ describe('SessionMetadata', () => {
       { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
       undefined,
     );
-    expect((await meta.read()).visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
-    expect(published.at(-1)?.payload.patch.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect((await meta.read()).visibility).toEqual(['cli', 'desktop']);
+    expect(published.at(-1)?.payload.patch.visibility).toEqual(['cli', 'desktop']);
 
     await applyPromptMetadataUpdate(
       { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },

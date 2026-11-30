@@ -23,6 +23,7 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
@@ -924,7 +925,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       metadata: this.metadata,
       eventService: this.eventService,
       sessionId: this.sessionContext.sessionId,
-      clientKind: this.bootstrap.clientKind,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
     }, text);
   }
 

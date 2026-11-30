@@ -1,9 +1,11 @@
 import { z } from 'zod';
 
-import { CLIENT_KINDS } from '@moonshot-ai/agent-core-v2';
+import { CLIENT_KINDS, VISIBILITY_CLIENT_KINDS } from '@moonshot-ai/agent-core-v2';
 import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
 
 export const clientKindSchema = z.enum(CLIENT_KINDS);
+
+export const visibilityClientKindSchema = z.enum(VISIBILITY_CLIENT_KINDS);
 
 export const workspaceIdSchema = z
   .string()
@@ -23,7 +25,7 @@ export const workspaceSchema = z.object({
   last_opened_at: isoDateTimeSchema,
   session_count: z.number().int().nonnegative(),
   client_kind: clientKindSchema.optional(),
-  visibility: z.array(clientKindSchema).optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Workspace = z.infer<typeof workspaceSchema>;

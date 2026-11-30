@@ -205,8 +205,8 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
 
   const listedSessions = computed<readonly AppSession[]>(() => {
     const all = sessionsStore().sessions;
-    if (!useHostProfile().isDesktopHost.value) return all;
-    return all.filter((s) => isVisibleToClient(s.visibility, 'desktop'));
+    const kind = useHostProfile().visibilityKind.value;
+    return all.filter((s) => isVisibleToClient(s.visibility, kind));
   });
 
   const attentionByWorkspace = computed<Record<string, number>>(() => {

@@ -1,5 +1,5 @@
 import type { IEventService } from '#/app/event/event';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import type { VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 
@@ -14,7 +14,7 @@ export interface PromptMetadataUpdateTarget {
   readonly metadata: ISessionMetadata;
   readonly eventService: IEventService;
   readonly sessionId: string;
-  readonly clientKind?: ClientKind;
+  readonly clientKind?: VisibilityClientKind;
 }
 
 export async function applyPromptMetadataUpdate(

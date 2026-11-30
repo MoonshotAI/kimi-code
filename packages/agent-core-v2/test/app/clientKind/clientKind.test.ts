@@ -11,8 +11,24 @@ import {
   parseClientKind,
   parseVisibility,
   resolveKapClientKind,
+  visibilityClientKind,
   type ClientKind,
 } from '#/app/clientKind/clientKind';
+
+describe('visibilityClientKind', () => {
+  it.each([
+    [undefined, undefined],
+    ['desktop', 'desktop'],
+    ['desktop/rc', 'desktop'],
+    ['cli', 'cli'],
+    ['cli/web', 'cli'],
+    ['cli/rc', 'cli'],
+    ['vscode', 'vscode'],
+    ['acp', 'acp'],
+  ] as const)('maps %s to view %s', (clientKind, expected) => {
+    expect(visibilityClientKind(clientKind)).toBe(expected);
+  });
+});
 
 describe('isVisibleToClient', () => {
   it('treats undefined visibility as visible to every client', () => {

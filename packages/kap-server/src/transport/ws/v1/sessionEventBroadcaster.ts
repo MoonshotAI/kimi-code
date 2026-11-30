@@ -29,6 +29,7 @@ import {
   IProjectService,
   followSessionLifecycles,
   isVisibleToClient,
+  visibilityClientKind,
   parseClientKind,
   parseVisibility,
   getLiveSessionById,
@@ -805,7 +806,7 @@ export class SessionEventBroadcaster {
   }
 
   private sendGlobal(event: Event): void {
-    const clientKind = this.opts.core.accessor.get(IBootstrapService).clientKind;
+    const clientKind = visibilityClientKind(this.opts.core.accessor.get(IBootstrapService).clientKind);
     if (
       event.type === 'session' &&
       event.change !== 'deleted' &&

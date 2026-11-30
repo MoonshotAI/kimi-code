@@ -10,6 +10,7 @@ import {
   ISessionIndex,
   isError2,
   isVisibleToClient,
+  visibilityClientKind,
   type Scope,
   type Project,
 } from '@moonshot-ai/agent-core-v2';
@@ -91,7 +92,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const clientKind = core.accessor.get(IBootstrapService).clientKind;
+      const clientKind = visibilityClientKind(core.accessor.get(IBootstrapService).clientKind);
       const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
         isVisibleToClient(ws.visibility, clientKind),
       );
@@ -505,7 +506,7 @@ async function resolveTrust(
 }
 
 export async function toWireWorkspace(core: Scope, ws: Project): Promise<WorkspaceWire> {
-  const clientKind = core.accessor.get(IBootstrapService).clientKind;
+  const clientKind = visibilityClientKind(core.accessor.get(IBootstrapService).clientKind);
   let sessionCount: number;
   if (clientKind === undefined) {
     sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);

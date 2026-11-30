@@ -2469,10 +2469,13 @@
                     },
                     "client_kind": {
                       "enum": [
+                        "desktop",
+                        "desktop/rc",
                         "cli",
+                        "cli/web",
+                        "cli/rc",
                         "vscode",
-                        "acp",
-                        "desktop"
+                        "acp"
                       ],
                       "type": "string"
                     },
@@ -2565,10 +2568,10 @@
                     "visibility": {
                       "items": {
                         "enum": [
+                          "desktop",
                           "cli",
                           "vscode",
-                          "acp",
-                          "desktop"
+                          "acp"
                         ],
                         "type": "string"
                       },
@@ -2633,10 +2636,13 @@
                     },
                     "client_kind": {
                       "enum": [
+                        "desktop",
+                        "desktop/rc",
                         "cli",
+                        "cli/web",
+                        "cli/rc",
                         "vscode",
-                        "acp",
-                        "desktop"
+                        "acp"
                       ],
                       "type": "string"
                     },
@@ -2674,10 +2680,10 @@
                     "visibility": {
                       "items": {
                         "enum": [
+                          "desktop",
                           "cli",
                           "vscode",
-                          "acp",
-                          "desktop"
+                          "acp"
                         ],
                         "type": "string"
                       },

@@ -8,7 +8,7 @@ import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { initialVisibility, parseClientKind, parseVisibility, type ClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -187,7 +187,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
   }
 
-  async addVisibleClients(clientKinds: readonly ClientKind[]): Promise<readonly ClientKind[] | undefined> {
+  async addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined> {
     return this.enqueueUpdate(async () => {
       if (clientKinds.length === 0) return undefined;
       if (!(await this.prepareWrite())) return undefined;

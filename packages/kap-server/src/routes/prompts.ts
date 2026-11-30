@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   IBootstrapService,
+  visibilityClientKind,
   getOrRestoreAgent,
   IAgentLoopService,
   IAgentPermissionModeService,
@@ -329,7 +330,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
             sessionId: session_id,
             clientKind:
               req.body.agent_id === undefined || req.body.agent_id === MAIN_AGENT_ID
-                ? core.accessor.get(IBootstrapService).clientKind
+                ? visibilityClientKind(core.accessor.get(IBootstrapService).clientKind)
                 : undefined,
           }, promptMetadataTextFromContentParts(parts, clientMetadata));
           const status = resolved.prompt.snapshot();
