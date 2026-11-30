@@ -6,7 +6,7 @@ import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   resolveSubagentModelPool,
   type NormalizedSubagentModelEntry,
@@ -30,7 +30,7 @@ export class AgentSubagentModelsReminderService
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
-    @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
   ) {
     super();
     this._register(
@@ -73,7 +73,7 @@ const NO_SUBAGENT_MODELS: SubagentModelsDisclosure = { models: {} };
 
 function currentDisclosure(
   config: IConfigService,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): SubagentModelsDisclosure {
   const pool = resolveSubagentModelPool(config, modelCatalog);
   if (pool === undefined || Object.keys(pool.models).length === 0) return NO_SUBAGENT_MODELS;

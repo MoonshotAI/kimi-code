@@ -382,7 +382,7 @@ describe('useModelProviderState thinking on model selection', () => {
 
   function createModelProvider(state: ExtendedState, depOverrides: Partial<UseModelProviderStateDeps> = {}) {
     const deps: UseModelProviderStateDeps = {
-      api,
+      api: () => api,
       pushOperationFailure: vi.fn(),
       persistSessionProfile: persistSessionProfileMock,
       whenSessionProfileSettled: vi.fn(async () => true),
@@ -1073,7 +1073,7 @@ describe('useModelProviderState provider refresh failures', () => {
     } as unknown as ExtendedState;
     const pushOperationFailure = vi.fn();
     const provider = useModelProviderState(state, {
-      api,
+      api: () => api,
       pushOperationFailure,
       refreshSessionStatus: vi.fn().mockResolvedValue(undefined),
       persistSessionProfile: vi.fn().mockResolvedValue(true),

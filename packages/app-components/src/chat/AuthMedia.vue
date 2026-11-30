@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getClientApi } from '@moonshot-ai/app-client/client';
 
 const props = withDefaults(
   defineProps<{
@@ -42,8 +42,8 @@ async function resolve(): Promise<void> {
   if (!visible.value) return;
   try {
     const blob = props.sessionId
-      ? await getKimiWebApi().getSessionMediaBlob(props.sessionId, props.fileId)
-      : await getKimiWebApi().getFileBlob(props.fileId);
+      ? await getClientApi().getSessionMediaBlob(props.sessionId, props.fileId)
+      : await getClientApi().getFileBlob(props.fileId);
     const url = URL.createObjectURL(blob);
     if (disposed || seq !== requestSeq) {
       URL.revokeObjectURL(url);

@@ -11,14 +11,15 @@ import {
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { MODELS_SECTION, THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import type { IModelCatalog, Model } from '#/llm-adapter/model/catalog';
+import type { Model } from '#/provider-catalog/model/catalog';
 import {
   declaredDefaultEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/llm-adapter/model/thinking';
+import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 import {
   SecondaryModelConfigSchema,
@@ -189,11 +190,11 @@ function normalizedRule(rule: string | undefined): string | undefined {
 }
 
 function listCatalogAliases(
-  modelCatalog: IModelCatalog | undefined,
+  modelCatalog: IProviderCatalogService | undefined,
   config: IConfigService,
 ): readonly string[] {
-  if (typeof modelCatalog?.listAliases === 'function') {
-    return modelCatalog.listAliases();
+  if (typeof modelCatalog?.aliases === 'function') {
+    return modelCatalog.aliases();
   }
   const configured = config.get<Record<string, unknown> | undefined>(MODELS_SECTION);
   return configured === undefined ? [] : Object.keys(configured);
@@ -201,7 +202,7 @@ function listCatalogAliases(
 
 export function resolveSubagentModelPool(
   config: IConfigService,
-  modelCatalog?: IModelCatalog,
+  modelCatalog?: IProviderCatalogService,
 ): SubagentModelPool | undefined {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   const rule = normalizedRule(section?.rule);
@@ -250,7 +251,7 @@ export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
 
 export function assertValidSubagentModelPool(
   pool: SubagentModelPool,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const aliases = Object.keys(pool.models);
   if (pool.allModels === true) {
@@ -302,7 +303,7 @@ function assertNoAllModelsConflict(section: SecondaryModelConfig | undefined): v
 
 export function assertValidSubagentModelConfig(
   config: IConfigService,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   assertNoAllModelsConflict(section);
@@ -314,7 +315,7 @@ export function assertValidSubagentModelConfig(
 function assertValidSubagentEfforts(
   section: SecondaryModelConfig | undefined,
   pool: SubagentModelPool | undefined,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   if (pool === undefined) return;
   if (pool.allModels === true) {
@@ -400,7 +401,7 @@ export function resolveSubagentBinding(
   config: IConfigService,
   own: { modelAlias: string; thinkingLevel: string },
   requested?: string,
-  modelCatalog?: IModelCatalog,
+  modelCatalog?: IProviderCatalogService,
 ): SubagentBinding {
   return bindSubagentModel(config, own, requested, modelCatalog);
 }
@@ -409,7 +410,7 @@ function bindSubagentModel(
   config: IConfigService,
   own: { modelAlias: string; thinkingLevel: string },
   requested: string | undefined,
-  modelCatalog: IModelCatalog | undefined,
+  modelCatalog: IProviderCatalogService | undefined,
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   assertNoAllModelsConflict(section);
