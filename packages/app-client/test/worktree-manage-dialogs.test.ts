@@ -186,6 +186,19 @@ describe('worktree deletion from the management page', () => {
     expect(toasts[0]?.title).toBe('Worktree a deleted; branch retained');
   });
 
+  it('names no branch when the checkout became detached after the list was loaded', async () => {
+    await loadStore([item('a')]);
+    api.inspectWorktrees.mockResolvedValueOnce({ items: [worktreeRisk('a', { branch: undefined })], errors: {} });
+    await dialogs.requestWorktreeDeletion(['/wt/a']);
+    dialogs.setDeleteBranch(true);
+
+    expect(confirmTargets()?.[0]).not.toHaveProperty('branch');
+    dialogs.confirmDeletion();
+    await settled();
+
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false });
+  });
+
   it('reports the result in a toast when the dialog was closed while deleting', async () => {
     const opener = vi.fn();
     registerWorktreeSettingsOpener(opener);

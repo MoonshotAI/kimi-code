@@ -239,7 +239,7 @@ async function requestWorktreeDeletion(paths: readonly string[]): Promise<boolea
       sessionCount: (fresh?.sessions ?? worktree.sessions).length,
       risk: riskFrom(inspection, path),
     };
-    const branch = fresh?.branch ?? worktree.branch;
+    const branch = fresh === undefined ? worktree.branch : fresh.branch;
     if (branch !== undefined) target.branch = branch;
     targets.push(target);
   }
