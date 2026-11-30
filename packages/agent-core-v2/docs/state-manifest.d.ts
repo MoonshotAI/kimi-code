@@ -1164,7 +1164,7 @@ export interface AgentStateSnapshot {
   'toolExecutor.dupTypeTurnId': number | undefined;
   'toolExecutor.toolCallDupTypes': Map<string, 'cross_step'>;
   // src/agent/toolSelect/toolSelectOps.ts
-  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged
+  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged, ToolSelectToolsLoaded
   'toolSelect': /* ToolSelectModelState — packages/agent-core-v2/src/agent/toolSelect/toolSelectOps.ts */ {
     readonly initial: readonly /* ToolSelectTool — packages/agent-core-v2/src/agent/toolSelect/toolSelectOps.ts */ {
       readonly name: string;
@@ -1200,6 +1200,7 @@ export interface AgentStateSnapshot {
         readonly origin: 'initial' | 'runtime';
       }[];
     }[];
+    readonly loaded?: Readonly<Record<string, string>>;
   };
   // src/agent/userTool/userToolOps.ts
   // replayable · durable — folds: ToolsRegisterUserTool, ToolsUnregisterUserTool

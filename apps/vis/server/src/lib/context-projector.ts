@@ -500,6 +500,7 @@ export function projectContext(
       case 'mcp.tools_discovered':
       case 'tool_select.initialized':
       case 'tool_select.tools_changed':
+      case 'tool_select.tools_loaded':
       case 'tools.settled':
       case 'mcp.server_failed':
       case 'mcp.server_failure_resolved':

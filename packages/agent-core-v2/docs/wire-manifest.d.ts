@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (68 record types)
+// Index (69 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                    src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      (none)                                                     src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
@@ -82,6 +82,7 @@
 //   token_counting.turn_recorded       (none)                                                     src/agent/tokenCounting/tokenCountingOps.ts
 //   tool_select.initialized            toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
 //   tool_select.tools_changed          toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
+//   tool_select.tools_loaded           toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
 //   tools.reset_active_tools           (none)                                                     src/agent/profile/profileOps.ts
 //   tools.set_active_tools             (none)                                                     src/agent/profile/profileOps.ts
@@ -856,6 +857,19 @@ interface ToolSelectToolsChangedPayload {
 }
 
 /**
+ * states: toolSelect
+ * owner: src/agent/toolSelect/toolSelectOps.ts
+ */
+interface ToolSelectToolsLoadedPayload {
+  _name: 'tool_select.tools_loaded';
+  agentId: string;
+  tools: {
+    name: string;
+    schemaHash: string;
+  }[];
+}
+
+/**
  * states: userTool
  * owner: src/agent/userTool/userToolOps.ts
  */
@@ -1125,6 +1139,7 @@ interface WirePayloadMap {
   "token_counting.turn_recorded": TokenCountingTurnRecordedPayload;
   "tool_select.initialized": ToolSelectInitializedPayload;
   "tool_select.tools_changed": ToolSelectToolsChangedPayload;
+  "tool_select.tools_loaded": ToolSelectToolsLoadedPayload;
   "tools.register_user_tool": ToolsRegisterUserToolPayload;
   "tools.reset_active_tools": ToolsResetActiveToolsPayload;
   "tools.set_active_tools": ToolsSetActiveToolsPayload;

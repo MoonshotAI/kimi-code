@@ -51,8 +51,11 @@ import {
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
+  ToolSelectToolsLoaded,
   toolSelectKey,
+  toolSelectSchemaHash,
   toolSelectVersionSignature,
+  type ToolSelectChange,
   type ToolSelectModelState,
   type ToolSelectTool,
 } from './toolSelectOps';
@@ -89,7 +92,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     this._register(toolExecutor.registerHook({
       validating: (context) => {
         if (!this.enabled()) return undefined;
-        if (!collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(context.call.name)) {
+        if (!this.pendingSchemaUpdateNames().has(context.call.name)) {
           return undefined;
         }
         const text = schemaUpdateReloadToolOutput(context.call.name);
@@ -266,6 +269,18 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       }
       if (attempts >= STOP_RETRY_THRESHOLD) escalated[name] = attempts;
     }
+    const schemas = toLoad
+      .flatMap((name) => {
+        const schema = this.schemaOf(name);
+        return schema === undefined ? [] : [schema];
+      })
+      .toSorted((a, b) => a.name.localeCompare(b.name));
+    if (schemas.length > 0) {
+      void this.dispatcher.dispatch(new ToolSelectToolsLoaded({
+        agentId: this.scopeContext.agentId,
+        tools: schemas.map((schema) => ({ name: schema.name, schemaHash: toolSelectSchemaHash(schema) })),
+      }));
+    }
     const suggestions: Record<string, readonly string[]> = {};
     const suggestionPool = [...loadable];
     for (const name of unknown) {
@@ -283,12 +298,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       consecutiveFailures: this.consecutiveFailures,
       suggestions,
       loadable: [...loadable].filter((name) => !loaded.has(name)),
-      schemas: toLoad
-        .flatMap((name) => {
-          const schema = this.schemaOf(name);
-          return schema === undefined ? [] : [schema];
-        })
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
+      schemas,
     };
   }
 
@@ -314,27 +324,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         disclosure: { kind: 'snapshot', revision, tools },
       };
     }
-    for (let index = lastRevision; index < revision; index += 1) {
-      const change = state.changes[index];
-      if (change === undefined) return undefined;
-      const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
-      const removed = change.removed.filter((tool) =>
-        this.isDynamicallyLoadable(tool) || !change.added.some(
-          (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
-        ));
-      if (added.length === 0 && removed.length === 0) continue;
+    const change = mergeToolChanges(state.changes.slice(lastRevision));
+    const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
+    const removed = change.removed.filter((tool) =>
+      this.isDynamicallyLoadable(tool) || !change.added.some(
+        (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
+      ));
+    if (added.length > 0 || removed.length > 0) {
       return {
         content: renderDeltaAnnouncement(
           added,
           removed,
           state.current.some((tool) => this.isDynamicallyLoadable(tool)),
         ),
-        disclosure: {
-          kind: 'delta',
-          revision: index + 1,
-          added,
-          removed,
-        },
+        disclosure: { kind: 'delta', revision, added, removed },
       };
     }
     const legacy = this.legacyAnnouncement(revision, !includeSnapshot);
@@ -593,6 +596,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     this.failedSelectionAttempts.clear();
   }
 
+  private pendingSchemaUpdateNames(): Set<string> {
+    return collectPendingSchemaUpdateNames(this.history(), this.currentTools(), this.modelState().loaded);
+  }
+
   private historicallyLoadedToolNames(): Set<string> {
     const names = new Set<string>();
     for (const message of this.history()) {
@@ -625,7 +632,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     if (!this.enabled()) return this.toolPolicy.isToolActive(name, info.source);
     return (
       this.toolPolicy.isToolActive(name, info.source) &&
-      !collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(name) &&
+      !this.pendingSchemaUpdateNames().has(name) &&
       (!this.isDynamicallyLoadable(info) ||
         collectCurrentDynamicTools(this.history(), this.currentTools()).has(name))
     );
@@ -765,7 +772,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private describeUnavailableTool(name: string): string | undefined {
-    if (this.enabled() && collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(name)) {
+    if (this.enabled() && this.pendingSchemaUpdateNames().has(name)) {
       return schemaUpdateReloadToolOutput(name);
     }
     if (!this.isInactiveLoadedTool(name)) return undefined;
@@ -796,6 +803,33 @@ function normalizeTool(info: ToolInfo, origin: ToolSelectTool['origin']): ToolSe
     source: info.source,
     disclosure: info.disclosure,
     origin,
+  };
+}
+
+function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChange {
+  const first = new Map<string, ToolSelectTool | undefined>();
+  const last = new Map<string, ToolSelectTool | undefined>();
+  for (const change of changes) {
+    for (const tool of change.removed) {
+      if (!first.has(tool.name)) first.set(tool.name, tool);
+      last.set(tool.name, undefined);
+    }
+    for (const tool of change.added) {
+      if (!first.has(tool.name)) first.set(tool.name, undefined);
+      last.set(tool.name, tool);
+    }
+  }
+  const unchanged = (name: string): boolean => {
+    const before = first.get(name);
+    const after = last.get(name);
+    return before !== undefined && after !== undefined &&
+      toolSelectVersionSignature(before) === toolSelectVersionSignature(after);
+  };
+  return {
+    added: changes.flatMap((change) => change.added)
+      .filter((tool) => last.get(tool.name) === tool && !unchanged(tool.name)),
+    removed: changes.flatMap((change) => change.removed)
+      .filter((tool) => first.get(tool.name) === tool && !unchanged(tool.name)),
   };
 }
 

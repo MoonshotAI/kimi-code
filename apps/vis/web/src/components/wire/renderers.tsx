@@ -1230,6 +1230,19 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'tool_select.tools_loaded': {
+    tone: 'tools',
+    label: 'tools·loaded',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.map((tool) => tool.name).join(', ')}</Mono>
+          <Dim>model loaded</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'tools.settled': {
     tone: 'tools',
     label: 'tools·baseline',

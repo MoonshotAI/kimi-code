@@ -4,7 +4,7 @@ import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
 import { SELECT_TOOLS_TOOL_NAME, type ToolSelectAnnouncementDisclosure } from './toolSelect';
-import { toolSelectSchemaSignature, type ToolSelectTool } from './toolSelectOps';
+import { toolSelectSchemaHash, toolSelectSchemaSignature, type ToolSelectTool } from './toolSelectOps';
 
 export const DYNAMIC_TOOL_SCHEMA_VARIANT = 'dynamic_tool_schema';
 export const LOADABLE_TOOLS_VARIANT = 'loadable-tools';
@@ -153,6 +153,7 @@ export function collectCurrentDynamicTools(
 export function collectPendingSchemaUpdateNames(
   history: readonly ContextMessage[],
   current: readonly ToolSelectTool[],
+  loaded: Readonly<Record<string, string>> = {},
 ): Set<string> {
   const latest = new Map<string, ToolDescription>();
   for (const message of history) {
@@ -161,11 +162,15 @@ export function collectPendingSchemaUpdateNames(
   }
   const currentByName = new Map(current.map((tool) => [tool.name, tool]));
   const pending = new Set<string>();
-  for (const [name, latestTool] of latest) {
+  for (const name of new Set([...Object.keys(loaded), ...latest.keys()])) {
     const currentTool = currentByName.get(name);
     if (currentTool === undefined) continue;
     if (currentTool.disclosure !== 'deferred' && currentTool.origin !== 'runtime') continue;
-    if (toolSelectSchemaSignature(latestTool) !== toolSelectSchemaSignature(currentTool)) pending.add(name);
+    const latestTool = latest.get(name);
+    const changed = latestTool === undefined
+      ? loaded[name] !== toolSelectSchemaHash(currentTool)
+      : toolSelectSchemaSignature(latestTool) !== toolSelectSchemaSignature(currentTool);
+    if (changed) pending.add(name);
   }
   return pending;
 }
