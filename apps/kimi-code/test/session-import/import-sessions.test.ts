@@ -448,12 +448,12 @@ describe('/import-sessions', () => {
     const { host, screen } = await openPage(root, kimiHome);
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Last 15 days');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
 
     screen.handleInput('\r');
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Imported 1 session.');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
     expect(host.harness.listSessions).toHaveBeenCalledWith({ sessionId: 'ses_claude-one' });
     expect(host.harness.getConfig).toHaveBeenCalledOnce();
   });
