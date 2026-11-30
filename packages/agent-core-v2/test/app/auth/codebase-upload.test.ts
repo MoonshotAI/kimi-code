@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { removeStaleFeedbackUploads } from '#/app/auth/feedback/archive';
 import { packageCodebase, scanCodebase } from '#/app/auth/feedback/codebase/index';
-import { uploadArchive } from '#/app/auth/feedback/upload';
+import { uploadArchive, UploadPartMissingEtagError } from '#/app/auth/feedback/upload';
 
 const execFileAsync = promisify(execFile);
 
@@ -161,6 +161,51 @@ describe('uploadArchive', () => {
       caller.abort(new Error('attachment cancelled'));
       await expectation;
       expect(fetchMock).toHaveBeenCalledOnce();
+      expect(api.completeUpload).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await rm(workRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('throws a typed missing-ETag error after retries when a 2xx part response omits ETag', async () => {
+    const workRoot = await mkdtemp(join(tmpdir(), 'feedback-upload-missing-etag-'));
+    const archivePath = join(workRoot, 'repo.zip');
+    await writeFile(archivePath, 'hello');
+
+    const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = {
+      createUploadUrl: vi.fn(async () => ({
+        uploadId: 28,
+        parts: [{ partNumber: 1, url: 'https://example.test/part1?signature=secret', method: 'PUT', size: 5 }],
+      })),
+      completeUpload: vi.fn(async () => {}),
+    };
+
+    vi.useFakeTimers();
+    try {
+      const upload = uploadArchive(
+        api,
+        {
+          path: archivePath,
+          size: 5,
+          sha256: 'hash',
+        },
+        3,
+        { filename: 'repo.zip' },
+      );
+      const settled = upload.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(7_000);
+      const error = await settled;
+      expect(error).toBeInstanceOf(UploadPartMissingEtagError);
+      expect(error).toMatchObject({
+        code: 'FEEDBACK_MISSING_ETAG',
+        partNumber: 1,
+        status: 200,
+        message: 'Failed to upload part 1: missing ETag in response.',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(api.completeUpload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

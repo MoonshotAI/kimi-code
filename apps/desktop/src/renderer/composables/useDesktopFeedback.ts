@@ -295,7 +295,7 @@ export function useDesktopFeedback(deps: {
           info.kind === 'ok' ? info.userInfo.userId : undefined);
         if (userId !== undefined && userId === await deps.hostUserId(host)) return hostSignal;
       };
-      showFeedbackReceipt(id, attachments, signal, handleLoginError, { hostId: host, authorizeSession });
+      showFeedbackReceipt(id, attachments, signal, handleLoginError, { hostId: host, authorizeSession, globalFeedback: true });
       track('feedback_submit_result', { ...base(), outcome: 'succeeded', feedback_id: id });
       return id;
     } catch (error) {
@@ -457,7 +457,11 @@ export function useDesktopFeedback(deps: {
     expireStatus(account, key, record.feedbackId);
     const attachments: FeedbackAttachment[] = sessionUpload ? [{ kind: 'session', sessionId: target.sessionId }] : [];
     const uploadSignal = sessionUpload ? AbortSignal.any([signal, sessionUpload.signal]) : signal;
-    showFeedbackReceipt(record.feedbackId, attachments, uploadSignal, handleLoginError);
+    const authorizeSession = host === undefined ? undefined : async () => {
+      if (!requireLogin(target.sessionId) || !await ownsExistingRating(account, host)) return;
+      return account.controller.signal;
+    };
+    showFeedbackReceipt(record.feedbackId, attachments, uploadSignal, handleLoginError, { hostId: host, authorizeSession });
   }
 
   function expireStatus({ turnStates, thanksTimers }: FeedbackAccount, key: string, feedbackId: number): void {

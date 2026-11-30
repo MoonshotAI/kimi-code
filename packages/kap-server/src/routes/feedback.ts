@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { ErrorCodes, type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
+import { type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
@@ -29,6 +29,7 @@ import {
   classifyFeedbackUploadError,
   FeedbackError,
   feedbackSizeBucket,
+  isFeedbackSessionMissingError,
   openFeedbackGateway,
   readFeedbackFile,
   requireFeedbackToken,
@@ -143,20 +144,25 @@ export function registerFeedbackRoutes(
     tags: ['feedback'],
   }, async (req, reply) => {
     await withFeedback(req, reply, async () => {
-      await requireFeedbackToken(core);
-      return withAttachment(reply as FastifyReply, async (scratch, signal) => {
-        const path = join(scratch, 'session.zip');
-        await exportSession(req.body.session_id, path, signal);
-        const files = core.accessor.get(IFileService);
-        const meta = await files.save(createReadStream(path, { signal }), 'session.zip', {
-          mimeType: 'application/zip', expiresInSec: ARCHIVE_TTL_SECONDS,
+      const disconnect = watchClientDisconnect(reply as FastifyReply);
+      try {
+        await requireFeedbackToken(core);
+        return await withAttachment(reply as FastifyReply, disconnect.signal, async (scratch, signal) => {
+          const path = join(scratch, 'session.zip');
+          await exportSession(req.body.session_id, path, signal);
+          const files = core.accessor.get(IFileService);
+          const meta = await files.save(createReadStream(path, { signal }), 'session.zip', {
+            mimeType: 'application/zip', expiresInSec: ARCHIVE_TTL_SECONDS,
+          });
+          if (signal.aborted) {
+            await files.delete(meta.id);
+            signal.throwIfAborted();
+          }
+          return { file_id: meta.id, size: meta.size };
         });
-        if (signal.aborted) {
-          await files.delete(meta.id);
-          signal.throwIfAborted();
-        }
-        return { file_id: meta.id, size: meta.size };
-      });
+      } finally {
+        disconnect.dispose();
+      }
     });
   });
   app.post(prepareSession.path, prepareSession.options, prepareSession.handler as RouteHandlerMethod);
@@ -196,7 +202,7 @@ export function registerFeedbackRoutes(
 }
 
 interface AttachmentUploadTrace {
-  stage: 'export' | 'presign' | 'upload' | 'complete';
+  stage: 'validation' | 'export' | 'presign' | 'upload' | 'complete';
   sizeBytes?: number;
   partCount?: number;
   aborted: boolean;
@@ -216,7 +222,7 @@ async function uploadWithTelemetry(
   const startedAt = Date.now();
   const rootTelemetry = core.accessor.get(ITelemetryService);
   const telemetry = meta.sessionId === undefined ? rootTelemetry : rootTelemetry.withContext({ session_id: meta.sessionId });
-  const trace: AttachmentUploadTrace = { stage: 'export', aborted: false };
+  const trace: AttachmentUploadTrace = { stage: meta.kind === 'session' ? 'export' : 'validation', aborted: false };
   const properties = () => ({
     emitter: 'server' as const,
     attachment_kind: meta.kind,
@@ -227,10 +233,14 @@ async function uploadWithTelemetry(
     ...(trace.sizeBytes === undefined ? {} : { size_bytes: trace.sizeBytes, size_bucket: feedbackSizeBucket(trace.sizeBytes) }),
     ...(trace.partCount === undefined ? {} : { part_count: trace.partCount }),
   });
+  const disconnect = watchClientDisconnect(reply);
+  trace.aborted = disconnect.signal.aborted;
+  disconnect.signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
   try {
+    disconnect.signal.throwIfAborted();
     const gateway = await openFeedbackGateway(core);
-    return await withAttachment(reply, async (scratch, signal) => {
-      signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
+    disconnect.signal.throwIfAborted();
+    return await withAttachment(reply, disconnect.signal, async (scratch, signal) => {
       const { filename, path } = await produce(scratch, signal, (size) => { trace.sizeBytes = size; });
       const file = await readFeedbackFile(filename, path, signal);
       trace.sizeBytes = file.size;
@@ -244,9 +254,12 @@ async function uploadWithTelemetry(
     });
   } catch (error) {
     const outcome = trace.aborted ? ('aborted' as const) : ('failed' as const);
-    const failed: FeedbackAttachmentUploadEvent = { ...properties(), outcome, ...classifyFeedbackUploadError(error) };
+    const failure = trace.aborted ? { error_class: 'aborted' } : classifyFeedbackUploadError(error);
+    const failed: FeedbackAttachmentUploadEvent = { ...properties(), outcome, ...failure };
     telemetry.track2('feedback_attachment_upload', failed);
     throw error;
+  } finally {
+    disconnect.dispose();
   }
 }
 
@@ -262,7 +275,7 @@ async function withFeedback(
       reply.send(errEnvelope(error.code, error.message, req.id));
       return;
     }
-    if (isError2(error) && [ErrorCodes.SESSION_NOT_FOUND, ErrorCodes.SESSION_EXPORT_NOT_FOUND, ErrorCodes.AGENT_NOT_FOUND].some((code) => error.code === code)) {
+    if (isFeedbackSessionMissingError(error)) {
       reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, 'Feedback session not found.', req.id));
       return;
     }
@@ -274,21 +287,30 @@ async function withFeedback(
   }
 }
 
-async function withAttachment<T>(
-  reply: FastifyReply,
-  operation: (scratch: string, signal: AbortSignal) => Promise<T>,
-): Promise<T> {
+function watchClientDisconnect(reply: FastifyReply): { signal: AbortSignal; dispose: () => void } {
   const abort = new AbortController();
   const onClose = (): void => {
     if (!reply.raw.writableFinished) abort.abort();
   };
   reply.raw.once('close', onClose);
+  if (reply.raw.destroyed) onClose();
+  return {
+    signal: abort.signal,
+    dispose: () => { reply.raw.off('close', onClose); },
+  };
+}
+
+async function withAttachment<T>(
+  reply: FastifyReply,
+  signal: AbortSignal,
+  operation: (scratch: string, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   let scratch: string | undefined;
   try {
     scratch = await mkdtemp(join(tmpdir(), 'kimi-feedback-'));
-    return await operation(scratch, abort.signal);
+    signal.throwIfAborted();
+    return await operation(scratch, signal);
   } finally {
-    reply.raw.off('close', onClose);
     if (scratch !== undefined) {
       await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
         requestLog(reply.request)?.warn('Feedback attachment cleanup failed');
