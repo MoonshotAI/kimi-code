@@ -16,6 +16,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
+import { ActivityRunEntranceKey } from './historyState';
 import { PinScrollKey, TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import TurnFold from './TurnFold.vue';
@@ -489,6 +490,43 @@ const notifyUserEnabled = computed(
   () => client.experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
+
+const seenActivityRuns = new Set<string>();
+let activityRunBaselineReady = false;
+const activeAssistantTurnId = computed(() =>
+  props.turnActive ? props.turns.findLast((turn) => turn.role === 'assistant')?.id ?? null : null,
+);
+
+function seedActivityRunBaseline(): void {
+  seenActivityRuns.clear();
+  for (const turn of props.turns) {
+    if (turn.role !== 'assistant') continue;
+    const fold = splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value });
+    for (const block of flattenAssistantFold(fold)) {
+      if (block.kind === 'activity-run') seenActivityRuns.add(`${turn.id}:activity-run-${block.items[0]?.sourceIndex ?? 0}`);
+    }
+  }
+  activityRunBaselineReady = true;
+}
+
+if (!props.sessionLoading) seedActivityRunBaseline();
+watch(
+  [() => props.sessionId, () => props.sessionLoading],
+  ([sessionId, loading], [prevSessionId, prevLoading]) => {
+    if (loading) {
+      activityRunBaselineReady = false;
+      return;
+    }
+    if (sessionId !== prevSessionId || prevLoading || !activityRunBaselineReady) seedActivityRunBaseline();
+  },
+);
+
+provide(ActivityRunEntranceKey, (turnId, firstSourceIndex) => {
+  const key = `${turnId ?? ''}:activity-run-${firstSourceIndex ?? 0}`;
+  if (seenActivityRuns.has(key)) return false;
+  seenActivityRuns.add(key);
+  return activityRunBaselineReady && turnId !== undefined && turnId === activeAssistantTurnId.value;
+});
 
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
@@ -1582,6 +1620,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
+          :turn-id="turn.id"
           :items="assistantFold(turn).folded"
           mobile
           :streaming-tail-index="streamingTailIndex(turn)"
@@ -1604,6 +1643,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             v-else-if="blk.kind === 'activity-run'"
             :data-block-key="renderBlockKey(blk, bi)"
             :items="blk.items"
+            :turn-id="turn.id"
             mobile
             :live="isLiveActivityRun(turn, blk)"
             :streaming="isStreamingActivityRun(turn, blk)"

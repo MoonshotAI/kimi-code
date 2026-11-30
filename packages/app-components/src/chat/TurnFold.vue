@@ -18,6 +18,7 @@ import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 const props = withDefaults(
   defineProps<{
     items: AssistantRenderBlock[];
+    turnId?: string;
     mobile?: boolean;
     streamingTailIndex?: number | null;
     activityRunTailIndex?: number | null;
@@ -31,6 +32,7 @@ const props = withDefaults(
     resolveImage?: (src: string) => Promise<string>;
   }>(),
   {
+    turnId: undefined,
     mobile: false,
     streamingTailIndex: null,
     activityRunTailIndex: null,
@@ -216,6 +218,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"
             :items="blk.items"
+            :turn-id="turnId"
             :mobile="mobile"
             :live="isRunLive(blk)"
             :streaming="isRunStreaming(blk)"
