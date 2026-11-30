@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { UploadPartHttpError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
 import { describe, expect, it } from 'vitest';
@@ -56,12 +58,69 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new Error('unexpected'))).toEqual({ error_class: 'unknown' });
   });
 
+  it('classifies TLS handshake, certificate, and protocol codes from direct and nested causes as network', () => {
+    const tlsCodes = [
+      'EPROTO',
+      'ERR_SSL_WRONG_VERSION_NUMBER',
+      'ERR_SSL_PACKET_LENGTH_TOO_LONG',
+      'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION',
+      'ERR_SSL_TLSV1_ALERT_UNKNOWN_CA',
+      'ERR_TLS_HANDSHAKE_TIMEOUT',
+      'ERR_TLS_INVALID_PROTOCOL_VERSION',
+      'ERR_TLS_CERT_ALTNAME_INVALID',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'CERT_HAS_EXPIRED',
+      'CERT_NOT_YET_VALID',
+      'DEPTH_ZERO_SELF_SIGNED_CERT',
+      'SELF_SIGNED_CERT_IN_CHAIN',
+      'UNABLE_TO_GET_CRL',
+      'INVALID_CA',
+      'HOSTNAME_MISMATCH',
+    ];
+    for (const code of tlsCodes) {
+      expect(classifyFeedbackUploadError(Object.assign(new Error('tls failed'), { code }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+      expect(classifyFeedbackUploadError(new TypeError('fetch failed', { cause: { code } }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+      expect(classifyFeedbackUploadError(new Error('upload', { cause: new Error('tls', { cause: { code } }) }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+    }
+  });
+
+  it('classifies real fetch TLS handshake failures as network without leaking TLS details', async () => {
+    const server = createServer((_req, res) => { res.end('ok'); });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('missing port');
+      const failure = await fetch(`https://127.0.0.1:${String(address.port)}`).then(
+        () => { throw new Error('expected TLS failure'); },
+        (error: unknown) => classifyFeedbackUploadError(error),
+      );
+      expect(failure.error_class).toBe('network');
+      expect(failure.error_code).toMatch(/^ERR_SSL_/);
+      expect(JSON.stringify(failure)).not.toContain('SSL routines');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      });
+    }
+  });
+
   it('never carries raw messages, paths, URLs, or tokens into telemetry fields', () => {
     const sensitive = 'Bearer sk-example-token https://signed.example.test/session.zip /Users/alice/secret';
     const errors = [
       new FeedbackError(ErrorCode.INTERNAL_ERROR, sensitive, 500),
       new UploadPartHttpError(1, 403, sensitive),
       new Error(sensitive, { cause: { code: 'ECONNREFUSED' } }),
+      new Error(sensitive, { cause: Object.assign(new Error(sensitive), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' }) }),
+      new TypeError(sensitive, { cause: { code: 'EPROTO', message: sensitive } }),
       new Error2(ErrorCodes.SESSION_NOT_FOUND, sensitive),
     ];
     for (const error of errors) {
