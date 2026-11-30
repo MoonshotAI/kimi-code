@@ -7,7 +7,8 @@ import {
   useModelProviderState,
   type UseModelProviderStateDeps,
 } from '../src/client/useModelProviderState';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps } from '../src/client/deps';
 import { hostsStore } from '../src/stores/hosts';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
@@ -1062,6 +1063,7 @@ describe('useModelProviderState provider refresh failures', () => {
   afterEach(() => {
     modelsStore().setActiveHost(undefined);
     hostsStore().applySnapshot([]);
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -1222,7 +1224,7 @@ describe('useModelProviderState provider refresh failures', () => {
       })),
     };
     const deviceApi = vi.fn(() => remoteApi);
-    setKimiClientDeps({ api: () => ({ deviceApi }) as never, t: (key) => key });
+    initClientApi({ deviceApi } as never);
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'ready' }]);
     modelsStore().setActiveHost('dev');
     const { provider } = createRefreshHarness();
@@ -1239,7 +1241,7 @@ describe('useModelProviderState provider refresh failures', () => {
 
   it('skips refreshing either catalog while the active SSH host is not ready', async () => {
     const deviceApi = vi.fn();
-    setKimiClientDeps({ api: () => ({ deviceApi }) as never, t: (key) => key });
+    initClientApi({ deviceApi } as never);
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'failed' }]);
     modelsStore().setActiveHost('dev');
     const { provider } = createRefreshHarness();
@@ -1265,7 +1267,7 @@ describe('useModelProviderState provider refresh failures', () => {
     const hostA = makeHostApi();
     const hostB = makeHostApi();
     const deviceApi = vi.fn((id: string) => (id === 'host-a' ? hostA : hostB));
-    setKimiClientDeps({ api: () => ({ deviceApi }) as never, t: (key) => key });
+    initClientApi({ deviceApi } as never);
     hostsStore().applySnapshot([
       { id: 'host-a', host: 'a.example.test', status: 'ready' },
       { id: 'host-b', host: 'b.example.test', status: 'ready' },
