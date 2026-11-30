@@ -76,6 +76,11 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new Error('unable to verify', { cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } }))).toEqual({
       error_class: 'network', error_code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
     });
+    expect(classifyFeedbackUploadError(
+      Object.assign(new Error('PAC resolution failed for https://signed.example.test/session.zip'), {
+        code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+      }),
+    )).toEqual({ error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
     expect(classifyFeedbackUploadError(Object.assign(new Error('disk full /Users/alice'), { code: 'ENOSPC' }))).toEqual({
       error_class: 'fs', error_code: 'ENOSPC',
     });

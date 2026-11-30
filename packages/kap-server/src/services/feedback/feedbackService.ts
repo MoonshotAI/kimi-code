@@ -26,6 +26,9 @@ import {
   UploadPartTimeoutError,
 } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
 import {
+  FEEDBACK_COMPLETE_TIMEOUT_MS,
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   fetchSubmitFeedback,
@@ -73,7 +76,7 @@ const NETWORK_ERROR_CODES = new Set([
   'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH',
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT',
   'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_PROXY',
+  'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_PROXY', 'ERR_FEEDBACK_PROXY_RESOLUTION',
 ]);
 
 const feedbackErrorClasses: Readonly<Partial<Record<FeedbackErrorCode, string>>> = {
@@ -167,6 +170,42 @@ export async function openFeedbackGateway(core: Scope, resolveProxy?: FeedbackPr
   return new FeedbackGateway(url, await requireFeedbackToken(core, auth.oauthRef), resolveProxy, isProxyConfigured(process.env));
 }
 
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('The operation was aborted.', 'AbortError');
+}
+
+async function raceProxyResolution<T>(
+  resolution: Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<T> {
+  let onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    if (signal !== undefined) {
+      onAbort = () => { reject(abortReason(signal)); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    timer = setTimeout(() => {
+      reject(new DOMException('Proxy resolution timed out.', 'TimeoutError'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([resolution, deadline]);
+  } finally {
+    clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 export class FeedbackGateway {
   private readonly dispatchers = new Map<string, ReturnType<typeof createProxyDispatcher>>();
   private proxyUsedValue = false;
@@ -187,9 +226,13 @@ export class FeedbackGateway {
     return this.partRetriesValue;
   }
 
-  private async dispatcherFor(target: string): Promise<FeedbackProxyDispatcher | undefined> {
+  private async dispatcherFor(
+    target: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<FeedbackProxyDispatcher | undefined> {
     if (this.resolveProxy === undefined) return undefined;
-    const proxy = await this.resolveProxy(target);
+    const proxy = await raceProxyResolution(this.resolveProxy(target), timeoutMs, signal);
     if (proxy === undefined) return undefined;
     if (typeof proxy !== 'string') return proxy;
     if (!this.dispatchers.has(proxy)) {
@@ -255,7 +298,7 @@ export class FeedbackGateway {
       info,
     };
     return this.withProxyTracking(async (track) => {
-      const dispatcher = await this.dispatcherFor(this.url.href);
+      const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_REQUEST_TIMEOUT_MS);
       track(dispatcher);
       const result = await fetchSubmitFeedback(this.url.href, this.token, body, {
         redirect: 'error',
@@ -268,7 +311,7 @@ export class FeedbackGateway {
 
   async update(feedbackId: number, input: UpdateFeedback): Promise<void> {
     await this.withProxyTracking(async (track) => {
-      const dispatcher = await this.dispatcherFor(this.url.href);
+      const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_REQUEST_TIMEOUT_MS);
       track(dispatcher);
       const result = await fetchUpdateFeedback(this.url.href, this.token, {
         feedback_id: feedbackId,
@@ -286,23 +329,22 @@ export class FeedbackGateway {
     onStage?: (stage: FeedbackUploadStage, partCount?: number) => void,
   ): Promise<number> {
     return this.withProxyTracking(async (track) => {
-      const dispatcher = await this.dispatcherFor(this.url.href);
-      track(dispatcher);
-      const options = {
-        feedbackUrl: this.url.href,
-        redirect: 'error',
-        signal,
-        ...(dispatcher === undefined ? {} : { dispatcher }),
-      } as const;
       onStage?.('presign');
       return uploadArchive({
         createUploadUrl: async (input) => {
+          const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_PRESIGN_TIMEOUT_MS, signal);
+          track(dispatcher);
           const result = await fetchCreateFeedbackUploadUrl(this.token, {
             file_hash: input.sha256,
             file_name: input.filename,
             file_size: input.size,
             feedback_id: input.feedbackId,
-          }, options);
+          }, {
+            feedbackUrl: this.url.href,
+            redirect: 'error',
+            signal,
+            ...(dispatcher === undefined ? {} : { dispatcher }),
+          });
           if (result.kind === 'error') throw gatewayError(result);
           const parts = result.parts.map((part) => ({
             partNumber: part.part_number,
@@ -321,7 +363,14 @@ export class FeedbackGateway {
           };
           for (let attempt = 0; ; attempt += 1) {
             signal?.throwIfAborted();
-            const result = await fetchCompleteFeedbackUpload(this.token, body, options);
+            const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_COMPLETE_TIMEOUT_MS, signal);
+            track(dispatcher);
+            const result = await fetchCompleteFeedbackUpload(this.token, body, {
+              feedbackUrl: this.url.href,
+              redirect: 'error',
+              signal,
+              ...(dispatcher === undefined ? {} : { dispatcher }),
+            });
             if (result.kind === 'ok') return;
             const retryable = result.status === undefined || result.status >= 500 || result.status === 408 || result.status === 429;
             if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || !retryable) throw gatewayError(result);
@@ -333,8 +382,8 @@ export class FeedbackGateway {
         signal,
         redirect: 'error',
         timeoutMs: FEEDBACK_PART_TIMEOUT_MS,
-        resolveDispatcher: async (partUrl) => {
-          const partDispatcher = await this.dispatcherFor(partUrl);
+        resolveDispatcher: async (partUrl, partSignal) => {
+          const partDispatcher = await this.dispatcherFor(partUrl, FEEDBACK_PART_TIMEOUT_MS, partSignal);
           track(partDispatcher);
           return partDispatcher;
         },

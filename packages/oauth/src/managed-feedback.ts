@@ -75,8 +75,8 @@ const failureMessages = {
   upload: 'Feedback upload request failed',
 } as const;
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 8000;
-const DEFAULT_UPLOAD_REQUEST_TIMEOUT_MS = 30_000;
+export const FEEDBACK_REQUEST_TIMEOUT_MS = 8_000;
+export const FEEDBACK_PRESIGN_TIMEOUT_MS = 30_000;
 
 export async function postFeedbackJson(
   url: string,
@@ -87,7 +87,7 @@ export async function postFeedbackJson(
 ): Promise<{ kind: 'ok'; payload: unknown } | FetchSubmitFeedbackError> {
   const failure = failureMessages[operation];
   const timeout = AbortSignal.timeout(
-    opts.timeoutMs ?? (operation === 'upload' ? DEFAULT_UPLOAD_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS),
+    opts.timeoutMs ?? (operation === 'upload' ? FEEDBACK_PRESIGN_TIMEOUT_MS : FEEDBACK_REQUEST_TIMEOUT_MS),
   );
   try {
     const res = await fetch(url, {

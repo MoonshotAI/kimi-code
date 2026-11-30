@@ -258,10 +258,68 @@ export interface PacProxyDispatcherOptions {
   readonly noProxy?: string;
   readonly fallbackTtlMs?: number;
   readonly now?: () => number;
+  readonly ca?: buildConnector.BuildOptions['ca'];
 }
 
 const DEFAULT_PAC_CONNECT_TIMEOUT_MS = 5_000;
 const DEFAULT_PAC_FALLBACK_TTL_MS = 60_000;
+
+const TLS_CERTIFICATE_ERROR_CODES = new Set([
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REJECTED',
+  'CERT_REVOKED',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+  'CRL_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_FORMAT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_TLS_CERT_SIGNATURE_ALGORITHM_UNSUPPORTED',
+  'HOSTNAME_MISMATCH',
+  'INVALID_CA',
+  'INVALID_PURPOSE',
+  'PATH_LENGTH_EXCEEDED',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+function isTerminalPacConnectError(error: Error): boolean {
+  if (error.name === 'AbortError') return true;
+  const code: unknown = (error as NodeJS.ErrnoException).code;
+  if (typeof code !== 'string') return false;
+  return code === 'ABORT_ERR' || TLS_CERTIFICATE_ERROR_CODES.has(code) || code.startsWith('ERR_OSSL_X509');
+}
+
+function upgradePacTls(
+  tlsConnect: buildConnector.connector,
+  options: buildConnector.Options,
+  transport: Socket,
+): Promise<Socket> {
+  return new Promise<Socket>((resolve, reject) => {
+    try {
+      tlsConnect({ ...options, httpSocket: transport }, (error, socket) => {
+        if (error !== null) {
+          transport.on('error', () => {}).destroy();
+          reject(error);
+          return;
+        }
+        resolve(socket);
+      });
+    } catch (error) {
+      transport.on('error', () => {}).destroy();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
 
 type ProxyTransportOpener = (
   options: buildConnector.Options,
@@ -276,8 +334,9 @@ export function createPacProxyDispatcher(
   const timeout = options.connectTimeoutMs ?? DEFAULT_PAC_CONNECT_TIMEOUT_MS;
   const fallbackTtlMs = options.fallbackTtlMs ?? DEFAULT_PAC_FALLBACK_TTL_MS;
   const now = options.now ?? Date.now;
-  const directConnect = buildConnector({ timeout });
-  const tlsConnect = buildConnector({ timeout });
+  const tlsOptions = options.ca === undefined ? { timeout } : { timeout, ca: options.ca };
+  const directConnect = buildConnector(tlsOptions);
+  const tlsConnect = buildConnector(tlsOptions);
   const directTransport = openDirectTransport(directConnect);
   const transports = candidates.map((candidate) =>
     candidate === undefined ? directTransport : openProxyTransport(candidate, timeout),
@@ -307,45 +366,36 @@ export function createPacProxyDispatcher(
       for (const index of order) {
         const openTransport = transports[index];
         if (openTransport === undefined) continue;
-        let transport: Socket;
+        let socket: Socket;
         try {
-          transport = await openTransport(normalized, targetPort);
+          const transport = await openTransport(normalized, targetPort);
+          if (connectOptions.protocol === 'https:') {
+            socket = await upgradePacTls(tlsConnect, normalized, transport);
+          } else {
+            transport.setNoDelay(true);
+            socket = transport;
+          }
         } catch (error) {
           lastError = error instanceof Error ? error : new Error(String(error));
+          if (isTerminalPacConnectError(lastError)) {
+            callback(lastError, null);
+            return;
+          }
           continue;
         }
-        const finish = (error: Error | null, socket: Socket | null): void => {
-          if (error !== null || socket === null) {
-            callback(error ?? new Error('PAC proxy connection failed'), null);
-            return;
-          }
-          if (candidates[index] !== undefined) {
-            if (index === 0) {
-              preferredIndex = 0;
-              preferredAt = 0;
-            } else {
-              if (preferredIndex !== index || order[0] === 0) {
-                preferredAt = now();
-              }
-              preferredIndex = index;
+        if (candidates[index] !== undefined) {
+          if (index === 0) {
+            preferredIndex = 0;
+            preferredAt = 0;
+          } else {
+            if (preferredIndex !== index || order[0] === 0) {
+              preferredAt = now();
             }
-            markProxyUsed(agent);
+            preferredIndex = index;
           }
-          callback(null, socket);
-        };
-        if (connectOptions.protocol !== 'https:') {
-          transport.setNoDelay(true);
-          finish(null, transport);
-          return;
+          markProxyUsed(agent);
         }
-        tlsConnect({ ...normalized, httpSocket: transport }, (error, socket) => {
-          if (error !== null) {
-            transport.on('error', () => {}).destroy();
-            finish(error, null);
-            return;
-          }
-          finish(null, socket);
-        });
+        callback(null, socket);
         return;
       }
       callback(lastError ?? new Error('No usable PAC proxy candidate'), null);

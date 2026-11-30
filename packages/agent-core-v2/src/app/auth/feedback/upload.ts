@@ -57,7 +57,7 @@ export interface UploadArchiveOptions {
   readonly onProgress?: (uploadedBytes: number, totalBytes: number) => void;
   readonly signal?: AbortSignal;
   readonly redirect?: 'error';
-  readonly resolveDispatcher?: (url: string) => Promise<unknown>;
+  readonly resolveDispatcher?: (url: string, signal?: AbortSignal) => Promise<unknown>;
   readonly onPartRetry?: (partNumber: number, attempt: number) => void;
 }
 
@@ -184,7 +184,7 @@ async function uploadOnePart(
   const signal = options.signal === undefined ? timeout.signal : AbortSignal.any([timeout.signal, options.signal]);
   const stream = createReadStream(filePath, { start, end: start + part.size - 1 });
   try {
-    const dispatcher = await options.resolveDispatcher?.(part.url);
+    const dispatcher = await options.resolveDispatcher?.(part.url, signal);
     const res = await fetch(part.url, {
       method: part.method,
       body: Readable.toWeb(stream),

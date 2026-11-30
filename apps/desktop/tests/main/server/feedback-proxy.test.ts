@@ -91,12 +91,32 @@ describe('createDesktopFeedbackProxyResolver', () => {
     expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(2);
   });
 
-  it('resolves DIRECT-only PAC results and resolver failures to undefined', async () => {
+  it('resolves DIRECT-only PAC results to undefined', async () => {
     const direct = createDesktopFeedbackProxyResolver(vi.fn(async () => 'DIRECT'));
     await expect(direct('https://api.example.test/feedback')).resolves.toBeUndefined();
-
-    const failing = createDesktopFeedbackProxyResolver(vi.fn(async () => { throw new Error('resolver unavailable'); }));
-    await expect(failing('https://api.example.test/feedback')).resolves.toBeUndefined();
     expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when system proxy resolution rejects instead of falling back to direct', async () => {
+    const cause = new Error('resolver unavailable');
+    const failing = createDesktopFeedbackProxyResolver(vi.fn(async () => { throw cause; }));
+
+    await expect(failing('https://api.example.test/feedback')).rejects.toMatchObject({
+      name: 'FeedbackProxyResolutionError',
+      code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+      cause,
+    });
+    expect(proxyMocks.createPacProxyDispatcher).not.toHaveBeenCalled();
+  });
+
+  it('preserves timeout and abort rejections from the proxy resolver', async () => {
+    const timeout = new DOMException('timed out', 'TimeoutError');
+    const timedOut = createDesktopFeedbackProxyResolver(vi.fn(async () => { throw timeout; }));
+    await expect(timedOut('https://api.example.test/feedback')).rejects.toBe(timeout);
+
+    const aborted = new DOMException('aborted', 'AbortError');
+    const cancelled = createDesktopFeedbackProxyResolver(vi.fn(async () => { throw aborted; }));
+    await expect(cancelled('https://api.example.test/feedback')).rejects.toBe(aborted);
+    expect(proxyMocks.createPacProxyDispatcher).not.toHaveBeenCalled();
   });
 });

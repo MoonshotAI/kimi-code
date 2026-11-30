@@ -1,4 +1,6 @@
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 
 import { getGlobalDispatcher, setGlobalDispatcher } from 'undici';
@@ -152,6 +154,56 @@ describe('proxy utilities', () => {
     expect(childEnv['no_proxy']).toBe('internal.example.test,localhost,127.0.0.1,::1,[::1]');
   });
 });
+
+function derEncode(tag: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  let length: Buffer;
+  if (body.length < 0x80) length = Buffer.from([body.length]);
+  else if (body.length < 0x100) length = Buffer.from([0x81, body.length]);
+  else length = Buffer.from([0x82, body.length >> 8, body.length & 0xff]);
+  return Buffer.concat([Buffer.from([tag]), length, body]);
+}
+
+function createEphemeralCertificate(dnsName = 'localhost'): { key: string; cert: string } {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const oid = (hex: string) => derEncode(0x06, Buffer.from(hex, 'hex'));
+  const seq = (...parts: Buffer[]) => derEncode(0x30, ...parts);
+  const algorithm = seq(oid('2a8648ce3d040302'));
+  const name = seq(derEncode(0x31, seq(oid('550403'), derEncode(0x0c, Buffer.from('pac-test', 'utf8')))));
+  const utcTime = (timestamp: number): Buffer => {
+    const date = new Date(timestamp);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const text = `${String(date.getUTCFullYear()).slice(2)}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+    return derEncode(0x17, Buffer.from(text, 'ascii'));
+  };
+  const now = Date.now();
+  const extensions = seq(
+    seq(oid('551d13'), derEncode(0x04, seq(derEncode(0x01, Buffer.from([0xff]))))),
+    seq(
+      oid('551d11'),
+      derEncode(0x04, seq(
+        derEncode(0x82, Buffer.from(dnsName, 'utf8')),
+        derEncode(0x87, Buffer.from([127, 0, 0, 1])),
+      )),
+    ),
+  );
+  const tbs = seq(
+    derEncode(0xa0, derEncode(0x02, Buffer.from([2]))),
+    derEncode(0x02, Buffer.from([1])),
+    algorithm,
+    name,
+    seq(utcTime(now - 3_600_000), utcTime(now + 86_400_000)),
+    name,
+    publicKey.export({ type: 'spki', format: 'der' }),
+    derEncode(0xa3, extensions),
+  );
+  const signature = createSign('SHA256').update(tbs).end().sign(privateKey);
+  const certificate = seq(tbs, algorithm, derEncode(0x03, Buffer.from([0]), signature)).toString('base64');
+  return {
+    key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    cert: `-----BEGIN CERTIFICATE-----\n${certificate.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----\n`,
+  };
+}
 
 describe('createPacProxyDispatcher', () => {
   const closers: Array<() => Promise<void>> = [];
@@ -588,5 +640,98 @@ describe('createPacProxyDispatcher', () => {
       stopGlobal();
       setGlobalDispatcher(previous);
     }
+  });
+
+  async function startTlsTarget(credentials: { key: string; cert: string }): Promise<{ port: number; paths: string[]; connections: () => number }> {
+    const paths: string[] = [];
+    let connections = 0;
+    const server = createHttpsServer(credentials, (req, res) => {
+      paths.push(req.url ?? '');
+      res.setHeader('connection', 'close');
+      res.end('pac-ok');
+    });
+    server.on('connection', () => { connections += 1; });
+    return { port: await listen(server), paths, connections: () => connections };
+  }
+
+  async function startTlsFaultProxy(fault: 'drop' | 'blackhole'): Promise<{ port: number; authorities: string[] }> {
+    const authorities: string[] = [];
+    const server = createServer();
+    server.on('connect', (req, clientSocket: Socket) => {
+      authorities.push(req.url ?? '');
+      clientSocket.on('error', () => {});
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (fault === 'drop') {
+        clientSocket.once('data', () => { clientSocket.destroy(); });
+      } else {
+        clientSocket.on('data', () => {});
+      }
+    });
+    return { port: await listen(server), authorities };
+  }
+
+  it('continues PAC failover when proxies drop or blackhole the tunnel during TLS setup', async () => {
+    const credentials = createEphemeralCertificate();
+    const target = await startTlsTarget(credentials);
+    const drop = await startTlsFaultProxy('drop');
+    const blackhole = await startTlsFaultProxy('blackhole');
+    const secondary = await startConnectProxy();
+    const dispatcher = createPacProxyDispatcher(
+      [`http://127.0.0.1:${drop.port}`, `http://127.0.0.1:${blackhole.port}`, `http://127.0.0.1:${secondary.port}`, undefined],
+      { noProxy: '', connectTimeoutMs: 150, ca: credentials.cert },
+    );
+    closers.push(async () => { await dispatcher?.close(); });
+
+    const usage = trackUsage(dispatcher);
+    await expect(fetchText(`https://localhost:${target.port}/tls-failover`, dispatcher)).resolves.toBe('pac-ok');
+    usage.stop();
+    expect(drop.authorities).toEqual([`localhost:${target.port}`]);
+    expect(blackhole.authorities).toEqual([`localhost:${target.port}`]);
+    expect(secondary.authorities).toEqual([`localhost:${target.port}`]);
+    expect(target.paths).toEqual(['/tls-failover']);
+    expect(usage.used()).toBe(true);
+
+    const dropForDirect = await startTlsFaultProxy('drop');
+    const directDispatcher = createPacProxyDispatcher(
+      [`http://127.0.0.1:${dropForDirect.port}`, undefined],
+      { noProxy: '', ca: credentials.cert },
+    );
+    closers.push(async () => { await directDispatcher?.close(); });
+    const directUsage = trackUsage(directDispatcher);
+    await expect(fetchText(`https://localhost:${target.port}/tls-direct`, directDispatcher)).resolves.toBe('pac-ok');
+    directUsage.stop();
+    expect(dropForDirect.authorities).toEqual([`localhost:${target.port}`]);
+    expect(target.paths).toEqual(['/tls-failover', '/tls-direct']);
+    expect(directUsage.used()).toBe(false);
+  });
+
+  it('does not fail over to later proxies or DIRECT when target TLS certificate validation fails', async () => {
+    const credentials = createEphemeralCertificate();
+    const target = await startTlsTarget(credentials);
+    const primary = await startConnectProxy();
+    const secondary = await startConnectProxy();
+    const chain = [`http://127.0.0.1:${primary.port}`, `http://127.0.0.1:${secondary.port}`, undefined];
+
+    const untrusted = createPacProxyDispatcher(chain, { noProxy: '' });
+    closers.push(async () => { await untrusted?.close(); });
+    await expect(
+      fetch(`https://localhost:${target.port}/untrusted`, { dispatcher: untrusted as never }),
+    ).rejects.toMatchObject({ cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+    expect(primary.authorities).toEqual([`localhost:${target.port}`]);
+    expect(secondary.authorities).toEqual([]);
+    expect(target.connections()).toBe(1);
+    expect(target.paths).toEqual([]);
+
+    const wrongName = createEphemeralCertificate('other.example.test');
+    const wrongNameTarget = await startTlsTarget(wrongName);
+    const altNameDispatcher = createPacProxyDispatcher(chain, { noProxy: '', ca: wrongName.cert });
+    closers.push(async () => { await altNameDispatcher?.close(); });
+    await expect(
+      fetch(`https://localhost:${wrongNameTarget.port}/wrong-name`, { dispatcher: altNameDispatcher as never }),
+    ).rejects.toMatchObject({ cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
+    expect(primary.authorities).toEqual([`localhost:${target.port}`, `localhost:${wrongNameTarget.port}`]);
+    expect(secondary.authorities).toEqual([]);
+    expect(wrongNameTarget.connections()).toBe(1);
+    expect(wrongNameTarget.paths).toEqual([]);
   });
 });
