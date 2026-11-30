@@ -65,13 +65,14 @@ function redactAbsolutePath(match: string, windowsPath: boolean): string {
     return quote + redactAbsolutePath(match.slice(1, -1), windowsPath) + quote;
   }
   const normalized = windowsPath ? match.replaceAll('\\', '/') : match;
-  if (/\s\//u.test(normalized)) return REDACTED_PATH;
+  // A root after whitespace, optionally behind an opening bracket, starts a second path.
+  if (/\s[([{<]*\//u.test(normalized)) return REDACTED_PATH;
   const markerMatch = windowsPath
     ? /\/node_modules\//i.exec(normalized)
     : /\/node_modules\//.exec(normalized);
   if (markerMatch === null) return REDACTED_PATH;
   const tail = normalized.slice(markerMatch.index + 1);
-  return /[A-Za-z]:[\\/]/.test(tail) || /(?:^|\s|=)(?:\/|[\\/]{2})/.test(tail) || tail.split(/[\\/]/).includes('..')
+  return /[A-Za-z]:[\\/]/.test(tail) || /(?:^|\s|=)[([{<]*(?:\/|[\\/]{2})/.test(tail) || tail.split(/[\\/]/).includes('..')
     ? REDACTED_PATH
     : tail;
 }

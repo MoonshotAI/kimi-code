@@ -165,6 +165,15 @@ describe('cleanTelemetryString (absolute path redaction)', () => {
     expect(cleanTelemetryString(String.raw`C:\Users\alice\a&&b\secret.txt`)).toBe(REDACTED);
   });
 
+  it('does not keep a dependency tail that runs into a bracketed root', () => {
+    for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']]) {
+      expect(cleanTelemetryString(String.raw`C:\Users\alice\node_modules\pkg ` + `${open}/home/bob/private${close}`)).toBe(
+        `${REDACTED}${close}`,
+      );
+    }
+    expect(cleanTelemetryString(String.raw`C:\Users\alice\node_modules\pkg (index.js)`)).toBe('node_modules/pkg (index.js)');
+  });
+
   it('splits shell-delimited POSIX paths before preserving dependency tails', () => {
     for (const separator of [';', '&&', '&', '||', '|']) {
       expect(cleanTelemetryString('/home/alice/node_modules/pkg' + separator + '/home/bob/private')).toBe(
