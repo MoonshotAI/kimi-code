@@ -25,9 +25,6 @@ function render(clauses: SummaryClause[]): string {
 beforeAll(() => {
   i18n.global.locale.value = 'zh';
   setKimiClientDeps({
-    api: () => {
-      throw new Error('api is not used by these tests');
-    },
     t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   });
 });

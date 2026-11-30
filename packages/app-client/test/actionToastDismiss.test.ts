@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import type { ToastEvent } from '../src/client/toast';
 
@@ -9,8 +9,8 @@ const destroyed = vi.fn();
 
 beforeEach(() => {
   destroyed.mockReset();
+  initClientApi(clientApiMock as never);
   setKimiClientDeps({
-    api: () => clientApiMock as unknown as KimiWebApi,
     t: (key) => key,
     onSessionDestroyed: destroyed,
   });
@@ -29,11 +29,16 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetClientApi();
   resetKimiClientDeps();
 });
 
 async function freshFacade() {
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
+  initFreshClientApi(clientApiMock as never);
+  setFreshKimiClientDeps({ t: (key) => key, onSessionDestroyed: destroyed });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { dismissToastByKey, onToast } = await import('../src/client/toast');
   const events: ToastEvent[] = [];

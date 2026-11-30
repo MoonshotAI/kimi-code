@@ -1,10 +1,10 @@
+import { getClientApi } from '../client/api';
 import { reactive } from 'vue';
 import type {
   AppMcpAuthState,
   AppMcpAuthStatus,
   AppPluginCapabilities,
 } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
 
 export interface McpAuthorizationTarget {
   pluginId: string;
@@ -77,14 +77,14 @@ interface PluginAuthorizationSnapshot {
 
 async function inspectPluginAuthorization(pluginId: string): Promise<PluginAuthorizationSnapshot> {
   const [capabilities, offlineStatuses] = await Promise.all([
-    getKimiWebApi().getPluginInfo(pluginId),
-    getKimiWebApi().getMcpAuthStatuses(),
+    getClientApi().getPluginInfo(pluginId),
+    getClientApi().getMcpAuthStatuses(),
   ]);
   const remoteServers = capabilities.mcpServers.filter(
     (item) => item.enabled && item.transport !== 'stdio',
   );
   if (remoteServers.length === 0) return { capabilities, statuses: offlineStatuses };
-  const inspections = await getKimiWebApi().inspectMcpAuthStatuses(
+  const inspections = await getClientApi().inspectMcpAuthStatuses(
     remoteServers.map((item) => ({
       source: 'plugin',
       pluginId,
@@ -115,7 +115,7 @@ async function refresh(pluginId?: string): Promise<void> {
   const generation = ++refreshGeneration;
   try {
     const statuses = pluginId === undefined
-      ? await getKimiWebApi().getMcpAuthStatuses()
+      ? await getClientApi().getMcpAuthStatuses()
       : (await inspectPluginAuthorization(pluginId)).statuses;
     if (generation !== refreshGeneration) return;
     for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
@@ -247,7 +247,7 @@ async function performAuthorization(
       openBlocked: undefined,
       cancelled: undefined,
     };
-    const result = await getKimiWebApi().beginMcpAuth({
+    const result = await getClientApi().beginMcpAuth({
       source: 'plugin',
       pluginId: target.pluginId,
       serverName: target.serverName,
@@ -255,7 +255,7 @@ async function performAuthorization(
     if (controller.signal.aborted) {
       popup?.close();
       if (result.status === 'authorization-required') {
-        await getKimiWebApi().cancelMcpAuth(result.flowId).catch(() => undefined);
+        await getClientApi().cancelMcpAuth(result.flowId).catch(() => undefined);
       }
       return;
     }
@@ -300,7 +300,7 @@ async function performAuthorization(
       flowId: flow.flowId,
       authorizationUrl: flow.authorizationUrl,
     };
-    const completion = getKimiWebApi().completeMcpAuth({
+    const completion = getClientApi().completeMcpAuth({
       flowId: flow.flowId,
       timeoutMs: AUTHORIZATION_TIMEOUT_MS,
       signal: controller.signal,
@@ -376,7 +376,7 @@ export function useMcpAuthorization() {
       return;
     }
     try {
-      await getKimiWebApi().cancelMcpAuth(flow.flowId);
+      await getClientApi().cancelMcpAuth(flow.flowId);
     } catch (error) {
       if (activeFlows.get(flow.flowId) === flow) {
         states[runtimeName] = {
@@ -417,7 +417,7 @@ export function useMcpAuthorization() {
         cancelled: undefined,
       };
       try {
-        await getKimiWebApi().resetMcpAuth({
+        await getClientApi().resetMcpAuth({
           source: 'plugin',
           pluginId: target.pluginId,
           serverName: target.serverName,

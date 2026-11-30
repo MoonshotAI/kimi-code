@@ -1,4 +1,5 @@
 
+import { getClientApi, getDeviceApi } from '../client/api';
 import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
@@ -7,7 +8,6 @@ import { isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath, workspa
 import { parseDiff, type DiffViewLine } from '@moonshot-ai/app-core/client';
 import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import type { GitStatusEntry } from '../client/types';
 import type { FileSearch } from '../composables/useMentionMenu';
 import { track } from '../contracts';
@@ -102,7 +102,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.readFile(sid, {
         path,
         length: WORKSPACE_READ_MAX_BYTES,
@@ -134,7 +134,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   async function readWorkspaceFileBlob(path: string, opts?: { prefixBytes?: number }): Promise<Blob | null> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
-      return getKimiWebApi().downloadSessionFile(sid, path, {
+      return getClientApi().downloadSessionFile(sid, path, {
         prefixBytes: opts?.prefixBytes,
         allowExternalSymlinks: true,
       });
@@ -173,7 +173,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
       requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && selectedDiffRoot.value === root && sessionsStore().activeSessionId === sid;
     const readPath = root === undefined ? path : resolveLocalPath(root, path);
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.getFileDiff(
         sid,
         path,
@@ -236,7 +236,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const requestSeq = requestKey === undefined ? 0 : (gitStatusRequestSeqBySessionRoot.get(requestKey) ?? 0) + 1;
     if (requestKey !== undefined) gitStatusRequestSeqBySessionRoot.set(requestKey, requestSeq);
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await (options === undefined
         ? api.getGitStatus(sessionId)
         : options.root === undefined
@@ -299,7 +299,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     state.loading[path] = true;
     state.failed[path] = false;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       let items: FsEntry[];
       if (workspace === undefined) {
         const result = await api.listDirectory(sessionId, {
@@ -425,7 +425,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
         await readHostFileContent(path);
         return true;
       }
-      const api = getKimiWebApi();
+      const api = getClientApi();
       if (kind === 'folder') {
         await api.listDirectory(sid, { path, allowExternalSymlinks: true });
       } else {
@@ -448,14 +448,14 @@ export const useFilesStore = defineStore('kimi.files', () => {
   function getFileDownloadUrl(path: string): string | null {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
-    return getKimiWebApi().getFileDownloadUrl(sid, path, { allowExternalSymlinks: true });
+    return getClientApi().getFileDownloadUrl(sid, path, { allowExternalSymlinks: true });
   }
 
   async function openWorkspaceFile(path: string, line?: number): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     try {
-      await getKimiWebApi().openFile(sid, { path, line });
+      await getClientApi().openFile(sid, { path, line });
       return true;
     } catch (err) {
       filesHooks?.pushOperationFailure('openFile', err, { sessionId: sid });
@@ -467,7 +467,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     try {
-      await getKimiWebApi().revealFile(sid, { path });
+      await getClientApi().revealFile(sid, { path });
       return true;
     } catch (err) {
       filesHooks?.pushOperationFailure('revealFile', err, { sessionId: sid });
@@ -498,7 +498,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     }
 
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.readFile(sid, {
         path,
         length: IMAGE_READ_MAX_BYTES,
@@ -514,7 +514,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   let suggestUnavailable = false;
 
   async function suggestInWorkspace(workspaceId: string, ...request: SuggestRequest): Promise<SuggestResult> {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     if (!suggestUnavailable) {
       try {
         return await api.suggestFiles(workspaceId, ...request);
