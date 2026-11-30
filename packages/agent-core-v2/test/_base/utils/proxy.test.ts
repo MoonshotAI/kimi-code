@@ -200,7 +200,7 @@ function createEphemeralCertificate(dnsName = 'localhost'): { key: string; cert:
   const signature = createSign('SHA256').update(tbs).end().sign(privateKey);
   const certificate = seq(tbs, algorithm, derEncode(0x03, Buffer.from([0]), signature)).toString('base64');
   return {
-    key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     cert: `-----BEGIN CERTIFICATE-----\n${certificate.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----\n`,
   };
 }

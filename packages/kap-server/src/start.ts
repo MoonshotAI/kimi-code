@@ -9,6 +9,7 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFlagService,
   IMcpOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
@@ -92,6 +93,8 @@ import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from 
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
 import {
   createRemoteControlManager,
@@ -220,17 +223,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
   let boundPort = port;
   const localOriginHost = host.includes(':') ? `[${host}]` : host;
+  const baseBootstrapEnv =
+    opts.pluginMarketplaceUrl === undefined
+      ? opts.env
+      : {
+          ...(opts.env ?? process.env),
+          KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
+        };
+  const experimentalProfile =
+    opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'cli';
   const { app: core } = bootstrap(
     {
       homeDir,
       configPath,
-      env:
-        opts.pluginMarketplaceUrl === undefined
-          ? opts.env
-          : {
-              ...(opts.env ?? process.env),
-              KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
-            },
+      env: baseBootstrapEnv,
       clientIdentity: opts.hostIdentity,
       args: {
         requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
@@ -238,6 +244,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         displayName: opts.hostIdentity.displayName,
         replyStyleGuide: opts.hostIdentity.replyStyleGuide,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+        surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+        experimentalProfile,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
@@ -312,6 +320,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     logger,
     idleReclaimMs,
   );
+
+  await core.accessor.get(IFlagService).ready;
 
   try {
     await core.accessor.get(IProjectService).list();
@@ -460,6 +470,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }, 10);
     hostNotifyTimer.unref?.();
   };
+
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => broadcaster.publishUiPreferencesChanged(event),
+    onRecovered: (backupPath) =>
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over'),
+  });
 
   const configService = core.accessor.get(IConfigService);
   const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
@@ -663,6 +681,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       hostBridges,
       conversations,
       sessionRating,
+      uiPreferences,
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,

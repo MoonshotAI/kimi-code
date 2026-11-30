@@ -1,9 +1,9 @@
+import { getClientApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { ManagedUserInfo } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
 import { classifyConnectIssue, isFreePlan, type ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from '../client/deps';
 import { track } from '../contracts';
 import type { ManagedMembership } from '../client/types';
 import { clientPinia } from './pinia';
@@ -41,7 +41,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
 
   async function fetchManagedProfile(generation: number): Promise<void> {
     try {
-      const infoResult = await getKimiWebApi().getUserInfo();
+      const infoResult = await getClientApi().getUserInfo();
       if (generation !== userInfoFetchGeneration) return;
       if (managedProviderStatus.value !== 'authenticated') return;
       managedUserInfo.value = infoResult.kind === 'ok' ? infoResult.userInfo : null;
@@ -80,7 +80,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
 
   async function runCheckAuth(flightEpoch: number, onError?: (error: unknown) => void): Promise<AuthCheckResult> {
     try {
-      const result = await getKimiWebApi().getAuth();
+      const result = await getClientApi().getAuth();
       if (flightEpoch !== epoch) return 'retry';
       managedProviderStatus.value = result.managedProvider?.status ?? null;
       authChecked.value = true;
@@ -150,7 +150,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
 
   async function logout(): Promise<void> {
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       await api.logout();
       track('logout', {});
       resetAuth();

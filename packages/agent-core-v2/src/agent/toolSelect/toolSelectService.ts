@@ -22,6 +22,11 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IConfigService } from '#/app/config/config';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
+import { timeoutOutcome } from '#/_base/utils/promise';
 
 import {
   collectCurrentDynamicTools,
@@ -48,6 +53,7 @@ import {
   ToolSelectToolsChanged,
   toolSelectKey,
   toolSelectVersionSignature,
+  type ToolSelectChange,
   type ToolSelectModelState,
   type ToolSelectTool,
 } from './toolSelectOps';
@@ -76,6 +82,8 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
+    @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
+    @IConfigService private readonly configService: IConfigService,
   ) {
     super();
     this.states.contributeState(toolSelectKey);
@@ -123,11 +131,26 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private async reconcileForRequest(signal: AbortSignal | undefined, publishInitialization: boolean): Promise<void> {
     const work = this.reconcileTail.then(async () => {
+      await this.awaitInitialMcp(signal);
       if (publishInitialization) await this.publishDeferredInitialization();
       await this.reconcile(signal, publishInitialization);
     });
     this.reconcileTail = work.catch(() => {});
     await (signal === undefined ? work : abortable(work, signal));
+  }
+
+  private async awaitInitialMcp(signal?: AbortSignal): Promise<void> {
+    const waitMs =
+      this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
+    const remainingMs = waitMs - this.mcpHandle.connectionManager.initialLoadDurationMs();
+    if (remainingMs <= 0) return;
+    const deadline = timeoutOutcome(remainingMs, undefined);
+    try {
+      const settled = Promise.race([this.mcpHandle.ready, deadline]);
+      await (signal === undefined ? settled : abortable(settled, signal));
+    } finally {
+      deadline.clear();
+    }
   }
 
   defaultTools(disclosure = this.enabled()): readonly Tool[] {
@@ -292,27 +315,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         disclosure: { kind: 'snapshot', revision, tools },
       };
     }
-    for (let index = lastRevision; index < revision; index += 1) {
-      const change = state.changes[index];
-      if (change === undefined) return undefined;
-      const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
-      const removed = change.removed.filter((tool) =>
-        this.isDynamicallyLoadable(tool) || !change.added.some(
-          (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
-        ));
-      if (added.length === 0 && removed.length === 0) continue;
+    const change = mergeToolChanges(state.changes.slice(lastRevision));
+    const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
+    const removed = change.removed.filter((tool) =>
+      this.isDynamicallyLoadable(tool) || !change.added.some(
+        (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
+      ));
+    if (added.length > 0 || removed.length > 0) {
       return {
         content: renderDeltaAnnouncement(
           added,
           removed,
           state.current.some((tool) => this.isDynamicallyLoadable(tool)),
         ),
-        disclosure: {
-          kind: 'delta',
-          revision: index + 1,
-          added,
-          removed,
-        },
+        disclosure: { kind: 'delta', revision, added, removed },
       };
     }
     const legacy = this.legacyAnnouncement(revision, !includeSnapshot);
@@ -432,8 +448,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (!this.isDynamicallyLoadable(previous) || !this.isDynamicallyLoadable(next)) return [];
       return [{ removed: previous, added: next }];
     });
+    const pendingMcpPrefixes = this.mcpHandle.connectionManager.list()
+      .filter((entry) => entry.status === 'pending')
+      .map((entry) => `mcp__${sanitizeMcpNamePart(entry.name)}__`);
     const removed = [
-      ...current.filter((tool) => !activeNames.has(tool.name)),
+      ...current.filter((tool) =>
+        !activeNames.has(tool.name) &&
+        !(tool.source === 'mcp' && pendingMcpPrefixes.some((prefix) => tool.name.startsWith(prefix)))),
       ...replaced.map((change) => change.removed),
     ];
     const added = [
@@ -769,6 +790,33 @@ function normalizeTool(info: ToolInfo, origin: ToolSelectTool['origin']): ToolSe
     source: info.source,
     disclosure: info.disclosure,
     origin,
+  };
+}
+
+function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChange {
+  const first = new Map<string, ToolSelectTool | undefined>();
+  const last = new Map<string, ToolSelectTool | undefined>();
+  for (const change of changes) {
+    for (const tool of change.removed) {
+      if (!first.has(tool.name)) first.set(tool.name, tool);
+      last.set(tool.name, undefined);
+    }
+    for (const tool of change.added) {
+      if (!first.has(tool.name)) first.set(tool.name, undefined);
+      last.set(tool.name, tool);
+    }
+  }
+  const unchanged = (name: string): boolean => {
+    const before = first.get(name);
+    const after = last.get(name);
+    return before !== undefined && after !== undefined &&
+      toolSelectVersionSignature(before) === toolSelectVersionSignature(after);
+  };
+  return {
+    added: changes.flatMap((change) => change.added)
+      .filter((tool) => last.get(tool.name) === tool && !unchanged(tool.name)),
+    removed: changes.flatMap((change) => change.removed)
+      .filter((tool) => first.get(tool.name) === tool && !unchanged(tool.name)),
   };
 }
 

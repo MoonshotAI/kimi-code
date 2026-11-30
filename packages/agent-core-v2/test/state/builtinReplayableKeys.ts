@@ -14,10 +14,10 @@ import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
+import { workdirMoveStateKey } from '#/agent/workdirMove/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
 import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
-import { autoReviewAncestryKey, autoReviewApprovedCallsKey } from '#/features/autoReview/autoReviewEvents';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { planKey } from '#/features/plan/planOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
@@ -37,11 +37,10 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   pluginSessionStartSnapshotKey,
   changeNotifierSnapshotKey,
   environmentBindingKey,
+  workdirMoveStateKey,
   taskKey,
   toolSelectKey,
   userToolKey,
-  autoReviewAncestryKey,
-  autoReviewApprovedCallsKey,
   fileHistoryKey,
   planKey,
   swarmKey,

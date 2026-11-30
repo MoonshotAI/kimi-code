@@ -40,6 +40,7 @@ import {
   VERB_NAMES,
   verbOn,
   verbSpec,
+  wantedChanges,
   wantedOutput,
   type Actions,
   type Platform,
@@ -219,6 +220,7 @@ function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): 
 }
 
 function assertToolExpectation(expectation: ToolExpectation): void {
+  if (expectation.name === 'WaitFor') return;
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
   if (asked.name !== 'Bash' && (asked.status === 'running' || asked.output !== undefined)) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
@@ -263,12 +265,19 @@ function assertEffort(effort: string): void {
   }
 }
 
-function assertApprovalExpectation({ name, target }: ApprovalExpectation): void {
+function assertApprovalExpectation(expectation: ApprovalExpectation): void {
+  const { name, target } = expectation;
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
     throw new Error(`expectApproval() takes the target as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(target)}`);
   }
   if (name !== 'Bash' && workspaceKey(target) !== target) {
     throw new Error(`expectApproval() takes the file as a normalized path relative to the workspace, like "notes/a.txt", got ${JSON.stringify(target)}`);
+  }
+  const { added, removed } = wantedChanges(expectation);
+  for (const line of [...added, ...removed]) {
+    if (!/^[ -~]+$/.test(line) || line !== line.trim()) {
+      throw new Error(`expectApproval() takes each changed line as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(line)}`);
+    }
   }
 }
 
@@ -499,6 +508,10 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'reopenOnAnotherPort') {
+      await this.reopenOnAnotherPort();
+      return;
+    }
     const driver = this.driver;
     if (driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(driver, verb);
@@ -510,8 +523,14 @@ class ScenarioSession {
       this.conversation.lastPrompt = prompt;
     }
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession') {
+    if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
+      this.conversations.push(this.conversation);
+    }
+    if (verb === 'removeWorkspace') this.conversation = {};
+    if (verb === 'fork') {
+      const { title, lastPrompt } = this.conversation;
+      this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
     if (verb === 'openSession') {
@@ -556,13 +575,23 @@ class ScenarioSession {
     await this.reopen('restartDuringTurn', running, () => running.driver.quitDuringTurn());
   }
 
+  private async reopenOnAnotherPort(): Promise<void> {
+    const running = this.running('reopenOnAnotherPort');
+    if (!(await running.driver.idle())) {
+      throw new Error(
+        'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
+      );
+    }
+    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), true);
+  }
+
   private running(verb: string): RunningProduct {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     return { home, model, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>): Promise<void> {
+  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, anotherPort = false): Promise<void> {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
@@ -574,7 +603,7 @@ class ScenarioSession {
       home,
       model,
       workspaceTrust: this.workspaceTrust,
-      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state },
+      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...(anotherPort ? { anotherPort: true as const } : {}) },
       ...this.launchOptions(),
     });
   }

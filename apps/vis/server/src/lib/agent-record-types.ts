@@ -78,7 +78,7 @@ import type {
   ContextClear,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   TurnStepInterrupted,
   TurnStepRetrying,
@@ -94,10 +94,6 @@ import type { ChangeNotifierSnapshotEvent } from '@moonshot-ai/agent-core-v2/age
 import type { PermissionSetMode } from '@moonshot-ai/agent-core-v2/agent/permissionMode/permissionModeOps';
 import type { PermissionRecordApprovalResult } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import type {
-  AutoReviewAncestryRecorded,
-  AutoReviewCompleted,
-} from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 import type { SwarmModeEnter, SwarmModeExit } from '@moonshot-ai/agent-core-v2/features/swarm/swarmOps';
 import type { TowerModeEnter, TowerModeExit } from '@moonshot-ai/agent-core-v2/features/tower/towerOps';
 import type { ToolsUpdateStore } from '@moonshot-ai/agent-core-v2/features/todo/todoOps';
@@ -152,8 +148,6 @@ export interface WireMetadataHeader {
 
 export type AgentRecord =
   | WireMetadataHeader
-  | WireRecordOf<'auto_review.ancestry_recorded', AutoReviewAncestryRecorded>
-  | WireRecordOf<'auto_review.decision', AutoReviewCompleted>
   | WireRecordOf<'changeNotifier.snapshot', ChangeNotifierSnapshotEvent>
   | WireRecordOf<'config.update', ConfigUpdate>
   | WireRecordOf<'context.append_loop_event', ContextAppendLoopEvent>
@@ -214,6 +208,7 @@ export type AgentRecord =
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
   | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
   | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>
+  | WireRecordOf<'tools.settled', ToolsSettled>
   | WireRecordOf<'tools.unregister_user_tool', ToolsUnregisterUserTool>
   | WireRecordOf<'tools.update_store', ToolsUpdateStore>
   | WireRecordOf<'tower_mode.enter', TowerModeEnter>

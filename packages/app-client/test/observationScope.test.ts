@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { effectScope, watch } from 'vue';
-import { notifySessionDestroyed, notifyWorkspaceDestroyed, resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import {
+  notifySessionDestroyed,
+  notifyWorkspaceDestroyed,
+  setSessionLifecycleHandlers,
+} from '../src/client/sessionLifecycle';
 import {
   createObservationScope,
   resetObservationScopes,
@@ -8,10 +14,11 @@ import {
   sessionReadScope,
   workspaceReadScope,
 } from '../src/client/observationScope';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
+  setSessionLifecycleHandlers(null);
   resetObservationScopes();
 });
 
@@ -179,11 +186,13 @@ describe('observation scopes', () => {
     workspaceReadScope.activate('workspace');
     const old = sessionReadScope.options('a');
     const workspace = workspaceReadScope.options('workspace');
-    setKimiClientDeps({ api: () => ({} as KimiWebApi), t: key => key });
+    initClientApi({} as never);
+    setKimiClientDeps({ t: key => key });
     expect(old.signal?.aborted).toBe(true);
     expect(workspace.signal?.aborted).toBe(true);
     sessionReadScope.activate('b');
     const next = sessionObservationOptions('b');
+    resetClientApi();
     resetKimiClientDeps();
     expect(next?.signal?.aborted).toBe(true);
     expect(sessionObservationOptions(undefined)).toBeUndefined();

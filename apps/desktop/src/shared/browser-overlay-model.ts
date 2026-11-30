@@ -15,7 +15,7 @@ const QuickModel = Type.Object({
 
 const QuickModelMenuPayloadSchema = Type.Object({
   models: Type.Array(QuickModel, { maxItems: 2048 }),
-  recentModels: Type.Array(QuickModel, { maxItems: 5 }),
+  recentModels: Type.Array(QuickModel, { maxItems: 3 }),
   providerModels: Type.Array(QuickModel, { maxItems: 2048 }),
   providers: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 256 }), label: Type.String({ maxLength: 256 }) }, { additionalProperties: false }), { maxItems: 256 }),
   activeProvider: Type.String({ maxLength: 256 }),

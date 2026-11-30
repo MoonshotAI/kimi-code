@@ -1,6 +1,6 @@
 
+import { getClientApi } from './api';
 import { reactive } from 'vue';
-import { getKimiWebApi } from './deps';
 import { workspacesStore } from '../stores/workspaces';
 import type {
   AppSession,
@@ -127,7 +127,7 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
     const serial = ++requestSerial;
     state.loading = true;
     try {
-      const page = await getKimiWebApi().listSessions(
+      const page = await getClientApi().listSessions(
         buildSessionAdminQuery(state.filters, state.page, state.pageSize),
       );
       if (serial !== requestSerial) return;
@@ -276,7 +276,7 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
       const collected: Array<{ id: string; archived: boolean }> = [];
       let pageToken: string | undefined;
       for (;;) {
-        const page = await getKimiWebApi().listSessionIds({
+        const page = await getClientApi().listSessionIds({
           ...input,
           pageSize: SESSION_ADMIN_IDS_PAGE_SIZE,
           pageToken,
@@ -342,11 +342,11 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
   }
 
   async function archiveSessions(ids: string[]): Promise<SessionAdminBatchOutcome> {
-    return runBatch(ids, true, (input) => getKimiWebApi().archiveSessions(input));
+    return runBatch(ids, true, (input) => getClientApi().archiveSessions(input));
   }
 
   async function restoreSessions(ids: string[]): Promise<SessionAdminBatchOutcome> {
-    return runBatch(ids, false, (input) => getKimiWebApi().restoreSessions(input));
+    return runBatch(ids, false, (input) => getClientApi().restoreSessions(input));
   }
 
   return {

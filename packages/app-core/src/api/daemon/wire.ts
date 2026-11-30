@@ -257,13 +257,7 @@ interface WireInteractionBase<K extends string, Req, Res> {
 export type WireInteraction =
   | WireInteractionBase<
       'approval',
-      {
-        tool_name: string;
-        action: string;
-        tool_input_display?: unknown;
-        approval_detail?: { outcome: 'denied' | 'failed'; risk?: 'low' | 'medium' | 'high'; reason: string };
-        expires_at: string;
-      },
+      { tool_name: string; action: string; tool_input_display?: unknown; expires_at: string },
       WireApprovalResponse
     >
   | WireInteractionBase<
@@ -382,6 +376,7 @@ export interface WireModel {
 
 export interface WireProvider {
   id: string;
+  display_name?: string;
   type: string;
   base_url?: string;
   default_model?: string;
@@ -410,6 +405,7 @@ export interface WireCreateProviderModel {
   max_context_size: number;
   display_name?: string;
   capabilities?: string[];
+  protocol?: 'anthropic' | 'openai' | 'openai_responses';
   max_output_size?: number;
   support_efforts?: string[];
   adaptive_thinking?: boolean;
@@ -417,6 +413,7 @@ export interface WireCreateProviderModel {
 
 export interface WireCreateProviderRequest {
   id: string;
+  display_name?: string;
   type: string;
   api_key?: string;
   base_url?: string;
@@ -425,7 +422,7 @@ export interface WireCreateProviderRequest {
 }
 
 export interface WireUpdateProviderRequest {
-  new_id?: string;
+  display_name?: string;
   type: string;
   api_key?: string;
   base_url?: string;
@@ -463,6 +460,7 @@ export interface WireImportCatalogProviderRequest {
   api_key?: string;
   base_url?: string;
   id?: string;
+  display_name?: string;
 }
 
 export interface WireImportCatalogProviderResult {
@@ -506,7 +504,10 @@ export interface WireConfig {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: {
+    cli?: Record<string, boolean>;
+    desktop?: Record<string, boolean>;
+  };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;

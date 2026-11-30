@@ -1,5 +1,6 @@
 import { computed, inject, watch, type ComputedRef } from 'vue';
 import type { ToolCall, ToolStatus } from '@moonshot-ai/app-core/client/types';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { useHistoryState } from '../historyState';
@@ -11,16 +12,16 @@ export interface ToolCardProps {
   mobile?: boolean;
 }
 
-export function useToolCard(props: ToolCardProps) {
+export function useToolCard(props: ToolCardProps, t: Translator) {
   const panelApi = inject(panelApiKey, undefined);
   const status = computed<ToolStatus>(() => props.tool.status);
   const kind = computed(() => normalizeToolName(props.tool.name));
   const args = computed(() => parseArgRecord(props.tool.arg));
   const argText = computed(() => argFallbackText(props.tool.arg));
-  const toolNameLabel = computed(() => toolLabel(props.tool.name));
-  const label = computed(() => toolLabel(props.tool.name, props.tool.arg));
-  const summary = computed(() => toolSummary(props.tool.name, props.tool.arg));
-  const summaryFull = computed(() => toolSummary(props.tool.name, props.tool.arg, true));
+  const toolNameLabel = computed(() => toolLabel(t, props.tool.name));
+  const label = computed(() => toolLabel(t, props.tool.name, props.tool.arg));
+  const summary = computed(() => toolSummary(t, props.tool.name, props.tool.arg));
+  const summaryFull = computed(() => toolSummary(t, props.tool.name, props.tool.arg, true));
   const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 
   return { panelApi, status, kind, args, argText, toolNameLabel, label, summary, summaryFull, hasOutput };

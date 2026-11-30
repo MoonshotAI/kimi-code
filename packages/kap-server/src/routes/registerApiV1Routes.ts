@@ -42,6 +42,8 @@ import { registerHostsRoutes } from './hosts';
 import { registerShutdownRoutes } from './shutdown';
 import { registerSkillsRoutes } from './skills';
 import { registerToolsRoutes } from './tools';
+import { registerUiPreferencesRoutes } from './uiPreferences';
+import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
@@ -74,6 +76,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly conversations: ConversationService;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
+  readonly uiPreferences: UiPreferencesStore;
   readonly dangerousBypassAuth?: boolean;
   readonly managedHost?: boolean;
   readonly webTitle?: string;
@@ -104,6 +107,35 @@ export async function registerApiV1Routes(
         getExperimentalFlags: async () => {
           await core.accessor.get(IConfigService).ready;
           return core.accessor.get(IFlagService).snapshot();
+        },
+        getExperimentalBeta: async () => {
+          await core.accessor.get(IConfigService).ready;
+          const beta = core.accessor.get(IFlagService).betaState();
+          return {
+            profile: beta.profile,
+            enabled: beta.enabled,
+            source: beta.source,
+            env: beta.env,
+            ...(beta.configValue !== undefined ? { config_value: beta.configValue } : {}),
+          };
+        },
+        getExperimentalFeatures: async () => {
+          await core.accessor.get(IConfigService).ready;
+          return core.accessor
+            .get(IFlagService)
+            .explainAll()
+            .map((feature) => ({
+              id: feature.id,
+              title: feature.title,
+              description: feature.description,
+              stage: feature.stage,
+              effect_timing: feature.effectTiming,
+              env: feature.env,
+              enabled: feature.enabled,
+              active: feature.active,
+              source: feature.source,
+              ...(feature.configValue !== undefined ? { config_value: feature.configValue } : {}),
+            }));
         },
         getFeatures: () =>
           core.accessor
@@ -203,6 +235,10 @@ export async function registerApiV1Routes(
         core,
       );
       registerFsRoutes(apiV1 as unknown as Parameters<typeof registerFsRoutes>[0], core);
+      registerUiPreferencesRoutes(
+        apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
+        opts.uiPreferences,
+      );
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
       registerFileHistoryRoutes(

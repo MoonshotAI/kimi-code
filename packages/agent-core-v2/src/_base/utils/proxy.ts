@@ -1,4 +1,5 @@
 import type { Socket } from 'node:net';
+import type { ConnectionOptions } from 'node:tls';
 import {
   Agent,
   buildConnector,
@@ -258,7 +259,7 @@ export interface PacProxyDispatcherOptions {
   readonly noProxy?: string;
   readonly fallbackTtlMs?: number;
   readonly now?: () => number;
-  readonly ca?: buildConnector.BuildOptions['ca'];
+  readonly ca?: ConnectionOptions['ca'];
 }
 
 const DEFAULT_PAC_CONNECT_TIMEOUT_MS = 5_000;

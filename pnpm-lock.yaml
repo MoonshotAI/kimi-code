@@ -1015,6 +1015,9 @@ importers:
       '@fontsource-variable/schibsted-grotesk':
         specifier: ^5.3.0
         version: 5.3.0
+      '@moonshot-ai/kimi-code-product':
+        specifier: workspace:^
+        version: link:../product
       '@noble/hashes':
         specifier: ^2.0.0
         version: 2.4.0
@@ -1444,6 +1447,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.3.6)
+      ajv:
+        specifier: ^8.18.0
+        version: 8.18.0
+      ajv-formats:
+        specifier: ^3.0.1
+        version: 3.0.1(ajv@8.18.0)
       smol-toml:
         specifier: ^1.6.1
         version: 1.6.1

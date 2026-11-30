@@ -1,9 +1,14 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
-import { UploadPartHttpError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
-import { describe, expect, it } from 'vitest';
+import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
-import { classifyFeedbackUploadError, FeedbackError, feedbackSizeBucket } from '../src/services/feedback/feedbackService';
+import { classifyFeedbackUploadError, FeedbackError, FeedbackGateway, feedbackSizeBucket, readFeedbackFile } from '../src/services/feedback/feedbackService';
 
 describe('feedback upload telemetry classification', () => {
   it('maps feedback errors to bounded categories while keeping upstream HTTP status', () => {
@@ -57,6 +62,9 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new UploadPartHttpError(2, 403, 'Private XML body with signed url'))).toEqual({
       error_class: 'http', http_status: 403,
     });
+    expect(classifyFeedbackUploadError(new UploadPartMissingEtagError(2, 200))).toEqual({
+      error_class: 'http', error_code: 'FEEDBACK_MISSING_ETAG', http_status: 200,
+    });
     expect(classifyFeedbackUploadError(new UploadPartTimeoutError(1))).toEqual({ error_class: 'timeout' });
     expect(classifyFeedbackUploadError(new DOMException('aborted', 'AbortError'))).toEqual({ error_class: 'aborted' });
     expect(classifyFeedbackUploadError(new Error2(ErrorCodes.SESSION_EXPORT_TOO_LARGE, 'file too large: /tmp/private'))).toEqual({
@@ -87,12 +95,112 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new Error('unexpected'))).toEqual({ error_class: 'unknown' });
   });
 
+  it('classifies TLS handshake, certificate, and protocol codes from direct and nested causes as network', () => {
+    const tlsCodes = [
+      'EPROTO',
+      'ERR_SSL_WRONG_VERSION_NUMBER',
+      'ERR_SSL_PACKET_LENGTH_TOO_LONG',
+      'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION',
+      'ERR_SSL_TLSV1_ALERT_UNKNOWN_CA',
+      'ERR_TLS_HANDSHAKE_TIMEOUT',
+      'ERR_TLS_INVALID_PROTOCOL_VERSION',
+      'ERR_TLS_CERT_ALTNAME_INVALID',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'CERT_HAS_EXPIRED',
+      'CERT_NOT_YET_VALID',
+      'DEPTH_ZERO_SELF_SIGNED_CERT',
+      'SELF_SIGNED_CERT_IN_CHAIN',
+      'UNABLE_TO_GET_CRL',
+      'INVALID_CA',
+      'HOSTNAME_MISMATCH',
+    ];
+    for (const code of tlsCodes) {
+      expect(classifyFeedbackUploadError(Object.assign(new Error('tls failed'), { code }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+      expect(classifyFeedbackUploadError(new TypeError('fetch failed', { cause: { code } }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+      expect(classifyFeedbackUploadError(new Error('upload', { cause: new Error('tls', { cause: { code } }) }))).toEqual({
+        error_class: 'network', error_code: code,
+      });
+    }
+  });
+
+  it('classifies real fetch TLS handshake failures as network without leaking TLS details', async () => {
+    const server = createServer((_req, res) => { res.end('ok'); });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('missing port');
+      const failure = await fetch(`https://127.0.0.1:${String(address.port)}`).then(
+        () => { throw new Error('expected TLS failure'); },
+        (error: unknown) => classifyFeedbackUploadError(error),
+      );
+      expect(failure.error_class).toBe('network');
+      expect(failure.error_code).toMatch(/^ERR_SSL_/);
+      expect(JSON.stringify(failure)).not.toContain('SSL routines');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      });
+    }
+  });
+
+  it('classifies a 2xx storage part response without ETag from the gateway as http without leaking signed URLs', async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-feedback-etag-'));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const archivePath = join(dir, 'session.zip');
+    await writeFile(archivePath, 'session');
+    const file = await readFeedbackFile('session.zip', archivePath);
+    const feedbackUrl = 'https://feedback.example.test/feedback';
+    const complete = vi.fn();
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith(`${feedbackUrl}/`) && init?.method === 'POST' && typeof init.body === 'string') {
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        if ('file_hash' in body) {
+          return Promise.resolve(Response.json({
+            upload: {
+              id: 7,
+              parts: [{ part_number: 1, method: 'PUT', url: 'https://signed.example.test/part-1?token=sk-example-token', size: file.size }],
+            },
+          }));
+        }
+        complete();
+        return Promise.resolve(Response.json({}));
+      }
+      return Promise.resolve(new Response('', { status: 200 }));
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
+    const settled = gateway.upload(3, file).then(
+      () => { throw new Error('expected missing ETag failure'); },
+      (error: unknown) => classifyFeedbackUploadError(error),
+    );
+    await vi.advanceTimersByTimeAsync(7_000);
+    const failure = await settled;
+    expect(failure).toEqual({ error_class: 'http', error_code: 'FEEDBACK_MISSING_ETAG', http_status: 200 });
+    expect(complete).not.toHaveBeenCalled();
+    expect(JSON.stringify(failure)).not.toContain('sk-example-token');
+    expect(JSON.stringify(failure)).not.toContain('signed.example.test');
+  });
+
   it('never carries raw messages, paths, URLs, or tokens into telemetry fields', () => {
     const sensitive = 'Bearer sk-example-token https://signed.example.test/session.zip /Users/alice/secret';
     const errors = [
       new FeedbackError(ErrorCode.INTERNAL_ERROR, sensitive, 500),
       new UploadPartHttpError(1, 403, sensitive),
+      new UploadPartMissingEtagError(1, 200),
       new Error(sensitive, { cause: { code: 'ECONNREFUSED' } }),
+      new Error(sensitive, { cause: Object.assign(new Error(sensitive), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' }) }),
+      new TypeError(sensitive, { cause: { code: 'EPROTO', message: sensitive } }),
       new Error2(ErrorCodes.SESSION_NOT_FOUND, sensitive),
       new FeedbackError(ErrorCode.INTERNAL_ERROR, 'gateway failed', undefined, {
         cause: new TypeError(sensitive, { cause: { code: 'ECONNRESET', message: sensitive } }),

@@ -159,20 +159,25 @@ export function registerFeedbackRoutes(
     tags: ['feedback'],
   }, async (req, reply) => {
     await withFeedback(req, reply, async () => {
-      await requireFeedbackToken(core);
-      return withAttachment(reply as FastifyReply, async (scratch, signal) => {
-        const path = join(scratch, 'session.zip');
-        await exportSession(req.body.session_id, path, signal);
-        const files = core.accessor.get(IFileService);
-        const meta = await files.save(createReadStream(path, { signal }), 'session.zip', {
-          mimeType: 'application/zip', expiresInSec: ARCHIVE_TTL_SECONDS,
+      const disconnect = watchClientDisconnect(reply as FastifyReply);
+      try {
+        await requireFeedbackToken(core);
+        return await withAttachment(reply as FastifyReply, disconnect.signal, async (scratch, signal) => {
+          const path = join(scratch, 'session.zip');
+          await exportSession(req.body.session_id, path, signal);
+          const files = core.accessor.get(IFileService);
+          const meta = await files.save(createReadStream(path, { signal }), 'session.zip', {
+            mimeType: 'application/zip', expiresInSec: ARCHIVE_TTL_SECONDS,
+          });
+          if (signal.aborted) {
+            await files.delete(meta.id);
+            signal.throwIfAborted();
+          }
+          return { file_id: meta.id, size: meta.size };
         });
-        if (signal.aborted) {
-          await files.delete(meta.id);
-          signal.throwIfAborted();
-        }
-        return { file_id: meta.id, size: meta.size };
-      });
+      } finally {
+        disconnect.dispose();
+      }
     });
   });
   app.post(prepareSession.path, prepareSession.options, prepareSession.handler as RouteHandlerMethod);
@@ -256,12 +261,15 @@ async function uploadWithTelemetry(
     ...(trace.skippedFiles === undefined || trace.skippedFiles === 0 ? {} : { skipped_files: trace.skippedFiles }),
     ...(trace.lockRetries === undefined || trace.lockRetries === 0 ? {} : { lock_retries: trace.lockRetries }),
   });
+  const disconnect = watchClientDisconnect(reply);
+  trace.aborted = disconnect.signal.aborted;
+  disconnect.signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
   try {
+    disconnect.signal.throwIfAborted();
     const activeGateway = await openFeedbackGateway(core, meta.resolveProxy);
     gateway = activeGateway;
-    return await withAttachment(reply, async (scratch, signal) => {
-      trace.aborted = signal.aborted;
-      signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
+    disconnect.signal.throwIfAborted();
+    return await withAttachment(reply, disconnect.signal, async (scratch, signal) => {
       const { filename, path } = await produce(scratch, signal, (stats) => {
         if (stats.sizeBytes !== undefined) trace.sizeBytes = stats.sizeBytes;
         if (stats.skippedFiles !== undefined) trace.skippedFiles = stats.skippedFiles;
@@ -279,9 +287,12 @@ async function uploadWithTelemetry(
     });
   } catch (error) {
     const outcome = trace.aborted ? ('aborted' as const) : ('failed' as const);
-    const failed: FeedbackAttachmentUploadEvent = { ...properties(), outcome, ...classifyFeedbackUploadError(error) };
+    const failure = trace.aborted ? { error_class: 'aborted' } : classifyFeedbackUploadError(error);
+    const failed: FeedbackAttachmentUploadEvent = { ...properties(), outcome, ...failure };
     telemetry.track2('feedback_attachment_upload', failed);
     throw error;
+  } finally {
+    disconnect.dispose();
   }
 }
 
@@ -309,21 +320,30 @@ async function withFeedback(
   }
 }
 
-async function withAttachment<T>(
-  reply: FastifyReply,
-  operation: (scratch: string, signal: AbortSignal) => Promise<T>,
-): Promise<T> {
+function watchClientDisconnect(reply: FastifyReply): { signal: AbortSignal; dispose: () => void } {
   const abort = new AbortController();
   const onClose = (): void => {
     if (!reply.raw.writableFinished) abort.abort();
   };
   reply.raw.once('close', onClose);
+  if (reply.raw.destroyed) onClose();
+  return {
+    signal: abort.signal,
+    dispose: () => { reply.raw.off('close', onClose); },
+  };
+}
+
+async function withAttachment<T>(
+  reply: FastifyReply,
+  signal: AbortSignal,
+  operation: (scratch: string, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   let scratch: string | undefined;
   try {
     scratch = await mkdtemp(join(tmpdir(), 'kimi-feedback-'));
-    return await operation(scratch, abort.signal);
+    signal.throwIfAborted();
+    return await operation(scratch, signal);
   } finally {
-    reply.raw.off('close', onClose);
     if (scratch !== undefined) {
       await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
         requestLog(reply.request)?.warn('Feedback attachment cleanup failed');

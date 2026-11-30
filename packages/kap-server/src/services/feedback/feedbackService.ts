@@ -23,6 +23,7 @@ import {
 import {
   uploadArchive,
   UploadPartHttpError,
+  UploadPartMissingEtagError,
   UploadPartTimeoutError,
 } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
 import {
@@ -74,8 +75,11 @@ export interface FeedbackUploadFailure {
 
 const NETWORK_ERROR_CODES = new Set([
   'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT',
-  'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+  'EPROTO', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'CERT_HAS_EXPIRED', 'UNABLE_TO_GET_CRL', 'UNABLE_TO_DECRYPT_CRL_SIGNATURE', 'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'CRL_SIGNATURE_FAILURE', 'CRL_NOT_YET_VALID', 'CRL_HAS_EXPIRED', 'ERROR_IN_CRL_LAST_UPDATE_FIELD',
+  'ERROR_IN_CRL_NEXT_UPDATE_FIELD', 'INVALID_CA', 'PATH_LENGTH_EXCEEDED', 'INVALID_PURPOSE',
+  'HOSTNAME_MISMATCH', 'IP_ADDRESS_MISMATCH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_PROXY', 'ERR_FEEDBACK_PROXY_RESOLUTION',
 ]);
 
@@ -114,6 +118,9 @@ export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailu
   if (error instanceof UploadPartHttpError) {
     return { error_class: 'http', http_status: error.status };
   }
+  if (error instanceof UploadPartMissingEtagError) {
+    return { error_class: 'http', error_code: error.code, http_status: error.status };
+  }
   if (error instanceof UploadPartTimeoutError) {
     return { error_class: 'timeout' };
   }
@@ -132,8 +139,13 @@ export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailu
   for (let current: unknown = error; current !== null && current !== undefined;) {
     const code = (current as { code?: unknown }).code;
     if (typeof code === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
+      const isNetwork = NETWORK_ERROR_CODES.has(code)
+        || code.includes('CERT')
+        || code.startsWith('ERR_TLS_')
+        || code.startsWith('ERR_SSL_')
+        || code.startsWith('UND_ERR_');
       return {
-        error_class: NETWORK_ERROR_CODES.has(code) || code.includes('CERT') || code.startsWith('UND_ERR_') ? 'network' : 'fs',
+        error_class: isNetwork ? 'network' : 'fs',
         error_code: code,
       };
     }
