@@ -43,8 +43,8 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: var(--text-sm);
-  line-height: calc(18px + var(--ui-shift));
+  font-size: var(--text-base);
+  line-height: calc(20px + var(--ui-shift));
 }
 .model-cap-info__model {
   display: -webkit-box;
@@ -60,6 +60,8 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   margin: 0;
   overflow: hidden;
   color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: calc(18px + var(--ui-shift));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -71,7 +73,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
 .model-cap-info__list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -81,7 +83,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   align-items: center;
   gap: 8px;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: calc(18px + var(--ui-shift));
 }
 .model-cap-info__icon {
