@@ -118,6 +118,25 @@ describe('useFilePreview streamed media', () => {
     expect(preview.previewMediaUrl.value).toBe(signedUrl);
   });
 
+  it('resolves a signed URL for audio files', async () => {
+    const signedUrl = '/api/v1/sessions/s1/fs/media/clip.mp3:download?allow_external_symlinks=true&signature=sig';
+    const getSignedFileDownloadUrl = vi.fn().mockResolvedValue({
+      url: signedUrl,
+      expiresAt: Date.now() + 10 * 60_000,
+    });
+    const client = makeClient({ getSignedFileDownloadUrl });
+    const preview = useFilePreview({ client, t });
+    await preview.openFilePreview({ path: 'media/clip.mp3' });
+    expect(getSignedFileDownloadUrl).toHaveBeenCalledWith('media/clip.mp3');
+    expect(client.readWorkspaceFileBlob).not.toHaveBeenCalled();
+    expect(preview.previewFile.value).toMatchObject({
+      path: 'media/clip.mp3',
+      mime: 'audio/mpeg',
+      isBinary: true,
+    });
+    expect(preview.previewMediaUrl.value).toBe(signedUrl);
+  });
+
   it('falls back to a streamed blob when no signed URL can be resolved', async () => {
     const createObjectURL = vi.fn(() => 'blob:fallback-video');
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });

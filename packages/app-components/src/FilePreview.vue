@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, provide, ref, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
@@ -81,7 +81,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 
 const rootRef = ref<HTMLElement | null>(null);
 
-type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'video' | 'text' | 'binary';
+type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'video' | 'audio' | 'text' | 'binary';
 
 const contentKind = computed<ContentKind>(() => {
   const f = props.file;
@@ -97,6 +97,7 @@ const contentKind = computed<ContentKind>(() => {
   if (mime === 'text/csv' || lang === 'csv' || lowerPath.endsWith('.csv')) return 'csv';
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
   if (f.isBinary) return 'binary';
   if (mime.startsWith('text/') || lang !== '') return 'text';
   return 'binary';
@@ -242,9 +243,13 @@ const videoSrc = computed<string | null>(() => {
   return null;
 });
 
-const videoEl = ref<HTMLVideoElement | null>(null);
-let resumeTime: number | null = null;
-let resumePlaying = false;
+const audioSrc = computed<string | null>(() => {
+  const f = props.file;
+  if (!f || contentKind.value !== 'audio') return null;
+  if (props.mediaUrl) return props.mediaUrl;
+  if (f.encoding === 'base64' && f.content !== '') return `data:${f.mime};base64,${f.content}`;
+  return null;
+});
 
 function mediaPathOf(url: string): string {
   try {
@@ -254,25 +259,38 @@ function mediaPathOf(url: string): string {
   }
 }
 
-watch(videoSrc, (next, prev) => {
-  const el = videoEl.value;
-  if (el === null || next === null || prev === null || mediaPathOf(next) !== mediaPathOf(prev)) {
+function createMediaResume<T extends HTMLMediaElement>(
+  source: Ref<string | null>,
+  element: Ref<T | null>,
+): () => void {
+  let resumeTime: number | null = null;
+  let resumePlaying = false;
+
+  watch(source, (next, prev) => {
+    const el = element.value;
+    if (el === null || next === null || prev === null || mediaPathOf(next) !== mediaPathOf(prev)) {
+      resumeTime = null;
+      resumePlaying = false;
+      return;
+    }
+    resumeTime = Number.isFinite(el.currentTime) ? el.currentTime : null;
+    resumePlaying = !el.paused;
+  });
+
+  return () => {
+    const el = element.value;
+    if (el === null || resumeTime === null) return;
+    el.currentTime = resumeTime;
+    if (resumePlaying) void el.play().catch(() => {});
     resumeTime = null;
     resumePlaying = false;
-    return;
-  }
-  resumeTime = Number.isFinite(el.currentTime) ? el.currentTime : null;
-  resumePlaying = !el.paused;
-});
-
-function onVideoLoadedMetadata(): void {
-  const el = videoEl.value;
-  if (el === null || resumeTime === null) return;
-  el.currentTime = resumeTime;
-  if (resumePlaying) void el.play().catch(() => {});
-  resumeTime = null;
-  resumePlaying = false;
+  };
 }
+
+const videoEl = ref<HTMLVideoElement | null>(null);
+const onVideoLoadedMetadata = createMediaResume(videoSrc, videoEl);
+const audioEl = ref<HTMLAudioElement | null>(null);
+const onAudioLoadedMetadata = createMediaResume(audioSrc, audioEl);
 
 const PDF_VIEWER_PARAMS = '#toolbar=0&navpanes=0';
 
@@ -673,6 +691,17 @@ function menuDownload(): void {
           </div>
         </div>
 
+        <!-- Body: Audio -->
+        <div v-else-if="contentKind === 'audio'" class="fp-body fp-audio-wrap" data-panel-content>
+          <audio v-if="audioSrc" ref="audioEl" class="fp-audio" :src="audioSrc" :title="file.path" controls @loadedmetadata="onAudioLoadedMetadata"></audio>
+          <div v-else class="fp-binary-card">
+            <span class="fp-binary-icon">
+              <Icon name="file-off" size="lg" />
+            </span>
+            <span class="fp-binary-label">{{ t('filePreview.audioNoPreview', { mime: file.mime || t('filePreview.unknownType'), size: formatSize(file.size) }) }}</span>
+          </div>
+        </div>
+
         <!-- Body: Text/Code (with line numbers) -->
         <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
@@ -888,6 +917,18 @@ function menuDownload(): void {
   border: var(--p-hairline) solid var(--color-line);
   border-radius: 4px;
   background: var(--color-well);
+}
+
+.fp-audio-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--panel2);
+}
+
+.fp-audio {
+  width: min(520px, 100%);
 }
 
 .fp-binary-wrap {

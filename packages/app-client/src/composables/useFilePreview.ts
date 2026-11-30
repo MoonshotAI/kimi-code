@@ -52,6 +52,14 @@ const MEDIA_PREVIEW_MIME: Readonly<Record<string, string>> = {
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
   '.ogv': 'video/ogg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/opus',
 };
 
 function mediaMimeForPath(path: string): string | undefined {
@@ -298,7 +306,7 @@ export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
 
     const mediaMime = mediaMimeForPath(normalized.path);
     if (mediaMime !== undefined) {
-      await (mediaMime.startsWith('video/')
+      await (mediaMime.startsWith('video/') || mediaMime.startsWith('audio/')
         ? openSignedMediaPreview(normalized.path, mediaMime, requestSeq, preserve)
         : openStreamedMediaPreview(normalized.path, mediaMime, requestSeq, preserve));
       return;
