@@ -10,9 +10,11 @@ import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
 import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
+  followUiPreferences,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
+  basename,
   loadWorkspaceNameOverridesById,
   loadWorkspaceOrder,
   loadWorkspaceRecencyFloor,
@@ -39,6 +41,7 @@ import {
   sortWorkspacesByRecent,
   STORAGE_KEYS,
   stripSurroundingQuotes,
+  UI_PREFERENCE_KEYS,
   workspaceRootKey,
   type PanelRoots,
   type PinnedInsertTarget,
@@ -183,6 +186,21 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const pinnedWorkspaceIds = ref<string[]>(loadPinnedWorkspaces());
   const workspaceSortMode = ref<WorkspaceSortMode>(loadWorkspaceSort());
   const workspaceRecencyFloor = ref<Record<string, number>>(loadWorkspaceRecencyFloor());
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarHiddenWorkspaceIds], () => {
+    hiddenWorkspaceIds.value = loadHiddenWorkspaceIds();
+  });
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarWorkspaceOrder], () => {
+    workspaceOrder.value = loadWorkspaceOrder();
+  });
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarPinnedWorkspaces], () => {
+    pinnedWorkspaceIds.value = loadPinnedWorkspaces();
+  });
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarWorkspaceSort], () => {
+    workspaceSortMode.value = loadWorkspaceSort();
+  });
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor], () => {
+    workspaceRecencyFloor.value = loadWorkspaceRecencyFloor();
+  });
   const sessionsHasMoreByWorkspace = ref<Record<string, boolean>>({});
   const sessionsLoadingMoreByWorkspace = ref<Record<string, boolean>>({});
   const sessionsCursorByWorkspace = ref<Record<string, string | undefined>>({});
@@ -534,11 +552,35 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         const migrated = migrateWorkspaceLocalOverrides(list);
         if (migrated !== null) hiddenWorkspaceIds.value = migrated.hiddenWorkspaceIds;
         workspaces.value = applyWorkspaceNameOverrides(list);
+        void moveWorkspaceNameOverridesToServer(list);
         void listUnseenWorkspaces(sessionsStore().sessions);
       }
       fsHome.value = home.home || null;
       recentRoots.value = home.recentRoots;
     } catch {}
+  }
+
+  async function moveWorkspaceNameOverridesToServer(list: readonly AppWorkspace[]): Promise<void> {
+    const overrides = loadWorkspaceNameOverridesById();
+    for (const workspace of list) {
+      const name = overrides[workspace.id];
+      if (name === undefined) continue;
+      const namedOnServer = workspace.name !== basename(workspace.root);
+      try {
+        if (!namedOnServer && workspace.name !== name) await getClientApi().updateWorkspace(workspace.id, { name });
+      } catch {
+        continue;
+      }
+      forgetWorkspaceNameOverride(workspace.id);
+      applyWorkspaceRename(workspace.id, namedOnServer ? workspace.name : name);
+    }
+  }
+
+  function forgetWorkspaceNameOverride(id: string): void {
+    const overrides = loadWorkspaceNameOverridesById();
+    if (!(id in overrides)) return;
+    delete overrides[id];
+    saveWorkspaceNameOverridesById(overrides);
   }
 
   function upsertWorkspacePreserveOrder(workspace: AppWorkspace): void {
@@ -882,11 +924,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     const projectConfigDirs = new Set((input.projectConfigDirs ?? []).map(workspaceRootKey));
     try {
       const ws = await getClientApi().updateWorkspace(input.id, patch);
-      const overrides = loadWorkspaceNameOverridesById();
-      if (input.id in overrides) {
-        delete overrides[input.id];
-        saveWorkspaceNameOverridesById(overrides);
-      }
+      forgetWorkspaceNameOverride(input.id);
       upsertWorkspacePreserveOrder(ws);
       if (input.additionalDirs !== undefined) {
         const nextDirs = new Set(ws.additionalDirs.map(workspaceRootKey));
