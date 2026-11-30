@@ -6,40 +6,47 @@ External PRs are accepted for approved bug fixes only: link an issue that a main
 See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 -->
 
-<!-- If the UI changes, start with a "Screenshots / Recordings" section here, above "Requirement or Bug",
-     with before/after images. -->
+<!-- If any UI or user-visible output changes, start with a "Screenshots / Recordings" section here,
+     with before/after for every screen this PR touches. -->
 
 ## Requirement or Bug
 
 <!-- If there's an issue, write Resolve #(issue_number) and add one sentence of context.
      Otherwise, in 2–3 plain sentences: who hits what problem, and what this PR makes possible. -->
 
-## Bug Reproduction Steps
-
-<!-- Required for bug PRs only; write N/A for feature PRs.
-     Prefer writing in the issue and linking here; if no issue exists, write directly. -->
-
 ## Root Cause
 
-<!-- Required for bug PRs only. Explain the root cause.
-     State whether this is a fundamental fix or a workaround. -->
+<!-- Bug PRs only; write N/A for feature PRs. Reproduction steps (or "See linked issue"),
+     the root cause, and whether this is a fundamental fix or a workaround. -->
 
 ## Code Changes
 
 <!-- Help the reviewer understand the change without reading the diff.
      For changes that span modules, introduce new concepts, or replace an old path, start with the
      core idea and a diagram of the resulting structure, then the key decisions and where to start reading.
-     Pair diagrams and tables with sentences that explain why. -->
+     End with the size table: core logic / edge-case handling / tests / generated files and docs,
+     and the simpler approach you considered, if any. -->
 
 ## Behavior Changes and Affected Users
 
-<!-- List every observable behavior this PR changes, one row each, including behavior you
-     consider "unchanged" whose branch conditions moved, and prompt-text edits sentence by sentence.
+<!-- List every observable behavior this PR changes, one row each, including new or changed
+     warnings, prompts, dialogs and stderr output, behavior whose branch conditions moved,
+     and prompt-text edits sentence by sentence.
      | Behavior | Before | After | Who relies on the old behavior | Escape hatch |
-     Name affected users concretely (client, provider dialect, platform, config state, data written
-     by older versions, external scripts); see .agents/skills/review-pr/users.md.
+     Name affected users concretely; see .agents/skills/review-pr/users.md.
      Write "None" with evidence if nothing observable changes.
-     Then list affected modules and the test coverage for each row. -->
+     If packages/kap-server/schema/contract.txt changed, add its diff and the breaking /
+     unclassified / non-breaking counts under "KAP protocol". -->
+
+## Performance
+
+<!-- "None" with one reason, or: which hot path changes, the expected CPU / memory / disk cost,
+     and before/after numbers from an existing benchmark when one covers the path. -->
+
+## Verification
+
+<!-- Commands you actually ran and their results, scenarios covered, platforms checked.
+     Anything you could not run: "Not verified" and why. -->
 
 ## Checklist
 

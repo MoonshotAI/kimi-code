@@ -25,16 +25,25 @@ disable-model-invocation: true
 - 翻转默认值或删除功能：所有用旧默认值的用户都会受影响。PR 里已经说明的界面精简和视觉调整不在此列。
 - 移植和重构：旧代码做过的每件事（支持的环境变量、出错时的回退、接受的输入），新代码里都要有。
 - 提示词文本：修改或删除 `packages/agent-core-v2/src/**/*.md` 里的句子，会改变所有收到这段文本的会话里 agent 的行为；没有测试引用这句话，不代表没有影响。
+- 用户看到的输出：新增或改了措辞的警告、提示、弹窗、toast、stderr 输出，多出来的确认步骤，例如每次启动都多打一行 warn。会被脚本解析的输出（print 模式的 `stream-json` 等）变了，按「契约文件的兼容性」处理。
 
 安全做法：保留旧行为；确实要改，写进 PR 的行为变化表，并写明影响到哪些用户。翻转默认值或删除功能时，changeset 写明用户失去了什么，提供能恢复旧行为的配置、环境变量或开关（或者有维护者在 PR 里明确同意），并加一个测试把还在用旧行为的情况固定住。移植时列出旧代码做过的事。删掉提示词里的一句要求时，指出现在由哪句话、哪段代码或哪个测试来保证。
 
 等级：没有说明的行为变化、悄悄丢掉一项功能、删掉提示词里的要求却没有替代，P1；翻转默认值，既没有恢复旧行为的办法也没有维护者同意，P1；只是缺说明、缺清单、缺 changeset 或缺测试，P2。
 
+### 性能退化
+
+改动不能让 CPU、内存或硬盘的开销悄悄变大。重点看热点路径：每个 token、流式分块、每一帧渲染、每个 turn 都会执行的代码，启动流程，文件监听和目录扫描，读取完整会话历史，没有上限的缓存和集合，每个 turn 或事件都写盘。
+
+安全做法：热点路径上避免同步读写文件和重复的全量计算；缓存、队列和持久化文件要有上限和清理时机。改到热点路径时，PR 的 Performance 一节写清开销怎么变；有现成 benchmark 覆盖的（见 `write-pr` 技能的「性能」），附上改动前后的数字。
+
+等级：内存、硬盘随使用无上限增长，或者每个 token、每帧做的工作量随会话长度增长，P1；热点路径变慢却没有数字或判断依据，P2。
+
 ### 契约文件的兼容性
 
 以下文件定义了跨组件或对外的接口约定：`packages/agent-core-v2/docs/` 下的清单文件（`config-manifest.toml`、`wire-manifest.d.ts`、`state-manifest.d.ts`）、`packages/kap-server/schema/contract.txt`、`packages/kap-server/docs/kap.md`、`packages/node-sdk/src/index.ts`、`packages/agent-core-v2/src/features/externalHooks/`、`packages/acp-server/` 和 `apps/kimi-code/src/cli/`。上一个版本保存的数据、上一个版本发布的客户端，必须继续正常工作。依赖这些约定的有：本仓库的桌面端和 Web 端、通过 KAP 操作会话的外部 agent 和机器人、VS Code 扩展、Zed 等 ACP 客户端、SDK 用户、hook 脚本，以及解析无界面模式输出的程序。
 
-安全做法：保留旧的字段、名字和事件，新行为用新增的可选字段或新事件来提供；确实要破坏兼容时，PR 写明每个使用方怎样迁移。
+安全做法：保留旧的字段、名字和事件，新行为用新增的可选字段或新事件来提供；确实要破坏兼容时，PR 写明每个使用方怎样迁移。改到 `contract.txt` 时，PR 里要有它的 diff 和 breaking / unclassified / non-breaking 的分类结果，评审先看 breaking 和 unclassified 的那几行。
 
 等级：破坏兼容且没有过渡办法，P0；有过渡办法但没写迁移说明，P2。
 
@@ -48,7 +57,7 @@ disable-model-invocation: true
 
 ### 流程和规范项
 
-缺 changeset、缺文档同步、缺测试、文件或常量放错位置，都属于流程和规范问题，不会让功能出错。changeset、注释和 PR 文字分别按 `gen-changesets` 技能、根 `AGENTS.md` 的「通用编码规则」和 `write-pr` 技能判断，先读原文再报。changeset 最常见的误报：不要为 `packages/app-*` 要求 changeset；共享 UI 默认只写 `kimi-code-app`，专门针对 `kimi web` 的改动才加 `@moonshot-ai/kimi-code`。
+缺 changeset、缺文档同步、缺测试、文件或常量放错位置，以及 PR 描述缺了 `write-pr` 技能要求的证据（改到的界面没有前后截图、改了 KAP 协议没有 diff、没有代码量表、没有 Performance 一节），都属于流程和规范问题，不会让功能出错。changeset、注释和 PR 文字分别按 `gen-changesets` 技能、根 `AGENTS.md` 的「通用编码规则」和 `write-pr` 技能判断，先读原文再报。changeset 最常见的误报：不要为 `packages/app-*` 要求 changeset；共享 UI 默认只写 `kimi-code-app`，专门针对 `kimi web` 的改动才加 `@moonshot-ai/kimi-code`。
 
 测试按风险要求：改动涉及状态机、异步时序、数据或接口约定、默认值时，才要求修复前会失败的测试；只改样式、文案或固定的常量、出错一眼就能看到的改动，不要求为它写大量 mock 的测试。
 
@@ -73,7 +82,8 @@ disable-model-invocation: true
    - diff 改到了 `users.md`「改到这些地方要查」里列的位置，或者测试把旧断言改成了新行为，清单里就必须有对应的行。
    - 问一遍：旧版本保存的数据、上一版发布的客户端，改动后是否还能用；回滚到上一版是否安全。
 3. 拿清单逐行对比 PR 描述里的行为变化表：作者漏写的行为是问题；作者写了但找不到证据的，放进「待作者确认」。
-4. 按下面的格式输出：
+4. 核对代码量和性能：用 `git diff --numstat` 对一下代码量表的拆分；边缘情况处理比核心逻辑还多的，逐个问这种情况谁会遇到；看到明显更简单的写法（复用已有能力、少一层抽象、少处理一种没人遇到的情况），作为 P2 提出并给出写法。Performance 写了 `None` 却改到热点路径的，按「性能退化」处理。
+5. 按下面的格式输出：
 
 ```markdown
 ## 结论

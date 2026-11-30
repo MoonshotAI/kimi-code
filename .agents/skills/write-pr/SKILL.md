@@ -1,11 +1,11 @@
 ---
 name: write-pr
-description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出让 reviewer 只读描述就能从逻辑和架构上理解改动的 PR 描述，包括核心思路与结构图、"行为变化与影响到谁"表、可视化大纲，以及 UI/UX 变化的截图和录屏。
+description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出让 reviewer 只读描述就能从逻辑和架构上理解改动的 PR 描述，包括核心思路与结构图、代码量、"行为变化与影响到谁"表、KAP 协议 diff、性能影响，以及 UI/UX 变化的截图和录屏。
 ---
 
 # 写 PR 描述
 
-为当前分支创建或更新 PR。目标是 reviewer 只读描述，就能从逻辑和架构上理解这个改动：为什么存在、核心思路是什么、改完后系统长什么样、现有用户会失去什么，以及该从哪里开始看代码。
+为当前分支创建或更新 PR。目标是 reviewer 只读描述，就能从逻辑和架构上理解这个改动：为什么存在、核心思路是什么、改完后系统长什么样、代码量花在哪里、现有用户会失去什么、开销会不会变大，以及该从哪里开始看代码。
 
 ## 工作流
 
@@ -27,12 +27,13 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
    - 改动让用户看到的界面或输出变了的，准备视觉证据，见"UI/UX 变化的视觉证据"。
 
 4. 按模板各节写描述。描述用用户当前使用的语言，行为变化表也一样；只有三样固定：PR 标题保持英文 Conventional Commit，changeset 保持英文（见 `gen-changesets` skill），节标题沿用模板原文。
-   - **Screenshots / Recordings**：模板里没有这一节。有可见的 UI/UX 变化时作为第一节放在描述最前面（Requirement or Bug 之前），让 reviewer 打开 PR 先看到效果；没有就不加，见"UI/UX 变化的视觉证据"。
+   - **Screenshots / Recordings**：模板里没有这一节。界面或用户看到的输出有变化时，作为第一节放在描述最前面（Requirement or Bug 之前），让 reviewer 打开 PR 先看到效果；没有就不加，见"UI/UX 变化的视觉证据"。
    - **Requirement or Bug**：两三句话讲清谁遇到了什么问题、这个 PR 之后能做到什么；有 issue 的写 `Resolve #<number>`，再补一句背景。解决办法留给 Code Changes。
-   - **Bug Reproduction Steps**：只有 bug 类 PR 需要；feature 写 `N/A`。步骤已在 issue 里的写 `See linked issue`。
-   - **Root Cause**：只有 bug 类 PR 需要；feature 写 `N/A`。说明根因，以及这是根本修复还是绕过。机制要靠时序或状态才说得清的，用图，见"代码变更的可视化大纲"。
-   - **Code Changes**：先判断要不要先建立整体理解，再讲具体变化，见"讲清楚改动"。
-   - **Behavior Changes and Affected Users**：先填行为变化表，再列受影响模块与测试覆盖，见"行为变化与影响到谁"。验证只写结论：覆盖了哪些场景、哪些没验证；测试文件清单、全量运行结果和修复过程放进折叠块。
+   - **Root Cause**：只有 bug 类 PR 需要；feature 写 `N/A`。先写复现步骤（已在 issue 里的写 `See linked issue`），再说明根因，以及这是根本修复还是绕过。机制要靠时序或状态才说得清的，用图，见"代码变更的可视化大纲"。
+   - **Code Changes**：先判断要不要先建立整体理解，再讲具体变化，见"讲清楚改动"；最后放代码量表，见"代码量"。
+   - **Behavior Changes and Affected Users**：先填行为变化表，再列受影响模块与测试覆盖，见"行为变化与影响到谁"；改了 KAP 协议的，接着放协议 diff，见"KAP 协议变化"。
+   - **Performance**：见"性能"。
+   - **Verification**：只写结论：实际运行了哪些命令、结果如何，覆盖了哪些场景，在哪些平台核对过；没能运行的写「未验证」和原因。测试文件清单、全量运行输出和修复过程放进折叠块。
    - **Checklist**：勾上所有适用的项。
 
 5. 发布描述：
@@ -48,7 +49,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 
 写法：
 
-1. 列出 diff 改变的每一个外部看得到的行为，一行一个。包括你认为"不变"但分支条件挪动了的：新增的条件会不会比旧条件先命中现有输入；删掉或缩小范围的分支，改动前是谁在走。内部包会打进 CLI 发布包，"内部"不等于用户感觉不到。表格用 PR 描述的语言，下面的示例用英文，只是示意表格的样子：
+1. 列出 diff 改变的每一个外部看得到的行为，一行一个。用户看到的输出也算：新增或改了措辞的警告、提示、弹窗、toast、stderr 输出、多出来的确认步骤，哪怕只是多打一行 warn。包括你认为"不变"但分支条件挪动了的：新增的条件会不会比旧条件先命中现有输入；删掉或缩小范围的分支，改动前是谁在走。内部包会打进 CLI 发布包，"内部"不等于用户感觉不到。表格用 PR 描述的语言，下面的示例用英文，只是示意表格的样子：
 
    | Behavior | Before | After | Who relies on the old behavior | Escape hatch |
    |---|---|---|---|---|
@@ -63,6 +64,62 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 5. 确实没有外部看得到的变化的，写 `None`，并说明证据：哪些分支、默认值、契约文件没动。
 
 6. 表后面列受影响模块与每一行对应的测试覆盖。翻转默认值或删除功能的，必须有一条测试把还在用旧行为的情况固定住，changeset 要写明用户失去了什么，见 `gen-changesets` skill；没有恢复旧行为的办法时，在 PR 里请维护者明确同意。
+
+## KAP 协议变化
+
+`packages/kap-server/schema/contract.txt` 一行对应协议里的一个字段，改了它就是改了 KAP 协议。改到它时，在 Behavior Changes 一节加一个小标题 `KAP protocol`，放两样东西：
+
+1. 分类结果。在执行 `pnpm qa:refresh schema` 刷新之前，先跑 `pnpm exec vitest run packages/kap-server/test/apiSurface.test.ts`，失败信息第一行是 `N contract change(s): x breaking, y unclassified, z non-breaking`，下面逐条列出。把这几行原样贴上；有 breaking 或 unclassified 的，逐条写一句使用方怎么继续工作。
+2. 字段 diff。刷新后用 `git diff <base-sha>...HEAD -- packages/kap-server/schema/contract.txt` 生成，放进 `diff` 代码块。超过 40 行时，正文只放有 breaking 和 unclassified 的那几行，完整 diff 放进折叠块。
+
+```diff
+ GET /api/v1/sessions param query:archived: enum "all"|"false"|"true" optional
++GET /api/v1/sessions param query:pinned: boolean optional
+-GET /api/v1/sessions param query:activity<#0>: enum "background"|"idle"|"turn"
++GET /api/v1/sessions param query:activity<#0>: enum "background"|"idle"|"turn"|"waiting"
+```
+
+只改了 `openapi.json` 或 `asyncapi.json` 的描述、示例，`contract.txt` 没变的，写一句"只改了描述，字段没变"。
+
+## 性能
+
+这一节回答：合入之后，CPU、内存、硬盘的开销会不会变大。
+
+先看改动有没有碰到热点路径：
+
+- 每个 token、每个流式分块、每一帧渲染、每个 turn 都会执行的代码；
+- 启动流程；
+- 文件监听、目录扫描、读取完整会话历史；
+- 没有上限的缓存、数组、Map，或随会话长度增长的数据；
+- 每个 turn 或每个事件都写盘、新增的持久化文件。
+
+都没碰到的，写 `None` 加一句理由，例如"只改了设置页的文案"。碰到的，写清是哪条路径、开销大概怎么变，以及上限在哪里（缓存多大、文件多大、什么时候清理）。有现成 benchmark 覆盖这条路径的，附上改动前后的数字和运行命令：
+
+| 路径 | benchmark |
+|---|---|
+| 桌面端历史窗口 | `pnpm qa:history-perf` |
+| TUI 渲染 | `packages/pi-tui/test/` 下的 `*-bench.ts` |
+| kap-server 搜索 | `pnpm --filter @moonshot-ai/kap-server test:bench` |
+| minidb | `pnpm --filter @moonshot-ai/minidb bench` |
+
+没有现成 benchmark 的，不要求为这个 PR 新写一个；写清判断依据即可。
+
+## 代码量
+
+Code Changes 最后放一张表，让 reviewer 知道这个 PR 的行数花在哪里。总数用 `git diff --shortstat <base-sha>...HEAD`，按文件分类用 `git diff --numstat <base-sha>...HEAD`。
+
+| 类别 | 行数 | 说明 |
+|---|---|---|
+| 核心逻辑 | +120 −30 | 实现需求本身的代码 |
+| 边缘情况处理 | +45 −5 | 只在少数输入下才走的代码：兼容分支、出错处理、回退、平台差异 |
+| 测试 | +210 −12 | |
+| 生成文件、快照、文档 | +60 −8 | schema、golden、锁文件、`docs/` |
+| 合计 | +435 −55 | |
+
+- 核心和边缘情况要作者自己分：按函数或分支估算即可，在说明里写出边缘情况具体是哪几种。
+- 边缘情况的行数比核心逻辑还多时，用一两句话说明每种情况是谁会遇到的；说不出来的，考虑删掉。
+- 考虑过更简单的写法（复用已有能力、少一层抽象、少处理一种情况）却没有采用的，写进关键决策表或表后一句话，说明为什么没用。
+- 只改说明文件的 PR，写一行合计即可。
 
 ## 讲清楚改动
 
@@ -179,7 +236,7 @@ interface SessionEvents {
 
 ## UI/UX 变化的视觉证据
 
-用户看到的东西变了，就让 reviewer 直接看到改动前后的样子，不要只用文字描述。涉及范围：TUI（`apps/kimi-code/src/tui`、`packages/pi-tui`）、`apps/vis/web`、`apps/vscode/webview-ui`、`dist-web` 同步，以及用户可见的文本输出（print 模式输出、报错文案、命令行帮助）。
+用户看到的东西变了，就让 reviewer 直接看到改动前后的样子，不要只用文字描述。涉及范围：TUI（`apps/kimi-code/src/tui`、`packages/pi-tui`）、桌面端和 Web 端（`apps/desktop/src/renderer`、`packages/app-*`）、`apps/vis/web`、`apps/vscode/webview-ui`、`dist-web` 同步，以及用户可见的文本输出（print 模式输出、报错文案、命令行帮助）。
 
 选能说清变化的最低成本形式：
 
@@ -191,6 +248,7 @@ interface SessionEvents {
 
 写法：
 - 作为第一节放在描述最前面（Requirement or Bug 之前），节标题 `## Screenshots / Recordings`。
+- 这个 PR 改到的每一个界面都要有，不只挑最主要的一个：同一个组件出现在多个页面、多个客户端（例如桌面端和 Web 端、亮色和暗色主题）时，每处各放一组。
 - 改动前后用两列表格并排；全新的界面只放改动后。每组图前用一句话说明该看哪里。
 - 证据来自 PR 分支的真实运行或测试渲染，不要手画示意图冒充。文本快照保持原样，不手工调整对齐。
 - GIF 只录能说明问题的几秒，体积控制在几 MB 内。
