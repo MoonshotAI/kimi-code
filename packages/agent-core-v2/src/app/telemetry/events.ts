@@ -602,6 +602,7 @@ export interface VideoUploadEvent {
 export interface SessionStartedEvent {
   resumed: boolean;
   experimental_flags: string;
+  experimental_beta: boolean;
 }
 
 export interface SessionTitleGenerationFinishedEvent {
@@ -1484,6 +1485,8 @@ export const telemetryEventDefinitions = {
       resumed: 'Whether the session was resumed from disk',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
     },
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({

@@ -669,6 +669,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.engineAccessor.get(IFlagService).exposedIds().toSorted().join(',');
   }
 
+  experimentalBetaEnabled(): boolean {
+    return this.engineAccessor.get(IFlagService).betaState().enabled;
+  }
+
   /**
    * Escape hatch to the in-process engine's app-scope service accessor, for
    * SDK methods whose capability exists in agent-core-v2 but is not (yet)
@@ -3293,6 +3297,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: () => ({
       experimental_flags: rpc.enabledExperimentalFlags(),
+      experimental_beta: rpc.experimentalBetaEnabled(),
     }),
   });
 }
