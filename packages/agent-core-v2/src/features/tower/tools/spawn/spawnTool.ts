@@ -221,6 +221,13 @@ export class TowerSpawnTool implements ITowerSpawnTool {
               isError: true,
             };
           }
+          const targetMission = resolveMissionByBranch(state, reviewTarget);
+          if (targetMission !== undefined && targetMission.id !== explicitReviewMission.id) {
+            return {
+              output: `mission_id "${explicitReviewMission.id}" does not match review_target "${reviewTarget}" (belongs to mission ${targetMission.id})`,
+              isError: true,
+            };
+          }
         }
       }
       const leaseBranch = mission?.branch ?? explicitReviewMission?.branch ?? reviewTarget;

@@ -1,5 +1,5 @@
 ---
-"@moonshot-ai/kimi-code": patch
+'@moonshot-ai/kimi-code': patch
 ---
 
-Fix `TowerMerge` reporting "has no review" when a Tower reviewer is spawned with `mission_id` and a commit SHA `review_target`.
+Fix Tower reviewer spawns with an explicit `mission_id` and commit SHA `review_target` so the review is bound to the mission and discovered by `TowerMerge`. Tower is experimental; enable it with `[experimental] tower = true` in `config.toml` or `KIMI_CODE_EXPERIMENTAL_TOWER=1`.
