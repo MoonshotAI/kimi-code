@@ -500,8 +500,8 @@ function setActiveSessionId(id: string | undefined): void {
   rawState.activeSessionId = id;
 }
 
-const approvalActions = useApprovalActions();
-const taskActions = useTaskActions();
+const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
+const { cancelTask, detachTask } = useTaskActions();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -3638,14 +3638,14 @@ export function useKimiWebClient() {
     uploadImage: promptPipeline.uploadImage,
     abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
     continueSession: promptPipeline.continueSession,
-    respondApproval: approvalActions.respondApproval,
-    respondQuestion: approvalActions.respondQuestion,
-    dismissQuestion: approvalActions.dismissQuestion,
+    respondApproval,
+    respondQuestion,
+    dismissQuestion,
     pendingQuestionActions: approvalsStore().pendingQuestionActions,
     pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask: taskActions.cancelTask,
+    cancelTask,
     pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask: taskActions.detachTask,
+    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
