@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Automatically retry disconnected SSH hosts after hostname lookup failures and when the app regains focus or network connectivity.
+Automatically reconnect SSH hosts after hostname lookup failures, system wake, or screen unlock, and respect SSH_AUTH_SOCK from the login shell.

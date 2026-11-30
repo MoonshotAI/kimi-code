@@ -197,4 +197,20 @@ describe('mergeShellEnv', () => {
     expect(target['PATH']).toBe('/usr/bin:/opt/homebrew/bin');
     expect(applied).toEqual(['PATH']);
   });
+
+  it('replaces a launchd SSH_AUTH_SOCK only when the login shell provides a distinct non-empty socket', () => {
+    const overridden: Record<string, string | undefined> = {
+      SSH_AUTH_SOCK: '/private/tmp/com.apple.launchd.default/Listeners',
+    };
+    expect(mergeShellEnv(overridden, { SSH_AUTH_SOCK: '/Users/x/.1password/agent.sock' })).toEqual(['SSH_AUTH_SOCK']);
+    expect(overridden['SSH_AUTH_SOCK']).toBe('/Users/x/.1password/agent.sock');
+
+    const unchanged: Record<string, string | undefined> = {
+      SSH_AUTH_SOCK: '/private/tmp/com.apple.launchd.default/Listeners',
+    };
+    expect(mergeShellEnv(unchanged, { SSH_AUTH_SOCK: '/private/tmp/com.apple.launchd.default/Listeners' })).toEqual([]);
+
+    expect(mergeShellEnv(unchanged, { SSH_AUTH_SOCK: '' })).toEqual([]);
+    expect(unchanged['SSH_AUTH_SOCK']).toBe('/private/tmp/com.apple.launchd.default/Listeners');
+  });
 });

@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { powerMonitor } from 'electron';
 import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
   startServer,
@@ -83,7 +84,12 @@ export async function startDesktopServer(
   let browserRegistration: ReturnType<typeof registerDesktopBrowserMcp> | undefined;
   let dialogReminder: ReturnType<typeof registerDesktopBrowserDialogReminder> | undefined;
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
+  const recoverHosts = (): void => {
+    handle.hostBridges?.recover();
+  };
   const close = async (): Promise<void> => {
+    powerMonitor?.off('resume', recoverHosts);
+    powerMonitor?.off('unlock-screen', recoverHosts);
     const results = await Promise.allSettled([
       Promise.resolve().then(() => browserRegistration?.dispose()),
       Promise.resolve().then(() => dialogReminder?.dispose()),
@@ -98,6 +104,8 @@ export async function startDesktopServer(
     browserRegistration = registerDesktopBrowserMcp(handle.core, browserMcp.config, browserAccess);
     dialogReminder = registerDesktopBrowserDialogReminder(handle.core, { collect: collectBrowserDialogReminder, forgetSession: forgetSessionBrowserDialogs });
     telemetry = await wireDesktopTelemetry(handle.core, { deviceId: host.deviceId });
+    powerMonitor?.on('resume', recoverHosts);
+    powerMonitor?.on('unlock-screen', recoverHosts);
     log.info(`[kimi-desktop] embedded server listening on http://${handle.host}:${handle.port}`);
     return {
       origin: `http://${handle.host}:${handle.port}`,

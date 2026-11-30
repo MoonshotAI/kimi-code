@@ -11,6 +11,8 @@ const {
   browserMcpCloseMock,
   registerBrowserMcpMock,
   registrationDisposeMock,
+  powerMonitorOnMock,
+  powerMonitorOffMock,
   browserAccess,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
@@ -22,11 +24,17 @@ const {
   browserMcpCloseMock: vi.fn().mockResolvedValue(undefined),
   registerBrowserMcpMock: vi.fn(),
   registrationDisposeMock: vi.fn(),
+  powerMonitorOnMock: vi.fn(),
+  powerMonitorOffMock: vi.fn(),
   browserAccess: { allows: () => true },
 }));
 
 vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '1.2.3') },
+  powerMonitor: {
+    on: powerMonitorOnMock,
+    off: powerMonitorOffMock,
+  },
 }));
 vi.mock('@moonshot-ai/kap-server/search-worker-runtime', () => ({
   configureSearchWorkerRuntime: configureSearchWorkerRuntimeMock,
@@ -82,6 +90,8 @@ describe('startDesktopServer', () => {
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
     browserMcpCloseMock.mockReset().mockResolvedValue(undefined);
+    powerMonitorOnMock.mockReset();
+    powerMonitorOffMock.mockReset();
     startDesktopBrowserMcpMock.mockReset().mockResolvedValue({
       url: 'http://127.0.0.1:60001/mcp',
       token: 'secret',
@@ -231,6 +241,31 @@ describe('startDesktopServer', () => {
     expect(telemetryShutdown.mock.invocationCallOrder[0]).toBeLessThan(
       close.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('recovers SSH hosts on powerMonitor resume and unlock-screen and unregisters listeners on close', async () => {
+    const recover = vi.fn();
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      hostBridges: { recover },
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = await startDesktopServer({});
+    const resumeListener = powerMonitorOnMock.mock.calls.find(([event]) => event === 'resume')?.[1] as (() => void) | undefined;
+    const unlockListener = powerMonitorOnMock.mock.calls.find(([event]) => event === 'unlock-screen')?.[1] as (() => void) | undefined;
+    expect(resumeListener).toBeTypeOf('function');
+    expect(unlockListener).toBeTypeOf('function');
+
+    resumeListener!();
+    unlockListener!();
+    expect(recover).toHaveBeenCalledTimes(2);
+
+    await handle.close();
+    expect(powerMonitorOffMock).toHaveBeenCalledWith('resume', resumeListener);
+    expect(powerMonitorOffMock).toHaveBeenCalledWith('unlock-screen', unlockListener);
   });
 
 });
