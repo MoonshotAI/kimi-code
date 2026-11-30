@@ -8,6 +8,8 @@ export default {
   retry: '重试',
   copyPath: '复制路径',
   copied: '已复制',
+  download: '下载',
+  downloadFailed: '无法下载这个文件',
   reveal: '在文件夹中显示',
   treeShow: '显示文件树',
   treeHide: '隐藏文件树',
