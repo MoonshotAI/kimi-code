@@ -1294,4 +1294,36 @@ describe('TowerSpawnTool', () => {
     const prompt = (runAgent.mock.calls.at(-1)?.[1] as { prompt: string }).prompt;
     expect(prompt).not.toContain('# Review history on this branch');
   });
+
+  it('records reviewMissionId when a reviewer is spawned with mission_id and a commit SHA review_target', async () => {
+    const worker = await execute(WORKER_ARGS);
+    expect(worker.isError).toBeUndefined();
+
+    const tip = '0e830ec';
+    const result = await execute({
+      name: 'reviewer-sha',
+      kind: 'reviewer',
+      mission_id: 'M1',
+      review_target: tip,
+    });
+
+    expect(result.isError).toBeUndefined();
+    const state = await store.load();
+    const entry = state.roster.agents.find((agent) => agent.name === 'reviewer-sha');
+    expect(entry?.reviewTarget).toBe(tip);
+    expect(entry?.reviewMissionId).toBe('M1');
+  });
+
+  it('rejects a reviewer spawn with an unknown mission_id', async () => {
+    const result = await execute({
+      name: 'reviewer-bad-mission',
+      kind: 'reviewer',
+      mission_id: 'M999',
+      review_target: 'feat/build-gemm',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('unknown mission "M999"');
+    expect(createAgent).not.toHaveBeenCalled();
+  });
 });
