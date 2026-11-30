@@ -196,13 +196,13 @@ async function uploadOnePart(
     const etag = res.headers.get('etag');
     await res.body?.cancel().catch(() => {});
     if (etag === null || etag.length === 0) {
-      throw new Error(`Failed to upload part ${part.partNumber}: missing ETag in response.`);
+      throw new UploadPartMissingEtagError(part.partNumber, res.status);
     }
     return { partNumber: part.partNumber, etag };
   } catch (error) {
     stream.destroy();
     if (timeout.signal.aborted) {
-      throw new Error(`Failed to upload part ${part.partNumber}: upload timed out.`, { cause: error });
+      throw new UploadPartTimeoutError(part.partNumber, { cause: error });
     }
     throw error;
   } finally {
@@ -210,7 +210,7 @@ async function uploadOnePart(
   }
 }
 
-class UploadPartHttpError extends Error {
+export class UploadPartHttpError extends Error {
   constructor(
     readonly partNumber: number,
     readonly status: number,
@@ -219,6 +219,22 @@ class UploadPartHttpError extends Error {
     super(
       `Failed to upload part ${partNumber}: HTTP ${String(status)}${responseBody.length > 0 ? ` ${responseBody}` : ''}`,
     );
+  }
+}
+
+export class UploadPartMissingEtagError extends Error {
+  readonly code = 'FEEDBACK_MISSING_ETAG';
+  constructor(
+    readonly partNumber: number,
+    readonly status: number,
+  ) {
+    super(`Failed to upload part ${partNumber}: missing ETag in response.`);
+  }
+}
+
+export class UploadPartTimeoutError extends Error {
+  constructor(readonly partNumber: number, options?: ErrorOptions) {
+    super(`Failed to upload part ${partNumber}: upload timed out.`, options);
   }
 }
 

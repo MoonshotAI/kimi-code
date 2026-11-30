@@ -262,6 +262,30 @@ describe('SessionRunGateService', () => {
     expect(serviceA.held(SID)).toBe(false);
   });
 
+  it('keeps an occupied-opened gate read-only and throws session.stale once the lock frees', async () => {
+    await readAll();
+    serviceB.hold(SID);
+    const runGate = gate();
+
+    expect(runGate.tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+    expect(() => runGate.begin()).toThrow(expect.objectContaining({ code: 'session.occupied' }));
+
+    serviceB.release(SID);
+    expect(runGate.tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+
+    let caught: unknown;
+    try {
+      runGate.begin();
+    } catch (error) {
+      caught = error;
+    }
+    expect(isError2(caught)).toBe(true);
+    expect((caught as { code: string }).code).toBe('session.stale');
+    expect(serviceA.held(SID)).toBe(false);
+  });
+
   it('releases a direct hold when idle but retains an operation lease until released', async () => {
     vi.useFakeTimers();
     try {
