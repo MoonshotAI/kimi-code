@@ -60,6 +60,8 @@ export async function setColdSessionArchived(
         archivedAt,
         custom: nextMeta.custom,
         lastTurnReason: nextMeta.lastTurnReason,
+        origin: nextMeta.origin,
+        visibility: nextMeta.visibility,
       }),
     );
     const payload = { sessionId, workspaceId: summary.workspaceId };

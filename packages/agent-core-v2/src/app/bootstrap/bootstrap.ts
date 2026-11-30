@@ -15,6 +15,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
+import type { Surface } from '#/app/surface/surface';
 
 export type HostUiCapability = 'update_panel';
 
@@ -28,6 +29,7 @@ export interface HostArgs {
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
   readonly experimentalProfile?: ExperimentalProfile;
+  readonly originSurface?: Surface;
 }
 
 export interface HostArgsInput {
@@ -40,6 +42,7 @@ export interface HostArgsInput {
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
   readonly experimentalProfile?: ExperimentalProfile;
+  readonly originSurface?: Surface;
 }
 
 export function resolveExperimentalSurface(
@@ -81,6 +84,7 @@ export function resolveHostArgs(
       surface,
       input?.experimentalProfile,
     ),
+    originSurface: input?.originSurface,
   };
 }
 
@@ -119,6 +123,7 @@ export interface IBootstrapService {
   readonly configPath: string;
   readonly clientIdentity: KimiHostIdentity;
   readonly args: HostArgs;
+  readonly originSurface: Surface | undefined;
   readonly sessionsDir: string;
   readonly blobsDir: string;
   readonly storeDir: string;

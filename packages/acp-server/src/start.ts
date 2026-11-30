@@ -76,6 +76,9 @@ export async function runAcpServerWithStream(
         version: opts.agentInfo?.version ?? '0.0.0',
         platform: 'kimi_code_cli',
       },
+      args: {
+        originSurface: 'acp',
+      },
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],
   );

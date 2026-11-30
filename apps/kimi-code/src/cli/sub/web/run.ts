@@ -411,6 +411,7 @@ async function runServerInProcess(
     host: options.host,
     port: options.port,
     serverVersion: version,
+    originSurface: 'cli',
     hostIdentity: {
       ...createKimiCodeHostIdentity(version),
       userAgentSuffix: WEB_USER_AGENT_SUFFIX,

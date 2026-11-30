@@ -29,6 +29,7 @@ import {
   Session,
   toKimiErrorPayload,
   type Event,
+  type Surface,
   type WorktreeCreateEvent,
 } from '#/index';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
@@ -57,6 +58,7 @@ import {
   IHostRequestHeaders,
   IMcpManagementService,
   IMcpOAuthService,
+  ISessionIndex,
   ISessionManager,
   ISessionMcpHandle,
   ISessionLockService,
@@ -187,6 +189,126 @@ async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { home
 }
 
 describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
+  describe('surface origin and visibility tags', () => {
+    async function makeSurfaceClient(surface?: Surface): Promise<{ client: SDKRpcClientV2; homeDir: string; workDir: string }> {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+      const client = new SDKRpcClientV2({
+        homeDir,
+        identity: TEST_IDENTITY,
+        ...(surface === undefined ? {} : { originSurface: surface }),
+      });
+      return { client, homeDir, workDir };
+    }
+
+    async function readStateJson(homeDir: string, sessionId: string): Promise<Record<string, unknown>> {
+      const dir = await findSessionDir(homeDir, sessionId);
+      return JSON.parse(await readFile(join(dir, 'state.json'), 'utf8')) as Record<string, unknown>;
+    }
+
+    async function readIndexLines(homeDir: string): Promise<Record<string, unknown>[]> {
+      const raw = await readFile(join(homeDir, 'session_index.jsonl'), 'utf8');
+      return raw.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    }
+
+    it('writes matching tags to state.json, the session index, and session_index.jsonl for CLI sessions', async () => {
+      const { client, homeDir, workDir } = await makeSurfaceClient('cli');
+      try {
+        const session = await client.createSession({ workDir });
+        const expected = { origin: 'cli', visibility: ['cli', 'vscode', 'acp'] };
+        expect(await readStateJson(homeDir, session.id)).toMatchObject(expected);
+        expect(await client.engineAccessor.get(ISessionIndex).get(session.id)).toMatchObject(expected);
+        const lines = await readIndexLines(homeDir);
+        expect(lines.find((line) => line['sessionId'] === session.id)).toMatchObject(expected);
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('leaves third-party SDK sessions untagged across all files', async () => {
+      const { client, homeDir, workDir } = await makeSurfaceClient();
+      try {
+        const session = await client.createSession({ workDir });
+        const state = await readStateJson(homeDir, session.id);
+        expect(state['origin']).toBeUndefined();
+        expect(state['visibility']).toBeUndefined();
+        const summary = await client.engineAccessor.get(ISessionIndex).get(session.id);
+        expect(summary?.origin).toBeUndefined();
+        expect(summary?.visibility).toBeUndefined();
+        const line = (await readIndexLines(homeDir)).find((entry) => entry['sessionId'] === session.id);
+        expect(line?.['origin']).toBeUndefined();
+        expect(line?.['visibility']).toBeUndefined();
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('does not backfill tags when resuming an untagged legacy session from CLI', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+      const legacyClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      const created = await legacyClient.createSession({ workDir });
+      await legacyClient.close();
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, originSurface: 'cli' });
+      try {
+        await cliClient.resumeSession({ id: created.id });
+        const state = await readStateJson(homeDir, created.id);
+        expect(state['origin']).toBeUndefined();
+        expect(state['visibility']).toBeUndefined();
+        const summary = await cliClient.engineAccessor.get(ISessionIndex).get(created.id);
+        expect(summary?.origin).toBeUndefined();
+        expect(summary?.visibility).toBeUndefined();
+      } finally {
+        await cliClient.close();
+      }
+    });
+
+    it('re-tags forks by the forking surface and widens the parent project for desktop sessions', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, originSurface: 'cli' });
+      const cliSession = await cliClient.createSession({ workDir });
+      const cliProject = (await cliClient.engineAccessor.get(IProjectService).list())[0]!;
+      expect(cliProject).toMatchObject({ origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+      await cliClient.close();
+
+      const desktopClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, originSurface: 'desktop' });
+      let desktopForkId: string;
+      try {
+        const forked = await desktopClient.forkSession({ id: cliSession.id });
+        desktopForkId = forked.id;
+        const forkedState = await readStateJson(homeDir, forked.id);
+        expect(forkedState['origin']).toBe('desktop');
+        expect(forkedState['visibility']).toBeUndefined();
+        const forkedLine = (await readIndexLines(homeDir)).find((entry) => entry['sessionId'] === forked.id);
+        expect(forkedLine?.['origin']).toBe('desktop');
+        expect(forkedLine?.['visibility']).toBeUndefined();
+
+        const widenedProject = await desktopClient.engineAccessor.get(IProjectService).get(cliProject.id);
+        expect(widenedProject?.origin).toBe('cli');
+        expect(widenedProject?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+      } finally {
+        await desktopClient.close();
+      }
+
+      const cliAgain = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, originSurface: 'cli' });
+      try {
+        const forkedByCli = await cliAgain.forkSession({ id: desktopForkId });
+        expect(await readStateJson(homeDir, forkedByCli.id)).toMatchObject({
+          origin: 'cli',
+          visibility: ['cli', 'vscode', 'acp'],
+        });
+      } finally {
+        await cliAgain.close();
+      }
+    });
+  });
+
   it('forwards process-stop authorization through harness and session capability installs', async () => {
     const status = {
       id: 'kimi-cu' as const,

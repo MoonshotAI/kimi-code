@@ -18,6 +18,7 @@ import {
   StorageErrors,
 } from '#/persistence/interface/storage';
 import { watch } from '#human/utils/watch';
+import { parseSurface, parseVisibility } from '#/app/surface/surface';
 
 import type { Project } from './project';
 import {
@@ -111,6 +112,16 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
         merged['kind'] = ws.kind;
         merged['created_at'] = new Date(ws.createdAt).toISOString();
         merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
+        if (ws.origin !== undefined) {
+          merged['origin'] = ws.origin;
+        } else {
+          delete merged['origin'];
+        }
+        if (ws.visibility !== undefined) {
+          merged['visibility'] = [...ws.visibility];
+        } else {
+          delete merged['visibility'];
+        }
         record[ws.id] = merged as unknown as PersistedProjectEntry;
       }
       const nextFile: PersistedProjectsFile = {
@@ -264,6 +275,8 @@ function parseProjectsDocument(value: unknown): {
       additionalDirs: entry.additional_dirs ?? [],
       createdAt: parseTime(entry.created_at, now),
       lastOpenedAt: parseTime(entry.last_opened_at, now),
+      origin: parseSurface((rawEntry as Record<string, unknown>)['origin']),
+      visibility: parseVisibility((rawEntry as Record<string, unknown>)['visibility']),
     });
   }
   return {

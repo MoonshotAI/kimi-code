@@ -1,4 +1,5 @@
 import { encodeWorkDirKey, isWorkDirKey, sameDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
+import { parseSurface, parseVisibility, type Surface } from '#/app/surface/surface';
 import type { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 
@@ -20,6 +21,8 @@ export interface SessionIndexLine {
   readonly sessionDir: string;
   readonly workDir: string;
   readonly projectRoot?: string;
+  readonly origin?: Surface;
+  readonly visibility?: readonly Surface[];
 }
 
 export function sessionIndexLine(session: Omit<SessionIndexLine, 'projectRoot'>, projectRoot: string): SessionIndexLine {
@@ -236,11 +239,15 @@ export function parseSessionIndexLine(line: string): SessionIndexLine | undefine
     ) {
       return undefined;
     }
+    const origin = parseSurface((entry as Record<string, unknown>)['origin']);
+    const visibility = parseVisibility((entry as Record<string, unknown>)['visibility']);
     return {
       sessionId: entry.sessionId,
       sessionDir: entry.sessionDir,
       workDir: entry.workDir,
       ...(typeof entry.projectRoot === 'string' ? { projectRoot: entry.projectRoot } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(visibility !== undefined ? { visibility } : {}),
     };
   } catch {
     return undefined;

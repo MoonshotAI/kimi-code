@@ -66,6 +66,7 @@ export async function startDesktopServer(
       webAssetsDir: opts.webAssetsDir,
       env: { ...process.env },
       serverVersion: __KIMI_CORE_VERSION__,
+      originSurface: 'desktop',
       hostIdentity: {
         ...host.identity,
         displayName: DESKTOP_DISPLAY_NAME,

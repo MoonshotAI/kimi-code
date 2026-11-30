@@ -69,6 +69,7 @@ export class KimiRuntime {
           platform: "kimi_code_vscode",
         },
         uiMode: "vscode",
+        originSurface: "vscode",
         telemetry: {
           track,
           withContext: withTelemetryContext,

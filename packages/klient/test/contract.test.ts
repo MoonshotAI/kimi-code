@@ -4,6 +4,7 @@ import { pluginManifestSchema } from '../src/contract/global/plugins.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
+import { sessionMetaSchema, sessionMetaPatchSchema } from '../src/contract/session/metadata.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
 
@@ -104,5 +105,30 @@ describe('prompt contract validation', () => {
 
   it('accepts a non-empty caller-chosen promptId', () => {
     expect(promptPayloadSchema.safeParse({ input: [], promptId: 'submission-1' }).success).toBe(true);
+  });
+});
+
+describe('surface tag contract validation', () => {
+  it('preserves origin and visibility on session metadata reads', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 2,
+      archived: false,
+      origin: 'acp',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ origin: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+  });
+
+  it('strips origin and visibility from external metadata patches', () => {
+    const parsed = sessionMetaPatchSchema.safeParse({
+      title: 'renamed',
+      origin: 'desktop',
+      visibility: ['desktop'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ title: 'renamed' });
   });
 });

@@ -1,5 +1,6 @@
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Surface } from '#/app/surface/surface';
 
 export interface AgentMeta {
   readonly homedir?: string;
@@ -31,9 +32,11 @@ export interface SessionMeta {
   readonly agents?: Readonly<Record<string, AgentMeta>>;
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  readonly origin?: Surface;
+  readonly visibility?: readonly Surface[];
 }
 
-export type SessionMetaPatch = Partial<Omit<SessionMeta, 'id' | 'createdAt'>>;
+export type SessionMetaPatch = Partial<Omit<SessionMeta, 'id' | 'createdAt' | 'origin' | 'visibility'>>;
 
 export interface SessionMetadataChangedEvent {
   readonly changed: readonly (keyof SessionMeta)[];

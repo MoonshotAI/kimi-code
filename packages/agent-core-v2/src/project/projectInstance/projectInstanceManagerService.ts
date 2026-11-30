@@ -293,6 +293,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           this.environments,
           input.trust,
           input.acquireWorkdir,
+          this.projects,
           input.onDispose,
         ),
       },

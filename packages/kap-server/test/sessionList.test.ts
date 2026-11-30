@@ -188,6 +188,9 @@ const workspaceStub: IProjectService = {
   setPrimary: async () => {
     throw new Error('not used in these tests');
   },
+  widenVisibility: async () => {
+    throw new Error('not used in these tests');
+  },
   readProjectConfigDirs: async () => [],
   delete: async () => {},
 };

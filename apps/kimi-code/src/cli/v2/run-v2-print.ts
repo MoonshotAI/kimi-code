@@ -142,6 +142,7 @@ export async function runV2Print(
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
+    originSurface: 'cli',
     nonInteractive: true,
     ...launchPaths,
   });

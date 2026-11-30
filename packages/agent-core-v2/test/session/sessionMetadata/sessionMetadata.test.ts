@@ -7,6 +7,7 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
@@ -26,6 +27,7 @@ import { InMemorySessionLockService } from '#/persistence/backends/memory/sessio
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
 const META_SCOPE = 'sessions/wd_test/s1/session-meta';
@@ -76,6 +78,7 @@ describe('SessionMetadata', () => {
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
@@ -135,6 +138,40 @@ describe('SessionMetadata', () => {
     await drained;
 
     expect(order).toEqual(['written', 'drained']);
+  });
+
+  it('writes surface origin and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { originSurface: 'vscode' }));
+    const meta = ix.get(ISessionMetadata);
+    expect(await meta.read()).toMatchObject({
+      origin: 'vscode',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({
+      origin: 'vscode',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+  });
+
+  it('does not backfill surface tags when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { originSurface: 'cli' }));
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      archived: false,
+      agents: {},
+      custom: {},
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.update({ title: 'legacy' });
+    const read = await meta.read();
+    expect(read.origin).toBeUndefined();
+    expect(read.visibility).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.origin).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
   });
 
   it('retains the host cwd in metadata and the read model for a remote session', async () => {

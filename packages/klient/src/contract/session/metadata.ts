@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { noResult } from '../helpers.js';
+import { noResult, surfaceSchema } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const agentMetaSchema = z.object({
@@ -29,6 +29,8 @@ export const sessionMetaSchema = z.object({
   agents: z.record(z.string(), agentMetaSchema).optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
+  origin: surfaceSchema.optional(),
+  visibility: z.array(surfaceSchema).optional(),
 });
 
 export const sessionMetaPatchSchema = z.object({
@@ -65,6 +67,8 @@ export const sessionMetaKeySchema = z.enum([
   'agents',
   'custom',
   'lastTurnReason',
+  'origin',
+  'visibility',
 ]);
 
 export const sessionMetadataChangedEventSchema = z.object({

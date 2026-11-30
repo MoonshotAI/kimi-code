@@ -7,6 +7,8 @@ import { Error2, ErrorCodes } from '#/errors';
 import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { initialSurfaceTags, parseSurface, parseVisibility } from '#/app/surface/surface';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -71,6 +73,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ISessionIndexMirror private readonly mirror: ISessionIndexMirror,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     super();
     this._register({
@@ -259,6 +262,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           archivedAt: this.data.archivedAt,
           custom: this.data.custom,
           lastTurnReason: this.data.lastTurnReason,
+          origin: this.data.origin,
+          visibility: this.data.visibility,
         }),
       );
     } catch (error) {
@@ -299,6 +304,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
+      ...initialSurfaceTags(this.bootstrap.originSurface),
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
@@ -354,6 +360,8 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
+    origin: parseSurface(clean.origin),
+    visibility: parseVisibility(clean.visibility),
   };
 }
 

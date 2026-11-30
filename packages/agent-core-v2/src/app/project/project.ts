@@ -1,4 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Surface } from '#/app/surface/surface';
 
 import type { ImplicitDecision } from './implicitProject';
 
@@ -12,6 +13,8 @@ export interface Project {
   readonly additionalDirs: readonly string[];
   readonly createdAt: number;
   readonly lastOpenedAt: number;
+  readonly origin?: Surface;
+  readonly visibility?: readonly Surface[];
 }
 
 export interface ProjectCreate {
@@ -40,6 +43,7 @@ export interface IProjectService {
   touch(id: string): Promise<Project | undefined>;
   update(id: string, patch: ProjectUpdate): Promise<Project | undefined>;
   setPrimary(id: string, path: string): Promise<Project | undefined>;
+  widenVisibility(id: string, surfaces: readonly Surface[]): Promise<Project | undefined>;
   readProjectConfigDirs(root: string): Promise<readonly string[]>;
   delete(id: string): Promise<void>;
 }

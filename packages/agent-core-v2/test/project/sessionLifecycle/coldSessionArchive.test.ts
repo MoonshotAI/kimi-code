@@ -157,6 +157,38 @@ describe('setSessionArchivedBatch', () => {
     expect(typeof recorded[0]?.archivedAt).toBe('number');
   });
 
+  it('preserves origin and visibility tags when archiving a cold session', async () => {
+    const recorded: SessionSummary[] = [];
+    const written: SessionMeta[] = [];
+    const outcomes = await setSessionArchivedBatch(
+      coldPathAccessor({
+        storeGet: async () => ({
+          id: 's1',
+          createdAt: 1,
+          updatedAt: 9,
+          archived: false,
+          origin: 'cli',
+          visibility: ['cli', 'vscode', 'acp'],
+        }),
+        onMirrorRecord: (r) => recorded.push(r),
+        onStoreSet: (_scope, _key, value) => written.push(value as SessionMeta),
+      }),
+      ['s1'],
+      true,
+    );
+    expect(outcomes).toEqual([{ id: 's1', ok: true }]);
+    expect(recorded[0]).toMatchObject({
+      archived: true,
+      origin: 'cli',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    expect(written[0]).toMatchObject({
+      archived: true,
+      origin: 'cli',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+  });
+
   it('normalizes legacy v1 metadata before persisting and mirroring', async () => {
     const recorded: SessionSummary[] = [];
     const written: unknown[] = [];

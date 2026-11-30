@@ -886,6 +886,8 @@ export interface SessionStateSnapshot {
     }>>;
     readonly custom?: Record<string, unknown>;
     readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+    readonly origin?: 'cli' | 'vscode' | 'acp' | 'desktop';
+    readonly visibility?: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[];
   } | undefined;
   // src/session/sessionToolPolicy/sessionToolPolicyService.ts
   'sessionToolPolicy.state': /* SessionToolPolicyState — packages/agent-core-v2/src/session/sessionToolPolicy/sessionToolPolicyService.ts */ {

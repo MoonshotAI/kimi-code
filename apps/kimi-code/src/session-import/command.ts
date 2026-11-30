@@ -30,6 +30,7 @@ export async function runImportSessionsCommand(): Promise<number> {
   const harness = createKimiHarness({
     homeDir: createCliTelemetryBootstrap().homeDir,
     identity: createKimiCodeHostIdentity(),
+    originSurface: 'cli',
     telemetry,
   });
   try {

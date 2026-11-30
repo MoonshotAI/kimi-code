@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { maybe, noResult } from '../helpers.js';
+import { maybe, noResult, surfaceSchema } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const workspaceSchema = z.object({
@@ -11,6 +11,8 @@ export const workspaceSchema = z.object({
   additionalDirs: z.array(z.string()),
   createdAt: z.number(),
   lastOpenedAt: z.number(),
+  origin: surfaceSchema.optional(),
+  visibility: z.array(surfaceSchema).optional(),
 });
 
 export const workspaceUpdateSchema = z.object({

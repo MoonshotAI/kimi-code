@@ -15,6 +15,7 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { initialSurfaceTags, type Surface, type SurfaceTags } from '#/app/surface/surface';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -104,7 +105,7 @@ export class ProjectService implements IProjectService {
         ws =
           existing !== undefined
             ? { ...existing, lastOpenedAt: now }
-            : implicitEntry(decision.id, decision.root, now);
+            : implicitEntry(decision.id, decision.root, now, initialSurfaceTags(this.bootstrap.originSurface));
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
         return {
@@ -140,11 +141,12 @@ export class ProjectService implements IProjectService {
           revived = existing;
           return catalog;
         }
+        const bucket = !isWorkDirKey(id) ? undefined : (await this.bucketRoots()).get(id);
         const root = !isWorkDirKey(id)
           ? undefined
           : encodeWorkDirKey(workDir) === id
             ? workDir
-            : (await this.bucketRoots()).get(id);
+            : bucket?.root;
         if (root === undefined) {
           throw new Error2(
             ErrorCodes.WORKSPACE_NOT_FOUND,
@@ -154,7 +156,7 @@ export class ProjectService implements IProjectService {
           );
         }
         const now = Date.now();
-        revived = implicitEntry(id, root, now);
+        revived = implicitEntry(id, root, now, bucket ?? {});
         created = true;
         return {
           workspaces: [...catalog.workspaces, revived],
@@ -207,6 +209,7 @@ export class ProjectService implements IProjectService {
           additionalDirs,
           createdAt: now,
           lastOpenedAt: now,
+          ...initialSurfaceTags(this.bootstrap.originSurface),
         };
         const idempotencyKeys = { ...catalog.idempotencyKeys };
         if (input.idempotencyKey !== undefined) idempotencyKeys[input.idempotencyKey] = ws.id;
@@ -343,6 +346,29 @@ export class ProjectService implements IProjectService {
     });
   }
 
+  widenVisibility(id: string, surfaces: readonly Surface[]): Promise<Project | undefined> {
+    return this.runExclusive(async () => {
+      await this.ensureMerged();
+      let updated: Project | undefined;
+      await this.store.update((catalog) => {
+        const existing = catalog.workspaces.find((ws) => ws.id === id);
+        if (existing === undefined || existing.visibility === undefined) return catalog;
+        const merged = [...new Set([...existing.visibility, ...surfaces])];
+        if (merged.length === existing.visibility.length) return catalog;
+        updated = { ...existing, visibility: merged };
+        return {
+          workspaces: catalog.workspaces.map((ws) => (ws.id === id ? updated! : ws)),
+          deletedIds: catalog.deletedIds,
+          idempotencyKeys: catalog.idempotencyKeys,
+        };
+      });
+      if (updated !== undefined) {
+        this.event.publish(new ProjectUpdated({ payload: { workspace: updated } }));
+      }
+      return updated;
+    });
+  }
+
   delete(id: string): Promise<void> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
@@ -451,9 +477,9 @@ export class ProjectService implements IProjectService {
   ): Promise<boolean> {
     let changed = false;
     const now = Date.now();
-    for (const [id, root] of await this.bucketRoots()) {
+    for (const [id, bucket] of await this.bucketRoots()) {
       if (byId.has(id) || deletedIds.has(id)) continue;
-      byId.set(id, implicitEntry(id, root, now));
+      byId.set(id, implicitEntry(id, bucket.root, now, bucket));
       changed = true;
     }
     return changed;
@@ -463,25 +489,30 @@ export class ProjectService implements IProjectService {
     const result = new Map<string, Project>();
     const now = Date.now();
     const seenRootKeys = new Set<string>();
-    for (const [id, root] of await this.bucketRoots()) {
-      const rootKey = workspaceRootKey(root);
+    for (const [id, bucket] of await this.bucketRoots()) {
+      const rootKey = workspaceRootKey(bucket.root);
       if (seenRootKeys.has(rootKey)) continue;
       seenRootKeys.add(rootKey);
-      result.set(id, implicitEntry(id, root, now));
+      result.set(id, implicitEntry(id, bucket.root, now, bucket));
     }
     return result;
   }
 
-  private async bucketRoots(): Promise<Map<string, string>> {
-    const roots = new Map<string, string>();
+  private async bucketRoots(): Promise<Map<string, { readonly root: string } & SurfaceTags>> {
+    const roots = new Map<string, { readonly root: string } & SurfaceTags>();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
-      if (roots.has(bucket)) continue;
+      if (roots.get(bucket)?.origin !== undefined) continue;
       const root = [entry.projectRoot, entry.workDir].find(
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
-      if (root !== undefined) roots.set(bucket, root);
+      if (root === undefined) continue;
+      const tags: SurfaceTags = {
+        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+        ...(entry.visibility !== undefined ? { visibility: entry.visibility } : {}),
+      };
+      if (!roots.has(bucket) || tags.origin !== undefined) roots.set(bucket, { root, ...tags });
     }
     return roots;
   }
@@ -597,7 +628,7 @@ export class ProjectService implements IProjectService {
   }
 }
 
-function implicitEntry(id: string, root: string, now: number): Project {
+function implicitEntry(id: string, root: string, now: number, tags: SurfaceTags = {}): Project {
   return {
     id,
     root,
@@ -606,6 +637,8 @@ function implicitEntry(id: string, root: string, now: number): Project {
     additionalDirs: [],
     createdAt: now,
     lastOpenedAt: now,
+    ...(tags.origin !== undefined ? { origin: tags.origin } : {}),
+    ...(tags.visibility !== undefined ? { visibility: tags.visibility } : {}),
   };
 }
 
