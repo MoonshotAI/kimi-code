@@ -58,6 +58,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { liveComposerEditorFor, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
 
@@ -149,6 +150,7 @@ beforeEach(() => {
   currentSid = `sess-inline-${++sessionSeq}`;
   clientState.activeSessionId!.value = currentSid;
   clientState.skills!.value = [...SKILLS];
+  initClientApi({} as never);
   host = document.createElement('div');
   document.body.append(host);
   mountComposer();
@@ -160,6 +162,7 @@ afterEach(() => {
   host.remove();
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
   vi.unstubAllGlobals();
+  resetClientApi();
 });
 
 describe('Composer inline slash menu', () => {
