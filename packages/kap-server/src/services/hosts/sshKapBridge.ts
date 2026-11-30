@@ -181,38 +181,55 @@ function createProcessStream(child: ChildProcess, initial: Buffer): Duplex {
     });
   }
   source.pause();
+  const onData = (chunk: Buffer): void => {
+    if (!stream.push(chunk)) source.pause();
+  };
+  const onEnd = (): void => {
+    stream.push(null);
+  };
+  const onSourceError = (error: Error): void => {
+    stream.destroy(error);
+  };
+  const onSinkError = (error: Error): void => {
+    stream.destroy(error);
+  };
+  const onChildClose = (): void => {
+    stream.destroy();
+  };
   const stream = new Duplex({
     read() {
       source.resume();
     },
     write(chunk, encoding, callback) {
-      if (sink.destroyed) {
+      if (sink.destroyed || !sink.writable) {
         callback(new Error('SSH stdin is closed'));
         return;
       }
       sink.write(chunk, encoding, callback);
     },
   });
-  source.on('data', (chunk: Buffer) => {
-    if (!stream.push(chunk)) source.pause();
-  });
+  source.on('data', onData);
   if (source.readableEnded) {
     stream.push(null);
   } else {
-    source.once('end', () => {
-      stream.push(null);
-    });
+    source.once('end', onEnd);
   }
-  source.once('error', (error) => {
-    stream.destroy(error);
+  source.on('error', onSourceError);
+  source.once('close', () => {
+    source.off('error', onSourceError);
   });
-  sink.once('error', (error) => {
-    stream.destroy(error);
+  sink.on('error', onSinkError);
+  sink.once('close', () => {
+    sink.off('error', onSinkError);
   });
-  stream.once('error', () => {
-    child.kill();
+  child.once('close', onChildClose);
+  stream.on('error', () => {
+    if (!child.killed && child.exitCode === null && child.signalCode === null) child.kill();
   });
   stream.once('close', () => {
+    child.off('close', onChildClose);
+    source.off('data', onData);
+    source.off('end', onEnd);
     source.destroy();
     sink.destroy();
   });
