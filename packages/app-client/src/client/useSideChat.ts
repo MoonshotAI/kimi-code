@@ -82,7 +82,7 @@ export interface SideChatOpenResult {
 }
 
 export interface UseSideChatDeps {
-  api: KimiWebApi;
+  api: () => KimiWebApi;
   conversations: ConversationPool;
   pushOperationFailure: (
     operation: string,
@@ -250,8 +250,8 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     return target ? sideChatRunningOf(target.agentId) : false;
   });
 
-  const getSideChatSessionMediaUrl = (sessionId: string, fileId: string): string => api.getSessionMediaUrl(sessionId, fileId);
-  const getSideChatFileUrl = (fileId: string): string => api.getFileUrl(fileId);
+  const getSideChatSessionMediaUrl = (sessionId: string, fileId: string): string => api().getSessionMediaUrl(sessionId, fileId);
+  const getSideChatFileUrl = (fileId: string): string => api().getFileUrl(fileId);
 
   const projectors = new Map<string, ConversationProjector>();
 
@@ -335,7 +335,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     const generation = clearGeneration(parent);
     let agentId: string;
     try {
-      ({ agentId } = await api.startBtw(parent));
+      ({ agentId } = await api().startBtw(parent));
     } catch (err) {
       pushOperationFailure('openSideChat', err, { sessionId: parent });
       return { target: null, sent: false };
@@ -393,7 +393,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     ]);
     adjustSubmitting(sid, agentId, 1);
     try {
-      const result = await submitWithNetworkRetry(() => api.submitPrompt(sid, {
+      const result = await submitWithNetworkRetry(() => api().submitPrompt(sid, {
         promptId,
         content,
         ...(metadata === undefined ? {} : { metadata }),
@@ -454,7 +454,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       closeRetryTimers.delete(key);
     }
     inFlightCloseRequests.add(key);
-    void submitWithNetworkRetry(() => api.closeAgent(sessionId, agentId))
+    void submitWithNetworkRetry(() => api().closeAgent(sessionId, agentId))
       .then(() => {
         clearCloseRetry(key);
         removePendingCloses([key]);
@@ -587,7 +587,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     if (!parent || !agentId) return false;
     if (!sideChatRunningOf(agentId) && !sideChatSendingOf(agentId)) return false;
     try {
-      const result = await api.cancelSession(parent, { agentId });
+      const result = await api().cancelSession(parent, { agentId });
       return result.cancelled;
     } catch (err) {
       pushOperationFailure('cancelSideChat', err, { sessionId: parent });

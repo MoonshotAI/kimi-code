@@ -1,10 +1,10 @@
 
+import { getClientApi } from '../client/api';
 import { ref, toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppApprovalRequest, AppQuestionRequest, ApprovalDecision, ApprovalResponse, QuestionResponse } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
-import { getKimiWebApi } from '../client/deps';
 import { clientPinia } from './pinia';
 import { sessionsStore } from './sessions';
 
@@ -96,7 +96,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     pendingApprovalActions.value[approvalId] = true;
     (answeredApprovalsBySession.value[sid] ??= {})[approvalId] = true;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const fullResponse: ApprovalResponse = {
         decision: response.decision,
         scope: response.scope,
@@ -126,7 +126,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     if (pendingQuestionActions.value[questionId]) return;
     pendingQuestionActions.value[questionId] = 'answer';
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       await api.respondQuestion(sid, questionId, response);
       removePendingQuestion(sid, questionId);
     } catch (err) {
@@ -146,7 +146,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     if (pendingQuestionActions.value[questionId]) return;
     pendingQuestionActions.value[questionId] = 'dismiss';
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       await api.dismissQuestion(sid, questionId);
       removePendingQuestion(sid, questionId);
     } catch (err) {

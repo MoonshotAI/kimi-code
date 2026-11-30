@@ -71,8 +71,8 @@ import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, 
 import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
-import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
-import type { IconName } from '@moonshot-ai/app-client/icons';
+import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import {
   commitLevel,
@@ -133,7 +133,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -156,6 +156,7 @@ import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
 import ModelQuickMenu from './ModelQuickMenu.vue';
+import ModelQuickSheet from './ModelQuickSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 
 const props = defineProps<{
@@ -548,7 +549,7 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
     const current = composerAttachmentStore.entry(destinationScope, entry.attId);
     return current?.key === adopted.key && current.uploading === true ? current : undefined;
   };
-  void getKimiWebApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
+  void getClientApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
     .then((blob) => {
       if (!isCurrent() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
@@ -1310,7 +1311,7 @@ function insertFileAttachment(
 const browserScreenshotRecovery = new BrowserScreenshotRecovery(composerAttachmentStore);
 
 function readRemoteBrowserScreenshot(source: { sessionId: string; fileId: string }, signal: AbortSignal): Promise<Blob> {
-  return getKimiWebApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
+  return getClientApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
 }
 
 function recoverBrowserScreenshot(attId: string, retry = false): Promise<boolean> {
@@ -1381,7 +1382,7 @@ function scheduleRemintRetry(inflightKey: string, destinationScope: string): voi
 
 function remintMediaPreviews(): void {
   if (editor === null) return;
-  const api = getKimiWebApi();
+  const api = getClientApi();
   const destinationSid = scopeId.value;
   const destinationScope = attachmentScope(destinationSid);
   const activeIds = new Set(attachmentInventoryState.value.activeIds);
@@ -1581,7 +1582,7 @@ const {
   handleDrop,
   adoptStoredDrafts,
 } = useAttachmentUpload({
-  api: getKimiWebApi(),
+  api: getClientApi(),
   uploadImage: () => uploadImage,
   sessionId: () => scopeId.value,
   windowDrop: () => !isSideChat.value,
@@ -2402,11 +2403,13 @@ function toggleDropdown(targetSid?: string): void {
   if (opening) prepareModelMenu(targetSid);
   dropdownOpen.value = opening;
   if (opening) {
-    updateModelMenuPosition();
+    if (!isMobile.value) {
+      updateModelMenuPosition();
+      document.addEventListener('click', onDocClick, true);
+    }
     permDropdownOpen.value = false;
     ctxCardOpen.value = false;
     addMenuOpen.value = false;
-    document.addEventListener('click', onDocClick, true);
   } else if (!hasAnyToolbarMenuOpen()) {
     document.removeEventListener('click', onDocClick, true);
   }
@@ -2647,7 +2650,7 @@ async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   ctxLoading.value = true;
   ctxError.value = '';
   try {
-    const next = await getKimiWebApi().getSessionContextSummary(sid, undefined, options);
+    const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
     if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
     ctxSnapshot.value = next;
   } catch (err) {
@@ -3011,6 +3014,7 @@ const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
+let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
 const menuModel = computed(() =>
@@ -3051,6 +3055,7 @@ function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
   menuOpenedSessionId = sessionId.value;
   menuTargetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
+  menuOpenedInSheet = isMobile.value;
   discardMenuDraftOnClose = false;
   const isBackgroundTarget =
     menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
@@ -3258,7 +3263,7 @@ function clampCtxCardToViewport(): void {
 }
 
 function onViewportResize(): void {
-  closeDropdown();
+  if (!isMobile.value) closeDropdown();
   closePermDropdown();
   closeCtxCard();
 }
@@ -3289,7 +3294,7 @@ watch(ctxCardOpen, async (open) => {
 });
 
 watch(dropdownOpen, async (open) => {
-  if (!open) return;
+  if (!open || isMobile.value) return;
   updateModelMenuPosition();
   await nextTick();
   modelDropdownRef.value?.el?.focus();
@@ -3315,7 +3320,7 @@ watch(
     fontScale,
   ],
   () => {
-    if (dropdownOpen.value) void nextTick(clampModelMenuToViewport);
+    if (dropdownOpen.value && !isMobile.value) void nextTick(clampModelMenuToViewport);
     if (permDropdownOpen.value) void nextTick(clampPermissionMenuToViewport);
   },
 );
@@ -3350,7 +3355,7 @@ watch(permDropdownOpen, open => { if (!open) nativePermissionMenu?.close(); });
 watch(dropdownOpen, (open, wasOpen) => {
   if (open) return;
   nativeModelMenu?.close();
-  if (wasOpen && (!nativeModelMenu?.available || isMobile.value)) commitModelMenuDraft();
+  if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
 });
 watch(() => status.value?.modelId, (modelId) => {
   if (!dropdownOpen.value) menuDraftModelId.value = modelId;
@@ -3648,7 +3653,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             type="button"
             class="model-pill"
             :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            aria-haspopup="menu"
+            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
             :aria-expanded="dropdownOpen"
             :aria-label="modelPillCollapsed ? modelIconLabel : undefined"
             @click.stop="toggleDropdown()"
@@ -3667,7 +3672,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             type="button"
             class="model-pill"
             :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            aria-haspopup="menu"
+            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
             :aria-expanded="dropdownOpen"
             :aria-label="modelPillCollapsed ? t('login.pickModelAction') : undefined"
             @click.stop="toggleDropdown()"
@@ -3741,7 +3746,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
         <Transition name="ui-menu-pop">
           <ModelQuickMenu
-            v-if="dropdownOpen && status && (!nativeModelMenu?.available || isMobile)"
+            v-if="dropdownOpen && status && !nativeModelMenu?.available && !isMobile"
             ref="modelDropdownRef"
             class="model-dropdown"
             :style="modelMenuStyle"
@@ -3827,6 +3832,18 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     </div>
   </div>
 
+  <Teleport to="body">
+    <ModelQuickSheet
+      v-if="status && isMobile"
+      :model-value="dropdownOpen"
+      :payload="() => quickModelMenuPayload"
+      @update:model-value="(open) => { if (!open) closeDropdown(); }"
+      @select-model="(modelId, effort, fromSearch) => onQuickModelAction({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) })"
+      @select-effort="(effort) => onQuickModelAction({ type: 'select-effort', effort })"
+      @select-provider="(providerId) => onQuickModelAction({ type: 'select-provider', providerId })"
+      @dismiss="dismissModelMenu"
+    />
+  </Teleport>
   <!-- Mobile menu sheets: the slash / mention / add popups as grab-handle
        bottom sheets (the inline popups' viewport clamp is unreliable under
        the iOS software keyboard). Teleported to <body> — the composer card's
