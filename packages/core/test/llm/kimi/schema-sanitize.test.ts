@@ -984,6 +984,48 @@ describe('sanitizeMcpSchema — conditional and negation schemas', () => {
       { type: 'integer', enum: [0, 1] },
     ]);
   });
+
+  it('keeps empty and annotation-only root schemas object-compatible', () => {
+    expect(normalizeKimiToolSchema({})).toEqual({});
+    expect(normalizeKimiToolSchema({ description: 'no arguments' })).toEqual({
+      description: 'no arguments',
+    });
+  });
+
+  it('normalizes propertyNames, contentSchema, unevaluatedProperties, unevaluatedItems, and retained $defs', () => {
+    const schema = {
+      type: 'object',
+      propertyNames: { enum: ['a', 'b'] },
+      unevaluatedProperties: { enum: [1, 2] },
+      properties: {
+        anchored: { $ref: '#myAnchor' },
+        encoded: { type: 'string', contentSchema: { properties: { k: { enum: ['v'] } } } },
+        list: { type: 'array', unevaluatedItems: { enum: [true, false] } },
+      },
+      $defs: {
+        AnchoredTuple: {
+          $anchor: 'myAnchor',
+          type: 'array',
+          items: [{ enum: ['x'] }, { enum: [1] }],
+        },
+      },
+    };
+    const result = normalizeKimiToolSchema(schema);
+    expect((result['propertyNames'] as Schema)['type']).toBe('string');
+    expect((result['unevaluatedProperties'] as Schema)['type']).toBe('integer');
+    const encoded = prop(result, 'encoded');
+    expect((encoded['contentSchema'] as Schema)['type']).toBe('object');
+    const list = prop(result, 'list');
+    expect((list['unevaluatedItems'] as Schema)['type']).toBe('boolean');
+    const defs = result['$defs'] as Record<string, Schema>;
+    const anchoredDef = defs['AnchoredTuple']!;
+    expect(anchoredDef['items']).toEqual({
+      anyOf: [
+        { type: 'string', enum: ['x'] },
+        { type: 'integer', enum: [1] },
+      ],
+    });
+  });
 });
 
 

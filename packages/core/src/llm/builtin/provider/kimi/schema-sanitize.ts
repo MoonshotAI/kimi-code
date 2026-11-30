@@ -484,7 +484,7 @@ function intersectParentTypesWithUnions(record: JsonRecord, allowedTypes: Set<st
   }
 }
 
-function normalizeProperty(node: Json): void {
+function normalizeProperty(node: Json, isRoot = false): void {
   if (typeof node !== 'object' || node === null || Array.isArray(node)) return;
   const record = node as JsonRecord;
 
@@ -520,7 +520,7 @@ function normalizeProperty(node: Json): void {
     record['enum'] = filtered;
   }
 
-  if (!('type' in record) && !COMBINATOR_KEYS.some((key) => key in record)) {
+  if (!isRoot && !('type' in record) && !COMBINATOR_KEYS.some((key) => key in record)) {
     const enumValues = record['enum'];
     if (Array.isArray(enumValues) && enumValues.length > 0) {
       const types = new Set(enumValues.map((v) => jsonTypeOf(v)));
@@ -610,14 +610,30 @@ function recurseSchema(node: Json): void {
     normalizeProperty(additional);
   }
 
-  for (const key of ['not', 'if', 'then', 'else', 'contains'] as const) {
+  for (const key of [
+    'not',
+    'if',
+    'then',
+    'else',
+    'contains',
+    'propertyNames',
+    'contentSchema',
+    'unevaluatedProperties',
+    'unevaluatedItems',
+  ] as const) {
     const child = record[key];
     if (typeof child === 'object' && child !== null && !Array.isArray(child)) {
       normalizeProperty(child);
     }
   }
 
-  for (const key of ['patternProperties', 'dependentSchemas', 'dependencies'] as const) {
+  for (const key of [
+    'patternProperties',
+    'dependentSchemas',
+    'dependencies',
+    '$defs',
+    'definitions',
+  ] as const) {
     const map = record[key];
     if (typeof map === 'object' && map !== null && !Array.isArray(map)) {
       for (const value of Object.values(map as JsonRecord)) {
@@ -651,6 +667,6 @@ export function sanitizeMcpSchema(schema: unknown): Record<string, unknown> {
   }
   const dereffed = derefJsonSchema(schema as JsonRecord);
   const cloned = structuredClone(dereffed);
-  normalizeProperty(cloned);
+  normalizeProperty(cloned, true);
   return cloned;
 }
