@@ -66,6 +66,7 @@ export const STORAGE_KEYS = {
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   sessionMentions: 'kimi-web.session-mentions',
+  sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
   quotaAutoResume: 'kimi-web.quota-auto-resume',
   quotaAutoResumeConsumed: 'kimi-web.quota-auto-resume-consumed',
   quotaAutoResumePending: 'kimi-web.quota-auto-resume-pending',

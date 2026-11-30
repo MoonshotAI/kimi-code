@@ -913,7 +913,16 @@ function armLoadedQuotaFailures(preferredSessionId?: string): void {
   }
 }
 
+const REMOTE_QUOTA_OPT_IN_ARM_DELAY_MS = 200;
+let remoteQuotaOptInTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelRemoteQuotaOptInArm(): void {
+  if (remoteQuotaOptInTimer !== undefined) clearTimeout(remoteQuotaOptInTimer);
+  remoteQuotaOptInTimer = undefined;
+}
+
 function setQuotaAutoContinuePreference(enabled: boolean, preferredSessionId?: string): void {
+  cancelRemoteQuotaOptInArm();
   setQuotaAutoContinueEnabled(enabled);
   if (enabled && quotaAutoResumeEnabled.value) armLoadedQuotaFailures(preferredSessionId);
 }
@@ -947,6 +956,7 @@ function quotaAutoContinueFor(
 
 watch(quotaAutoResumeEnabled, (labOn, prevLabOn) => {
   if (!labOn) {
+    cancelRemoteQuotaOptInArm();
     quotaAutoResumeController.clearAll();
     return;
   }
@@ -954,8 +964,23 @@ watch(quotaAutoResumeEnabled, (labOn, prevLabOn) => {
 });
 
 watch(quotaAutoContinueEnabled, (continueOn) => {
-  if (!continueOn) quotaAutoResumeController.clearAll();
+  if (continueOn) return;
+  cancelRemoteQuotaOptInArm();
+  quotaAutoResumeController.clearAll();
 });
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEYS.quotaAutoContinue) return;
+    cancelRemoteQuotaOptInArm();
+    if (event.newValue === 'false') return;
+    remoteQuotaOptInTimer = setTimeout(() => {
+      remoteQuotaOptInTimer = undefined;
+      if (!quotaAutoResumeEnabled.value || !quotaAutoContinueEnabled.value || quotaAutoResumeController.hasPending()) return;
+      armLoadedQuotaFailures();
+    }, REMOTE_QUOTA_OPT_IN_ARM_DELAY_MS);
+  });
+}
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();
@@ -1180,6 +1205,9 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
         title: warning.domain ?? 'config',
         message: warning.message,
       });
+    }
+    if (event.changedFields.length === 0 || event.changedFields.includes('experimental')) {
+      void configStore().refreshServerMeta();
     }
     void authStore().checkAuth();
   }

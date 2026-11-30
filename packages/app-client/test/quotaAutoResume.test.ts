@@ -1294,7 +1294,7 @@ describe('quotaAutoContinue card view and preference wiring', () => {
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
-  it('syncs remote opt-in checkbox state without racing the initiating window for the reservation', async () => {
+  it('gives the initiating window a head start on remote opt-in without stealing its reservation', async () => {
     const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
     vi.stubGlobal('window', {
       location: { search: '' },
@@ -1320,15 +1320,62 @@ describe('quotaAutoContinue card view and preference wiring', () => {
     await flushAsync();
     expect(h.useQuotaAutoResume().quotaAutoContinueEnabled.value).toBe(true);
     expect(h.getUsage).not.toHaveBeenCalled();
+
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's2',
+      failedTurnId: 't2',
+      resetAt,
+      updatedAt: BASE_MS,
+    });
+    for (const listener of listeners) {
+      listener({ key: STORAGE_KEYS.quotaAutoResumePending, newValue: globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending) });
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    await flushAsync();
     expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)).toEqual({
       enabled: true,
       resetAt: null,
     });
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!).sessionId).toBe('s2');
+  });
 
-    h.client.setQuotaAutoContinuePreference(true, 's1');
+  it('arms a loaded failed session after a remote opt-in from a window without loaded failures', async () => {
+    const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
+    vi.stubGlobal('window', {
+      location: { search: '' },
+      addEventListener: vi.fn((type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
+        if (type === 'storage') listeners.add(listener);
+      }),
+      removeEventListener: vi.fn(),
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      autoContinue: false,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'true');
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
+    await vi.advanceTimersByTimeAsync(250);
     await flushAsync();
     expect(h.getUsage).toHaveBeenCalledTimes(1);
     expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)?.resetAt).toBe(resetAt);
+
+    h.client.setQuotaAutoContinuePreference(false, 's1');
+    await flushAsync();
+    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'true');
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
+    await flushAsync();
+    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'false');
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'false' });
+    await vi.advanceTimersByTimeAsync(250);
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
   });
 });
 

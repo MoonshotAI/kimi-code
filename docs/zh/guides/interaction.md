@@ -8,11 +8,11 @@ Kimi Code CLI 以交互式 TUI 运行，核心由输入框、对话视图和状�
 
 **退出 CLI**：输入框为空时按 `Ctrl-D`，或空闲状态下连按 `Ctrl-C` 两次，或输入 `/exit`。流式输出期间按 `Ctrl-C` 或 `Esc` 是中断当前轮次，不会退出程序。
 
-## 提示词预测（实验）
+## 提示词预测（Beta）
 
 主 Agent 正常完成轮次后，Kimi Code CLI 可以在空输入框中显示下一条提示词建议。建议通过旁路请求生成，不会自动提交。
 
-启动前设置 `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION=1` 即可启用，也可以在 TUI 中运行 `/experiments` 并启用 `Prompt prediction`。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新轮次或切换会话会清除建议。已取消、失败或阻塞的轮次不会生成建议。
+启动前设置 `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION=1`、在 `config.toml` 的 `[experimental.cli]`（或 `[experimental.desktop]`）下写入 `prompt_prediction = true`，或在 TUI 的 `/lab` 或桌面端和 Web UI 的设置 > 实验室中开启**提示词预测**（或**开启全部 Beta 功能**）即可启用。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新轮次或切换会话会清除建议。已取消、失败或阻塞的轮次不会生成建议。
 
 ## 粘贴图片与视频
 
@@ -74,7 +74,11 @@ Agent 调用会产生副作用的工具（修改文件、执行命令等）时�
 
 ### 三种权限模式
 
-**"Always Ask"**（始终询问，原 Manual）是默认模式：只读操作自动放行，包括 `ls`、`cat`、`rg`、`find`、`git status` 这类能静态确认只读的 shell 命令；修改文件、执行其他命令等操作都会逐一向你确认，适合需要全程掌控每个改动的场景。如需继续逐次确认这些只读命令，可以在[配置文件](../configuration/config-files.md#permission)中为它们添加 `ask` 规则。
+**Always Ask 模式**原称 Manual，是默认模式：只读操作自动放行，修改文件或执行其他命令等操作则会逐一向你确认，适合需要全程掌控每个改动的场景。
+
+::: warning 只读 Shell 命令会自动放行
+Always Ask 模式也会直接运行 `ls`、`cat`、`rg`、`find`、`git status` 这类能静态确认只读的 Shell 命令，不再逐次询问。如需继续逐次确认这些命令，可以在[配置文件](../configuration/config-files.md#permission)中为它们添加 `ask` 规则。
+:::
 
 **"Ask When Needed"**（必要时询问，原 YOLO）用 `/yolo` 开启，自动批准普通工具调用，适合已知安全的批处理任务。敏感操作仍会询问——例如访问 `.env`、SSH 私钥等敏感文件、执行 `shutdown`、`rm -rf` 这类危险命令，或退出 Plan 模式——Agent 也仍可能向你提问。
 
