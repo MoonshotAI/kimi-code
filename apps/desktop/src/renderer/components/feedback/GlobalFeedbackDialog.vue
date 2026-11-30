@@ -12,6 +12,7 @@ import {
   type GlobalFeedbackTarget,
 } from '../../composables/useDesktopFeedback';
 import { trackFeedbackMediaValidation } from '../../lib/feedbackTelemetry';
+import { track } from '../../lib/track';
 import FeedbackGuideLink from './FeedbackGuideLink.vue';
 import GlobalFeedbackMedia from './GlobalFeedbackMedia.vue';
 import { addFeedbackMedia, FEEDBACK_MEDIA_LIMIT, type FeedbackMedia } from './feedbackMedia';
@@ -50,6 +51,12 @@ const busy = computed(() => submission.value.kind === 'submitting');
 const dragDepth = ref(0);
 const mediaErrors = ref<string[]>([]);
 let errorTimer: ReturnType<typeof setTimeout> | undefined;
+let closeTracked = true;
+let submittedFeedbackId: number | undefined;
+
+function dialogHostKind(sessionId?: string): 'local' | 'ssh' | 'none' {
+  return feedback?.hostKind(sessionId) ?? (sessionId === undefined ? 'none' : 'local');
+}
 
 function resetMediaErrors(): void {
   clearTimeout(errorTimer);
@@ -61,7 +68,28 @@ function clearDraft(): void {
   draft.value = blankDraft();
 }
 
+function trackClosed(target: GlobalFeedbackTarget): void {
+  if (closeTracked) return;
+  closeTracked = true;
+  const available = props.supportsSessionUpload ? target.sessionId : undefined;
+  track('global_feedback_dialog', {
+    action: 'closed',
+    source: target.source,
+    outcome: submittedFeedbackId === undefined ? 'abandoned' : 'submitted',
+    category: draft.value.category,
+    has_text: draft.value.description.trim().length > 0,
+    over_limit: overLimit.value,
+    media_count: draft.value.media.length,
+    upload_session: draft.value.uploadSessionId !== undefined && draft.value.uploadSessionId === available,
+    upload_logs: draft.value.includeDiagnostics,
+    ...(submittedFeedbackId === undefined ? {} : { feedback_id: submittedFeedbackId }),
+    ...(target.sessionId === undefined ? {} : { session_id: target.sessionId }),
+    host_kind: dialogHostKind(target.sessionId),
+  });
+}
+
 onBeforeUnmount(() => {
+  if (props.target !== null) trackClosed(props.target);
   resetMediaErrors();
   clearDraft();
 });
@@ -69,9 +97,20 @@ onBeforeUnmount(() => {
 watch([() => props.target, availableSessionId], ([target, sessionId], [previousTarget]) => {
   if (target !== null && draft.value.uploadSessionId !== sessionId) draft.value.uploadSessionId = undefined;
   if (target === previousTarget) return;
+  if (previousTarget) trackClosed(previousTarget);
   guideUrls.value = undefined;
   if (target !== null) {
-    if (!hasDraft.value) draft.value = blankDraft(target.sessionId);
+    const restoredDraft = hasDraft.value;
+    if (!restoredDraft) draft.value = blankDraft(target.sessionId);
+    submittedFeedbackId = undefined;
+    closeTracked = false;
+    track('global_feedback_dialog', {
+      action: 'opened',
+      source: target.source,
+      restored_draft: restoredDraft,
+      ...(target.sessionId === undefined ? {} : { session_id: target.sessionId }),
+      host_kind: dialogHostKind(target.sessionId),
+    });
     guideUrls.value = feedback?.peekForm()?.learn_more_url;
     void feedback?.loadForm().then(config => {
       if (target === props.target && config !== null) guideUrls.value = config.learn_more_url;
@@ -134,7 +173,16 @@ async function submit(): Promise<void> {
   const editing = draft.value;
   const target = props.target;
   const content = editing.description.trim();
-  if (!target || busy.value || !content || overLimit.value || !feedback?.requireLogin()) return;
+  if (!target || busy.value || !content || overLimit.value) return;
+  if (!feedback?.requireLogin()) {
+    track('global_feedback_dialog', {
+      action: 'blocked',
+      source: target.source,
+      ...(target.sessionId === undefined ? {} : { session_id: target.sessionId }),
+      host_kind: dialogHostKind(target.sessionId),
+    });
+    return;
+  }
   const uploadSessionId = editing.uploadSessionId === availableSessionId.value ? editing.uploadSessionId : undefined;
   const attachments = editing.media.map<FeedbackAttachment>(({ file }) => ({ kind: 'media', file }));
   if (uploadSessionId !== undefined) attachments.push({ kind: 'session', sessionId: uploadSessionId });
@@ -152,6 +200,8 @@ async function submit(): Promise<void> {
     if (draft.value !== editing) return;
     submission.value = { kind: 'editing' };
     if (id !== undefined) {
+      submittedFeedbackId = id;
+      trackClosed(target);
       clearDraft();
       emit('close');
     }
