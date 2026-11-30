@@ -45,10 +45,10 @@ describe('detachTask', () => {
     tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1', state: 'completed' }));
     tasksStore().upsertTask('s1', 'main', shell('bash-3', { parentToolCallId: 'call-3', detached: true }));
 
-    const actions = useTaskActions();
-    await actions.detachTask('call-1');
-    await actions.detachTask('call-3');
-    await actions.detachTask('call-unknown');
+    const { detachTask } = useTaskActions();
+    await detachTask('call-1');
+    await detachTask('call-3');
+    await detachTask('call-unknown');
 
     expect(connection.backgroundTask).not.toHaveBeenCalled();
     expect(pushOperationFailure).not.toHaveBeenCalled();
@@ -59,9 +59,9 @@ describe('detachTask', () => {
     let resolveDetach!: (value: TaskCommandResult) => void;
     connection.backgroundTask.mockReturnValue(new Promise((resolve) => { resolveDetach = resolve; }));
 
-    const actions = useTaskActions();
-    const first = actions.detachTask('call-1');
-    await actions.detachTask('call-1');
+    const { detachTask } = useTaskActions();
+    const first = detachTask('call-1');
+    await detachTask('call-1');
     expect(connection.backgroundTask).toHaveBeenCalledOnce();
 
     resolveDetach({ code: 0 });
@@ -70,13 +70,13 @@ describe('detachTask', () => {
 
   it('stays silent when the task is already gone (40406) and reports other failures', async () => {
     tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1' }));
-    const actions = useTaskActions();
+    const { detachTask } = useTaskActions();
     connection.backgroundTask.mockResolvedValueOnce({ code: 40406, msg: 'task not found' });
-    await actions.detachTask('call-1');
+    await detachTask('call-1');
     expect(pushOperationFailure).not.toHaveBeenCalled();
 
     connection.backgroundTask.mockRejectedValueOnce(new Error('WebSocket closed'));
-    await actions.detachTask('call-1');
+    await detachTask('call-1');
     expect(pushOperationFailure).toHaveBeenCalledOnce();
   });
 
@@ -87,18 +87,18 @@ describe('detachTask', () => {
     connection.backgroundTask
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
-    const actions = useTaskActions();
+    const { detachTask } = useTaskActions();
 
-    const first = actions.detachTask('call-1');
+    const first = detachTask('call-1');
     tasksStore().$resetSession('s1');
     tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1' }));
-    const second = actions.detachTask('call-1');
+    const second = detachTask('call-1');
 
     resolveFirst({ code: 0 });
     await first;
 
     expect(tasksStore().pendingTaskDetachments['call-1']).toBe(true);
-    await actions.detachTask('call-1');
+    await detachTask('call-1');
     expect(connection.backgroundTask).toHaveBeenCalledTimes(2);
 
     resolveSecond({ code: 0 });
