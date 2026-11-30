@@ -153,7 +153,7 @@ describe('SessionMetadata', () => {
     });
   });
 
-  it('does not backfill surface tags when reading or updating a legacy document', async () => {
+  it('does not backfill origin or visibility when reading or updating a legacy document', async () => {
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { originSurface: 'cli' }));
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {

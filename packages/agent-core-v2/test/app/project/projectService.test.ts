@@ -1632,7 +1632,7 @@ describe('implicit project resolution', () => {
     expect(cliProject.id).toBe(reusedCli.id);
   });
 
-  it('preserves tags from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
+  it('preserves origin and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
     const taggedDir = join(homeDir, 'tagged');
     const legacyDir = join(homeDir, 'legacy-index');
     const taggedId = encodeWorkDirKey(taggedDir);

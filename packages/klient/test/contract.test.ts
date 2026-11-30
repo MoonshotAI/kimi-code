@@ -108,7 +108,7 @@ describe('prompt contract validation', () => {
   });
 });
 
-describe('surface tag contract validation', () => {
+describe('surface field contract validation', () => {
   it('preserves origin and visibility on session metadata reads', () => {
     const parsed = sessionMetaSchema.safeParse({
       id: 's1',

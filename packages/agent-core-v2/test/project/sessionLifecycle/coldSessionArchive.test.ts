@@ -157,7 +157,7 @@ describe('setSessionArchivedBatch', () => {
     expect(typeof recorded[0]?.archivedAt).toBe('number');
   });
 
-  it('preserves origin and visibility tags when archiving a cold session', async () => {
+  it('preserves origin and visibility when archiving a cold session', async () => {
     const recorded: SessionSummary[] = [];
     const written: SessionMeta[] = [];
     const outcomes = await setSessionArchivedBatch(

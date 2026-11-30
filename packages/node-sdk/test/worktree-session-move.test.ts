@@ -127,7 +127,7 @@ describe('worktree session move & KV prefix cache', () => {
     return { harness, homeDir, repo };
   }
 
-  it('preserves origin and visibility tags in session_index.jsonl across worktree session moves', async () => {
+  it('preserves origin and visibility in session_index.jsonl across worktree session moves', async () => {
     const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-home-')));
     const repoDir = await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-repo-'));
     tempDirs.push(homeDir, repoDir);

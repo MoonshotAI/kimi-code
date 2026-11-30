@@ -6,36 +6,23 @@ import { LifecycleScope } from '#/app/scopes';
 import { bootstrapSeed, IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { BootstrapService } from '#/app/bootstrap/bootstrapService';
 import {
-  initialSurfaceTags,
+  initialVisibility,
   parseSurface,
   parseVisibility,
-  surfaceTagsOf,
   type Surface,
 } from '#/app/surface/surface';
 
-describe('initialSurfaceTags', () => {
-  it('leaves sessions without a declared surface untagged', () => {
-    expect(initialSurfaceTags(undefined)).toEqual({});
+describe('initialVisibility', () => {
+  it('leaves visibility unrestricted when no surface is declared', () => {
+    expect(initialVisibility(undefined)).toBeUndefined();
   });
 
-  it('marks desktop sessions as desktop-origin with unrestricted visibility', () => {
-    expect(initialSurfaceTags('desktop')).toEqual({ origin: 'desktop' });
+  it('leaves visibility unrestricted for desktop', () => {
+    expect(initialVisibility('desktop')).toBeUndefined();
   });
 
-  it.each(['cli', 'vscode', 'acp'] as const)('marks %s sessions as visible across non-desktop surfaces', (surface) => {
-    expect(initialSurfaceTags(surface)).toEqual({
-      origin: surface,
-      visibility: ['cli', 'vscode', 'acp'],
-    });
-  });
-
-  it('surfaceTagsOf copies only defined origin and visibility fields', () => {
-    expect(surfaceTagsOf({})).toEqual({});
-    expect(surfaceTagsOf({ origin: 'desktop' })).toEqual({ origin: 'desktop' });
-    expect(surfaceTagsOf({ origin: 'cli', visibility: ['cli', 'vscode', 'acp'] })).toEqual({
-      origin: 'cli',
-      visibility: ['cli', 'vscode', 'acp'],
-    });
+  it.each(['cli', 'vscode', 'acp'] as const)('restricts %s to non-desktop surfaces', (surface) => {
+    expect(initialVisibility(surface)).toEqual(['cli', 'vscode', 'acp']);
   });
 });
 

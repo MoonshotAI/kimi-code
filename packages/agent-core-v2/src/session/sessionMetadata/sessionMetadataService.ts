@@ -8,7 +8,7 @@ import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { initialSurfaceTags, parseSurface, parseVisibility } from '#/app/surface/surface';
+import { initialVisibility, parseSurface, parseVisibility } from '#/app/surface/surface';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -295,6 +295,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
+    const origin = this.bootstrap.originSurface;
+    const visibility = initialVisibility(origin);
     this.data = {
       id: this.ctx.sessionId,
       version: SESSION_META_VERSION,
@@ -304,7 +306,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
-      ...initialSurfaceTags(this.bootstrap.originSurface),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(visibility !== undefined ? { visibility } : {}),
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));

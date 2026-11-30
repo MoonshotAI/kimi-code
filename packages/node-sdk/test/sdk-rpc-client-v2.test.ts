@@ -189,7 +189,7 @@ async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { home
 }
 
 describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
-  describe('surface origin and visibility tags', () => {
+  describe('session origin and visibility', () => {
     async function makeSurfaceClient(surface?: Surface): Promise<{ client: SDKRpcClientV2; homeDir: string; workDir: string }> {
       const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
       const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
@@ -212,7 +212,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       return raw.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
     }
 
-    it('writes matching tags to state.json, the session index, and session_index.jsonl for CLI sessions', async () => {
+    it('writes matching origin and visibility to state.json, the session index, and session_index.jsonl for CLI sessions', async () => {
       const { client, homeDir, workDir } = await makeSurfaceClient('cli');
       try {
         const session = await client.createSession({ workDir });
@@ -244,7 +244,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }
     });
 
-    it('does not backfill tags when resuming an untagged legacy session from CLI', async () => {
+    it('does not backfill origin or visibility when resuming a legacy session from CLI', async () => {
       const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
       const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
       tempDirs.push(homeDir, workDir);
@@ -266,7 +266,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }
     });
 
-    it('re-tags forks by the forking surface and widens the parent project for desktop sessions', async () => {
+    it('stamps forks with the forking surface and widens the parent project visibility for desktop sessions', async () => {
       const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
       const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
       tempDirs.push(homeDir, workDir);

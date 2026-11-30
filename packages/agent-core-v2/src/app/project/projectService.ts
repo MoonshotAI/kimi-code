@@ -15,7 +15,7 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import { initialSurfaceTags, type Surface, type SurfaceTags } from '#/app/surface/surface';
+import { initialVisibility, type Surface } from '#/app/surface/surface';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -105,7 +105,13 @@ export class ProjectService implements IProjectService {
         ws =
           existing !== undefined
             ? { ...existing, lastOpenedAt: now }
-            : implicitEntry(decision.id, decision.root, now, initialSurfaceTags(this.bootstrap.originSurface));
+            : implicitEntry(
+                decision.id,
+                decision.root,
+                now,
+                this.bootstrap.originSurface,
+                initialVisibility(this.bootstrap.originSurface),
+              );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
         return {
@@ -156,7 +162,7 @@ export class ProjectService implements IProjectService {
           );
         }
         const now = Date.now();
-        revived = implicitEntry(id, root, now, bucket ?? {});
+        revived = implicitEntry(id, root, now, bucket?.origin, bucket?.visibility);
         created = true;
         return {
           workspaces: [...catalog.workspaces, revived],
@@ -185,6 +191,8 @@ export class ProjectService implements IProjectService {
         input.additionalDirs ?? [],
       );
       await this.ensureMerged();
+      const origin = this.bootstrap.originSurface;
+      const visibility = initialVisibility(origin);
       let ws!: Project;
       let reused = false;
       await this.store.update((catalog) => {
@@ -209,7 +217,8 @@ export class ProjectService implements IProjectService {
           additionalDirs,
           createdAt: now,
           lastOpenedAt: now,
-          ...initialSurfaceTags(this.bootstrap.originSurface),
+          ...(origin !== undefined ? { origin } : {}),
+          ...(visibility !== undefined ? { visibility } : {}),
         };
         const idempotencyKeys = { ...catalog.idempotencyKeys };
         if (input.idempotencyKey !== undefined) idempotencyKeys[input.idempotencyKey] = ws.id;
@@ -479,7 +488,7 @@ export class ProjectService implements IProjectService {
     const now = Date.now();
     for (const [id, bucket] of await this.bucketRoots()) {
       if (byId.has(id) || deletedIds.has(id)) continue;
-      byId.set(id, implicitEntry(id, bucket.root, now, bucket));
+      byId.set(id, implicitEntry(id, bucket.root, now, bucket.origin, bucket.visibility));
       changed = true;
     }
     return changed;
@@ -493,13 +502,18 @@ export class ProjectService implements IProjectService {
       const rootKey = workspaceRootKey(bucket.root);
       if (seenRootKeys.has(rootKey)) continue;
       seenRootKeys.add(rootKey);
-      result.set(id, implicitEntry(id, bucket.root, now, bucket));
+      result.set(id, implicitEntry(id, bucket.root, now, bucket.origin, bucket.visibility));
     }
     return result;
   }
 
-  private async bucketRoots(): Promise<Map<string, { readonly root: string } & SurfaceTags>> {
-    const roots = new Map<string, { readonly root: string } & SurfaceTags>();
+  private async bucketRoots(): Promise<
+    Map<string, { readonly root: string; readonly origin?: Surface; readonly visibility?: readonly Surface[] }>
+  > {
+    const roots = new Map<
+      string,
+      { readonly root: string; readonly origin?: Surface; readonly visibility?: readonly Surface[] }
+    >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
@@ -508,11 +522,9 @@ export class ProjectService implements IProjectService {
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
       if (root === undefined) continue;
-      const tags: SurfaceTags = {
-        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-        ...(entry.visibility !== undefined ? { visibility: entry.visibility } : {}),
-      };
-      if (!roots.has(bucket) || tags.origin !== undefined) roots.set(bucket, { root, ...tags });
+      if (!roots.has(bucket) || entry.origin !== undefined) {
+        roots.set(bucket, { root, origin: entry.origin, visibility: entry.visibility });
+      }
     }
     return roots;
   }
@@ -628,7 +640,13 @@ export class ProjectService implements IProjectService {
   }
 }
 
-function implicitEntry(id: string, root: string, now: number, tags: SurfaceTags = {}): Project {
+function implicitEntry(
+  id: string,
+  root: string,
+  now: number,
+  origin?: Surface,
+  visibility?: readonly Surface[],
+): Project {
   return {
     id,
     root,
@@ -637,8 +655,8 @@ function implicitEntry(id: string, root: string, now: number, tags: SurfaceTags 
     additionalDirs: [],
     createdAt: now,
     lastOpenedAt: now,
-    ...(tags.origin !== undefined ? { origin: tags.origin } : {}),
-    ...(tags.visibility !== undefined ? { visibility: tags.visibility } : {}),
+    ...(origin !== undefined ? { origin } : {}),
+    ...(visibility !== undefined ? { visibility } : {}),
   };
 }
 

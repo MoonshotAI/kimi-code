@@ -54,7 +54,7 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
-import { initialSurfaceTags, surfaceTagsOf, type SurfaceTags } from '#/app/surface/surface';
+import { initialVisibility, type Surface } from '#/app/surface/surface';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
@@ -263,7 +263,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
       .catch(() => undefined);
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
-    const tags = initialSurfaceTags(this.bootstrap.originSurface);
+    const origin = this.bootstrap.originSurface;
+    const visibility = initialVisibility(origin);
     try {
       await this.widenProjectVisibility();
       if (environment !== undefined) {
@@ -300,7 +301,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         if (defaultSwarmMode) mainHandle.accessor.get(IAgentSwarmService).enter('manual');
       }
       await opts.prepare?.(handle);
-      await this.appendSessionIndexEntry(sessionId, workDir, tags);
+      await this.appendSessionIndexEntry(sessionId, workDir, origin, visibility);
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
@@ -389,7 +390,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         { touchUpdatedAt: false },
       );
       await drainSessionMetadataWrites();
-      await this.appendSessionIndexEntry(sessionId, nextWorkDir, surfaceTagsOf(oldMeta));
+      await this.appendSessionIndexEntry(sessionId, nextWorkDir, oldMeta.origin, oldMeta.visibility);
       await relocateFileHistorySession({
         docs: this.docs,
         workspaceId: this.workspaceId,
@@ -655,7 +656,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         visibility: restoredMeta.visibility,
       }),
     );
-    await this.appendSessionIndexEntry(sessionId, oldWorkDir, surfaceTagsOf(restoredMeta));
+    await this.appendSessionIndexEntry(sessionId, oldWorkDir, restoredMeta.origin, restoredMeta.visibility);
     await relocateFileHistorySession({
       docs: this.docs,
       workspaceId: this.workspaceId,
@@ -963,9 +964,27 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     await this.projects.widenVisibility(this.workspaceId, [this.bootstrap.originSurface]);
   }
 
-  private async appendSessionIndexEntry(sessionId: string, workDir: string, tags: SurfaceTags): Promise<void> {
+  private async appendSessionIndexEntry(
+    sessionId: string,
+    workDir: string,
+    origin?: Surface,
+    visibility?: readonly Surface[],
+  ): Promise<void> {
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId);
-    this.appendLogStore.append('', 'session_index.jsonl', sessionIndexLine({ sessionId, sessionDir, workDir, ...tags }, this.projectContext.meta.root));
+    this.appendLogStore.append(
+      '',
+      'session_index.jsonl',
+      sessionIndexLine(
+        {
+          sessionId,
+          sessionDir,
+          workDir,
+          ...(origin !== undefined ? { origin } : {}),
+          ...(visibility !== undefined ? { visibility } : {}),
+        },
+        this.projectContext.meta.root,
+      ),
+    );
     await this.appendLogStore.flush();
   }
 
@@ -1333,7 +1352,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         };
       }
       const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd;
-      const tags = initialSurfaceTags(this.bootstrap.originSurface);
+      const origin = this.bootstrap.originSurface;
+      const visibility = initialVisibility(origin);
       const meta: SessionMeta = {
         id: targetId,
         version: SESSION_META_VERSION,
@@ -1350,7 +1370,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
         lastTurnReason: turnSlice === undefined ? sourceMeta?.lastTurnReason : turnSlice.lastTurnReason,
-        ...tags,
+        ...(origin !== undefined ? { origin } : {}),
+        ...(visibility !== undefined ? { visibility } : {}),
       };
       await this.docs.set(
         sessionScopeOf(this.handlerScope, targetId),
@@ -1379,7 +1400,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await this.appendSessionIndexEntry(
         targetId,
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),
-        tags,
+        origin,
+        visibility,
       );
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
       return meta;

@@ -120,22 +120,22 @@ describe('memory dispatcher specifics', () => {
     }
   });
 
-  it('round-trips origin and visibility tags across workspaces, sessions, and session metadata', async () => {
+  it('round-trips origin and visibility across workspaces, sessions, and session metadata', async () => {
     const { homeDir, app } = await makeEngine('klient-test-surface-', 'vscode');
     const klient = createKlient({ scope: app });
     try {
       const created = await klient.global.sessions.create({ workDir: homeDir });
-      const tags = { origin: 'vscode', visibility: ['cli', 'vscode', 'acp'] };
-      expect(created).toMatchObject(tags);
+      const expected = { origin: 'vscode', visibility: ['cli', 'vscode', 'acp'] };
+      expect(created).toMatchObject(expected);
 
       const summary = await klient.global.sessions.get(created.id);
-      expect(summary).toMatchObject(tags);
+      expect(summary).toMatchObject(expected);
 
       await klient.session(created.id).update({ title: 'renamed' });
-      expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...tags });
+      expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...expected });
 
       const workspace = await klient.global.workspaces.get(summary!.workspaceId);
-      expect(workspace).toMatchObject(tags);
+      expect(workspace).toMatchObject(expected);
 
       await app.accessor.get(IProjectService).widenVisibility(workspace!.id, ['desktop']);
       expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
