@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (67 record types)
+// Index (68 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                    src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      (none)                                                     src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
@@ -37,7 +37,7 @@
 //   cron.add                           (none)                                                     src/features/cron/cronOps.ts
 //   cron.cursor                        (none)                                                     src/features/cron/cronOps.ts
 //   cron.delete                        (none)                                                     src/features/cron/cronOps.ts
-//   environment.set_binding            environmentBinding                                         src/agent/environmentBinding/environmentBindingOps.ts
+//   environment.set_binding            environmentBinding, workdirMove                            src/agent/environmentBinding/environmentBindingOps.ts
 //   file_history.checkpoint            fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
 //   file_history.tracked               fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
 //   forked                             (none)                                                     src/session/agentLifecycle/forked.ts
@@ -85,6 +85,7 @@
 //   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
 //   tools.reset_active_tools           (none)                                                     src/agent/profile/profileOps.ts
 //   tools.set_active_tools             (none)                                                     src/agent/profile/profileOps.ts
+//   tools.settled                      turn                                                       src/agent/loop/turnOps.ts
 //   tools.unregister_user_tool         userTool                                                   src/agent/userTool/userToolOps.ts
 //   tools.update_store                 (none)                                                     src/features/todo/todoOps.ts
 //   tower_mode.enter                   tower, tower.owner                                         src/features/tower/towerOps.ts
@@ -237,7 +238,7 @@ interface CronDeletePayload {
 }
 
 /**
- * states: environmentBinding
+ * states: environmentBinding, workdirMove
  * owner: src/agent/environmentBinding/environmentBindingOps.ts
  */
 interface EnvironmentSetBindingPayload {
@@ -245,6 +246,8 @@ interface EnvironmentSetBindingPayload {
   agentId: string;
   environmentId: string;
   cwd?: string;
+  originCwd?: string | null;
+  pendingBaseline?: object | null;
 }
 
 /**
@@ -885,6 +888,21 @@ interface ToolsSetActiveToolsPayload {
 }
 
 /**
+ * states: turn
+ * owner: src/agent/loop/turnOps.ts
+ */
+interface ToolsSettledPayload {
+  _name: 'tools.settled';
+  agentId: string;
+  tools: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    deferred?: true;
+  }[];
+}
+
+/**
  * states: userTool
  * owner: src/agent/userTool/userToolOps.ts
  */
@@ -1110,6 +1128,7 @@ interface WirePayloadMap {
   "tools.register_user_tool": ToolsRegisterUserToolPayload;
   "tools.reset_active_tools": ToolsResetActiveToolsPayload;
   "tools.set_active_tools": ToolsSetActiveToolsPayload;
+  "tools.settled": ToolsSettledPayload;
   "tools.unregister_user_tool": ToolsUnregisterUserToolPayload;
   "tools.update_store": ToolsUpdateStorePayload;
   "tower_mode.enter": TowerModeEnterPayload;

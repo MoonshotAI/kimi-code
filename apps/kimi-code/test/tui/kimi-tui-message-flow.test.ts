@@ -28,6 +28,10 @@ import chalk from 'chalk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
+import {
+  isExperimentalFlagEnabled,
+  setExperimentalFeatures,
+} from '#/tui/commands/experimental-flags';
 import { StatusMessageComponent } from '#/tui/components/messages/status-message';
 import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
@@ -246,6 +250,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
   let thinkingEffort = 'off';
   return {
     id: 'ses-1',
+    workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: null },
     prompt: vi.fn(async (_input: unknown) => {}),
@@ -266,6 +271,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
+    getCronTasks: vi.fn(async () => ({ tasks: [] })),
     getEnvironment: vi.fn(async () => ({ environmentId: 'local' })),
     listEnvironments: vi.fn(async () => ({ environments: [] })),
     getEnvironmentState: vi.fn(async () => ({ environmentId: 'local', type: 'local', status: 'ready' })),
@@ -367,6 +373,10 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async (options: { environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
+    resolveWorkLocation: vi.fn(async (cwd: string) => ({ cwd, projectRoot: '/tmp/proj-a', isGitRepo: true })),
+    getWorkspaceAdditionalDirs: vi.fn(async () => []),
+    getGitStatus: vi.fn(async () => null),
+    getGitPullRequest: vi.fn(async () => null),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => session),
     resumeSession: vi.fn(async () => session),
@@ -1523,6 +1533,40 @@ describe('KimiTUI message flow', () => {
     expect(session.close).not.toHaveBeenCalled();
     expect(session.prompt).toHaveBeenCalledTimes(1);
     releasePrompt();
+  });
+
+  it('applies the relocated work location when a stale reload moves the session into a worktree', async () => {
+    let staleReload!: () => Promise<void>;
+    const movedDir = await mkdtemp(join(tmpdir(), 'kimi-stale-wt-'));
+    try {
+      const session = makeSession({
+        id: 'ses-moved',
+        setStaleReloadHandler: vi.fn((handler: () => Promise<void>) => {
+          staleReload = handler;
+        }),
+      });
+      const { driver, harness } = await makeDriver(session, {
+        resolveWorkLocation: vi.fn(async (cwd: string) => ({
+          cwd,
+          projectRoot: '/tmp/proj-a',
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'wt-moved', repoRoot: '/tmp/proj-a' },
+        })),
+      });
+
+      session.workDir = movedDir;
+      await staleReload();
+
+      expect(driver.state.appState.workDir).toBe(movedDir);
+      expect(driver.state.appState.worktree).toEqual({
+        root: movedDir,
+        name: 'wt-moved',
+        repoRoot: '/tmp/proj-a',
+      });
+      expect(harness.resolveWorkLocation).toHaveBeenCalledWith(movedDir);
+    } finally {
+      await rm(movedDir, { recursive: true, force: true });
+    }
   });
 
   it('asks to rerun /undo after the SDK reloaded a stale session (v2 engine)', async () => {
@@ -10446,6 +10490,64 @@ capabilities = ["image_in", "video_in"]
     expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
   });
 
+  it('clears busy state after /init completes, though no main turn reports how it ended (v2 engine)', async () => {
+    let resolveInit: (() => void) | undefined;
+    const session = makeSession({
+      init: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveInit = resolve;
+          }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.loopLifecycleEvents = true;
+
+    driver.handleUserInput('/init');
+
+    await vi.waitFor(() => {
+      expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.livePane.mode).toBe('waiting');
+
+    resolveInit?.();
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.streamingPhase).toBe('idle');
+    });
+    expect(driver.state.livePane.mode).toBe('idle');
+    expect(session.prompt).not.toHaveBeenCalled();
+  });
+
+  it('sends a message typed while /init runs once /init completes (v2 engine)', async () => {
+    let resolveInit: (() => void) | undefined;
+    const session = makeSession({
+      init: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveInit = resolve;
+          }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.loopLifecycleEvents = true;
+
+    driver.handleUserInput('/init');
+    await vi.waitFor(() => {
+      expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    driver.handleUserInput('What does AGENTS.md say?');
+    expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['What does AGENTS.md say?']);
+    expect(session.prompt).not.toHaveBeenCalled();
+
+    resolveInit?.();
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.queuedMessages).toEqual([]);
+  });
+
   it('starts /btw through a forked side agent without changing the main busy state', async () => {
     const session = makeSession();
     const { driver, harness } = await makeDriver(session);
@@ -16705,6 +16807,46 @@ describe('KimiTUI session rating survey', () => {
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
     listener?.({ domain: 'telemetry', value: false });
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
+  });
+
+  it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    let promptPredictionEnabled = false;
+    const getExperimentalFeatures = vi.fn(async () => [
+      {
+        id: 'prompt_prediction',
+        title: 'Prompt prediction',
+        description: 'Predict the next prompt.',
+        stage: 'experimental' as const,
+        effectTiming: 'immediate' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
+        enabled: promptPredictionEnabled,
+        active: promptPredictionEnabled,
+        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+      },
+    ]);
+    try {
+      await makeDriver(makeSession(), {
+        getExperimentalFeatures,
+        onConfigSectionChanged: vi.fn(
+          (fn: (change: { domain: string; value: unknown }) => void) => {
+            listener = fn;
+            return vi.fn();
+          },
+        ),
+      });
+      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+
+      promptPredictionEnabled = true;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true));
+
+      promptPredictionEnabled = false;
+      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false));
+    } finally {
+      setExperimentalFeatures([]);
+    }
   });
 });
 

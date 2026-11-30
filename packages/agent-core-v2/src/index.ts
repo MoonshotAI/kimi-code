@@ -162,6 +162,7 @@ export type { LlmSampling as SamplingOptions } from '@moonshot-ai/core/llm/reque
 export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
+export * from '#/app/sessionIndex/flag';
 export * from '#/app/sessionIndex/sessionIndex';
 export * from '#/app/sessionIndex/sessionIndexService';
 export * from '#/app/sessionIndex/sessionIndexMirrorService';
@@ -665,6 +666,7 @@ export * from '#/agent/tokenCounting/tokenCountingOps';
 export * from '#/session/tokenCounting/sessionTokenCounting';
 export * from '#/session/tokenCounting/tokenCountingAgentModel';
 export * from '#/session/tokenCounting/sessionTokenCountingService';
+export * from '#/features/tokenCounting/flag';
 import '#/features/tokenCounting/tokenCountingFeature';
 export * from '#/agent/plugin/agentPlugin';
 export * from '#/agent/plugin/agentPluginOps';
@@ -672,6 +674,10 @@ export * from '#/agent/plugin/agentPluginService';
 export * from '#/agent/changeNotifier/changeNotifier';
 export * from '#/agent/changeNotifier/changeNotifierOps';
 export * from '#/agent/changeNotifier/changeNotifierService';
+export * from '#/agent/workdirMove/workdirMove';
+export * from '#/agent/workdirMove/workdirMoveOps';
+export * from '#/agent/workdirMove/workdirMoveReminder';
+export * from '#/agent/workdirMove/workdirMoveService';
 export * from '#/agent/fullCompaction/strategy';
 export * from '#/agent/fullCompaction/fullCompaction';
 export * from '#/agent/fullCompaction/fullCompactionService';
