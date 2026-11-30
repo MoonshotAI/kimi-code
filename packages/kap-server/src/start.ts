@@ -94,6 +94,8 @@ import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } fro
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
 import {
   createRemoteControlManager,
@@ -481,6 +483,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     hostNotifyTimer.unref?.();
   };
 
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => broadcaster.publishUiPreferencesChanged(event),
+    onRecovered: (backupPath) =>
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over'),
+  });
+
   const configService = core.accessor.get(IConfigService);
   const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
     const warnings: ConfigWarningItem[] = diagnostics.map((diagnostic) =>
@@ -685,6 +695,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       conversations,
       worktrees,
       sessionRating,
+      uiPreferences,
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
