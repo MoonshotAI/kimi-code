@@ -1216,6 +1216,7 @@ describe('useModelProviderState provider refresh failures', () => {
     const remoteApi = {
       refreshAllProviders: vi.fn(async () => refreshResult([], ['managed:kimi-code'])),
       listModels: vi.fn(async () => [remoteModel]),
+      listProviders: vi.fn(async () => []),
       getConfig: vi.fn(async () => ({ defaultModel: remoteModel.id })),
       getAuth: vi.fn(async () => ({
         modelsReady: true,
@@ -1259,6 +1260,7 @@ describe('useModelProviderState provider refresh failures', () => {
     const makeHostApi = () => ({
       refreshAllProviders: vi.fn(async () => failure),
       listModels: vi.fn(async () => []),
+      listProviders: vi.fn(async () => []),
       getConfig: vi.fn(async () => ({})),
       getAuth: vi.fn(async () => ({
         modelsReady: true,

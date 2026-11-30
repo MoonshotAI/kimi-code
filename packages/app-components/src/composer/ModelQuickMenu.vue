@@ -7,9 +7,11 @@ import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
 import { Icon, useImeComposition } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
+import './model-menu-caption.css';
 import { highlightSearchText, supportsThinkingSubmenu, type QuickModelMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 import {
+  MODEL_MENU_FLYOUT_WIDTH,
   MODEL_MENU_ROW_HEIGHT,
   MODEL_MENU_WIDTH,
   SEARCH_MENU_MAX_ITEMS,
@@ -91,8 +93,12 @@ const effortValueLabel = computed(() => {
   return effortLabel(currentSegments.value.includes(currentEffortValue.value) ? currentEffortValue.value : currentSegments.value[0] ?? 'off');
 });
 
+function providerLabel(providerId: string): string {
+  return props.providers.find((provider) => provider.id === providerId)?.label ?? providerDisplayName(providerId, t);
+}
+
 const searchResults = computed(() =>
-  searchModelsForMenu(props.models, query.value, (provider) => providerDisplayName(provider, t)).slice(0, SEARCH_MENU_MAX_ITEMS),
+  searchModelsForMenu(props.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
 
 const navRows = computed<NavRow[]>(() => {
@@ -394,7 +400,7 @@ function syncFlyoutPosition(): void {
     menuWidth: menuRect.width || MODEL_MENU_WIDTH,
     triggerTop: triggerRect.top - menuRect.top,
     triggerHeight: triggerRect.height || MODEL_MENU_ROW_HEIGHT,
-    flyoutWidth: flyoutRect.width || MODEL_MENU_WIDTH,
+    flyoutWidth: flyoutRect.width || MODEL_MENU_FLYOUT_WIDTH,
     flyoutHeight: flyoutRect.height,
     firstOptionOffset,
     viewportWidth: frame?.viewportWidth ?? window.innerWidth,
@@ -482,7 +488,7 @@ defineExpose({
     @keydown="onKeydown"
   >
     <template v-if="searching">
-      <div v-if="searchResults.length > 0" class="mqm-label">{{ t('status.searchResults') }}</div>
+      <div v-if="searchResults.length > 0" class="mqm-label model-menu-caption">{{ t('status.searchResults') }}</div>
       <div
         ref="resultsScrollEl"
         class="mqm-scroll mqm-results-scroll"
@@ -496,22 +502,21 @@ defineExpose({
             v-for="entry in searchResults"
             :key="entry.model.id"
             :ref="setRowElement(`search:${entry.model.id}`)"
-            class="mqm-row"
-            :class="{
-              'is-active': activeKey === `search:${entry.model.id}`,
-              'is-provider-match': entry.matchedProvider,
-            }"
+            class="mqm-row mqm-row--two-line"
+            :class="{ 'is-active': activeKey === `search:${entry.model.id}` }"
             role="menuitem"
             :data-row-key="`search:${entry.model.id}`"
             @mouseenter="onRowEnter({ key: `search:${entry.model.id}`, kind: 'model', model: entry.model, hasSubmenu: supportsThinkingSubmenu(entry.model) })"
             @mouseleave="onRowLeave"
             @click="onRowClick({ key: `search:${entry.model.id}`, kind: 'model', model: entry.model, hasSubmenu: supportsThinkingSubmenu(entry.model) })"
           >
-            <span class="mqm-name">
-              <template v-for="(part, index) in highlightSearchText(entry.modelName, entry.modelRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
-            </span>
-            <span class="mqm-provider">
-              <template v-for="(part, index) in highlightSearchText(entry.providerName, entry.providerRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
+            <span class="mqm-two-line-text">
+              <span class="mqm-name">
+                <template v-for="(part, index) in highlightSearchText(entry.modelName, entry.modelRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
+              </span>
+              <span class="mqm-provider model-menu-caption">
+                <template v-for="(part, index) in highlightSearchText(entry.providerName, entry.providerRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
+              </span>
             </span>
             <Icon v-if="supportsThinkingSubmenu(entry.model)" name="chevron-right" size="sm" class="mqm-trailing-icon" />
           </div>
@@ -531,10 +536,10 @@ defineExpose({
       @mouseleave="tightViewport ? mainScrollbar.onListMouseLeave() : undefined"
     >
       <template v-if="props.recentModels.length > 0">
-        <div class="mqm-label">{{ t('status.recentModels') }}</div>
+        <div class="mqm-label model-menu-caption">{{ t('status.recentModels') }}</div>
         <div
           ref="recentScrollEl"
-          class="mqm-scroll mqm-section mqm-recent-scroll"
+          class="mqm-scroll mqm-recent-scroll"
           :style="!tightViewport ? { maskImage: recentScrollbar.maskImage.value } : undefined"
           @scroll="recentScrollbar.onScroll"
           @mouseenter="recentScrollbar.onListMouseEnter"
@@ -544,7 +549,7 @@ defineExpose({
             v-for="model in props.recentModels"
             :key="`recent:${model.id}`"
             :ref="setRowElement(`recent:${model.id}`)"
-            class="mqm-row"
+            class="mqm-row mqm-row--two-line"
             :class="{ 'is-active': activeKey === `recent:${model.id}` }"
             role="menuitemradio"
             :aria-checked="model.id === props.currentModelId"
@@ -553,8 +558,10 @@ defineExpose({
             @mouseleave="onRowLeave"
             @click="onRowClick({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false })"
           >
-            <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
-            <span class="mqm-provider">{{ providerDisplayName(model.provider, t) }}</span>
+            <span class="mqm-two-line-text">
+              <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
+              <span class="mqm-provider model-menu-caption">{{ providerLabel(model.provider) }}</span>
+            </span>
             <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
@@ -562,7 +569,7 @@ defineExpose({
       </template>
 
       <template v-if="props.providerModels.length > 0 || props.activeProvider">
-        <div class="mqm-label">{{ props.activeProviderLabel }}</div>
+        <div class="mqm-label model-menu-caption">{{ props.activeProviderLabel }}</div>
         <div
           ref="providerScrollEl"
           class="mqm-scroll mqm-provider-scroll"
@@ -662,7 +669,7 @@ defineExpose({
       @mouseenter="clearSubmenuTimer"
     >
       <template v-if="submenu.kind === 'provider'">
-        <div class="mqm-label">{{ t('status.providerLabel') }}</div>
+        <div class="mqm-label model-menu-caption">{{ t('status.providerLabel') }}</div>
         <div
           ref="subScrollEl"
           class="mqm-submenu-scroll"
@@ -717,10 +724,10 @@ defineExpose({
 
       <template v-else-if="activeSubmenuModel !== undefined">
         <div class="mqm-flyout-model-info">
-          <ModelCapabilityInfo :model="activeSubmenuModel" />
+          <ModelCapabilityInfo :model="activeSubmenuModel" :provider-name="providerLabel(activeSubmenuModel.provider)" />
         </div>
         <div class="mqm-divider" />
-        <div class="mqm-label">{{ t('status.statusThinking') }}</div>
+        <div class="mqm-label model-menu-caption">{{ t('status.statusThinking') }}</div>
         <div
           ref="subScrollEl"
           class="mqm-submenu-scroll"
@@ -761,15 +768,16 @@ defineExpose({
       role="tooltip"
       :style="flyoutStyle"
     >
-      <ModelCapabilityInfo :model="hoverModel.model" />
+      <ModelCapabilityInfo :model="hoverModel.model" :provider-name="providerLabel(hoverModel.model.provider)" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .mqm {
-  --mqm-row-height: calc(32px + var(--ui-shift) * 2);
-  --mqm-label-height: calc(28px + var(--ui-shift) * 2);
+  --mqm-row-height: calc(28px + var(--ui-shift) * 2);
+  --mqm-two-line-row-height: calc(46px + var(--ui-shift) * 4);
+  --mqm-label-height: calc(24px + var(--ui-shift) * 2);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -826,10 +834,7 @@ defineExpose({
   max-height: calc(var(--mqm-row-height) * 6);
 }
 .mqm-results-scroll {
-  max-height: calc(var(--mqm-row-height) * 8);
-}
-.mqm-section {
-  flex: none;
+  max-height: calc(var(--mqm-two-line-row-height) * 8);
 }
 .mqm-actions {
   flex: none;
@@ -840,12 +845,6 @@ defineExpose({
   align-items: center;
   height: var(--mqm-label-height);
   padding: 0 8px;
-  overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: calc(18px + var(--ui-shift));
-  text-overflow: ellipsis;
-  white-space: nowrap;
   box-sizing: border-box;
 }
 .mqm-row {
@@ -855,12 +854,27 @@ defineExpose({
   height: var(--mqm-row-height);
   padding: 0 8px;
   border-radius: 8px;
-  font-size: var(--text-sm);
-  line-height: calc(18px + var(--ui-shift));
+  font-size: var(--text-base);
+  line-height: calc(20px + var(--ui-shift));
   white-space: nowrap;
   cursor: pointer;
   box-sizing: border-box;
   user-select: none;
+}
+.mqm-row--two-line {
+  align-items: flex-start;
+  height: var(--mqm-two-line-row-height);
+  padding-top: calc(4px + var(--ui-shift));
+  padding-bottom: calc(4px + var(--ui-shift));
+}
+.mqm-row--two-line .mqm-trailing-icon {
+  margin-top: calc((calc(20px + var(--ui-shift)) - var(--p-ic-sm)) / 2);
+}
+.mqm-two-line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 .mqm-row.is-active {
   background: var(--color-hover);
@@ -876,32 +890,21 @@ defineExpose({
   cursor: default;
 }
 .mqm-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text);
-  text-overflow: ellipsis;
-}
-.mqm-provider {
-  flex: 0 100000 auto;
-  min-width: 64px;
-  overflow: hidden;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-}
-.mqm-row:not(:has(.mqm-provider)) .mqm-name,
-.mqm-solo-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text);
   text-overflow: ellipsis;
 }
-.mqm-row.is-provider-match .mqm-provider {
-  flex: 0 0 auto;
+.mqm-provider {
   min-width: 0;
-  max-width: 96px;
+}
+.mqm-solo-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
 }
 .mqm-action-label {
   flex: 1 1 auto;
@@ -944,6 +947,8 @@ defineExpose({
   height: var(--mqm-row-height);
   padding: 0 8px;
   box-sizing: border-box;
+  font-size: var(--text-base);
+  line-height: calc(20px + var(--ui-shift));
 }
 .mqm-search__icon {
   flex: none;
@@ -957,9 +962,7 @@ defineExpose({
   outline: none;
   background: transparent;
   color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  line-height: calc(18px + var(--ui-shift));
+  font: inherit;
 }
 .mqm-search__input::placeholder {
   color: var(--color-text-faint);
@@ -969,7 +972,7 @@ defineExpose({
   z-index: 2;
   display: flex;
   flex-direction: column;
-  width: 240px;
+  width: 200px;
   padding: 4px;
   border: var(--p-hairline) solid var(--color-line-strong);
   border-radius: 12px;
@@ -993,7 +996,7 @@ defineExpose({
 .mqm-submenu-scroll {
   --overlay-scrollbar-track-inset: 2px;
   --overlay-scrollbar-thumb-min: 24px;
-  max-height: 256px;
+  max-height: calc(var(--mqm-row-height) * 8);
   overflow-y: auto;
   scrollbar-width: none;
 }
