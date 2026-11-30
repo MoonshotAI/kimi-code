@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
+import { type ExportSessionStats, type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
@@ -135,13 +135,16 @@ export function registerFeedbackRoutes(
     sessionId: string,
     outputPath: string,
     signal: AbortSignal,
-    onExport?: (size: number, stats: { skippedFiles?: number; lockRetries?: number }) => void,
+    onExport?: (stats: ExportSessionStats & { sizeBytes?: number }) => void,
   ): Promise<void> {
     const exported = await core.accessor.get(ISessionExportService).export({
       sessionId, outputPath, includeGlobalLog: false, includeDesktopLog: false, version: options.hostIdentity.version,
-    }, { signal });
+    }, {
+      signal,
+      ...(onExport === undefined ? {} : { onStats: (stats) => onExport(stats) }),
+    });
     const { size } = await stat(outputPath);
-    onExport?.(size, { skippedFiles: exported.skippedFiles, lockRetries: exported.lockRetries });
+    onExport?.({ sizeBytes: size, skippedFiles: exported.skippedFiles, lockRetries: exported.lockRetries });
     if (size > FEEDBACK_ARCHIVE_LIMIT) throw fileTooLarge();
   }
 
@@ -200,7 +203,7 @@ export function registerFeedbackRoutes(
         } else {
           const host = await options.hostBridges.connect(hostId);
           await fetchRemoteFeedbackArchive(host, sessionId, path, signal);
-          onExport((await stat(path)).size);
+          onExport({ sizeBytes: (await stat(path)).size });
         }
         return { filename, path };
       }),
@@ -231,7 +234,7 @@ async function uploadWithTelemetry(
   produce: (
     scratch: string,
     signal: AbortSignal,
-    onExport: (size: number, stats?: { skippedFiles?: number; lockRetries?: number }) => void,
+    onExport: (stats: ExportSessionStats & { sizeBytes?: number }) => void,
   ) => Promise<{ filename: string; path: string }>,
 ): Promise<{ upload_id: number }> {
   const startedAt = Date.now();
@@ -259,10 +262,10 @@ async function uploadWithTelemetry(
     return await withAttachment(reply, async (scratch, signal) => {
       trace.aborted = signal.aborted;
       signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
-      const { filename, path } = await produce(scratch, signal, (size, stats) => {
-        trace.sizeBytes = size;
-        trace.skippedFiles = stats?.skippedFiles;
-        trace.lockRetries = stats?.lockRetries;
+      const { filename, path } = await produce(scratch, signal, (stats) => {
+        if (stats.sizeBytes !== undefined) trace.sizeBytes = stats.sizeBytes;
+        if (stats.skippedFiles !== undefined) trace.skippedFiles = stats.skippedFiles;
+        if (stats.lockRetries !== undefined) trace.lockRetries = stats.lockRetries;
       });
       const file = await readFeedbackFile(filename, path, signal);
       trace.sizeBytes = file.size;

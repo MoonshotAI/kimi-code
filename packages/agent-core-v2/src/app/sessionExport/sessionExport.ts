@@ -47,18 +47,22 @@ export interface ExportSessionManifest {
   readonly skippedFiles?: number;
 }
 
-export interface ExportSessionResult {
+export interface ExportSessionStats {
+  readonly skippedFiles?: number;
+  readonly lockRetries?: number;
+}
+
+export interface ExportSessionResult extends ExportSessionStats {
   readonly zipPath: string;
   readonly entries: readonly string[];
   readonly sessionDir: string;
   readonly manifest: ExportSessionManifest;
-  readonly skippedFiles?: number;
-  readonly lockRetries?: number;
 }
 
 export interface ExportSessionOptions {
   readonly webLog?: string;
   readonly signal?: AbortSignal;
+  readonly onStats?: (stats: ExportSessionStats) => void;
 }
 
 export interface ISessionExportService {

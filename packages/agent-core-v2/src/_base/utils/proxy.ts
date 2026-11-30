@@ -148,18 +148,28 @@ export interface ProxyAgentFactories {
   readonly makeSocksAgent: (options: { proxy: SocksProxyConfig; noProxy: string }) => Dispatcher;
 }
 
-const proxyUsedDispatchers = new WeakSet<Dispatcher>();
+const proxyUsageListeners = new WeakMap<Dispatcher, Set<() => void>>();
 
 function markProxyUsed(dispatcher: Dispatcher): void {
-  proxyUsedDispatchers.add(dispatcher);
+  const listeners = proxyUsageListeners.get(dispatcher);
+  if (listeners === undefined) return;
+  for (const listener of listeners) listener();
 }
 
-export function hasDispatcherUsedProxy(dispatcher: Dispatcher | undefined): boolean {
-  return dispatcher !== undefined && proxyUsedDispatchers.has(dispatcher);
+export function onDispatcherProxyUsed(dispatcher: Dispatcher, listener: () => void): () => void {
+  let listeners = proxyUsageListeners.get(dispatcher);
+  if (listeners === undefined) {
+    listeners = new Set();
+    proxyUsageListeners.set(dispatcher, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
-export function hasGlobalProxyBeenUsed(): boolean {
-  return hasDispatcherUsedProxy(getGlobalDispatcher());
+export function onGlobalProxyUsed(listener: () => void): () => void {
+  return onDispatcherProxyUsed(getGlobalDispatcher(), listener);
 }
 
 function bypassOrigin(
@@ -246,9 +256,12 @@ export function createProxyDispatcher(
 export interface PacProxyDispatcherOptions {
   readonly connectTimeoutMs?: number;
   readonly noProxy?: string;
+  readonly fallbackTtlMs?: number;
+  readonly now?: () => number;
 }
 
 const DEFAULT_PAC_CONNECT_TIMEOUT_MS = 5_000;
+const DEFAULT_PAC_FALLBACK_TTL_MS = 60_000;
 
 type ProxyTransportOpener = (
   options: buildConnector.Options,
@@ -261,6 +274,8 @@ export function createPacProxyDispatcher(
 ): Dispatcher | undefined {
   if (!candidates.some((candidate) => candidate !== undefined)) return undefined;
   const timeout = options.connectTimeoutMs ?? DEFAULT_PAC_CONNECT_TIMEOUT_MS;
+  const fallbackTtlMs = options.fallbackTtlMs ?? DEFAULT_PAC_FALLBACK_TTL_MS;
+  const now = options.now ?? Date.now;
   const directConnect = buildConnector({ timeout });
   const tlsConnect = buildConnector({ timeout });
   const directTransport = openDirectTransport(directConnect);
@@ -269,6 +284,7 @@ export function createPacProxyDispatcher(
   );
   const bypass = makeNoProxyMatcher(options.noProxy ?? resolveNoProxy({}));
   let preferredIndex = 0;
+  let preferredAt = 0;
 
   const connect: buildConnector.connector = (connectOptions, callback) => {
     const targetPort =
@@ -277,6 +293,10 @@ export function createPacProxyDispatcher(
     if (bypass(connectOptions.hostname, targetPort)) {
       directConnect(connectOptions, callback);
       return;
+    }
+    if (preferredIndex > 0 && now() - preferredAt >= fallbackTtlMs) {
+      preferredIndex = 0;
+      preferredAt = 0;
     }
     const order = [
       preferredIndex,
@@ -300,7 +320,15 @@ export function createPacProxyDispatcher(
             return;
           }
           if (candidates[index] !== undefined) {
-            preferredIndex = index;
+            if (index === 0) {
+              preferredIndex = 0;
+              preferredAt = 0;
+            } else {
+              if (preferredIndex !== index || order[0] === 0) {
+                preferredAt = now();
+              }
+              preferredIndex = index;
+            }
             markProxyUsed(agent);
           }
           callback(null, socket);

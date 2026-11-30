@@ -644,6 +644,68 @@ default_model = "alternate"
     backend.verify();
   });
 
+  it('scopes proxy_used to each upload across cached PAC dispatchers and repeated gateway uploads', async ({ onTestFinished }) => {
+    const path = join(home, 'scoped-proxy-usage-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    onTestFinished(async () => { await backend.close(); });
+
+    const sockets = new Set<Socket>();
+    const track = (socket: Socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    };
+    onTestFinished(() => {
+      for (const socket of sockets) socket.destroy();
+    });
+    const proxy = createServer();
+    proxy.on('connection', track);
+    proxy.on('connect', (req, clientSocket, head) => {
+      const authority = req.url ?? '';
+      const split = authority.lastIndexOf(':');
+      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
+        track(upstream);
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head.length > 0) upstream.write(head);
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => upstream.destroy());
+    });
+    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+
+    const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
+    const cached = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
+    onTestFinished(async () => { await cached?.close(); });
+    const resolveProxy = async () => cached;
+    const submitBody = { content: 'scoped proxy usage', version: '1.0.0', os: 'win32', model: null };
+
+    const firstCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(firstCreated.kind === 'ok');
+    const firstGateway = new FeedbackGateway(feedbackEndpoint, token, resolveProxy);
+    await expect(firstGateway.upload(firstCreated.feedbackId, file)).resolves.toBe(1);
+    expect(firstGateway.proxyUsed).toBe(true);
+
+    for (const socket of sockets) socket.end();
+    await new Promise<void>((resolve) => { proxy.close(() => resolve()); });
+
+    const secondCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(secondCreated.kind === 'ok');
+    const secondGateway = new FeedbackGateway(feedbackEndpoint, token, resolveProxy);
+    await expect(secondGateway.upload(secondCreated.feedbackId, file)).resolves.toBe(2);
+    expect(secondGateway.proxyUsed).toBe(false);
+
+    const thirdCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(thirdCreated.kind === 'ok');
+    await expect(firstGateway.upload(thirdCreated.feedbackId, file)).resolves.toBe(3);
+    expect(firstGateway.proxyUsed).toBe(false);
+
+    backend.verify();
+  });
+
   async function connectRemoteFeedbackHost({ onTestFinished }: TestContext) {
     const remoteToken = 'test-remote-feedback-access-token';
     const remoteKimi = await startKimiServices({ accessToken: remoteToken });
@@ -788,9 +850,10 @@ default_model = "alternate"
     });
     const path = `/feedback/${feedback.feedback_id}/attachments/session`;
     const exportService = server.core.accessor.get(ISessionExportService);
-    const exportSpy = vi.spyOn(exportService, 'export').mockRejectedValueOnce(
-      Object.assign(new Error('Locked /Users/alice/private/session.zip'), { code: 'EBUSY' }),
-    );
+    const exportSpy = vi.spyOn(exportService, 'export').mockImplementationOnce(async (_input, options) => {
+      options?.onStats?.({ skippedFiles: 1, lockRetries: 3 });
+      throw Object.assign(new Error('Locked /Users/alice/private/session.zip'), { code: 'EBUSY' });
+    });
     onTestFinished(() => exportSpy.mockRestore());
     const locked = await request('POST', path, { session_id: session.id });
     expect(locked.code).toBe(ErrorCode.INTERNAL_ERROR);
@@ -799,8 +862,10 @@ default_model = "alternate"
       properties: {
         emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'export', outcome: 'failed',
         feedback_id: feedback.feedback_id, error_class: 'fs', error_code: 'EBUSY',
+        skipped_files: 1, lock_retries: 3,
       },
     });
+    expect(lastUploadEvent()?.properties).not.toHaveProperty('size_bytes');
 
     const missing = await request('POST', path, { session_id: 'missing-local-session' });
     expect(missing.code).toBe(ErrorCode.SESSION_NOT_FOUND);

@@ -843,6 +843,56 @@ describe('sessionExport', () => {
     }
   });
 
+  it('reports accumulated lock retries and skipped files via onStats when export rejects', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_failed_stats');
+    const statePath = join(sessionDir, 'state.json');
+    const lockedMediaPath = join(sessionDir, 'media', 'locked.png');
+    const outputPath = join(tmp, 'failed-stats.zip');
+    await mkdir(dirname(lockedMediaPath), { recursive: true });
+    await writeFile(statePath, '{}\n', 'utf8');
+    await writeFile(lockedMediaPath, 'locked\n', 'utf8');
+    ix = createTestServices(tmp, {
+      summary: {
+        id: 'ses_failed_stats',
+        workspaceId: 'ws_demo',
+        title: 'Locked session',
+        createdAt: 1,
+        updatedAt: 1,
+        archived: false,
+      },
+      lifecycleHandle: undefined,
+    });
+
+    let mediaLockFailures = 0;
+    fsOpenHook.afterOpen = async (path, handle) => {
+      if (path === lockedMediaPath) {
+        mediaLockFailures += 1;
+      } else if (path !== statePath || mediaLockFailures === 0) {
+        return;
+      }
+      await handle.close();
+      throw Object.assign(new Error('locked'), { code: 'EBUSY', path });
+    };
+
+    const stats: Array<{ skippedFiles?: number; lockRetries?: number }> = [];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = ix.get(ISessionExportService).export(
+        { sessionId: 'ses_failed_stats', outputPath, version: '1.0.0-test' },
+        { onStats: (next) => { stats.push(next); } },
+      );
+      const rejection = expect(pending).rejects.toMatchObject({ code: 'EBUSY' });
+      await vi.runAllTimersAsync();
+      await rejection;
+      expect(stats.at(-1)).toEqual({ skippedFiles: 1, lockRetries: 6 });
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('skips a non-critical collected file that vanishes before lazy packaging', async () => {
     const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
     const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_vanished_tmp');

@@ -23,6 +23,7 @@ import {
   type ExportSessionPreview,
   type ExportSessionResult,
   type ExportSessionOptions,
+  type ExportSessionStats,
   ISessionExportService,
 } from './sessionExport';
 import { scanSessionWire } from './wire-scan';
@@ -107,6 +108,7 @@ export class SessionExportService implements ISessionExportService {
           : undefined,
       webLog: options.webLog,
       signal: options.signal,
+      onStats: options.onStats,
     });
   }
 
@@ -213,6 +215,7 @@ export async function exportSessionDirectory(input: {
   readonly desktopLogPath?: string | undefined;
   readonly webLog?: string;
   readonly signal?: AbortSignal;
+  readonly onStats?: (stats: ExportSessionStats) => void;
 }): Promise<ExportSessionResult> {
   input.signal?.throwIfAborted();
   const sessionDir = input.summary.sessionDir;
@@ -236,14 +239,23 @@ export async function exportSessionDirectory(input: {
 
   let skippedFiles = 0;
   let lockRetries = 0;
+  const reportStats = (): void => {
+    input.onStats?.({
+      ...(skippedFiles === 0 ? {} : { skippedFiles }),
+      ...(lockRetries === 0 ? {} : { lockRetries }),
+    });
+  };
   const onLockRetry = (): void => {
     lockRetries += 1;
+    reportStats();
+  };
+  const onSkip = (): void => {
+    skippedFiles += 1;
+    reportStats();
   };
   const optionalLockPolicy = {
     onRetry: onLockRetry,
-    onSkip: () => {
-      skippedFiles += 1;
-    },
+    onSkip,
   };
   const openOptionalLog = async (slot: OptionalLogSlot): Promise<void> => {
     slot.source = undefined;
@@ -352,7 +364,7 @@ export async function exportSessionDirectory(input: {
           : undefined;
         if (failed === undefined) throw error;
         omitted.add(failed);
-        skippedFiles += 1;
+        onSkip();
         for (const slot of logSlots) {
           if (slot.transferred) {
             await openOptionalLog(slot);

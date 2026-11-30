@@ -16,9 +16,9 @@ import {
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 import {
   createProxyDispatcher,
-  hasDispatcherUsedProxy,
-  hasGlobalProxyBeenUsed,
   isProxyConfigured,
+  onDispatcherProxyUsed,
+  onGlobalProxyUsed,
 } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
   uploadArchive,
@@ -169,7 +169,6 @@ export async function openFeedbackGateway(core: Scope, resolveProxy?: FeedbackPr
 
 export class FeedbackGateway {
   private readonly dispatchers = new Map<string, ReturnType<typeof createProxyDispatcher>>();
-  private readonly resolvedDispatchers = new Set<FeedbackProxyDispatcher>();
   private proxyUsedValue = false;
   private partRetriesValue = 0;
 
@@ -181,12 +180,6 @@ export class FeedbackGateway {
   ) {}
 
   get proxyUsed(): boolean {
-    if (!this.proxyUsedValue) {
-      const usedResolvedProxy = [...this.resolvedDispatchers].some((dispatcher) => hasDispatcherUsedProxy(dispatcher));
-      if (usedResolvedProxy || (this.envProxy && hasGlobalProxyBeenUsed())) {
-        this.proxyUsedValue = true;
-      }
-    }
     return this.proxyUsedValue;
   }
 
@@ -198,16 +191,36 @@ export class FeedbackGateway {
     if (this.resolveProxy === undefined) return undefined;
     const proxy = await this.resolveProxy(target);
     if (proxy === undefined) return undefined;
-    if (typeof proxy !== 'string') {
-      this.resolvedDispatchers.add(proxy);
-      return proxy;
-    }
+    if (typeof proxy !== 'string') return proxy;
     if (!this.dispatchers.has(proxy)) {
       this.dispatchers.set(proxy, createProxyDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy }));
     }
-    const dispatcher = this.dispatchers.get(proxy);
-    if (dispatcher !== undefined) this.resolvedDispatchers.add(dispatcher);
-    return dispatcher;
+    return this.dispatchers.get(proxy);
+  }
+
+  private async withProxyTracking<T>(
+    run: (track: (dispatcher: FeedbackProxyDispatcher | undefined) => void) => Promise<T>,
+  ): Promise<T> {
+    this.proxyUsedValue = false;
+    const unsubscribers: Array<() => void> = [];
+    const resolved = new Set<FeedbackProxyDispatcher>();
+    let trackedGlobal = false;
+    const markUsed = (): void => { this.proxyUsedValue = true; };
+    const track = (dispatcher: FeedbackProxyDispatcher | undefined): void => {
+      if (dispatcher !== undefined) {
+        if (resolved.has(dispatcher)) return;
+        resolved.add(dispatcher);
+        unsubscribers.push(onDispatcherProxyUsed(dispatcher, markUsed));
+      } else if (this.envProxy && !trackedGlobal) {
+        trackedGlobal = true;
+        unsubscribers.push(onGlobalProxyUsed(markUsed));
+      }
+    };
+    try {
+      return await run(track);
+    } finally {
+      for (const unsubscribe of unsubscribers) unsubscribe();
+    }
   }
 
   async create(input: CreateFeedback, client: { kind: 'desktop' | 'web'; version: string; os: string }, conversations: ConversationService): Promise<number> {
@@ -241,23 +254,29 @@ export class FeedbackGateway {
       model,
       info,
     };
-    const dispatcher = await this.dispatcherFor(this.url.href);
-    const result = await fetchSubmitFeedback(this.url.href, this.token, body, {
-      redirect: 'error',
-      ...(dispatcher === undefined ? {} : { dispatcher }),
+    return this.withProxyTracking(async (track) => {
+      const dispatcher = await this.dispatcherFor(this.url.href);
+      track(dispatcher);
+      const result = await fetchSubmitFeedback(this.url.href, this.token, body, {
+        redirect: 'error',
+        ...(dispatcher === undefined ? {} : { dispatcher }),
+      });
+      if (result.kind === 'error') throw gatewayError(result);
+      return result.feedbackId;
     });
-    if (result.kind === 'error') throw gatewayError(result);
-    return result.feedbackId;
   }
 
   async update(feedbackId: number, input: UpdateFeedback): Promise<void> {
-    const dispatcher = await this.dispatcherFor(this.url.href);
-    const result = await fetchUpdateFeedback(this.url.href, this.token, {
-      feedback_id: feedbackId,
-      content: input.kind === 'details' ? input.content : undefined,
-      info: input.kind === 'details' ? { reasons: input.reasons, upload_session: input.upload_session } : { cancel: true },
-    }, dispatcher === undefined ? {} : { dispatcher });
-    if (result.kind === 'error') throw gatewayError(result);
+    await this.withProxyTracking(async (track) => {
+      const dispatcher = await this.dispatcherFor(this.url.href);
+      track(dispatcher);
+      const result = await fetchUpdateFeedback(this.url.href, this.token, {
+        feedback_id: feedbackId,
+        content: input.kind === 'details' ? input.content : undefined,
+        info: input.kind === 'details' ? { reasons: input.reasons, upload_session: input.upload_session } : { cancel: true },
+      }, dispatcher === undefined ? {} : { dispatcher });
+      if (result.kind === 'error') throw gatewayError(result);
+    });
   }
 
   async upload(
@@ -266,54 +285,61 @@ export class FeedbackGateway {
     signal?: AbortSignal,
     onStage?: (stage: FeedbackUploadStage, partCount?: number) => void,
   ): Promise<number> {
-    const dispatcher = await this.dispatcherFor(this.url.href);
-    const options = {
-      feedbackUrl: this.url.href,
-      redirect: 'error',
-      signal,
-      ...(dispatcher === undefined ? {} : { dispatcher }),
-    } as const;
-    onStage?.('presign');
-    return uploadArchive({
-      createUploadUrl: async (input) => {
-        const result = await fetchCreateFeedbackUploadUrl(this.token, {
-          file_hash: input.sha256,
-          file_name: input.filename,
-          file_size: input.size,
-          feedback_id: input.feedbackId,
-        }, options);
-        if (result.kind === 'error') throw gatewayError(result);
-        const parts = result.parts.map((part) => ({
-          partNumber: part.part_number,
-          method: part.method,
-          url: this.uploadUrl(part.url, part.method),
-          size: part.size,
-        }));
-        onStage?.('upload', parts.length);
-        return { uploadId: result.upload_id, parts };
-      },
-      completeUpload: async (input) => {
-        onStage?.('complete');
-        const body = {
-          upload_id: input.uploadId,
-          parts: input.parts.map((part) => ({ part_number: part.partNumber, etag: part.etag })),
-        };
-        for (let attempt = 0; ; attempt += 1) {
-          signal?.throwIfAborted();
-          const result = await fetchCompleteFeedbackUpload(this.token, body, options);
-          if (result.kind === 'ok') return;
-          const retryable = result.status === undefined || result.status >= 500 || result.status === 408 || result.status === 429;
-          if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || !retryable) throw gatewayError(result);
-          await delay(FEEDBACK_COMPLETE_RETRY_DELAY_MS * 2 ** attempt, undefined, { signal });
-        }
-      },
-    }, file, feedbackId, {
-      filename: file.filename,
-      signal,
-      redirect: 'error',
-      timeoutMs: FEEDBACK_PART_TIMEOUT_MS,
-      resolveDispatcher: (partUrl) => this.dispatcherFor(partUrl),
-      onPartRetry: () => { this.partRetriesValue += 1; },
+    return this.withProxyTracking(async (track) => {
+      const dispatcher = await this.dispatcherFor(this.url.href);
+      track(dispatcher);
+      const options = {
+        feedbackUrl: this.url.href,
+        redirect: 'error',
+        signal,
+        ...(dispatcher === undefined ? {} : { dispatcher }),
+      } as const;
+      onStage?.('presign');
+      return uploadArchive({
+        createUploadUrl: async (input) => {
+          const result = await fetchCreateFeedbackUploadUrl(this.token, {
+            file_hash: input.sha256,
+            file_name: input.filename,
+            file_size: input.size,
+            feedback_id: input.feedbackId,
+          }, options);
+          if (result.kind === 'error') throw gatewayError(result);
+          const parts = result.parts.map((part) => ({
+            partNumber: part.part_number,
+            method: part.method,
+            url: this.uploadUrl(part.url, part.method),
+            size: part.size,
+          }));
+          onStage?.('upload', parts.length);
+          return { uploadId: result.upload_id, parts };
+        },
+        completeUpload: async (input) => {
+          onStage?.('complete');
+          const body = {
+            upload_id: input.uploadId,
+            parts: input.parts.map((part) => ({ part_number: part.partNumber, etag: part.etag })),
+          };
+          for (let attempt = 0; ; attempt += 1) {
+            signal?.throwIfAborted();
+            const result = await fetchCompleteFeedbackUpload(this.token, body, options);
+            if (result.kind === 'ok') return;
+            const retryable = result.status === undefined || result.status >= 500 || result.status === 408 || result.status === 429;
+            if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || !retryable) throw gatewayError(result);
+            await delay(FEEDBACK_COMPLETE_RETRY_DELAY_MS * 2 ** attempt, undefined, { signal });
+          }
+        },
+      }, file, feedbackId, {
+        filename: file.filename,
+        signal,
+        redirect: 'error',
+        timeoutMs: FEEDBACK_PART_TIMEOUT_MS,
+        resolveDispatcher: async (partUrl) => {
+          const partDispatcher = await this.dispatcherFor(partUrl);
+          track(partDispatcher);
+          return partDispatcher;
+        },
+        onPartRetry: () => { this.partRetriesValue += 1; },
+      });
     });
   }
 
