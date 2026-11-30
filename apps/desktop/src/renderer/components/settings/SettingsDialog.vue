@@ -68,6 +68,7 @@ const { preventSleepState, lidSleepStopped, setPreventSystemSleep, setPreventLid
 
 const { sidebarTabs } = useSidebarTabs();
 const { contextInspectorEnabled } = useContextInspector();
+const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
@@ -162,6 +163,15 @@ const towerPendingRestart = computed(
   () => towerFeature.value?.enabled === true && !towerFeature.value.active,
 );
 
+const quotaAutoResumeFeature = computed(() => findExperimentalFeature('quota_auto_resume'));
+const quotaAutoResumeToggleEnabled = computed(
+  () => quotaAutoResumeFeature.value?.enabled ?? quotaAutoResumeEnabled.value,
+);
+const quotaAutoResumeLockedByEnv = computed(
+  () => quotaAutoResumeFeature.value?.source === 'env',
+);
+const quotaAutoResumeLocked = computed(() => quotaAutoResumeLockedByEnv.value || labProfilePending.value);
+
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (await configStore().setBetaFeaturesEnabled(on)) {
     track('settings_changed', { key: 'beta-features', value: on ? 'on' : 'off', source_panel: 'settings' });
@@ -174,11 +184,10 @@ async function onContextInspectorChange(on: boolean): Promise<void> {
   }
 }
 
-const { quotaAutoResumeEnabled, setQuotaAutoResumeEnabled } = useQuotaAutoResume();
-
-function onQuotaAutoResumeChange(on: boolean): void {
-  setQuotaAutoResumeEnabled(on);
-  track('settings_changed', { key: 'quota-auto-resume', value: on ? 'on' : 'off', source_panel: 'settings' });
+async function onQuotaAutoResumeChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('quota_auto_resume', on)) {
+    track('settings_changed', { key: 'quota-auto-resume', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
 }
 
 async function onPromptPredictionChange(on: boolean): Promise<void> {
@@ -1622,9 +1631,13 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 {{ t('settings.lab.quotaAutoResume') }}
                 <span class="hint">{{ t('settings.lab.quotaAutoResumeHint') }}</span>
+                <span v-if="quotaAutoResumeLockedByEnv && quotaAutoResumeFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: quotaAutoResumeFeature.env }) }}
+                </span>
               </span>
               <Switch
-                :model-value="quotaAutoResumeEnabled"
+                :model-value="quotaAutoResumeToggleEnabled"
+                :disabled="quotaAutoResumeLocked"
                 :label="t('settings.lab.quotaAutoResume')"
                 @update:model-value="onQuotaAutoResumeChange"
               />

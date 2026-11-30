@@ -37,7 +37,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-    const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
+    const { useContextInspector, useQuotaAutoResume, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
@@ -140,6 +140,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'config',
         configValue: true,
       },
+      {
+        id: 'quota_auto_resume',
+        title: 'Auto-continue when credits reset',
+        description: 'Resume after quota reset',
+        env: 'KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
     ];
     configStore().experimentalFlags = {
       context_inspector: false,
@@ -149,6 +160,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
+      quota_auto_resume: false,
     };
 
     const host = document.createElement('div');
@@ -317,8 +329,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
     });
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
 
+    quotaAutoResumeSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { quota_auto_resume: true } },
+    });
+    expect(quotaAutoResumeSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.quotaAutoResume)).toBeNull();
+
     configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
-      feature.id === 'prompt_prediction' || feature.id === 'wait_for'
+      feature.id === 'prompt_prediction' || feature.id === 'wait_for' || feature.id === 'quota_auto_resume'
         ? { ...feature, enabled: true, active: true, source: 'env' }
         : feature,
     );
@@ -326,8 +347,10 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     expect(promptPredictionSwitch.disabled).toBe(true);
     expect(waitForSwitch.disabled).toBe(true);
+    expect(quotaAutoResumeSwitch.disabled).toBe(true);
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_WAIT_FOR');
+    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME');
 
     configStore().experimentalBeta = null;
     await flush();
@@ -340,5 +363,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
+    expect(quotaAutoResumeSwitch.disabled).toBe(true);
   }, 60_000);
 });

@@ -410,6 +410,7 @@ export * from '#/session/usage/sessionUsage';
 export * from '#/session/usage/usageAgentModel';
 export * from '#/session/usage/sessionUsageService';
 import '#/session/requestAttribution/requestAttributionService';
+export * from '#/features/usage/flag';
 import '#/features/usage/usageFeature';
 export * from '#/agent/toolDedupe/toolDedupe';
 export * from '#/agent/toolDedupe/toolDedupeService';

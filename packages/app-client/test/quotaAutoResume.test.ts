@@ -586,7 +586,8 @@ async function bootClient(opts: {
   deferTurns?: boolean;
   failSubmits?: number;
 }) {
-  stubStorage(opts.enabled ? { [STORAGE_KEYS.quotaAutoResume]: 'true' } : {});
+  stubStorage();
+  let labEnabled = opts.enabled;
   vi.stubGlobal('WebSocket', function () {});
   vi.resetModules();
 
@@ -696,13 +697,42 @@ async function bootClient(opts: {
       capabilities: {},
       openInApps: [],
       dangerousBypassAuth: false,
-      experimentalFlags: {},
+      experimentalFlags: { quota_auto_resume: labEnabled },
+      experimentalBeta: {
+        profile: 'desktop' as const,
+        enabled: false,
+        source: 'default' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      },
+      experimentalFeatures: [
+        {
+          id: 'quota_auto_resume',
+          title: 'Auto-continue when credits reset',
+          description: 'Resume after quota reset',
+          env: 'KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME',
+          stage: 'experimental' as const,
+          effectTiming: 'immediate' as const,
+          enabled: labEnabled,
+          active: labEnabled,
+          source: labEnabled ? ('config' as const) : ('default' as const),
+          ...(labEnabled ? { configValue: true } : {}),
+        },
+      ],
       backend: 'v2' as const,
     })),
     getConfig: vi.fn(async () => ({
       providers: {},
       defaultModel: opts.sshBackground === true ? 'local-custom' : 'k2',
     })),
+    setConfig: vi.fn(async (patch: { experimental?: { desktop?: Record<string, boolean> } }) => {
+      if (patch.experimental?.desktop?.['quota_auto_resume'] !== undefined) {
+        labEnabled = patch.experimental.desktop['quota_auto_resume'];
+      }
+      return {
+        providers: {},
+        defaultModel: opts.sshBackground === true ? 'local-custom' : 'k2',
+      };
+    }),
     listModels: vi.fn(async () => localModels),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => workspaces),
@@ -747,6 +777,7 @@ async function bootClient(opts: {
 
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
+  const { configStore } = await import('../src/stores/config');
   const { modelsStore } = await import('../src/stores/models');
   const { promptStore } = await import('../src/stores/prompt');
   const { sessionsStore } = await import('../src/stores/sessions');
@@ -800,6 +831,7 @@ async function bootClient(opts: {
     removeTurns,
     deleteSession,
     useQuotaAutoResume,
+    configStore: configStore(),
     modelsStore: modelsStore(),
     promptStore: promptStore(),
     sessionsStore: sessionsStore(),
@@ -872,8 +904,9 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
 
     h.failLiveTurn('s1', 't2');
     await flushAsync();
-    const { setQuotaAutoResumeEnabled } = h.useQuotaAutoResume();
-    setQuotaAutoResumeEnabled(false);
+    expect(h.useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(true);
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    expect(h.useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(false);
     await flushAsync();
     await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
     expect(h.submitPrompt).not.toHaveBeenCalled();
@@ -945,35 +978,78 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
   });
 });
 
-describe('useQuotaAutoResume cross-tab storage sync', () => {
+describe('useQuotaAutoResume canonical flag sync', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
   });
 
-  it('disables the switch in other renderers when a storage event reports opt-out or key removal', async () => {
-    stubStorage({ [STORAGE_KEYS.quotaAutoResume]: 'true' });
-    const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
-    vi.stubGlobal('window', {
-      addEventListener: vi.fn((type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
-        if (type === 'storage') listeners.add(listener);
-      }),
-      removeEventListener: vi.fn(),
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  it('reads and writes quota_auto_resume through configStore without localStorage, follows server meta, and migrates legacy opt-in', async () => {
+    const storage = stubStorage();
+    let enabled = false;
+    let source: 'default' | 'config' | 'env' = 'default';
+    const setConfig = vi.fn(async (patch: { experimental?: { desktop?: Record<string, boolean> } }) => {
+      if (patch.experimental?.desktop?.['quota_auto_resume'] !== undefined) {
+        enabled = patch.experimental.desktop['quota_auto_resume'];
+        if (source !== 'env') source = 'config';
+      }
+      return { providers: {} };
     });
+    const getMeta = vi.fn(async () => ({
+      serverVersion: '0.0.0',
+      serverId: 'server-1',
+      startedAt: '2026-11-27T09:00:00.000Z',
+      capabilities: {},
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { quota_auto_resume: enabled },
+      experimentalBeta: {
+        profile: 'desktop' as const,
+        enabled: false,
+        source: 'default' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      },
+      experimentalFeatures: [
+        {
+          id: 'quota_auto_resume',
+          title: 'Auto-continue when credits reset',
+          description: 'Resume after quota reset',
+          env: 'KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME',
+          stage: 'experimental' as const,
+          effectTiming: 'immediate' as const,
+          enabled,
+          active: enabled,
+          source,
+          ...(source === 'default' ? {} : { configValue: enabled }),
+        },
+      ],
+      backend: 'v2' as const,
+    }));
     vi.resetModules();
+    const { initClientApi } = await import('../src/client/api');
+    const { configStore } = await import('../src/stores/config');
     const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
-    const { quotaAutoResumeEnabled } = useQuotaAutoResume();
-    expect(quotaAutoResumeEnabled.value).toBe(true);
+    initClientApi({ getMeta, setConfig } as unknown as KimiWebApi);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'false' });
-    expect(quotaAutoResumeEnabled.value).toBe(false);
+    await configStore().refreshServerMeta();
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(false);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'true' });
-    expect(quotaAutoResumeEnabled.value).toBe(true);
+    expect(await configStore().setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { quota_auto_resume: true } } });
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(true);
+    expect(storage.has(STORAGE_KEYS.quotaAutoResume)).toBe(false);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: null });
-    expect(quotaAutoResumeEnabled.value).toBe(false);
+    enabled = false;
+    source = 'env';
+    await configStore().refreshServerMeta();
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(false);
+
+    source = 'default';
+    storage.set(STORAGE_KEYS.quotaAutoResume, 'true');
+    await configStore().refreshServerMeta();
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { quota_auto_resume: true } } });
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(true);
+    expect(storage.has(STORAGE_KEYS.quotaAutoResume)).toBe(false);
   });
 });
 
@@ -1202,44 +1278,6 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(false);
-  });
-});
-
-describe('useQuotaAutoResume lab gate storage sync', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  });
-
-  it('defaults to off and syncs cross-tab opt-in, opt-out, and key removal', async () => {
-    stubStorage();
-    const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
-    vi.stubGlobal('window', {
-      addEventListener: vi.fn((type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
-        if (type === 'storage') listeners.add(listener);
-      }),
-      removeEventListener: vi.fn(),
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    });
-    vi.resetModules();
-    const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
-    const { quotaAutoResumeEnabled, setQuotaAutoResumeEnabled } = useQuotaAutoResume();
-    expect(quotaAutoResumeEnabled.value).toBe(false);
-
-    setQuotaAutoResumeEnabled(true);
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResume)).toBe('true');
-
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'false' });
-    expect(quotaAutoResumeEnabled.value).toBe(false);
-
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'true' });
-    expect(quotaAutoResumeEnabled.value).toBe(true);
-
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: null });
-    expect(quotaAutoResumeEnabled.value).toBe(false);
-
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'not-json' });
-    expect(quotaAutoResumeEnabled.value).toBe(false);
   });
 });
 

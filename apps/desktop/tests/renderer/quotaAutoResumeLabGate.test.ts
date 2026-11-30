@@ -113,7 +113,7 @@ describe('quota auto-resume Lab gate', () => {
 
   async function mountRig(opts: { labEnabled: boolean; failBoth: boolean }) {
     const resetAt = new Date(BASE_MS + 45 * 60 * 1000).toISOString();
-    if (opts.labEnabled) localStorage.setItem(STORAGE_KEYS.quotaAutoResume, 'true');
+    let labEnabled = opts.labEnabled;
 
     const sessions = [sessionFixture('s1'), sessionFixture('s2')];
     let handlers: KimiEventHandlers | undefined;
@@ -148,6 +148,12 @@ describe('quota auto-resume Lab gate', () => {
       quota: { usages: { limit5h: { usedRatio: 1, resetAt } }, extraUsage: null },
     };
     const getUsage = vi.fn(async () => usage);
+    const setConfig = vi.fn(async (patch: { experimental?: { desktop?: Record<string, boolean> } }) => {
+      if (patch.experimental?.desktop?.['quota_auto_resume'] !== undefined) {
+        labEnabled = patch.experimental.desktop['quota_auto_resume'];
+      }
+      return { providers: {}, defaultModel: 'k2' };
+    });
     const submitPrompt = vi.fn<(sid: string, input: PromptSubmission) => Promise<PromptSubmitResult>>(
       async (_sid, input) => ({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' }),
     );
@@ -165,10 +171,31 @@ describe('quota auto-resume Lab gate', () => {
         capabilities: {},
         openInApps: [],
         dangerousBypassAuth: false,
-        experimentalFlags: {},
+        experimentalFlags: { quota_auto_resume: labEnabled },
+        experimentalBeta: {
+          profile: 'desktop' as const,
+          enabled: false,
+          source: 'default' as const,
+          env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        },
+        experimentalFeatures: [
+          {
+            id: 'quota_auto_resume',
+            title: 'Auto-continue when credits reset',
+            description: 'Resume after quota reset',
+            env: 'KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME',
+            stage: 'experimental' as const,
+            effectTiming: 'immediate' as const,
+            enabled: labEnabled,
+            active: labEnabled,
+            source: labEnabled ? ('config' as const) : ('default' as const),
+            ...(labEnabled ? { configValue: true } : {}),
+          },
+        ],
         backend: 'v2' as const,
       })),
       getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'k2' })),
+      setConfig,
       listModels: vi.fn(async () => [
         { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
       ]),
@@ -298,6 +325,7 @@ describe('quota auto-resume Lab gate', () => {
     return {
       resetAt,
       getUsage,
+      setConfig,
       submitPrompt,
       openSettingsTab,
       cleanup: () => {
@@ -322,6 +350,7 @@ describe('quota auto-resume Lab gate', () => {
       await rig.openSettingsTab('Lab');
       const gate = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto-continue when credits reset"]')!;
       expect(gate.getAttribute('aria-checked')).toBe('true');
+      expect(localStorage.getItem(STORAGE_KEYS.quotaAutoResume)).toBeNull();
 
       await vi.advanceTimersByTimeAsync(45 * 60 * 1000 + 15_000);
       expect(rig.submitPrompt).toHaveBeenCalledTimes(1);
@@ -339,8 +368,12 @@ describe('quota auto-resume Lab gate', () => {
       await rig.openSettingsTab('Lab');
       const gate = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto-continue when credits reset"]')!;
       gate.click();
-      await nextTick();
-      expect(gate.getAttribute('aria-checked')).toBe('false');
+      await vi.waitFor(() => {
+        expect(rig.setConfig).toHaveBeenCalledWith({
+          experimental: { desktop: { quota_auto_resume: false } },
+        });
+        expect(gate.getAttribute('aria-checked')).toBe('false');
+      });
 
       await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
       expect(rig.submitPrompt).not.toHaveBeenCalled();
