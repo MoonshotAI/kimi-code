@@ -14,6 +14,11 @@ import { warningsStore } from '../src/stores/warnings';
 
 const trackMock = vi.fn();
 
+vi.mock('../src/lib/trace', () => ({
+  traceKeyEvent: vi.fn(),
+  sessionExportTraceToJsonl: vi.fn(() => ''),
+}));
+
 const apiMock = {
   forkSession: vi.fn(async () => ({ id: 'fork-1', cwd: '/workspace' } as AppSession)),
   reloadSession: vi.fn(async () => ({ id: 's1', cwd: '/workspace' } as AppSession)),
@@ -60,7 +65,7 @@ beforeEach(() => {
   warningsStore().resetWarnings();
   promptStore().queuedBySession = {};
   initClientApi(apiMock as never);
-  setKimiClientDeps({ t: (key) => key, traceKeyEvent: vi.fn() });
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {

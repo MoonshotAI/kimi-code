@@ -1,7 +1,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useKimiWebClient } from '../client';
 import type { PromptEnvelope } from '../client';
-import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../client/deps';
+import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { useIsMobile } from './useIsMobile';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';

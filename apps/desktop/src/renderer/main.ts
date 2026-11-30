@@ -22,12 +22,13 @@ import {
   configureTrace,
   installClientErrorCapture,
   reportRendererException,
-  sessionExportTraceToJsonl,
-  traceClientEvent,
-  traceKeyEvent,
 } from '@moonshot-ai/app-client/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
-import { setProductTracker } from '@moonshot-ai/app-client/contracts';
+import {
+  setPluginsShelfEventHandler,
+  setProductTracker,
+  setSessionIntentConsumer,
+} from '@moonshot-ai/app-client/contracts';
 import { productTracker } from './lib/track';
 import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
@@ -59,12 +60,11 @@ if (desktopVariant) {
 }
 
 initClientApi(getDaemonApi());
+setSessionIntentConsumer(consumeSessionIntent);
+setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
 setKimiClientDeps({
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
-  traceClientEvent,
-  traceKeyEvent: (event, info) => traceKeyEvent(event as never, info),
-  sessionExportTraceToJsonl,
   onSessionDestroyed: (sessionId) => {
     useNativeTerminal().destroySession(sessionId);
     destroyPanelSessionSnapshot(sessionId);
@@ -89,8 +89,6 @@ setKimiClientDeps({
     terminals.destroySession(nativeTerminalDraftKey(workspaceId));
     destroyPanelSessionSnapshot(panelDraftContextKey(workspaceId));
   },
-  consumeSessionIntent,
-  onPluginsShelfEvent: (event) => handlePluginsShelfEvent(event as never),
 });
 
 const app = createApp(App).use(i18n);
