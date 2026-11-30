@@ -14,6 +14,7 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import { matchesGlobRuleSubject } from '#/tool/rule-match';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
+import { IAgentTaskService } from '#/agent/task/task';
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import {
   isToolActive as evaluateToolActive,
@@ -560,10 +561,19 @@ export class SubagentTool implements ISubagentTool {
               rejectDeadline = reject;
             })
           : undefined;
+      const stopChildTasks = (stopReasonText: string | undefined): void => {
+        const child = this.agentLifecycle.handleOf(handle.agentId);
+        const childTasks = child?.accessor.get(IAgentTaskService);
+        if (childTasks === undefined) return;
+        for (const task of childTasks.list(true)) {
+          void childTasks.stop(task.taskId, stopReasonText);
+        }
+      };
       if (timeoutMs > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
           controller.abort('Timed out');
+          stopChildTasks('Timed out');
           const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
           forceHandle = setTimeout(() => {
             writePartialOutput();
@@ -575,6 +585,7 @@ export class SubagentTool implements ISubagentTool {
       }
       setStop(({ reason, abandon }) => {
         controller.abort(reason);
+        stopChildTasks(typeof reason === 'string' ? reason : undefined);
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
         forceHandle = setTimeout(() => {
           writePartialOutput();
