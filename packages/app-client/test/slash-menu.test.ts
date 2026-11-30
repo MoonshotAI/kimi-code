@@ -568,4 +568,21 @@ describe('useSlashMenu — inline skills', () => {
     expect(text.value).toBe('draft /skill:deploy ');
     await nextTick();
   });
+
+  it('refreshes or closes the open menu when the caret moves without editing text', () => {
+    const { editor, slash } = setupInline('ask /dep');
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value[0]?.name).toBe('/skill:deploy');
+    expect(slash.items.value.length).toBeLessThan(SKILLS.length);
+
+    editor.setSelectionRange('ask /'.length, 'ask /'.length);
+    slash.syncCaret();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value).toHaveLength(SKILLS.length);
+
+    editor.setSelectionRange(0, 0);
+    slash.syncCaret();
+    expect(slash.open.value).toBe(false);
+  });
 });

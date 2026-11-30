@@ -50,6 +50,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
 
   let dismissedStart: number | null = null;
   let completed: { item: SlashCommand; text: string; start: number } | null = null;
+  let lastCaret: number | null = null;
 
   watch(
     text,
@@ -67,11 +68,21 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     },
   );
 
+  function currentCaret(): number {
+    return editorRef.value?.selectionStart ?? text.value.length;
+  }
+
   function getToken(): SlashMenuToken | null {
-    return resolveSlashMenuToken(text.value, editorRef.value?.selectionStart ?? text.value.length);
+    return resolveSlashMenuToken(text.value, currentCaret());
+  }
+
+  function syncCaret(): void {
+    if (!open.value || currentCaret() === lastCaret) return;
+    update();
   }
 
   function update(): void {
+    lastCaret = currentCaret();
     const token = getToken();
     if (token === null) {
       dismissedStart = null;
@@ -110,6 +121,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
 
   function close(): void {
     dismissedStart = null;
+    lastCaret = null;
     open.value = false;
   }
 
@@ -181,5 +193,5 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     emitCommand(item.name);
   }
 
-  return { open, items, ranges, active, query, update, close, dismiss, select, complete, getToken };
+  return { open, items, ranges, active, query, update, syncCaret, close, dismiss, select, complete, getToken };
 }

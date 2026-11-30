@@ -933,6 +933,7 @@ const {
   active: slashActive,
   query: slashQuery,
   update: updateSlashMenu,
+  syncCaret: syncSlashCaret,
   close: closeSlashMenu,
   dismiss: dismissSlashMenu,
   select: selectSlashCommand,
@@ -1026,20 +1027,14 @@ const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
   set: (v) => {
     const token = getSlashToken();
-    if (token === null || !token.inline) {
-      text.value = `/${v}`;
-      updateSlashMenu();
+    if (token !== null && editor) {
+      const value = token.inline ? `${token.trigger}${v}` : `/${v}`;
+      editor.replaceTextRange({ start: token.start, end: token.end }, value);
+      slashSearchRef.value?.focus();
       return;
     }
-    const val = text.value;
-    let end = token.end;
-    while (end < val.length && !/\s/.test(val[end]!)) end++;
-    text.value = `${val.slice(0, token.start)}${token.trigger}${v}${val.slice(end)}`;
-    void nextTick(() => {
-      const pos = token.start + 1 + v.length;
-      editorRef.value?.setSelectionRange(pos, pos);
-      updateSlashMenu();
-    });
+    text.value = `/${v}`;
+    updateSlashMenu();
   },
 });
 const mentionSheetStart = ref<number | null>(null);
@@ -1107,6 +1102,18 @@ function onTokenMenuOutsidePointerDown(e: PointerEvent): void {
   closeMentionMenu();
 }
 
+function onEditorSelectionChange(): void {
+  syncSlashCaret();
+}
+
+watch(
+  () => !isMobile.value && slashOpen.value,
+  (open) => {
+    if (open) document.addEventListener('selectionchange', onEditorSelectionChange);
+    else document.removeEventListener('selectionchange', onEditorSelectionChange);
+  },
+);
+
 watch(
   () => !isMobile.value && (slashOpen.value || mentionOpen.value),
   (open) => {
@@ -1117,6 +1124,7 @@ watch(
 
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+  document.removeEventListener('selectionchange', onEditorSelectionChange);
 });
 
 watch(() => scopeId.value, () => {

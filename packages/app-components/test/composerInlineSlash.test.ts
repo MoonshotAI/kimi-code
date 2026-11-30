@@ -59,7 +59,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { liveComposerEditorFor, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
 
 const SKILLS: AppSkill[] = [
@@ -281,5 +281,35 @@ describe('Composer inline slash menu', () => {
 
     expect(ed.getText()).toBe('已有草稿 /');
     expect(optionNames()).toEqual(['review', 'release-notes']);
+  });
+
+  it('preserves suffix text, existing pills, and undo history when filtering inline slash in the mobile sheet', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.insertMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' }, { start: 0, end: 0 });
+    ed.insertTextAt(ed.getText().length, 'hello /view');
+    await nextTick();
+    expect(optionNames()).toEqual(['review']);
+
+    const caret = ed.getText().length - 'view'.length;
+    ed.setSelectionRange(caret, caret);
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    sheetInput!.value = 're';
+    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    expect(ed.getText()).toContain('hello /review');
+    expect(optionNames()[0]).toBe('review');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+
+    expect(runComposerMenuEdit(inputEl(), 'undo')).toBe(true);
+    await nextTick();
+    expect(ed.getText()).toContain('hello /view');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
   });
 });
