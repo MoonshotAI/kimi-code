@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { Button, Checkbox, IconButton, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, type FeedbackForm, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
+import { track } from '../../lib/track';
 import FeedbackGuideLink from './FeedbackGuideLink.vue';
 
 const props = defineProps<{
@@ -40,6 +41,28 @@ const overLimit = computed(() => detail.value.length > FEEDBACK_DESCRIPTION_LIMI
 const canSubmit = computed(() => selected.value.length > 0 && !overLimit.value && !props.saving && !props.updating);
 let observer: ResizeObserver | undefined;
 let active = true;
+let closeTracked = false;
+
+function trackClosed(): void {
+  if (closeTracked) return;
+  closeTracked = true;
+  const { reason, feedbackId } = feedback?.consumePopoverClose(props.target) ?? { reason: 'unmounted' as const, feedbackId: undefined };
+  const hasText = detail.value.trim().length > 0;
+  track('reply_feedback_popover_closed', {
+    outcome: reason === 'submitted' ? 'submitted' : 'abandoned',
+    close_reason: reason,
+    has_draft: selected.value.length > 0 || hasText || includeSession.value,
+    reason_count: selected.value.length,
+    has_text: hasText,
+    over_limit: overLimit.value,
+    form_source: form.value === undefined ? 'loading' : form.value === null ? 'builtin' : 'remote',
+    ...(feedbackId === undefined ? {} : { feedback_id: feedbackId }),
+    session_id: props.target.sessionId,
+    turn_id: props.target.turnId,
+    reply_id: props.target.replyId,
+    host_kind: feedback?.hostKind(props.target.sessionId) === 'ssh' ? 'ssh' : 'local',
+  });
+}
 
 function measure(): void {
   const panel = menu.value?.el;
@@ -102,6 +125,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   active = false;
+  trackClosed();
   observer?.disconnect();
   document.removeEventListener('click', outside, true);
   document.removeEventListener('scroll', measure, true);
