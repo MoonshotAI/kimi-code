@@ -16,6 +16,7 @@ on:
       - 'apps/desktop/tests/main/server/windows-bash-runtime.test.ts'
       - 'apps/desktop/tests/main/release/windows-bash-prepare.test.ts'
       - 'apps/desktop/src/main/server/embedded-server.ts'
+      - 'tests/e2e/scenarios/conversation/continues-after-restart.spec.ts'
       - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
       - 'tests/e2e/surfaces/desktop.ts'
       - 'packages/agent-core-v2/src/_base/execEnv/shellPathBridge.ts'
@@ -61,8 +62,8 @@ jobs:
             throw "Incomplete runtime did not fail with the missing command: $output"
           }
           exit 0
-      - name: Start the built Desktop and complete a local session
-        run: pnpm --filter kimi-code-app run e2e:headless --no-build --project=smoke --grep=desktop.first-turn
+      - name: Start the built Desktop and resume a local session after restart
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/conversation/continues-after-restart.spec.ts
       - name: Read workspace and user profile files through the Desktop Bash tool
         env:
           E2E_EXPECT_WINDOWS_BASH: system
