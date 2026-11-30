@@ -39,9 +39,9 @@ describe('cancelTask', () => {
     let resolveStop!: (value: TaskCommandResult) => void;
     connection.stopTask.mockReturnValue(new Promise((resolve) => { resolveStop = resolve; }));
 
-    const actions = useTaskActions();
-    const first = actions.cancelTask('bash-1');
-    await actions.cancelTask('bash-1');
+    const { cancelTask } = useTaskActions();
+    const first = cancelTask('bash-1');
+    await cancelTask('bash-1');
     expect(connection.stopTask).toHaveBeenCalledOnce();
 
     resolveStop({ code: 0 });
@@ -57,13 +57,13 @@ describe('cancelTask', () => {
   });
 
   it('reports other replies, transport failures and a missing connection', async () => {
-    const actions = useTaskActions();
+    const { cancelTask } = useTaskActions();
     connection.stopTask.mockResolvedValueOnce({ code: 50001, msg: 'internal error' });
-    await actions.cancelTask('bash-1');
+    await cancelTask('bash-1');
     connection.stopTask.mockRejectedValueOnce(new Error('WebSocket closed'));
-    await actions.cancelTask('bash-1');
+    await cancelTask('bash-1');
     setEventConn(null);
-    await actions.cancelTask('bash-1');
+    await cancelTask('bash-1');
 
     expect(pushOperationFailure).toHaveBeenCalledTimes(3);
     expect(pushOperationFailure.mock.calls.map(([, err]) => (err as Error).message)).toEqual([
@@ -80,18 +80,18 @@ describe('cancelTask', () => {
     connection.stopTask
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
-    const actions = useTaskActions();
+    const { cancelTask } = useTaskActions();
 
-    const first = actions.cancelTask('bash-1');
+    const first = cancelTask('bash-1');
     tasksStore().$resetSession('s1');
     tasksStore().upsertTask('s1', 'main', { taskId: 'bash-1', kind: 'shell', state: 'running', detached: true });
-    const second = actions.cancelTask('bash-1');
+    const second = cancelTask('bash-1');
 
     resolveFirst({ code: 0 });
     await first;
 
     expect(tasksStore().pendingTaskCancellations['bash-1']).toBe(true);
-    await actions.cancelTask('bash-1');
+    await cancelTask('bash-1');
     expect(connection.stopTask).toHaveBeenCalledTimes(2);
 
     resolveSecond({ code: 0 });

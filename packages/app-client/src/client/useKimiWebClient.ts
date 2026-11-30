@@ -501,9 +501,9 @@ function setActiveSessionId(id: string | undefined): void {
   rawState.activeSessionId = id;
 }
 
-const approvalActions = useApprovalActions();
-const taskActions = useTaskActions();
-const sessionInfo = useSessionInfo();
+const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
+const { cancelTask, detachTask } = useTaskActions();
+const { refresh: refreshSessionInfo } = useSessionInfo();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -2999,7 +2999,7 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 
 const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
-const goalActions = useGoalActions({ t, promptPipeline });
+const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
@@ -3302,7 +3302,7 @@ function onMainTurnEnd(
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
   void filesStore().loadGitStatus(sid, readOptions);
-  void sessionInfo.refresh(sid, readOptions);
+  void refreshSessionInfo(sid, readOptions);
   warningsStore().refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
@@ -3640,14 +3640,14 @@ export function useKimiWebClient() {
     uploadImage: promptPipeline.uploadImage,
     abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
     continueSession: promptPipeline.continueSession,
-    respondApproval: approvalActions.respondApproval,
-    respondQuestion: approvalActions.respondQuestion,
-    dismissQuestion: approvalActions.dismissQuestion,
+    respondApproval,
+    respondQuestion,
+    dismissQuestion,
     pendingQuestionActions: approvalsStore().pendingQuestionActions,
     pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask: taskActions.cancelTask,
+    cancelTask,
     pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask: taskActions.detachTask,
+    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
@@ -3656,7 +3656,10 @@ export function useKimiWebClient() {
     setPermission: permissionsStore().setPermission,
     setThinking,
     ...workspaceModeActions(sendTowerPrompt),
-    ...goalActions,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
