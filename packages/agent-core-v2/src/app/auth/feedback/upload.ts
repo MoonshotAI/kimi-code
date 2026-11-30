@@ -182,12 +182,15 @@ async function uploadOnePart(
   const timeout = new AbortController();
   const timer = timeoutMs === Infinity ? undefined : setTimeout(() => { timeout.abort(); }, timeoutMs);
   const signal = options.signal === undefined ? timeout.signal : AbortSignal.any([timeout.signal, options.signal]);
-  const stream = createReadStream(filePath, { start, end: start + part.size - 1 });
+  let stream: ReturnType<typeof createReadStream> | undefined;
   try {
     const dispatcher = await options.resolveDispatcher?.(part.url, signal);
+    signal.throwIfAborted();
+    const partStream = createReadStream(filePath, { start, end: start + part.size - 1 });
+    stream = partStream;
     const res = await fetch(part.url, {
       method: part.method,
-      body: Readable.toWeb(stream),
+      body: Readable.toWeb(partStream),
       redirect: options.redirect,
       headers: { 'Content-Length': String(part.size) },
       duplex: 'half',
@@ -205,7 +208,7 @@ async function uploadOnePart(
     }
     return { partNumber: part.partNumber, etag };
   } catch (error) {
-    stream.destroy();
+    stream?.destroy();
     if (timeout.signal.aborted) {
       throw new UploadPartTimeoutError(part.partNumber, { cause: error });
     }

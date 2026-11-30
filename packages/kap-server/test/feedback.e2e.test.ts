@@ -257,6 +257,107 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   kimi.verify();
 });
 
+it.each([
+  { unreadable: 'deleted archive', code: 'ENOENT', asDirectory: false },
+  { unreadable: 'archive replaced by a directory', code: 'EISDIR', asDirectory: true },
+])('keeps a $unreadable failure during delayed storage proxy resolution inside part retries and fs telemetry', async ({ code, asDirectory }) => {
+  const kimi = await startKimiServices({ accessToken: token });
+  const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-unreadable-'));
+  const pacScriptPath = join(home, 'proxy.pac');
+  await writeFile(pacScriptPath, 'function FindProxyForURL() { return "DIRECT"; }');
+  let server: RunningServer | undefined;
+  let exportedPath: string | undefined;
+  const feedbackProxy = vi.fn(async (url: string) => {
+    if (!url.includes('/storage/')) {
+      if (exportedPath !== undefined) {
+        const target = exportedPath;
+        exportedPath = undefined;
+        await rm(target, { force: true });
+        if (asDirectory) await mkdir(target);
+      }
+      return undefined;
+    }
+    await readFile(pacScriptPath, 'utf8');
+    return undefined;
+  });
+  const events: Array<Record<string, unknown>> = [];
+
+  try {
+    const oauth: IOAuthService = {
+      _serviceBrand: undefined,
+      startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
+      getFlow: () => undefined,
+      cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
+      logout: async () => { throw new Error('Unexpected OAuth logout.'); },
+      status: async () => ({ loggedIn: true }),
+      refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
+      getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      resolveTokenProvider: () => ({ getAccessToken: async () => token }),
+      getCachedAccessToken: async () => token,
+      getRegion: () => 'mainland-cn',
+      getRegionAsync: async () => 'mainland-cn',
+    };
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      skipInstanceRegistry: true,
+      env: {
+        ...process.env,
+        KIMI_CODE_FEEDBACK_BASE_URL: `${kimi.baseUrl}/`,
+        KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+        KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+      },
+      seeds: [[IOAuthService, oauth]],
+      feedbackProxy,
+    });
+    server.core.accessor.get(ITelemetryService).addAppender({
+      track: (record) => {
+        if (record.event === 'feedback_attachment_upload') events.push({ ...record.properties });
+      },
+    });
+    const exportService = server.core.accessor.get(ISessionExportService);
+    const realExport = exportService.export.bind(exportService);
+    vi.spyOn(exportService, 'export').mockImplementation(async (input, options) => {
+      exportedPath = input.outputPath;
+      return realExport(input, options);
+    });
+
+    const createdSession = await server.app.inject({
+      method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
+    });
+    const { id: sessionId } = createdSession.json<{ data: { id: string } }>().data;
+    const createdFeedback = await server.app.inject({
+      method: 'POST', url: '/api/v1/feedback', headers: authHeaders(server),
+      payload: { kind: 'global', source: 'sidebar', category: 'bug', content: 'Unreadable archive', upload_session: true },
+    });
+    const { feedback_id: feedbackId } = createdFeedback.json<{ data: { feedback_id: number } }>().data;
+
+    const failed = await server.app.inject({
+      method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+      payload: { session_id: sessionId },
+    });
+    expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+    expect(feedbackProxy.mock.calls.filter(([target]) => target.includes('/storage/'))).toHaveLength(4);
+    expect(events.at(-1)).toMatchObject({
+      emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'upload', outcome: 'failed',
+      feedback_id: feedbackId, error_class: 'fs', error_code: code, part_count: 1, part_retries: 3, size_bucket: '<1mb',
+    });
+    expect(JSON.stringify(events)).not.toContain('session.zip');
+    expect(JSON.stringify(events)).not.toContain('kimi-feedback-');
+    expect(kimi.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url']);
+    kimi.verify();
+  } finally {
+    vi.restoreAllMocks();
+    await server?.close();
+    await kimi.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function withRequestId(id: string, step: ReplyStep): ReplyStep {
   return { ...step, headers: { 'x-request-id': id } };
 }

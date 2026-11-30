@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -302,6 +302,55 @@ describe('uploadArchive', () => {
       }
     } finally {
       vi.useRealTimers();
+      await rm(workRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { unreadable: 'deleted archive', code: 'ENOENT', asDirectory: false },
+    { unreadable: 'archive replaced by a directory', code: 'EISDIR', asDirectory: true },
+  ])('resolves the part dispatcher before opening the stream for a $unreadable', async ({ code, asDirectory }) => {
+    const workRoot = await mkdtemp(join(tmpdir(), 'feedback-upload-unreadable-'));
+    const archivePath = join(workRoot, 'session.zip');
+    const pacScriptPath = join(workRoot, 'proxy.pac');
+    await writeFile(archivePath, 'hello');
+    await writeFile(pacScriptPath, 'function FindProxyForURL() { return "DIRECT"; }');
+
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      await new Response(init?.body as ReadableStream).text();
+      return new Response('', { status: 200, headers: { ETag: '"etag-1"' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = {
+      createUploadUrl: vi.fn(async () => {
+        await rm(archivePath, { force: true });
+        if (asDirectory) await mkdir(archivePath);
+        return {
+          uploadId: 28,
+          parts: [{ partNumber: 1, url: 'https://example.test/part1', method: 'PUT', size: 5 }],
+        };
+      }),
+      completeUpload: vi.fn(async () => {}),
+    };
+    const resolveDispatcher = vi.fn(async () => {
+      await readFile(pacScriptPath, 'utf8');
+      return undefined;
+    });
+    const onPartRetry = vi.fn();
+
+    try {
+      const error = await uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
+        filename: 'session.zip',
+        maxRetries: 2,
+        resolveDispatcher,
+        onPartRetry,
+      }).catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ code });
+      expect(resolveDispatcher).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(onPartRetry.mock.calls).toEqual([[1, 1], [1, 2]]);
+      expect(api.completeUpload).not.toHaveBeenCalled();
+    } finally {
       await rm(workRoot, { recursive: true, force: true });
     }
   });
