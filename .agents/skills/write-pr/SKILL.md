@@ -83,7 +83,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 
 ## 性能
 
-这一节回答：合入之后，CPU、内存、硬盘的开销会不会变大。
+这一节回答：合入之后，CPU、内存、硬盘的开销会不会变大，模型上下文的缓存会不会接不上。
 
 先看改动有没有碰到热点路径：
 
@@ -103,6 +103,8 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 | minidb | `pnpm --filter @moonshot-ai/minidb bench` |
 
 没有现成 benchmark 的，不要求为这个 PR 新写一个；写清判断依据即可。
+
+改动会影响发给模型服务的请求（system、工具列表、历史消息、模型参数、缓存键）时，再写一句：同一个会话里，后一个请求还能不能接上前一个请求的缓存前缀。有意断开的，写明在什么操作下断开、为什么，以及测试里对应的 `expectCacheBreak`；新增了会改变请求的用户操作的，写明登记在 `tests/e2e/scenarios/cache/catalog.yaml` 的哪一项。
 
 ## 代码量
 

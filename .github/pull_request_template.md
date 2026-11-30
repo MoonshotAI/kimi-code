@@ -41,7 +41,9 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 ## Performance
 
 <!-- "None" with one reason, or: which hot path changes, the expected CPU / memory / disk cost,
-     and before/after numbers from an existing benchmark when one covers the path. -->
+     and before/after numbers from an existing benchmark when one covers the path.
+     If requests to the model change, say whether the next request still extends the cached prefix,
+     and name every intended break and its expectCacheBreak. -->
 
 ## Verification
 

@@ -39,6 +39,19 @@ disable-model-invocation: true
 
 等级：内存、硬盘随使用无上限增长，或者每个 token、每帧做的工作量随会话长度增长，P1；热点路径变慢却没有数字或判断依据，P2。
 
+### 模型上下文缓存
+
+发给模型服务的请求，要能接上同一个会话之前请求的缓存前缀。模型服务按前缀缓存：模型和 thinking 设置、system、工具列表、历史消息依次排列，任何一段变了，后面的内容都要重新计算和计费，每个 turn 都会变慢、变贵。testkit 的假模型默认检查前缀（见 `packages/testkit/README.md` 的「Prompt cache」），所以评审重点看测试看不到的地方：
+
+- diff 新增了 `expectCacheBreak(...)` 或 `checkPromptCache: false`：这等于声明了一处缓存断点，核对它是不是有意的，PR 里有没有写明。
+- 进入请求的内容在真实环境里会变，测试里却是固定的：当前时间、随机 id、绝对路径、文件修改时间、`Map`、`Set` 或目录列表的顺序、用户环境里的 MCP 和 skills。放进 system 或工具描述，就会每个会话甚至每个 turn 断一次。
+- 会话中途改写已经发过的内容：往旧消息里插提醒、恢复会话时重新整理历史、改工具列表的顺序或描述、换了缓存键（`prompt_cache_key`、Anthropic 的 `metadata.user_id`）。
+- 新增了一种会改变发给模型的请求的用户操作，却没有登记到 `tests/e2e/scenarios/cache/catalog.yaml`。
+
+安全做法：会变的内容作为新的一条消息追加在末尾，不写进 system、工具描述或旧消息；集合先排序再序列化；撤销、清空上下文、切换模型这类有意的断开，在测试里用 `expectCacheBreak` 写明原因，并写进 PR 的 Performance 一节。
+
+等级：每个 turn 或每个新会话都会断开，PR 没写、测试也没声明，P1；只在少数操作下断开却没有声明，或者新操作没登记到 catalog，P2。
+
 ### 契约文件的兼容性
 
 以下文件定义了跨组件或对外的接口约定：`packages/agent-core-v2/docs/` 下的清单文件（`config-manifest.toml`、`wire-manifest.d.ts`、`state-manifest.d.ts`）、`packages/kap-server/schema/contract.txt`、`packages/kap-server/docs/kap.md`、`packages/node-sdk/src/index.ts`、`packages/agent-core-v2/src/features/externalHooks/`、`packages/acp-server/` 和 `apps/kimi-code/src/cli/`。上一个版本保存的数据、上一个版本发布的客户端，必须继续正常工作。依赖这些约定的有：本仓库的桌面端和 Web 端、通过 KAP 操作会话的外部 agent 和机器人、VS Code 扩展、Zed 等 ACP 客户端、SDK 用户、hook 脚本，以及解析无界面模式输出的程序。
@@ -82,7 +95,7 @@ disable-model-invocation: true
    - diff 改到了 `users.md`「改到这些地方要查」里列的位置，或者测试把旧断言改成了新行为，清单里就必须有对应的行。
    - 问一遍：旧版本保存的数据、上一版发布的客户端，改动后是否还能用；回滚到上一版是否安全。
 3. 拿清单逐行对比 PR 描述里的行为变化表：作者漏写的行为是问题；作者写了但找不到证据的，放进「待作者确认」。
-4. 核对代码量和性能：用 `git diff --numstat` 对一下代码量表的拆分；边缘情况处理比核心逻辑还多的，逐个问这种情况谁会遇到；看到明显更简单的写法（复用已有能力、少一层抽象、少处理一种没人遇到的情况），作为 P2 提出并给出写法。Performance 写了 `None` 却改到热点路径的，按「性能退化」处理。
+4. 核对代码量、性能和缓存：用 `git diff --numstat` 对一下代码量表的拆分；边缘情况处理比核心逻辑还多的，逐个问这种情况谁会遇到；看到明显更简单的写法（复用已有能力、少一层抽象、少处理一种没人遇到的情况），作为 P2 提出并给出写法。Performance 写了 `None` 却改到热点路径或发给模型的请求的，按「性能退化」或「模型上下文缓存」处理。
 5. 按下面的格式输出：
 
 ```markdown
