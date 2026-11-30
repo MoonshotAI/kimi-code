@@ -1,7 +1,7 @@
-import type { ModelCapability } from '#/llm-adapter/contract/capability';
-import type { ProviderType } from '#/llm-adapter/provider/provider';
+import type { ModelCapability } from '#/provider-catalog/capability';
+import type { ProviderType } from '#/provider-catalog/provider/provider';
 
-import { wireHasProtocolThinkingDisable } from '#/llm-adapter/model/thinking';
+import { wireHasProtocolThinkingDisable } from '#/provider-catalog/model/thinking';
 
 export interface ModelsDevModelEntry {
   readonly id?: string;
@@ -43,6 +43,11 @@ export interface ModelsDevProviderEntry {
 
 export type ModelsDevCatalog = Record<string, ModelsDevProviderEntry>;
 
+export interface ModelsDevCapability extends ModelCapability {
+  readonly max_context_tokens: number;
+  readonly max_input_tokens?: number;
+}
+
 export interface ModelsDevModel {
   readonly id: string;
   readonly name?: string;
@@ -53,7 +58,7 @@ export interface ModelsDevModel {
   readonly alwaysThinking?: boolean;
   readonly protocol?: 'anthropic';
   readonly baseUrl?: string;
-  readonly capability: ModelCapability;
+  readonly capability: ModelsDevCapability;
 }
 
 const KNOWN_WIRE_TYPES = [

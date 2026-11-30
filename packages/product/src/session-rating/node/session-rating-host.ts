@@ -2,16 +2,15 @@ import { join } from 'node:path';
 
 import {
   agentContextOf,
+  grandTotal,
   IAgentFullCompactionService,
   IAgentLifecycleService,
   IAgentLoopService,
   IAgentPermissionModeService,
-  IAgentProfileService,
   IBootstrapService,
   IConfigService,
   IEventBus,
   IEventDispatcher,
-  IModelCatalog,
   IOAuthService,
   IOAuthToolkit,
   ISessionManager,
@@ -56,6 +55,7 @@ import {
   DEFAULT_SURVEY_POPUP_PAYLOAD,
   type SurveyPopupPayload,
 } from '#/session-rating/common/survey-popup-config';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 export const SESSION_RATING_PREVIEW_ENV = 'KIMI_CODE_SESSION_RATING_PREVIEW';
 
@@ -338,8 +338,8 @@ function resumedAgentSeeds(
 
 function modelRouteOf(agent: IAgentScopeHandle, alias: string): RatingEnvironment['model'] {
   try {
-    const model = agent.accessor.get(IModelCatalog).get(alias);
-    return { modelId: model.name, baseUrl: model.baseUrl };
+    const model = agent.accessor.get(IProviderCatalogService).get(alias);
+    return { modelId: model.spec.name, baseUrl: model.endpoint.baseUrl };
   } catch {
     return { modelId: undefined, baseUrl: undefined };
   }
@@ -364,17 +364,14 @@ function readEnvironment(
     };
   }
   const context = agentContextOf(agent);
-  const profile = agent.accessor.get(IAgentProfileService);
+  const profile = agent.accessor.get(IAgentLoopService);
   const alias = profile.getModel();
   const total = agent.accessor.get(ISessionUsageService).status(context).total;
   return {
     sessionId,
     currentModel: alias,
     model: modelRouteOf(agent, alias),
-    cumulativeTokens:
-      total === undefined
-        ? 0
-        : total.inputOther + total.output + total.inputCacheRead + total.inputCacheCreation,
+    cumulativeTokens: total === undefined ? 0 : grandTotal(total),
     contextTokens: agent.accessor.get(ISessionTokenCountingService).statusSize(context),
     permissionMode: agent.accessor.get(IAgentPermissionModeService).mode,
     thinkingEffort: profile.getEffectiveThinkingLevel(),

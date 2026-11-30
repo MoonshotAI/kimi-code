@@ -1,82 +1,54 @@
-import type { FinishReason } from '#human/llm-requester/finish-reason';
-import type { LlmCredentialProvider } from '#human/llm-requester/requester';
-import type { ThinkingEffort } from '#human/llm-requester/thinking';
-import type {
-  AssistantMessage,
-  Message,
-  StreamedMessagePart,
-  ToolDescription as Tool,
-} from '#human/llm/message';
-import type { TokenUsage } from '#human/llm-requester/usage';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
-import type { ModelRequestTiming } from '#/llm-adapter/model/generate';
-import type { LogContext } from '#/_base/log/log';
+import type { LlmRequestAttributes } from '@moonshot-ai/core/llm/request';
+import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
+import type { ProfileModelContext } from '#/agent/profile/profile';
+import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/agent/usage/usage';
 
-export type AgentLLMRequestLogFields = Readonly<LogContext>;
+export interface RequestConfigSnapshot {
+  readonly resolved: ProfileModelContext;
+  readonly params: InitializedLlmRequestPart;
+  readonly systemPrompt: string;
+  readonly maxCompletionTokensCap?: number;
+}
 
-export type AgentLLMRequestSource =
-  | {
-      readonly type: 'turn';
-      readonly turnId: number;
-      readonly step?: number;
-      readonly logFields?: AgentLLMRequestLogFields;
-    }
-  | {
-      readonly type: 'operation';
-      readonly turnId?: number;
-      readonly requestKind?: string;
-      readonly logFields?: AgentLLMRequestLogFields;
+export function requestSourceOf(attributes: LlmRequestAttributes | undefined): AgentLLMRequestSource {
+  const logFields = attributes?.logFields as AgentLLMRequestLogFields | undefined;
+  if (attributes?.kind === 'loop') {
+    return {
+      type: 'turn',
+      turnId: attributes.turnId ?? 0,
+      ...(attributes.step === undefined ? {} : { step: attributes.step }),
+      ...(logFields === undefined ? {} : { logFields }),
     };
-
-export interface AgentLLMRequestFinish {
-  message: AssistantMessage;
-  usage: TokenUsage;
-  model?: string | undefined;
-  providerFinishReason?: FinishReason;
-  rawFinishReason?: string;
-  providerMessageId?: string;
-  timing?: ModelRequestTiming;
-  requestId?: string;
+  }
+  const kind = attributes?.kind;
+  const requestKind = kind === 'compaction'
+    ? 'full_compaction'
+    : kind === 'prediction'
+      ? 'prompt_prediction'
+      : kind;
+  return {
+    type: 'operation',
+    ...(attributes?.turnId === undefined ? {} : { turnId: attributes.turnId }),
+    ...(requestKind === undefined ? {} : { requestKind }),
+    ...(logFields === undefined ? {} : { logFields }),
+  };
 }
 
-export type AgentLLMRequestPartHandler = (part: StreamedMessagePart) => void | Promise<void>;
-
-export interface AgentLLMRequestOverrides {
-  messages?: readonly Message[];
-  tools?: readonly Tool[];
-  systemPrompt?: string;
-  source?: AgentLLMRequestSource;
-  maxOutputSize?: number;
-  usedContextTokens?: number;
-  promptCacheProbe?: 'compaction';
-  onAttemptRetry?: () => void;
-}
-
-export interface AgentLLMRequestTask {
-  readonly trace: LLMRequestTrace;
-  readonly result: Promise<AgentLLMRequestFinish>;
-}
-
-export interface PreparedTurnRequestConfig {
-  readonly thinkingEffort: ThinkingEffort;
-}
-
-export interface LoopRequester {
-  prepareTurnConfig(turnId: number): PreparedTurnRequestConfig | undefined;
-
-  currentCredentialProvider(): LlmCredentialProvider | undefined;
-
-  credentialProviderForTurn(turnId: number): LlmCredentialProvider | undefined;
-
-  request(
-    overrides?: AgentLLMRequestOverrides,
-    onPart?: AgentLLMRequestPartHandler,
-    signal?: AbortSignal,
-  ): Promise<AgentLLMRequestFinish>;
-
-  start(
-    overrides?: AgentLLMRequestOverrides,
-    onPart?: AgentLLMRequestPartHandler,
-    signal?: AbortSignal,
-  ): AgentLLMRequestTask;
+export function agentLLMRequestLogFields(source: AgentLLMRequestSource | undefined): AgentLLMRequestLogFields {
+  switch (source?.type) {
+    case 'turn':
+      return {
+        ...source.logFields,
+        ...(source.step === undefined
+          ? {}
+          : { turnStep: `${String(source.turnId)}.${String(source.step)}` }),
+      };
+    case 'operation':
+      return {
+        ...source.logFields,
+        ...(source.requestKind === undefined ? {} : { requestKind: source.requestKind }),
+      };
+    default:
+      return {};
+  }
 }

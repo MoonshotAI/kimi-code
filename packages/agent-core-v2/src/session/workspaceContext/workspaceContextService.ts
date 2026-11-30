@@ -4,9 +4,11 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
-import { ISessionWorkspaceInfo } from '#/session/workspaceInfo/workspaceInfo';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
 
 import { ISessionWorkspaceContext, type PathAccessOperation } from './workspaceContext';
+import { resolveEffectiveWorkspaceRoots } from './workspaceRoots';
 import {
   assertWorkspaceAllowed,
   hostWorkspacePathSemantics,
@@ -25,21 +27,25 @@ export class SessionWorkspaceContextService extends Service implements ISessionW
 
   constructor(
     @ISessionStateService private readonly states: ISessionStateService,
-    @ISessionContext ctx: ISessionContext,
-    @ISessionWorkspaceInfo workspaceInfo: ISessionWorkspaceInfo,
+    @ISessionContext private readonly ctx: ISessionContext,
+    @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
+    @ISessionWorkdir private readonly workdir: ISessionWorkdir,
   ) {
     super();
     this.states.contributeState(workspaceContextWorkDirKey);
     this.states.contributeState(workspaceContextAdditionalDirsKey);
-    this.states.set(workspaceContextWorkDirKey, ctx.cwd);
-    this.states.set(workspaceContextAdditionalDirsKey, [...new Set(workspaceInfo.additionalDirs)]);
-    this._register(
-      workspaceInfo.onDidChange(() => {
-        this.states.set(workspaceContextAdditionalDirsKey, [
-          ...new Set(workspaceInfo.additionalDirs),
-        ]);
-      }),
+    this.syncRoots();
+    this._register(this.projectInfo.onDidChange(() => this.syncRoots()));
+  }
+
+  private syncRoots(): void {
+    const roots = resolveEffectiveWorkspaceRoots(
+      this.ctx,
+      { environmentId: this.workdir.environmentId, cwd: this.workdir.cwd },
+      this.projectInfo,
     );
+    this.states.set(workspaceContextWorkDirKey, roots.workDir);
+    this.states.set(workspaceContextAdditionalDirsKey, [...roots.additionalDirs]);
   }
 
   private get _workDir(): string {

@@ -1,11 +1,12 @@
 import { type CollectionView } from '#/_base/di/collection';
-import { IInstantiationService } from '#/_base/di/instantiation';
-import { type IDisposable } from '#/_base/di/lifecycle';
+import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventBus } from '#/app/event/eventBus';
-import { IAgentProfileService } from '#/agent/profile/profile';
+import { IFlagService } from '#/app/flag/flag';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
 import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
@@ -25,11 +26,12 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
   constructor(
     @IInstantiationService private readonly instantiationService: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
-    @IAgentProfileService private readonly profile: IAgentProfileService,
+    @IAgentLoopService private readonly profile: IAgentLoopService,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @IEventBus eventBus: IEventBus,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
+    @ref(IFlagService) private readonly flags: LiveRef<IFlagService>,
   ) {
     super();
     this._register(
@@ -37,7 +39,24 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
         void this.activate();
       }),
     );
-    this._register(this.environment.onDidChange(() => this.refreshEnvironmentRecords()));
+    let flagSubscription = toDisposable(() => {});
+    const bindFlagSubscription = () => {
+      flagSubscription.dispose();
+      const currentFlags = this.flags.current;
+      flagSubscription =
+        currentFlags !== undefined && typeof currentFlags.onDidChangeFlags === 'function'
+          ? currentFlags.onDidChangeFlags(() => {
+              void this.activate();
+            })
+          : toDisposable(() => {});
+    };
+    bindFlagSubscription();
+    this._register(this.flags.onDidChange(bindFlagSubscription));
+    this._register(
+      toDisposable(() => {
+        flagSubscription.dispose();
+      }),
+    );
     this._register(
       this.contributions.onDidChange((change) => {
         this.activateRecords(change.added);
@@ -63,13 +82,22 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
       for (const record of records) {
         const { id, options } = record;
         const source = options.source ?? 'builtin';
-        if (this.toolRegistry.resolve(options.name) !== undefined) continue;
-        if (!isToolActive(workspaceVeto, options.name, source)) continue;
+        const allowedByVeto = isToolActive(workspaceVeto, options.name, source);
         const activeByProfile =
           options.name === SELECT_TOOLS_TOOL_NAME
             ? isToolActive(disclosurePolicy, options.name, source)
             : isToolActive(policy, options.name, source);
-        if (!activeByProfile) continue;
+        if (this.registrations.has(record)) {
+          if (
+            options.reconcileOnFlagChange === true &&
+            (!allowedByVeto || !activeByProfile || !isToolAvailable(options, accessor, this.environment))
+          ) {
+            this.deactivateRecord(record);
+          }
+          continue;
+        }
+        if (this.toolRegistry.resolve(options.name) !== undefined) continue;
+        if (!allowedByVeto || !activeByProfile) continue;
         if (!isToolAvailable(options, accessor, this.environment)) continue;
         const tool = accessor.get(id);
         const registration = this.toolRegistry.register(tool, {
@@ -80,24 +108,6 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
         this._register(registration);
       }
     });
-  }
-
-  private refreshEnvironmentRecords(): void {
-    for (const record of this.contributions.items) {
-      if (!this.environmentAllows(record)) this.deactivateRecord(record);
-    }
-    this.activateRecords(this.contributions.items);
-  }
-
-  private environmentAllows(record: AgentToolContribution): boolean {
-    const required = record.options.requiredEnvironmentCapabilities;
-    if (required === undefined) return true;
-    if (this.environment.isAvailable(required)) return true;
-    try {
-      return typeof this.environment.inspect().connect === 'function';
-    } catch {
-      return false;
-    }
   }
 
   private deactivateRecord(record: AgentToolContribution): void {

@@ -2,10 +2,9 @@
   description = "Kimi Code CLI";
 
   inputs = {
-    # Pinned to the 25.11 release channel because nixpkgs-unstable currently
-    # ships nodejs_24 = 24.14.1, which trips the >= 24.15.0 floor that the
-    # native SEA build enforces (see apps/kimi-code/scripts/native/build.mjs).
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    # nixos-unstable provides fetchPnpmDeps fetcherVersion 5. The nodejsFor
+    # check below enforces the native SEA build's >= 24.15.0 Node.js floor.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
   outputs =
@@ -50,7 +49,7 @@
       pnpmFor =
         pkgs:
         pkgs.pnpm_10.override {
-          nodejs = nodejsFor pkgs;
+          nodejs-slim = nodejsFor pkgs;
         };
 
       # -------------------------------------------------------------------
@@ -64,9 +63,16 @@
       workspacePaths = [
         ./packages/acp-server
         ./packages/agent-core-v2
+        ./packages/app-client
+        ./packages/app-components
+        ./packages/app-composer
+        ./packages/app-core
+        ./packages/app-i18n
+        ./packages/app-markdown
+        ./packages/app-ui
+        ./packages/core
         ./packages/kap-server
         ./packages/klient
-        ./packages/kosong
         ./packages/migration-legacy
         ./packages/minidb
         ./packages/node-sdk
@@ -76,21 +82,32 @@
         ./packages/remote-control
         ./packages/session-import
         ./packages/telemetry
-        ./packages/transcript
+        ./packages/testkit
         ./packages/tree-sitter-bash
+        ./packages/vite-preset
+        ./apps/desktop
         ./apps/kimi-code
         ./apps/vscode
         ./apps/vis
         ./apps/vis/server
         ./apps/vis/web
         ./docs
+        ./tests/scenarios
+        ./tests/e2e
       ];
 
       workspaceNames = [
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
+        "@moonshot-ai/app-client"
+        "@moonshot-ai/app-components"
+        "@moonshot-ai/app-composer"
+        "@moonshot-ai/app-core"
+        "@moonshot-ai/app-i18n"
+        "@moonshot-ai/app-markdown"
+        "@moonshot-ai/app-ui"
+        "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
-        "@moonshot-ai/kosong"
         "@moonshot-ai/migration-legacy"
         "@moonshot-ai/minidb"
         "@moonshot-ai/kimi-code-sdk"
@@ -101,14 +118,18 @@
         "@moonshot-ai/remote-control"
         "@moonshot-ai/session-import"
         "@moonshot-ai/kimi-telemetry"
-        "@moonshot-ai/transcript"
+        "@moonshot-ai/testkit"
         "@moonshot-ai/tree-sitter-bash"
+        "@moonshot-ai/vite-preset"
+        "kimi-code-app"
         "@moonshot-ai/kimi-code"
         "kimi-code"
         "@moonshot-ai/vis"
         "@moonshot-ai/vis-server"
         "@moonshot-ai/vis-web"
         "kimi-code-docs"
+        "@moonshot-ai/scenarios"
+        "@moonshot-ai/e2e"
       ];
     in
     {
@@ -139,11 +160,13 @@
               fileset = lib.fileset.unions (
                 [
                   ./build
+                  ./patches
                   ./.npmrc
                   ./.nvmrc
                   ./package.json
                   ./pnpm-lock.yaml
                   ./pnpm-workspace.yaml
+                  ./tsconfig.base.json
                   ./tsconfig.json
                   ./vitest.config.ts
                   ./LICENSE
@@ -157,8 +180,8 @@
             pnpmDeps = pkgs.fetchPnpmDeps {
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
-              fetcherVersion = 3;
-              hash = "sha256-S7kwWgHbN5ZH4xIH7W/9sbOXi7/JhaitX/ONsLmRr9E=";
+              fetcherVersion = 5;
+              hash = "sha256-il3ytNAPoCFqHrw/2wToEKVR53ghdPXT07fIhY9LAZk=";
             };
 
             nativeBuildInputs = [
@@ -196,10 +219,11 @@
                     "// runVerifyStep skipped in nix sandbox (sigtool lacks -dv)"
               ''}
               # The SEA blob step (scripts/native/02-sea-blob.mjs) embeds the
-              # Kimi web assets from apps/kimi-code/dist-web and fails if that
-              # directory is missing. The bundle is committed (synced from the
-              # code-app repo) — verify it is in place before producing the
-              # native executable.
+              # Kimi web assets from apps/kimi-code/web-dist. The bundle is not
+              # committed — build it from the desktop renderer's web variant,
+              # then verify it is in place before producing the native
+              # executable.
+              node apps/kimi-code/scripts/sync-web-dist.mjs
               node apps/kimi-code/scripts/check-web-assets.mjs
               pnpm --filter=@moonshot-ai/kimi-code run build:native:sea
               runHook postBuild

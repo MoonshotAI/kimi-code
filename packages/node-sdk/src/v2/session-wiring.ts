@@ -30,9 +30,10 @@ import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentProfileService,
+  IAgentLoopService,
   IEventBus,
   interactions,
+  isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
@@ -43,6 +44,7 @@ import {
   type Interaction,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 import type {
   ApprovalRequest,
@@ -218,10 +220,7 @@ export class SessionEventWiring {
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
       interactions.respond(interaction.id, response);
-    } catch {
-      // The session scope died mid-bridge (close/reload): the parked engine
-      // request died with it, and `respond` no-ops on an unknown id anyway.
-    }
+    } catch {}
   }
 
   /**
@@ -241,9 +240,7 @@ export class SessionEventWiring {
         agentId: interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
       interactions.respond(interaction.id, result);
-    } catch {
-      // See bridgeApproval.
-    }
+    } catch {}
   }
 
   /**
@@ -260,9 +257,7 @@ export class SessionEventWiring {
         args: payload.args,
       });
       interactions.respond(interaction.id, result);
-    } catch {
-      // See bridgeApproval.
-    }
+    } catch {}
   }
 }
 
@@ -283,7 +278,7 @@ function interactionAgentId(interaction: Interaction): string | undefined {
  * wire-compatibility concerns.
  */
 function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event2<any> {
-  const profile = agent.accessor.get(IAgentProfileService) as IAgentProfileService | undefined;
+  const profile = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as ISessionUsageService | undefined;
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService) as
     | ISessionTokenCountingService
@@ -291,24 +286,46 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
   if (profile === undefined || usageService === undefined || tokenCounting === undefined) {
     return event;
   }
-  // Externally reported context size, resolved by the `[token_counting]`
-  // strategy inside the service (`ISessionTokenCountingService.statusSize`).
   const context = agentContextOf(agent);
   const contextTokens = tokenCounting.statusSize(context);
-  const capabilities = profile.getModelCapabilities();
-  const maxContextTokens = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+  const { modelAlias, maxContextTokens } = readStatusModelContext(agent);
   const contextUsage =
-    Number.isFinite(contextTokens) &&
-    maxContextTokens !== undefined &&
-    Number.isFinite(maxContextTokens) &&
-    maxContextTokens > 0
+    Number.isFinite(contextTokens) && maxContextTokens > 0
       ? contextTokens / maxContextTokens
       : undefined;
   return Object.assign({}, event, {
     usage: usageService.status(context),
     contextTokens,
-    maxContextTokens,
+    maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     contextUsage,
-    model: profile.getModel(),
+    model: modelAlias,
   }) as unknown as Event2<any>;
+}
+
+export function readStatusModelContext(agent: IAgentScopeHandle): {
+  readonly modelAlias: string;
+  readonly maxContextTokens: number;
+} {
+  const profile = agent.accessor.get(IAgentLoopService);
+  const modelAlias = profile.getModel();
+  let modelSpec;
+  try {
+    modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;
+  } catch (error) {
+    if (agent.id !== MAIN_AGENT_ID || !isMissingConfiguredModelError(error, modelAlias)) {
+      throw error;
+    }
+  }
+  let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
+  if (maxContextTokens === 0) {
+    const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+    const defaultModel = catalog?.getDefaultModelId();
+    if (defaultModel !== undefined && defaultModel.length > 0 && catalog !== undefined) {
+      try {
+        const model = catalog.get(defaultModel);
+        maxContextTokens = model.spec.maxInputSize ?? model.spec.maxContextSize ?? 0;
+      } catch {}
+    }
+  }
+  return { modelAlias, maxContextTokens };
 }

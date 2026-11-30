@@ -1,7 +1,6 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { contextMemoryKey, popSwarmModeReminder } from '#/agent/contextMemory/contextOps';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
@@ -47,4 +46,3 @@ export const swarmKey = defineState('swarm', (): SwarmModeTrigger | null => null
     return null;
   });
 
-contextMemoryKey.on(SwarmModeExit, (s) => popSwarmModeReminder(s));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  collectCurrentDynamicTools,
   collectLoadedDynamicToolNames,
   foldAnnouncedToolNames,
   isDynamicToolSchemaMessage,
@@ -43,7 +44,15 @@ function deltaAnnouncement(
   );
   return {
     role: 'user',
-    content: [{ type: 'text', text }],
+    content: [{
+      type: 'text',
+      text,
+      meta: {
+        kind: 'tool_lifecycle',
+        added: added.map((entry) => entry.name),
+        removed: removed.map((entry) => entry.name),
+      },
+    }],
     origin: {
       kind: 'injection',
       variant: LOADABLE_TOOLS_VARIANT,
@@ -124,6 +133,13 @@ describe('foldAnnouncedToolNames', () => {
 });
 
 describe('renderLoadableToolsAnnouncement', () => {
+  it('announces same-name replacements as removal followed by a loadable addition', () => {
+    const replacement = renderLoadableToolsAnnouncement(['a'], ['a']);
+    expect(replacement.indexOf('<tools_removed>')).toBeLessThan(replacement.indexOf('<tools_added>'));
+    expect(replacement).toContain('A name added again is loadable with its updated definition.');
+    expect([...foldAnnouncedToolNames([announcement(['a'], ['a'])])]).toEqual(['a']);
+  });
+
   it('states the empty current set without announcing placeholder tool names', () => {
     const empty = renderLoadableToolsAnnouncement([], [], false);
     expect(empty).toContain('No tools are currently available for dynamic loading in this session.');
@@ -155,7 +171,7 @@ describe('shapeUnsupportedDynamicToolContext', () => {
   });
 
   it('drops snapshots and schemas while preserving runtime changes as reminders', () => {
-    const delta = deltaAnnouncement([tool('t')], []);
+    const delta = deltaAnnouncement([tool('t')], [tool('removed')]);
     const original = delta.content;
     const history = [
       userMessage('a'),
@@ -170,6 +186,13 @@ describe('shapeUnsupportedDynamicToolContext', () => {
       type: 'text',
       text: expect.stringContaining('The available tools changed during this session.'),
     });
+    const reminder = shaped[1]?.content.map((part) => part.type === 'text' ? part.text : '').join('') ?? '';
+    expect(reminder).toContain('Use the tool definitions provided in this request.');
+    expect(reminder).toContain('cannot load runtime tool additions with select_tools. Do not call select_tools.');
+    expect(reminder).toContain('Removed tools may be unavailable or fail when called.');
+    expect(reminder).toContain('<tools_removed>\nremoved\n</tools_removed>');
+    expect(reminder).not.toContain('replaced definitions');
+    expect(shaped[1]?.content[0]).not.toHaveProperty('meta');
     expect(delta.content).toBe(original);
   });
 
@@ -195,10 +218,17 @@ describe('predicates and ledger scan', () => {
     expect(isLoadableToolsAnnouncement(userMessage('x'))).toBe(false);
   });
 
-  it('collects only current loaded versions and does not resurrect A after A-B-A', () => {
+  it('separates ordered history folding from current execution validation', () => {
     const history = [schemaMessage(['a', 'b']), userMessage('x'), schemaMessage(['b', 'c'])];
-    expect([...collectLoadedDynamicToolNames(history, [tool('a'), tool('b'), tool('c')])].toSorted())
+    expect([...collectLoadedDynamicToolNames(history)].toSorted()).toEqual(['a', 'b', 'c']);
+    expect([...collectCurrentDynamicTools(history, [tool('a'), tool('b'), tool('c')]).keys()].toSorted())
       .toEqual(['a', 'b', 'c']);
+    expect([...collectCurrentDynamicTools(history, [
+      { ...tool('a'), description: 'updated a desc' },
+      tool('b'),
+      tool('c'),
+    ]).keys()].toSorted()).toEqual(['b', 'c']);
+    expect(collectCurrentDynamicTools(history, []).size).toBe(0);
 
     const a = tool('a');
     const b = tool('b');
@@ -208,6 +238,6 @@ describe('predicates and ledger scan', () => {
       schemaMessage(['b']),
       deltaAnnouncement([a], [b], 2),
     ];
-    expect(collectLoadedDynamicToolNames(aba, [a]).size).toBe(0);
+    expect(collectLoadedDynamicToolNames(aba).size).toBe(0);
   });
 });

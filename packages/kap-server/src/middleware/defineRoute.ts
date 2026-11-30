@@ -4,10 +4,10 @@ import { jsonSchema, openApiDocumentJsonSchema } from './schema';
 import { validateBody, validateParams, validateQuery } from './validate';
 
 function toFastifyPath(openApiPath: string): string {
-  return openApiPath.replace(/\{([^}]+)\}/g, ':$1');
+  return openApiPath.replaceAll(/\{([^}]+)\}/g, ':$1');
 }
 
-function buildErrorEnvelopeSchema(
+export function buildErrorEnvelopeSchema(
   code: number,
   dataSchema: z.ZodTypeAny = z.null(),
   detailsSchema?: z.ZodTypeAny,
@@ -30,7 +30,7 @@ function buildErrorEnvelopeSchema(
   });
 }
 
-function buildSuccessEnvelopeSchema(successDataSchema: z.ZodTypeAny): z.ZodTypeAny {
+export function buildSuccessEnvelopeSchema(successDataSchema: z.ZodTypeAny): z.ZodTypeAny {
   return z.object({
     code: z.literal(0),
     msg: z.string(),
@@ -46,7 +46,7 @@ function buildUnifiedResponseSchema(
 ): Record<string, unknown> {
   const errorEntries = Object.entries(errors)
     .map(([code, cfg]) => [Number(code), cfg] as const)
-    .sort((a, b) => a[0] - b[0]);
+    .toSorted((a, b) => a[0] - b[0]);
 
   if (errorEntries.length === 0) {
     return openApiDocumentJsonSchema(
@@ -76,6 +76,10 @@ function buildUnifiedResponseSchema(
   return { oneOf: variants };
 }
 
+export function httpErrorSchema(code: number): Record<string, unknown> {
+  return openApiDocumentJsonSchema(buildErrorEnvelopeSchema(code), 'output');
+}
+
 type InferZod<T extends z.ZodTypeAny | undefined> = T extends z.ZodTypeAny
   ? z.infer<T>
   : unknown;
@@ -94,11 +98,13 @@ export interface DefineRouteOptions<
   success?: { data: TSuccessData };
   errors?: Record<number, { dataSchema?: z.ZodTypeAny; detailsSchema?: z.ZodTypeAny }>;
   rawResponse?: Record<number, Record<string, unknown>>;
+  rawErrorStatus?: boolean;
   description?: string;
   summary?: string;
   tags?: string[];
   operationId?: string;
   consumes?: string[];
+  hide?: boolean;
 }
 
 export interface RouteDefinition<
@@ -123,6 +129,20 @@ export interface RouteDefinition<
   ) => Promise<void> | void;
 }
 
+type RouteMethod<Req> = (
+  path: string,
+  options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
+  handler: (req: Req, reply: { send(payload: unknown): unknown }) => Promise<void> | void,
+) => unknown;
+
+export interface GetRouteHost {
+  get: RouteMethod<{ id: string; query: unknown; params: unknown }>;
+}
+
+export interface PostRouteHost {
+  post: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
+}
+
 export function defineRoute<
   TBody extends z.ZodTypeAny | undefined,
   TParams extends z.ZodTypeAny | undefined,
@@ -135,13 +155,13 @@ export function defineRoute<
   const preHandler: unknown[] = [];
 
   if (options.params) {
-    preHandler.push(validateParams(options.params));
+    preHandler.push(validateParams(options.params, options.rawErrorStatus === true));
   }
   if (options.body) {
     preHandler.push(validateBody(options.body));
   }
   if (options.querystring) {
-    preHandler.push(validateQuery(options.querystring));
+    preHandler.push(validateQuery(options.querystring, options.rawErrorStatus === true));
   }
 
   const schema: Record<string, unknown> = {};
@@ -194,6 +214,9 @@ export function defineRoute<
   }
   if (options.consumes) {
     schema['consumes'] = options.consumes;
+  }
+  if (options.hide === true) {
+    schema['hide'] = true;
   }
 
   return {

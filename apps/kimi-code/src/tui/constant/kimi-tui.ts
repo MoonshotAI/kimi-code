@@ -9,22 +9,23 @@ export const CTRL_C_HINT = 'Press Ctrl+C again to exit';
 export const SHUTTING_DOWN_HINT = 'Shutting down… (running shutdown hooks)';
 export const MAIN_AGENT_ID = 'main';
 export const OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE = 'OAuth login expired. Send /login to login.';
+export const ERROR_STATUS_PREFIX = 'Error: ';
+export const TURN_INTERRUPTED_BY_USER_NOTICE = 'Interrupted by user';
+export const PROVIDER_FILTERED_TURN_STOPPED_NOTICE =
+  'Turn stopped: provider safety policy blocked the response.';
+export const PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE =
+  'Turn stopped: prompt hook blocked the request.';
 export const TUI_MODE_RESTART_NOTICE = 'TUI mode takes effect after restarting Kimi Code.';
 export const SESSIONLESS_STARTUP_NOTICE =
   'No session yet — one will be created on your first message.';
 export const TOWER_TEARDOWN_PROMPT =
   'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
 export const EXIT_CONFIRM_WINDOW_MS = 1500;
-// Per-session cap on automatic title-generation attempts; failures stay
-// retryable across turns until the cap so a transient error is not sticky.
 export const MAX_AUTO_TITLE_ATTEMPTS = 3;
-// Time window for treating two consecutive Esc presses as a double-Esc, which
-// opens the undo selector. Kept short (double-click feel) so two deliberate
-// presses far apart don't accidentally trigger undo.
 export const DOUBLE_ESC_WINDOW_MS = 600;
 
-/** Session picker page size: one backend keyset page and one picker window. */
 export const SESSION_LIST_PAGE_SIZE = 50;
+export const UNDO_LIMIT_STATUS_TURN_ID = 'undo-limit-status';
 
 export function isManagedUsageProvider(
   providerKey: string | undefined,

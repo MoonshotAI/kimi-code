@@ -27,7 +27,6 @@ export default defineConfig({
       '../../packages/oauth/src/provider-credential.ts',
     ),
     '@moonshot-ai/kimi-code-oauth': resolve(root, '../../packages/oauth/src/index.ts'),
-    '@moonshot-ai/kosong': resolve(root, '../../packages/kosong/src/index.ts'),
   },
   define: {
     __EXTENSION_VERSION__: JSON.stringify(pkg.version),
@@ -42,7 +41,7 @@ export default defineConfig({
   },
   deps: {
     onlyBundle: false,
-    alwaysBundle: [/^@moonshot-ai\//, 'immer', 'zod'],
+    alwaysBundle: [/^@moonshot-ai\//, 'immer', 'uuid', 'zod'],
     neverBundle: ['vscode'],
   },
   outputOptions: {
