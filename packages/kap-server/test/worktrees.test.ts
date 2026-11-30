@@ -347,6 +347,49 @@ describe('server-v2 session worktrees', () => {
     expect(twice.code).toBe(ErrorCode.WORKTREE_STATE_INVALID);
   });
 
+  it('refuses to remove a worktree while its session is still setting it up', async () => {
+    const { workspaceId } = await project('remove-during-setup');
+
+    const { sessionId, during } = await duringWorktreeSwitch(
+      async () => (await createWorktreeSession(workspaceId)).id,
+      async (id) => post('/worktrees:remove', { path: (await stored(id))!.path }),
+    );
+    const refused = await during;
+    const ready = await settled(sessionId);
+
+    expect(refused.code).toBe(ErrorCode.WORKTREE_REMOVE_FAILED);
+    expect(refused.details).toMatchObject({ reason: 'session_busy' });
+    expect(ready.worktree?.setup.status).toBe('ready');
+    expect(existsSync(ready.worktree!.path!)).toBe(true);
+  });
+
+  it('stops a running setup before deleting its session', async () => {
+    const { root, workspaceId } = await project('delete-during-setup');
+    const before = await worktreeDirectories();
+    const run = vi.spyOn(WorktreeCreation.prototype, 'run');
+    onTestFinished(() => {
+      run.mockRestore();
+    });
+    const deletion = withResolvers<Awaited<ReturnType<typeof post>>>();
+
+    const { sessionId, during } = await duringWorktreeSwitch(
+      async () => (await createWorktreeSession(workspaceId)).id,
+      async (id) => {
+        const signal = run.mock.calls[0]![1];
+        const aborted = new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        post(`/sessions/${id}:delete`, { remove_worktree: true }).then(deletion.resolve, deletion.reject);
+        await aborted;
+      },
+    );
+    await during;
+
+    expect(await deletion.promise).toMatchObject({ code: 0, data: { deleted: true } });
+    expect((await get(`/sessions/${sessionId}`)).code).toBe(ErrorCode.SESSION_NOT_FOUND);
+    await expectNothingLeft(root, before);
+  });
+
   it('moves the session back when setup is cancelled while it switches into the worktree', async () => {
     const { root, workspaceId } = await project('cancel-repoint');
     const before = await worktreeDirectories();

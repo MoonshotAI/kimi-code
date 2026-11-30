@@ -98,8 +98,16 @@ async function directorySize(directory: string): Promise<number> {
 export class WorktreeInventory {
   private readonly sizes = new Map<string, number>();
   private readonly sizing = new Map<string, Promise<void>>();
+  private readonly removing = new Set<string>();
 
-  constructor(private readonly core: Scope) {}
+  constructor(
+    private readonly core: Scope,
+    private readonly settingUp: (key: string) => Promise<boolean>,
+  ) {}
+
+  async isRemoving(path: string): Promise<boolean> {
+    return this.removing.has(await canonical(path));
+  }
 
   private async known(): Promise<readonly KnownWorktree[]> {
     const projects = await this.core.accessor.get(IProjectService).list();
@@ -268,20 +276,31 @@ export class WorktreeInventory {
 
   async remove(path: string, deleteBranch: boolean): Promise<RemoveWorktreeResponse> {
     const worktree = await this.find(path);
-    const sessions = (await this.sessionsByDirectory()).under(worktree.key);
-    const sessionIds = sessions.map((session) => session.id);
-    const suspension = this.core.accessor
-      .get(ISessionAdmission)
-      .suspend(sessionIds, `the worktree at ${worktree.path} is being removed`);
+    if (this.removing.has(worktree.key)) {
+      throw removeFailed(path, 'session_busy', 'this worktree is already being removed');
+    }
+    this.removing.add(worktree.key);
     try {
-      if (sessions.some((session) => session.busy || sessionActive(this.core, session.id))) {
-        throw removeFailed(path, 'session_busy', 'a session that uses this worktree is running');
+      if (await this.settingUp(worktree.key)) {
+        throw removeFailed(path, 'session_busy', 'a session is still setting up this worktree');
       }
-      const branchDeleted = await this.discard(worktree, deleteBranch, sessionIds);
-      for (const session of sessions) publishSessionUpdated(this.core, session.id);
-      return { removed: true, branch_deleted: branchDeleted };
+      const sessions = (await this.sessionsByDirectory()).under(worktree.key);
+      const sessionIds = sessions.map((session) => session.id);
+      const suspension = this.core.accessor
+        .get(ISessionAdmission)
+        .suspend(sessionIds, `the worktree at ${worktree.path} is being removed`);
+      try {
+        if (sessions.some((session) => session.busy || sessionActive(this.core, session.id))) {
+          throw removeFailed(path, 'session_busy', 'a session that uses this worktree is running');
+        }
+        const branchDeleted = await this.discard(worktree, deleteBranch, sessionIds);
+        for (const session of sessions) publishSessionUpdated(this.core, session.id);
+        return { removed: true, branch_deleted: branchDeleted };
+      } finally {
+        suspension.dispose();
+      }
     } finally {
-      suspension.dispose();
+      this.removing.delete(worktree.key);
     }
   }
 
@@ -314,8 +333,9 @@ export class WorktreeInventory {
     const key = await canonical(directory);
     const worktree = (await this.known()).find((candidate) => candidate.key === key);
     if (worktree === undefined) return undefined;
-    const others = (await this.sessionsByDirectory()).under(key);
-    if (others.length > 0) return { outcome: 'kept_in_use', other_sessions: others.length };
+    let others = (await this.sessionsByDirectory()).under(key).length;
+    if (others === 0 && (await this.settingUp(key))) others = 1;
+    if (others > 0) return { outcome: 'kept_in_use', other_sessions: others };
     try {
       const branchDeleted = await this.discard(worktree, deleteBranch, []);
       return { outcome: worktree.exists ? 'removed' : 'missing', branch_deleted: branchDeleted };

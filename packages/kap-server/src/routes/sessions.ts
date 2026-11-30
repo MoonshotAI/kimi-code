@@ -1201,6 +1201,7 @@ async function deleteSessionAction(
   ctx: SessionActionCtx<z.infer<typeof deleteSessionRequestSchema>>,
 ): Promise<void> {
   const { core, worktrees, req, reply, id, body } = ctx;
+  await worktrees.stopSetup(id);
   const directory =
     body.remove_worktree === true
       ? (await core.accessor.get(ISessionIndex).get(id))?.cwd

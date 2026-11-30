@@ -22859,7 +22859,7 @@
     },
     "/api/v1/worktrees:remove": {
       "post": {
-        "description": "Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running; sessions that used it then report worktree.missing",
+        "description": "Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing",
         "requestBody": {
           "content": {
             "application/json": {

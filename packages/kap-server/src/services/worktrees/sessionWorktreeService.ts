@@ -136,7 +136,10 @@ function withoutPending(stored: StoredSessionWorktree): StoredSessionWorktree {
 
 export class SessionWorktreeService {
   readonly inventory: WorktreeInventory;
-  private readonly runs = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private readonly runs = new Map<
+    string,
+    { controller: AbortController; done: Promise<void>; target: string | undefined }
+  >();
   private readonly acting = new Map<string, Promise<void>>();
   private readonly held: HeldPromptRelease;
   private closed = false;
@@ -145,7 +148,7 @@ export class SessionWorktreeService {
     private readonly core: Scope,
     private readonly options: SessionWorktreeServiceOptions = {},
   ) {
-    this.inventory = new WorktreeInventory(core);
+    this.inventory = new WorktreeInventory(core, (key) => this.settingUp(key));
     this.held = new HeldPromptRelease(core, options.dispatchHeld, options.logger);
   }
 
@@ -159,6 +162,19 @@ export class SessionWorktreeService {
 
   isActive(sessionId: string): boolean {
     return this.runs.has(sessionId);
+  }
+
+  async stopSetup(sessionId: string): Promise<void> {
+    const run = this.runs.get(sessionId);
+    if (run === undefined) return;
+    run.controller.abort();
+    await run.done;
+  }
+
+  private async settingUp(key: string): Promise<boolean> {
+    const targets = [...this.runs.values()].flatMap((run) => (run.target === undefined ? [] : [run.target]));
+    const keys = await Promise.all(targets.map((target) => canonical(target)));
+    return keys.includes(key);
   }
 
   async planCreate(
@@ -204,7 +220,7 @@ export class SessionWorktreeService {
   }
 
   start(sessionId: string, planned: PlannedWorktreeSetup): void {
-    this.launch(sessionId, planned.stored, (recorder, signal) =>
+    this.launch(sessionId, planned.stored, planned.creation.target.path, (recorder, signal) =>
       this.runCreate(recorder, planned, signal),
     );
   }
@@ -212,6 +228,7 @@ export class SessionWorktreeService {
   private launch(
     sessionId: string,
     stored: StoredSessionWorktree,
+    target: string | undefined,
     work: (recorder: SetupRecorder, signal: AbortSignal) => Promise<void>,
   ): void {
     const controller = new AbortController();
@@ -227,7 +244,7 @@ export class SessionWorktreeService {
       .finally(() => {
         if (this.runs.get(sessionId)?.controller === controller) this.runs.delete(sessionId);
       });
-    this.runs.set(sessionId, { controller, done });
+    this.runs.set(sessionId, { controller, done, target });
   }
 
   private async failUnexpectedly(recorder: SetupRecorder, error: unknown): Promise<void> {
@@ -476,6 +493,7 @@ export class SessionWorktreeService {
     if (stored.path === undefined || stored.branch === undefined || !missing) {
       throw stateInvalid('only a session whose worktree directory is missing can recreate it');
     }
+    if (await this.inventory.isRemoving(stored.path)) throw stateInvalid('the worktree is being removed');
     const next: StoredSessionWorktree = {
       ...stored,
       setup: {
@@ -493,7 +511,7 @@ export class SessionWorktreeService {
       },
     };
     await writeStoredWorktree(this.core, sessionId, () => next);
-    this.launch(sessionId, next, (recorder, signal) => this.runRecreate(recorder, signal));
+    this.launch(sessionId, next, stored.path, (recorder, signal) => this.runRecreate(recorder, signal));
   }
 
   private async settleInterrupted(sessionId: string): Promise<void> {

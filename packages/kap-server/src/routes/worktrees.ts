@@ -217,7 +217,7 @@ export function registerWorktreeRoutes(
         [ErrorCode.WORKTREE_REMOVE_FAILED]: { detailsSchema: worktreeRemoveFailedDetailsSchema },
       },
       description:
-        'Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running; sessions that used it then report worktree.missing',
+        'Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing',
       tags: ['worktrees'],
     },
     async (req, reply) => {
