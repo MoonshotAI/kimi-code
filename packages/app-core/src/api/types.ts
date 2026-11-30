@@ -1022,7 +1022,7 @@ export interface ReadRequestOptions {
 export type CreateFeedbackInput =
   | {
     kind: 'global';
-    source: 'sidebar' | 'command' | 'menu';
+    source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
     session_id?: string;

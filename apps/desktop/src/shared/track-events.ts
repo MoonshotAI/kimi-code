@@ -24,6 +24,12 @@ const forcedUpgradeProperties = {
   channel: z.enum(['stable', 'canary']),
 };
 
+const feedbackClientErrorProperties = {
+  error_class: optionalCappedStringSchema,
+  error_code: optionalCappedStringSchema,
+  http_status: z.number().int().min(100).max(599).optional().catch(undefined),
+};
+
 const shortcutBindingChangedPropertiesSchema = z.discriminatedUnion('op', [
   z.object({
     action: z.enum(SHORTCUT_ACTION_IDS),
@@ -451,9 +457,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       feedback_id: z.number().int().positive().optional().catch(undefined),
       session_id: shortStringSchema.optional().catch(undefined),
       host_kind: z.enum(['local', 'ssh', 'none']).optional().catch(undefined),
-      error_class: optionalCappedStringSchema,
-      error_code: optionalCappedStringSchema,
-      http_status: z.number().int().min(100).max(599).optional().catch(undefined),
+      ...feedbackClientErrorProperties,
     }),
   }),
   z.object({
@@ -471,9 +475,80 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       host_kind: z.enum(['local', 'ssh']).optional().catch(undefined),
       media_kind: z.enum(['image', 'video']).optional().catch(undefined),
       size_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
-      error_class: optionalCappedStringSchema,
-      error_code: optionalCappedStringSchema,
-      http_status: z.number().int().min(100).max(599).optional().catch(undefined),
+      ...feedbackClientErrorProperties,
+    }),
+  }),
+  z.object({
+    event: z.literal('global_feedback_dialog'),
+    properties: z.discriminatedUnion('action', [
+      z.object({
+        action: z.literal('blocked'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+        session_id: shortStringSchema.optional().catch(undefined),
+      }),
+      z.object({
+        action: z.literal('opened'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        restored_draft: z.boolean(),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+        session_id: shortStringSchema.optional().catch(undefined),
+      }),
+      z.object({
+        action: z.literal('closed'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        outcome: z.enum(['submitted', 'abandoned']),
+        category: z.enum(['bug', 'suggestion', 'other']),
+        has_text: z.boolean(),
+        over_limit: z.boolean(),
+        media_count: clampedCountSchema,
+        upload_session: z.boolean(),
+        upload_logs: z.boolean(),
+        feedback_id: z.number().int().positive().optional().catch(undefined),
+        session_id: shortStringSchema.optional().catch(undefined),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+      }),
+    ]),
+  }),
+  z.object({
+    event: z.literal('reply_feedback_action'),
+    properties: z.object({
+      action: z.enum(['up', 'down', 'cancel']),
+      outcome: z.enum(['succeeded', 'failed', 'blocked', 'aborted']),
+      duration_ms: clampedPerfMsSchema,
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      session_id: shortStringSchema,
+      turn_id: shortStringSchema,
+      reply_id: shortStringSchema,
+      host_kind: z.enum(['local', 'ssh']),
+      ...feedbackClientErrorProperties,
+    }),
+  }),
+  z.object({
+    event: z.literal('reply_feedback_popover_closed'),
+    properties: z.object({
+      outcome: z.enum(['submitted', 'abandoned']),
+      close_reason: z.enum([
+        'submitted',
+        'cancelled_rating',
+        'switched_session',
+        'left_chat',
+        'opened_dialog',
+        'dismissed',
+        'error',
+        'account_switched',
+        'unmounted',
+      ]),
+      has_draft: z.boolean(),
+      reason_count: clampedCountSchema,
+      has_text: z.boolean(),
+      over_limit: z.boolean(),
+      form_source: z.enum(['remote', 'builtin', 'loading']),
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      session_id: shortStringSchema,
+      turn_id: shortStringSchema,
+      reply_id: shortStringSchema,
+      host_kind: z.enum(['local', 'ssh']),
     }),
   }),
 ]);
