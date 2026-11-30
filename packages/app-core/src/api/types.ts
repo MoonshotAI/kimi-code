@@ -63,6 +63,8 @@ export interface AppSessionUsage {
   turnCount: number;
 }
 
+export type AppClientKind = 'cli' | 'vscode' | 'acp' | 'desktop';
+
 export interface AppSession {
   id: string;
   title: string;
@@ -83,6 +85,8 @@ export interface AppSession {
   parentSessionId?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppClientKind[];
 }
 
 export type SessionActivity = 'idle' | 'turn' | 'background';
@@ -220,6 +224,8 @@ export interface AppWorkspace {
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppClientKind[];
 }
 
 export interface FsBrowseEntry {

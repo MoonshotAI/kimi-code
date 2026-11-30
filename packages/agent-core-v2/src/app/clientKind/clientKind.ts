@@ -8,6 +8,14 @@ export function initialVisibility(clientKind: ClientKind | undefined): readonly 
   return clientKind === undefined || clientKind === 'desktop' ? undefined : NON_DESKTOP_CLIENT_KINDS;
 }
 
+export function isVisibleToClient(
+  visibility: readonly ClientKind[] | undefined,
+  clientKind: ClientKind | undefined,
+): boolean {
+  if (visibility === undefined || clientKind === undefined) return true;
+  return visibility.includes(clientKind);
+}
+
 export function isClientKind(value: unknown): value is ClientKind {
   return value === 'cli' || value === 'vscode' || value === 'acp' || value === 'desktop';
 }

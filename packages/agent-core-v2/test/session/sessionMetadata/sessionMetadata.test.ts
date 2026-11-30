@@ -25,6 +25,10 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IProjectService, type Project } from '#/app/project/project';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
+import { readSessionIndexEntries } from '#/app/project/projectAlias';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
@@ -172,6 +176,107 @@ describe('SessionMetadata', () => {
     expect(read.visibility).toBeUndefined();
     expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
     expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
+  });
+
+  function stubProjects(initialVisibility?: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) {
+    const calls: { id: string; clientKinds: readonly string[] }[] = [];
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: initialVisibility,
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async (id: string) => (id === project.id ? project : undefined),
+      addVisibleClients: async (id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        calls.push({ id, clientKinds });
+        if (project.visibility !== undefined) {
+          project = { ...project, visibility: [...new Set([...project.visibility, ...clientKinds])] };
+        }
+        return project;
+      },
+    });
+    return { calls, current: () => project };
+  }
+
+  it('addVisibleClients widens state.json, mirror, session_index.jsonl, and parent project without touching updatedAt', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const projects = stubProjects(['cli', 'vscode', 'acp']);
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    const before = await meta.read();
+    expect(before.visibility).toEqual(['cli', 'vscode', 'acp']);
+
+    const widened = await meta.addVisibleClients(['desktop']);
+    expect(widened).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+
+    const after = await meta.read();
+    expect(after.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(after.updatedAt).toBe(before.updatedAt);
+    expect(mirror.recorded.at(-1)?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+
+    const onDisk = await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json');
+    expect(onDisk?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+
+    const entries = await readSessionIndexEntries(ix.get(IFileSystemStorageService));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      sessionId: 's1',
+      workDir: makeContext().cwd,
+      projectRoot: '/tmp/project',
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp', 'desktop'],
+    });
+    expect(projects.calls).toEqual([{ id: 'wd_test', clientKinds: ['desktop'] }]);
+    expect(projects.current().visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+
+    expect(await meta.addVisibleClients(['desktop', 'cli'])).toBeUndefined();
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
+    expect(projects.calls).toHaveLength(1);
+  });
+
+  it('addVisibleClients leaves unrestricted legacy or desktop sessions untouched', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'desktop' }));
+    const projects = stubProjects();
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.addVisibleClients(['cli'])).toBeUndefined();
+    expect((await meta.read()).visibility).toBeUndefined();
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(0);
+    expect(projects.calls).toHaveLength(0);
+  });
+
+  it('applyPromptMetadataUpdate widens visibility for the prompting client including attachment-only prompts', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    stubProjects(['cli', 'vscode', 'acp']);
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    const { eventService, published } = recordSessionMetaUpdates();
+
+    await applyPromptMetadataUpdate(
+      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
+      undefined,
+    );
+    expect((await meta.read()).visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(published.at(-1)?.payload.patch.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+
+    await applyPromptMetadataUpdate(
+      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
+      'follow up',
+    );
+    expect(published.at(-1)?.payload.patch).toMatchObject({
+      lastPrompt: 'follow up',
+      visibility: undefined,
+    });
   });
 
   it('retains the host cwd in metadata and the read model for a remote session', async () => {

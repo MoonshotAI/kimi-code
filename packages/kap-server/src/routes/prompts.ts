@@ -327,6 +327,10 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
             metadata: session.accessor.get(ISessionMetadata),
             eventService: core.accessor.get(IEventService),
             sessionId: session_id,
+            clientKind:
+              req.body.agent_id === undefined || req.body.agent_id === MAIN_AGENT_ID
+                ? core.accessor.get(IBootstrapService).clientKind
+                : undefined,
           }, promptMetadataTextFromContentParts(parts, clientMetadata));
           const status = resolved.prompt.snapshot();
           const entry = {

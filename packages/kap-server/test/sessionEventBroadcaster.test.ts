@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type {
   AgentContext,
+  ClientKind,
   IScopeHandle,
   Scope,
   SessionActivityCause,
@@ -12,6 +13,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2';
 import {
   ErrorCodes,
+  IBootstrapService,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
   IAgentLifecycleService,
@@ -249,6 +251,7 @@ class FakeAgentHandle {
 class FakeLifecycle {
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
+  visibility?: readonly ClientKind[];
 
   constructor(readonly sessionId = 's1') {
     this.workView = new FakeSessionActivityView(this);
@@ -481,6 +484,7 @@ function makeCore(
   eventBus = new FakeEventBus(),
   metaAgents: Record<string, { type?: string; parentAgentId?: string }> = {},
   managerEvents?: FakeManagerEvents,
+  clientKind?: ClientKind,
 ): Scope {
   const handles = new WeakMap<FakeLifecycle, IScopeHandle>();
   const sessionFor = (sid: string) => {
@@ -533,6 +537,9 @@ function makeCore(
           onDidChange: () => ({ dispose: () => {} }),
         };
       }
+      if (token === IBootstrapService) {
+        return { clientKind };
+      }
       if (token === ISessionIndex) {
         return {
           get: async (sessionId: string) => ({
@@ -542,6 +549,7 @@ function makeCore(
             createdAt: 1,
             updatedAt: 2,
             archived: false,
+            visibility: sessions.get(sessionId)?.visibility,
           }),
         };
       }
@@ -950,6 +958,85 @@ describe('SessionEventBroadcaster', () => {
         session,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('suppresses global session and workspace events hidden from a desktop host while still delivering deleted', async () => {
+      const hidden = new FakeLifecycle('s-hidden');
+      hidden.visibility = ['cli', 'vscode', 'acp'];
+      sessions.set('s-hidden', hidden);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'cli' as const,
+        visibility: ['cli', 'vscode', 'acp'] as const,
+      };
+
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-hidden',
+            session: { ...sessionInfo('s-hidden'), client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
+          },
+        });
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-hidden', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({ type: 'event.workspace.created', payload: { workspace: hiddenWorkspace } });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        await settle();
+        expect(globalView.envelopes).toEqual([]);
+
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-hidden',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-hidden'), visibility: ['cli', 'vscode', 'acp'] },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({ type: 'session', change: 'deleted' });
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers hidden-to-desktop sessions to a cli web host global target', async () => {
+      sessions.set('s1', new FakeLifecycle('s1'));
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      cliBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's1',
+            session: { ...sessionInfo('s1'), client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({ type: 'session', change: 'created' });
+      } finally {
+        await cliBc.close();
+      }
     });
 
     it('stops delivering after removeGlobalTarget', async () => {

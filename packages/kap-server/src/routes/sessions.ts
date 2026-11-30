@@ -1294,6 +1294,8 @@ export function toWireSession(
     last_prompt: fields.lastPrompt,
     metadata: buildWireMetadata(fields.custom),
     git,
+    client_kind: fields.clientKind,
+    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };
 }
 

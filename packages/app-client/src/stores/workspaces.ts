@@ -7,9 +7,11 @@ import type { AppSession, AppWorkspace, FsBrowseResult, ReadRequestOptions } fro
 import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
+import { useHostProfile } from '@moonshot-ai/app-core/composables';
 import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
+  isVisibleToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
@@ -274,15 +276,18 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspaceViewRows = createRowMemo<WorkspaceView>((view) => view.id);
 
   const workspacesView = computed<WorkspaceView[]>(() => {
-    const views = mergedWorkspaces.value.map((w) => ({
-      id: w.id,
-      name: w.name,
-      root: w.root,
-      hostId: w.hostId,
-      shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
-      additionalDirs: w.additionalDirs,
-      sessionCount: w.sessionCount,
-    }));
+    const desktopHost = useHostProfile().isDesktopHost.value;
+    const views = mergedWorkspaces.value
+      .filter((w) => !desktopHost || isVisibleToClient(w.visibility, 'desktop'))
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        root: w.root,
+        hostId: w.hostId,
+        shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
+        additionalDirs: w.additionalDirs,
+        sessionCount: w.sessionCount,
+      }));
     if (workspaceSortMode.value === 'recent') {
       return workspaceViewRows(sortWorkspacesByRecent(views, workspaceRecencyKeys.value));
     }

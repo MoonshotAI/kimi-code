@@ -2467,6 +2467,15 @@
                     "archived_at": {
                       "type": "string"
                     },
+                    "client_kind": {
+                      "enum": [
+                        "cli",
+                        "vscode",
+                        "acp",
+                        "desktop"
+                      ],
+                      "type": "string"
+                    },
                     "created_at": {
                       "type": "string"
                     },
@@ -2553,6 +2562,18 @@
                     "updated_at": {
                       "type": "string"
                     },
+                    "visibility": {
+                      "items": {
+                        "enum": [
+                          "cli",
+                          "vscode",
+                          "acp",
+                          "desktop"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "workspace_id": {
                       "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                       "type": "string"
@@ -2610,6 +2631,15 @@
                       },
                       "type": "array"
                     },
+                    "client_kind": {
+                      "enum": [
+                        "cli",
+                        "vscode",
+                        "acp",
+                        "desktop"
+                      ],
+                      "type": "string"
+                    },
                     "created_at": {
                       "type": "string"
                     },
@@ -2640,6 +2670,18 @@
                       "maximum": 9007199254740991,
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "visibility": {
+                      "items": {
+                        "enum": [
+                          "cli",
+                          "vscode",
+                          "acp",
+                          "desktop"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [

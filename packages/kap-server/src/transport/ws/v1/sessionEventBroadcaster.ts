@@ -14,6 +14,7 @@ import type {
 import {
   Error2,
   ErrorCodes,
+  IBootstrapService,
   IAgentLifecycleService,
   IConfigRegistry,
   IConfigService,
@@ -27,6 +28,9 @@ import {
   ISessionMetadata,
   IProjectService,
   followSessionLifecycles,
+  isVisibleToClient,
+  parseClientKind,
+  parseVisibility,
   getLiveSessionById,
   missingConfiguredModelAlias,
   resumeSessionById,
@@ -619,6 +623,8 @@ export class SessionEventBroadcaster {
               archived: meta.archived,
               archivedAt: meta.archivedAt,
               custom: meta.custom,
+              clientKind: meta.clientKind,
+              visibility: meta.visibility,
             };
           } catch {
             summary = undefined;
@@ -653,6 +659,16 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
+    if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
+      const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
+      if (indexed?.visibility !== undefined) {
+        session = {
+          ...session,
+          client_kind: session.client_kind ?? indexed.clientKind,
+          visibility: [...indexed.visibility],
+        };
+      }
+    }
     return { type: 'session', change, session };
   }
 
@@ -789,6 +805,21 @@ export class SessionEventBroadcaster {
   }
 
   private sendGlobal(event: Event): void {
+    const clientKind = this.opts.core.accessor.get(IBootstrapService).clientKind;
+    if (
+      event.type === 'session' &&
+      event.change !== 'deleted' &&
+      !isVisibleToClient(event.session.visibility, clientKind)
+    ) {
+      return;
+    }
+    if (
+      event.type === 'workspace' &&
+      event.change !== 'deleted' &&
+      !isVisibleToClient(event.workspace.visibility, clientKind)
+    ) {
+      return;
+    }
     const { agentId: _agentId, sessionId: _sessionId, time, ...fields } = this.withCurrentPendingInteraction(event);
     const envelope = {
       ...fields,
@@ -1028,6 +1059,8 @@ function workspaceLifecyclePayload(payload: unknown): Project | undefined {
     additionalDirs,
     createdAt: ws.createdAt,
     lastOpenedAt: ws.lastOpenedAt,
+    clientKind: parseClientKind(ws.clientKind),
+    visibility: parseVisibility(ws.visibility),
   };
 }
 

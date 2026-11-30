@@ -7,10 +7,32 @@ import { bootstrapSeed, IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { BootstrapService } from '#/app/bootstrap/bootstrapService';
 import {
   initialVisibility,
+  isVisibleToClient,
   parseClientKind,
   parseVisibility,
   type ClientKind,
 } from '#/app/clientKind/clientKind';
+
+describe('isVisibleToClient', () => {
+  it('treats undefined visibility as visible to every client', () => {
+    for (const clientKind of ['cli', 'vscode', 'acp', 'desktop', undefined] as const) {
+      expect(isVisibleToClient(undefined, clientKind)).toBe(true);
+    }
+  });
+
+  it('checks membership against the current client kind', () => {
+    const visibility = ['cli', 'vscode', 'acp'] as const;
+    expect(isVisibleToClient(visibility, 'cli')).toBe(true);
+    expect(isVisibleToClient(visibility, 'vscode')).toBe(true);
+    expect(isVisibleToClient(visibility, 'acp')).toBe(true);
+    expect(isVisibleToClient(visibility, 'desktop')).toBe(false);
+    expect(isVisibleToClient([...visibility, 'desktop'], 'desktop')).toBe(true);
+  });
+
+  it('does not filter when the host declares no client kind', () => {
+    expect(isVisibleToClient(['cli'], undefined)).toBe(true);
+  });
+});
 
 describe('initialVisibility', () => {
   it('leaves visibility unrestricted when no client kind is declared', () => {

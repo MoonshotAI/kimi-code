@@ -99,6 +99,10 @@ class FakeSessionMetadata implements ISessionMetadata {
     return applyTitle;
   }
 
+  addVisibleClients(): Promise<undefined> {
+    return Promise.resolve(undefined);
+  }
+
   setTitle(title: string): Promise<void> {
     return this.update({ title, titleKind: 'custom' });
   }

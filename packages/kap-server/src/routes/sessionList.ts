@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 
 import {
   EnvironmentError,
+  IBootstrapService,
   IEnvironmentService,
+  isVisibleToClient,
   ISessionIndex,
   ISessionIndexMirror,
   IProjectAliases,
@@ -364,7 +366,9 @@ async function listSessionsHere(
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
+      const clientKind = core.accessor.get(IBootstrapService).clientKind;
       const filtered = page.items.filter((summary) => {
+        if (!isVisibleToClient(summary.visibility, clientKind)) return false;
         if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;

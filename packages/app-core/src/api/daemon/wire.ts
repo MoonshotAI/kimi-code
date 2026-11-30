@@ -1,3 +1,4 @@
+import type { AppClientKind } from '../types';
 
 export interface WireEnvelope<T> {
   code: number;
@@ -83,6 +84,8 @@ export interface WireSession {
   host_id?: string;
   metadata?: Record<string, unknown>;
   git?: WireSessionGit;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppClientKind[];
 }
 
 export interface WireSessionRatingResult {
@@ -135,6 +138,8 @@ export interface WireWorkspace {
   last_opened_at?: string;
   session_count: number;
   host_id?: string;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppClientKind[];
 }
 
 export interface WireFsBrowseEntry {

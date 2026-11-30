@@ -512,21 +512,30 @@ export class ProjectService implements IProjectService {
   > {
     const roots = new Map<
       string,
-      { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly ClientKind[] }
+      { root: string; clientKind?: ClientKind; visibility?: readonly ClientKind[]; unrestricted?: boolean }
     >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
-      if (roots.get(bucket)?.clientKind !== undefined) continue;
       const root = [entry.projectRoot, entry.workDir].find(
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
       if (root === undefined) continue;
-      if (!roots.has(bucket) || entry.clientKind !== undefined) {
-        roots.set(bucket, { root, clientKind: entry.clientKind, visibility: entry.visibility });
+      const existing = roots.get(bucket) ?? { root };
+      if (entry.clientKind !== undefined) {
+        existing.clientKind ??= entry.clientKind;
+        if (entry.visibility === undefined) {
+          existing.unrestricted = true;
+          existing.visibility = undefined;
+        } else if (existing.unrestricted !== true) {
+          existing.visibility = [...new Set([...(existing.visibility ?? []), ...entry.visibility])];
+        }
       }
+      roots.set(bucket, existing);
     }
-    return roots;
+    return new Map(
+      [...roots].map(([bucket, { root, clientKind, visibility }]) => [bucket, { root, clientKind, visibility }]),
+    );
   }
 
   private decide(

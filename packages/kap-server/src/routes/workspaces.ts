@@ -6,7 +6,10 @@ import {
   IProjectSessions,
   IProjectTrust,
   IProjectTrustStore,
+  IProjectAliases,
+  ISessionIndex,
   isError2,
+  isVisibleToClient,
   type Scope,
   type Project,
 } from '@moonshot-ai/agent-core-v2';
@@ -87,7 +90,10 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const items = await core.accessor.get(IProjectService).list();
+      const clientKind = core.accessor.get(IBootstrapService).clientKind;
+      const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
+        isVisibleToClient(ws.visibility, clientKind),
+      );
       const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws)));
       if (req.query.hosts !== 'include' || hosts === undefined) {
         reply.send(okEnvelope({ items: projected }, req.id));
@@ -497,7 +503,15 @@ async function resolveTrust(
 }
 
 export async function toWireWorkspace(core: Scope, ws: Project): Promise<WorkspaceWire> {
-  const sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
+  const clientKind = core.accessor.get(IBootstrapService).clientKind;
+  let sessionCount: number;
+  if (clientKind === undefined) {
+    sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
+  } else {
+    const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+    const page = await core.accessor.get(ISessionIndex).listRecent({ workspaceIds, includeArchived: true });
+    sessionCount = page.items.filter((summary) => isVisibleToClient(summary.visibility, clientKind)).length;
+  }
   return {
     id: ws.id,
     root: ws.root,
@@ -507,6 +521,8 @@ export async function toWireWorkspace(core: Scope, ws: Project): Promise<Workspa
     created_at: new Date(ws.createdAt).toISOString(),
     last_opened_at: new Date(ws.lastOpenedAt).toISOString(),
     session_count: sessionCount,
+    client_kind: ws.clientKind,
+    visibility: ws.visibility === undefined ? undefined : [...ws.visibility],
   };
 }
 

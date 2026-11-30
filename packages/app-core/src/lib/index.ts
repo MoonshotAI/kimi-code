@@ -2,6 +2,7 @@ export * from './activitySummary';
 export * from './bootStage';
 export * from './browserToolName';
 export * from './computerUseToolName';
+export * from './clientVisibility';
 export * from './clipboard';
 export * from './codeLanguage';
 export * from './connectIssue';

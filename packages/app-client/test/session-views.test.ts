@@ -10,6 +10,7 @@ vi.stubGlobal('localStorage', {
 
 import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
 import { approvalsStore } from '../src/stores/approvals';
 import { hostsStore } from '../src/stores/hosts';
 import { pinnedOrderStore } from '../src/stores/pinnedOrder';
@@ -106,6 +107,7 @@ function resetStores(): void {
   views.sessionTimeClock = 0;
   hostsStore().byId = {};
   hostsStore().loaded = false;
+  setServerHostProfile(null);
 }
 
 beforeEach(() => {
@@ -134,6 +136,41 @@ describe('isMainTurnActive', () => {
     expect(sessionViewsStore().isMainTurnActive('s1', true)).toBe(true);
     expect(sessionViewsStore().isMainTurnActive('s1')).toBe(true);
     expect(sessionViewsStore().isMainTurnActive('unknown')).toBe(false);
+  });
+});
+
+describe('client visibility filtering', () => {
+  it('keeps non-desktop sessions out of sidebar views on a desktop host until widened, and shows all on cli', () => {
+    seedWorkspaces();
+    setServerHostProfile('desktop');
+    const hidden: AppSession = {
+      ...sessionRow('s-hidden', { updatedAt: T3 }),
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp'],
+    };
+    const own = sessionRow('s-own', { updatedAt: T2 });
+    sessionsStore().setSessions([hidden, own]);
+    sessionsStore().pinSession('s-hidden');
+
+    const views = sessionViewsStore();
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.flatSessionsAll.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.pinnedSessions).toEqual([]);
+    const groupA = views.workspaceGroups.find((g) => g.workspace.id === 'ws-a');
+    expect(groupA?.sessions.map((s) => s.id)).toEqual(['s-own']);
+    expect(groupA?.pinnedCount).toBe(0);
+
+    sessionsStore().setSessions([
+      { ...hidden, visibility: ['cli', 'vscode', 'acp', 'desktop'] },
+      own,
+    ]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+
+    setServerHostProfile('cli');
+    sessionsStore().setSessions([hidden, own]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
   });
 });
 

@@ -924,6 +924,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       metadata: this.metadata,
       eventService: this.eventService,
       sessionId: this.sessionContext.sessionId,
+      clientKind: this.bootstrap.clientKind,
     }, text);
   }
 

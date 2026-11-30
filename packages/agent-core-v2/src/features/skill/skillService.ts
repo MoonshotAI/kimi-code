@@ -13,6 +13,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -63,6 +64,7 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
@@ -125,6 +127,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: this.bootstrap.clientKind,
         },
         promptMetadataTextFromSkill(input),
       );
@@ -151,6 +154,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: this.bootstrap.clientKind,
         },
         promptMetadataTextFromBundledSkills(input),
       );

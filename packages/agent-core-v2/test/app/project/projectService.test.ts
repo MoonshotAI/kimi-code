@@ -1667,6 +1667,56 @@ describe('implicit project resolution', () => {
     expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
   });
 
+  it('unions visibility across session index entries of the same implicit bucket when rebuilding', async () => {
+    const widenedDir = join(homeDir, 'widened-bucket');
+    const desktopDir = join(homeDir, 'desktop-bucket');
+    const widenedId = encodeWorkDirKey(widenedDir);
+    const desktopId = encodeWorkDirKey(desktopDir);
+    await seedSessionIndex([
+      {
+        sessionId: 's1',
+        sessionDir: join(homeDir, 'sessions', widenedId, 's1'),
+        workDir: widenedDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp'],
+      },
+      {
+        sessionId: 's2',
+        sessionDir: join(homeDir, 'sessions', widenedId, 's2'),
+        workDir: widenedDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      },
+      {
+        sessionId: 's3',
+        sessionDir: join(homeDir, 'sessions', desktopId, 's3'),
+        workDir: desktopDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp'],
+      },
+      {
+        sessionId: 's4',
+        sessionDir: join(homeDir, 'sessions', desktopId, 's4'),
+        workDir: desktopDir,
+        clientKind: 'desktop',
+      },
+    ]);
+
+    const service = build();
+    const list = await service.list();
+    expect(list.find((ws) => ws.id === widenedId)).toMatchObject({
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp', 'desktop'],
+    });
+    const desktopBucket = list.find((ws) => ws.id === desktopId);
+    expect(desktopBucket?.clientKind).toBe('cli');
+    expect(desktopBucket?.visibility).toBeUndefined();
+
+    await service.delete(widenedId);
+    const revived = await service.reviveImplicit(widenedId, widenedDir);
+    expect(revived).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp', 'desktop'] });
+  });
+
   it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
     const cliDir = join(homeDir, 'cli-widen');
     const openDir = join(homeDir, 'open-widen');
