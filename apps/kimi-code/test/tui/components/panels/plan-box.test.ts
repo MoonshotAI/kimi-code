@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 
-import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { RENDER_LINES, stripTerminalSequences, visibleWidth } from '@moonshot-ai/pi-tui';
 import { describe, expect, it } from 'vitest';
 
 import { PlanBoxComponent } from '#/tui/components/messages/plan-box';
@@ -111,5 +111,31 @@ describe('PlanBoxComponent', () => {
     expect(out).toContain('step 1');
     expect(out).toContain('step 30');
     expect(out).not.toContain('more lines');
+  });
+
+  it('excludes virtual trailing padding from selections', () => {
+    const cases = [
+      { source: 'short', width: 40 },
+      { source: 'short\n\nnext', width: 40 },
+      { source: `START${'x'.repeat(50)}END`, width: 24 },
+      { source: '中文\n短い', width: 32 },
+    ];
+    for (const { source, width } of cases) {
+      const box = new PlanBoxComponent(source, theme, darkColors.success);
+      for (const line of box[RENDER_LINES](width)) {
+        const text = stripTerminalSequences(line.text);
+        if (!text.includes('│')) continue;
+        const rightBorder = text.lastIndexOf('│');
+        const leftBorder = text.indexOf('│');
+        const contentStart = visibleWidth(text.slice(0, leftBorder + 1)) + 1;
+        const contentEnd = visibleWidth(text.slice(0, rightBorder).trimEnd());
+        const excludedStart = Math.max(contentEnd, contentStart + 1);
+        const lineWidth = visibleWidth(text);
+        expect(
+          line.selectionExclusions?.some((range) => range.start <= excludedStart && range.end >= lineWidth),
+          `${source} @ ${width}: ${text}`,
+        ).toBe(true);
+      }
+    }
   });
 });
