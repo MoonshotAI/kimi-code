@@ -585,4 +585,150 @@ describe('useSlashMenu — inline skills', () => {
     slash.syncCaret();
     expect(slash.open.value).toBe(false);
   });
+
+  it.each([
+    ['/hello world', 1],
+    ['/draft text', 1],
+    ['/draft text', 4],
+    ['/goal some task', 5],
+  ])('treats %s with caret at %d and draft text beyond the token as inline', (draft, caret) => {
+    const { text, emitted, pushed, inserted, slash } = setupInline(draft, { caret });
+    slash.update();
+    expect(slash.getToken()?.inline).toBe(true);
+    const names = slash.items.value.map((item) => item.name);
+    expect(names).not.toContain('/new');
+    expect(names).not.toContain('/clear');
+    expect(names).not.toContain('/goal');
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+
+    slash.select({ name: '/clear', desc: '', noArgs: true });
+    expect(text.value).toBe(draft);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+    expect(inserted).toEqual([]);
+  });
+
+  it('inserts a leading skill pill over only the typed slash and preserves the following draft', () => {
+    const draft = '/hello world';
+    const { text, emitted, pushed, inserted, slash } = setupInline(draft, { caret: 1 });
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value).toHaveLength(SKILLS.length);
+    slash.select(slash.items.value.find((item) => item.skillPath === '/skills/review/SKILL.md')!);
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+        range: { start: 0, end: 1 },
+      },
+    ]);
+    expect(text.value).toBe(draft);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+  });
+
+  it('keeps pure leading command tokens in builtin command mode even when the caret moves inside the token', () => {
+    const { slash } = setupInline('/new');
+    slash.update();
+    expect(slash.getToken()?.inline).toBe(false);
+    expect(slash.items.value.map((item) => item.name)).toContain('/new');
+
+    const mid = setupInline('/plan', { caret: 3 });
+    mid.slash.update();
+    expect(mid.slash.getToken()?.inline).toBe(false);
+    expect(mid.slash.items.value.map((item) => item.name)).toContain('/plan');
+  });
+});
+
+describe('useSlashMenu — skills refresh', () => {
+  const LOADED: AppSkill[] = [
+    { name: 'review', description: 'Review code', path: '/skills/review/SKILL.md', source: 'project' },
+  ];
+
+  function setupWithSkills(initialText: string, initialSkills: AppSkill[] = []) {
+    const skills = ref<AppSkill[]>(initialSkills);
+    const editor: MockEditor = {
+      value: initialText,
+      selectionStart: initialText.length,
+      setSelectionRange(start: number) { this.selectionStart = start; },
+      focus: () => {},
+    };
+    const text = ref(initialText);
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => skills.value,
+      emitCommand: () => {},
+      historyPush: () => {},
+    });
+    return { text, editor, skills, slash };
+  }
+
+  it('refreshes candidates in an open menu when skills load', async () => {
+    const { skills, slash } = setupWithSkills('/');
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).not.toContain('/skill:review');
+
+    skills.value = [...LOADED];
+    await nextTick();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).toContain('/skill:review');
+  });
+
+  it('opens a focused inline zero-result token once skills finish loading', async () => {
+    const { skills, slash } = setupWithSkills('hello /');
+    slash.update();
+    expect(slash.open.value).toBe(false);
+
+    skills.value = [...LOADED];
+    await nextTick();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).toEqual(['/skill:review']);
+  });
+
+  it('does not auto-open a restored token that has not been interacted with', async () => {
+    const { skills, slash } = setupWithSkills('hello /');
+    skills.value = [...LOADED];
+    await nextTick();
+    expect(slash.open.value).toBe(false);
+  });
+
+  it('does not reopen a closed menu when skills refresh', async () => {
+    const { skills, slash } = setupWithSkills('hello /', LOADED);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+
+    slash.close();
+    skills.value = [...LOADED, { name: 'release', description: 'Release', path: '/skills/release/SKILL.md', source: 'project' }];
+    await nextTick();
+    expect(slash.open.value).toBe(false);
+  });
+
+  it('does not reopen after blurring a zero-result token when skills arrive later', async () => {
+    const { text, editor, skills, slash } = setupWithSkills('hello /');
+    slash.update();
+    expect(slash.open.value).toBe(false);
+
+    slash.close();
+    skills.value = [...LOADED];
+    await nextTick();
+    expect(slash.open.value).toBe(false);
+
+    text.value = 'hello /r';
+    editor.setSelectionRange(text.value.length, text.value.length);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+  });
+
+  it('does not reopen a dismissed menu when skills refresh', async () => {
+    const { skills, slash } = setupWithSkills('/');
+    slash.update();
+    slash.dismiss();
+    expect(slash.open.value).toBe(false);
+
+    skills.value = [...LOADED];
+    await nextTick();
+    expect(slash.open.value).toBe(false);
+  });
 });

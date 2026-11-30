@@ -1016,8 +1016,6 @@ const {
   completeMention: (completion, range) => {
     editor?.replaceTextRange(range, completion);
     if (isMobile.value && mentionOpen.value) {
-      const live = getMentionToken();
-      if (live) mentionSheetQuery.value = live.token;
       mentionSearchRef.value?.focus();
     }
   },
@@ -1039,30 +1037,18 @@ const slashSheetQuery = computed<string>({
     updateSlashMenu();
   },
 });
-const mentionSheetStart = ref<number | null>(null);
-const mentionSheetQuery = ref('');
-watch(mentionSheetQuery, (v) => {
-  const start = mentionSheetStart.value;
-  if (start == null || !mentionOpen.value) return;
-  const val = text.value;
-  const after = val.slice(start + 1);
-  let ws = -1;
-  for (let i = 0; i < after.length; i++) {
-    if (/\s/.test(after[i]!)) {
-      ws = i;
-      break;
+const mentionSheetQuery = computed<string>({
+  get: () => mentionQuery.value,
+  set: (v) => {
+    const range = getMentionToken();
+    if (range !== null && editor) {
+      editor.replaceTextRange({ start: range.start, end: range.end }, `@${v}`);
+      mentionSearchRef.value?.focus();
+      return;
     }
-  }
-  const tokenEnd = ws === -1 ? val.length : start + 1 + ws;
-  const anchored = val.slice(start, tokenEnd);
-  if (anchored === `@${v}`) return;
-  text.value = `${val.slice(0, start)}@${v}${val.slice(tokenEnd)}`;
-  void nextTick(() => {
-    const ed = editorRef.value;
-    const pos = start + 1 + v.length;
-    ed?.setSelectionRange(pos, pos);
+    text.value = `@${v}`;
     updateMentionMenu();
-  });
+  },
 });
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
@@ -1070,14 +1056,7 @@ watch(slashOpen, (open) => {
   if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
 });
 watch(mentionOpen, (open) => {
-  if (open && isMobile.value) {
-    const range = getMentionToken();
-    mentionSheetStart.value = range?.start ?? null;
-    mentionSheetQuery.value = range?.token ?? '';
-    void nextTick(() => mentionSearchRef.value?.focus());
-  } else {
-    mentionSheetStart.value = null;
-  }
+  if (open && isMobile.value) void nextTick(() => mentionSearchRef.value?.focus());
 });
 function onSlashSheetClose(): void {
   closeSlashMenu();

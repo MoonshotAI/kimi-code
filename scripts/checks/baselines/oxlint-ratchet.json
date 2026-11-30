@@ -23,7 +23,6 @@
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
     "packages/app-components/src/AppToasts.vue": 1,
     "packages/app-components/src/FilePreview.vue": 1,
-    "packages/app-components/src/composer/Composer.vue": 1,
     "packages/app-composer/src/transcript/mentionTooltip.ts": 2,
     "packages/app-markdown/src/Markdown.vue": 1,
     "packages/app-markdown/src/lib/codePreview.ts": 1

@@ -36,7 +36,10 @@ export function resolveSlashMenuToken(text: string, caret: number): SlashMenuTok
   if (start === end) return null;
   const trigger = text[start];
   if (trigger !== '/' && trigger !== '、') return null;
-  return { query: text.slice(start + 1, end), trigger, start, end, inline: start > 0 };
+  let wordEnd = end;
+  while (wordEnd < text.length && !/\s/.test(text[wordEnd]!)) wordEnd++;
+  const inline = start > 0 || /\S/.test(text.slice(wordEnd));
+  return { query: text.slice(start + 1, end), trigger, start, end, inline };
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
@@ -64,6 +67,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   watch(
     () => skills(),
     () => {
+      if (!open.value && (lastCaret === null || dismissedStart !== null)) return;
       if (getToken() !== null) update();
     },
   );

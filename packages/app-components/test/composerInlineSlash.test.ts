@@ -312,4 +312,103 @@ describe('Composer inline slash menu', () => {
     expect(ed.getText()).toContain('hello /view');
     expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
   });
+
+  it('treats / typed before an existing draft as inline and preserves the draft after selecting a skill', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, 'hello world');
+    ed.setSelectionRange(0, 0);
+    ed.insertTextAt(0, '/');
+    await nextTick();
+
+    expect(optionNames()).toEqual(['review', 'release-notes']);
+    pressKey('Enter');
+    await nextTick();
+
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.getAttribute('data-mention-name')).toBe('review');
+    expect(inputEl().textContent).toBe('review hello world');
+    expect(ed.getText()).toContain('hello world');
+    expect(submitted).toEqual([]);
+  });
+
+  it('preserves suffix text, existing pills, and undo history when filtering an added mention in the mobile sheet', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.insertMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' }, { start: 0, end: 0 });
+    ed.insertTextAt(ed.getText().length, 'hello world');
+    await nextTick();
+
+    const caret = ed.getText().indexOf('world');
+    ed.setSelectionRange(caret, caret);
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const mentionEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('提及'));
+    expect(mentionEntry).toBeDefined();
+    mentionEntry!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(ed.getText()).toContain('hello @world');
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    sheetInput!.value = 're';
+    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    expect(ed.getText()).toContain('hello @reworld');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+
+    expect(runComposerMenuEdit(inputEl(), 'undo')).toBe(true);
+    await nextTick();
+    expect(ed.getText()).toContain('hello @world');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+
+    sheetInput!.value = 're';
+    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    sheetInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await nextTick();
+
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.getAttribute('data-mention-name')).toBe('review');
+    expect(inputEl().textContent).toContain('hello review world');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+  });
+
+  it('does not reopen the closed mobile slash sheet when skills refresh', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '已有草稿');
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    slashEntry!.click();
+    await nextTick();
+    await nextTick();
+    expect(document.querySelector('.sheet-root')).not.toBeNull();
+
+    document.querySelector<HTMLElement>('.sheet-scrim')?.click();
+    await nextTick();
+    await nextTick();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
+
+    clientState.skills!.value = [
+      ...SKILLS,
+      { name: 'deploy', description: 'Deploy', path: '/skills/deploy/SKILL.md', source: 'plugin' },
+    ];
+    await nextTick();
+    await nextTick();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
+    expect(ed.getText()).toBe('已有草稿 /');
+  });
 });
