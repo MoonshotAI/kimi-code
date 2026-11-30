@@ -3,8 +3,6 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/tools/os/read/flag';
-import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
@@ -14,6 +12,7 @@ import {
   IAgentMediaCapabilityReminderService,
   type MediaCapabilityDisclosure,
 } from './mediaCapabilityReminder';
+import { ISessionReadMediaMode } from './mediaTools';
 
 export const MEDIA_CAPABILITY_REMINDER_VARIANT = 'media_capability';
 
@@ -30,7 +29,7 @@ export class AgentMediaCapabilityReminderService
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IEventDispatcher dispatcher: IEventDispatcher,
-    @IFlagService private readonly flags: IFlagService,
+    @ISessionReadMediaMode private readonly readMediaMode: ISessionReadMediaMode,
   ) {
     super();
     this.captureBaseline();
@@ -70,7 +69,7 @@ export class AgentMediaCapabilityReminderService
   }: ContextInjectionContext<MediaCapabilityDisclosure>):
     | ContextInjectionResult<MediaCapabilityDisclosure>
     | undefined {
-    if (!this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID)) return undefined;
+    if (!this.readMediaMode.merged) return undefined;
     if (!this.profile.hasModel() || this.profile.data().profileName === undefined) return undefined;
     if (!this.toolPolicy.isToolActive('Read')) return undefined;
     const current = this.currentDisclosure();

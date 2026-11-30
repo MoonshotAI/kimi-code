@@ -16,7 +16,7 @@ import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/tools/os/read/flag';
 import { IFlagService } from '#/app/flag/flag';
 import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
-import { IAgentMediaToolsRegistrar } from './mediaTools';
+import { IAgentMediaToolsRegistrar, ISessionReadMediaMode } from './mediaTools';
 import { registerMediaTools } from './registerMediaTools';
 import { ISessionMediaStore } from './sessionMediaStore';
 
@@ -39,12 +39,14 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
-    @IFlagService private readonly flags: IFlagService,
+    @ISessionReadMediaMode private readonly readMediaMode: ISessionReadMediaMode,
+    @IFlagService flags: IFlagService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
   ) {
     super();
     this.states.contributeState(mediaRegisteredKeyKey);
     this.refresh();
+    this._register(flags.onDidChangeFlags(() => this.refresh()));
     this._register(eventBus.subscribe(AgentStatusUpdated, () => this.refresh()));
     this._register(
       dispatcher.hooks.onDidRestore.register('media', async (_ctx, next) => {
@@ -65,7 +67,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
   }
 
   private refresh(): void {
-    if (this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID)) {
+    if (this.readMediaMode.merged) {
       this.registeredKey = READ_MEDIA_MERGED_FLAG_ID;
       this.registration?.dispose();
       this.registration = undefined;

@@ -31,6 +31,8 @@ import { registerMediaTools } from '#/agent/media/registerMediaTools';
 import { createVideoUploader } from '#/agent/media/videoUpload';
 import { stubFlag } from '../../../app/flag/stubs';
 import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
+import { SessionReadMediaModeService } from '#/agent/media/sessionReadMediaModeService';
+import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
@@ -40,6 +42,7 @@ import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import {
@@ -917,7 +920,7 @@ describe('AgentMediaToolsRegistrar', () => {
   function createRegistrarHarness(
     files: Record<string, FakeFile> = {},
     attachmentStore?: ISessionMediaStore,
-    isMerged: () => boolean = () => false,
+    initialMerged = false,
   ) {
     const registry = new AgentToolRegistryService();
     const eventBus = new EventBusService();
@@ -948,6 +951,18 @@ describe('AgentMediaToolsRegistrar', () => {
       acquireWhenReady: async (required = []) => baseEnvironment.acquire(required),
       workspaceRoots: () => ({ workDir: '/workspace', additionalDirs: [] }),
     };
+    const flagChanges = new Emitter<void>();
+    let mergedFlag = initialMerged;
+    const flags = { ...stubFlag(() => mergedFlag), onDidChangeFlags: flagChanges.event };
+    const agentStates = new AgentStateService();
+    const lifecycle = {
+      handleOf: (id: string) =>
+        id === 'main' ? { accessor: { get: () => agentStates } } : undefined,
+    } as unknown as IAgentLifecycleService;
+    const readMediaMode = new SessionReadMediaModeService(flags, {
+      current: lifecycle,
+      onDidChange: Event.None as Event<void>,
+    });
     const registrar = new AgentMediaToolsRegistrar(
       registry,
       eventBus,
@@ -955,9 +970,10 @@ describe('AgentMediaToolsRegistrar', () => {
       environment,
       workspaceCtx,
       recordingTelemetry([]),
-      new AgentStateService(),
+      agentStates,
       attachmentStore ?? testMediaStore(),
-      stubFlag(isMerged),
+      readMediaMode,
+      flags,
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
@@ -972,11 +988,15 @@ describe('AgentMediaToolsRegistrar', () => {
         agentContext,
       );
     };
+    const setMergedFlag = (value: boolean): void => {
+      mergedFlag = value;
+      flagChanges.fire();
+    };
     const setEnvironmentAvailable = (available: boolean): void => {
       environmentAvailable = available;
       environmentChanges.fire();
     };
-    return { registry, registrar, state, onDidRestore, bindModel, setEnvironmentAvailable };
+    return { registry, registrar, state, agentStates, readMediaMode, onDidRestore, bindModel, setMergedFlag, setEnvironmentAvailable };
   }
 
   it('registers before model binding and keeps the same tool across model updates', () => {
@@ -990,21 +1010,38 @@ describe('AgentMediaToolsRegistrar', () => {
     expect((second as ReadMediaFileTool).description).not.toContain('current model');
   });
 
-  it('does not register ReadMediaFile while read_media_merged is enabled and restores it when disabled', () => {
-    let merged = true;
-    const { registry, bindModel } = createRegistrarHarness({}, undefined, () => merged);
+  it('follows read_media_merged changes before initial tools are frozen', () => {
+    const { registry, bindModel, setMergedFlag } = createRegistrarHarness({}, undefined, true);
     expect(registry.resolve('ReadMediaFile')).toBeUndefined();
 
     bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
     expect(registry.resolve('ReadMediaFile')).toBeUndefined();
 
-    merged = false;
-    bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
+    setMergedFlag(false);
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
 
-    merged = true;
-    bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
+    setMergedFlag(true);
     expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+  });
+
+  it('keeps the frozen session registration when read_media_merged changes after initialization', () => {
+    const { registry, agentStates, readMediaMode, bindModel, setMergedFlag } = createRegistrarHarness();
+    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
+
+    agentStates.contributeState(toolSelectKey);
+    agentStates.set(toolSelectKey, {
+      initial: [
+        { name: 'Read', description: '', parameters: {}, source: 'builtin', origin: 'initial' },
+        { name: 'ReadMediaFile', description: '', parameters: {}, source: 'builtin', origin: 'initial' },
+      ],
+      current: [],
+      changes: [],
+    });
+    bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
+
+    setMergedFlag(true);
+    expect(readMediaMode.merged).toBe(false);
+    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
   });
 
   it('keeps ReadMediaFile registered after a silent profile restore', async () => {

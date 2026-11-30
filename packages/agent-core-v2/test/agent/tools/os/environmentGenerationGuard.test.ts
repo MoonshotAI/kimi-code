@@ -29,7 +29,6 @@ import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import { stubConfigService } from '../../../app/config/stubs';
-import { stubFlag } from '../../../app/flag/stubs';
 import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-workspace-context';
@@ -194,7 +193,7 @@ function toolCases(): readonly ToolCase[] {
           profile,
           toolPolicy,
           toolRegistry,
-          stubFlag(),
+          { _serviceBrand: undefined, merged: false },
         ).resolveExecution({ path }),
       expectOutcome: (result) => {
         expect(result.isError).not.toBe(true);
@@ -265,7 +264,7 @@ function toolCases(): readonly ToolCase[] {
           profile,
           toolPolicy,
           toolRegistry,
-          stubFlag(true),
+          { _serviceBrand: undefined, merged: true },
           attachmentStore,
           undefined,
           undefined,

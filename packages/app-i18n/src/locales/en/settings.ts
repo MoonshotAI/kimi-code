@@ -90,7 +90,7 @@ export default {
     waitFor: 'Wait for background tasks',
     waitForHint: 'Let the agent use WaitFor to wait for background tasks within the current turn instead of ending the turn first.',
     readMediaMerged: 'Read images and videos with Read',
-    readMediaMergedHint: 'Let Read open image and video files directly instead of ReadMediaFile.',
+    readMediaMergedHint: 'Let Read open image and video files directly instead of ReadMediaFile. Only applies to new sessions.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint: "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
     contextInspector: 'Context usage',

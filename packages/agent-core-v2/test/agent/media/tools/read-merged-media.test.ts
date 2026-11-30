@@ -23,7 +23,6 @@ import {
 } from '#/agent/media/image-compress';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { stubFlag } from '../../../app/flag/stubs';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
@@ -235,7 +234,7 @@ function makeToolFromFs(
     { getModelCapabilities: () => modelCaps } as unknown as IAgentLoopService,
     { isToolActive: () => true } as unknown as IAgentToolPolicyService,
     { resolve: () => undefined } as unknown as IAgentToolRegistryService,
-    stubFlag(true),
+    { _serviceBrand: undefined, merged: true },
     attachmentStore,
     undefined,
     undefined,

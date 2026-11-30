@@ -23,8 +23,7 @@ import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { IFlagService } from '#/app/flag/flag';
-import { stubFlag } from '../../../../app/flag/stubs';
+import type { ISessionReadMediaMode } from '#/agent/media/mediaTools';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -95,7 +94,7 @@ function createReadTool(
   toolPolicy: IAgentToolPolicyService = { isToolActive: () => true } as unknown as IAgentToolPolicyService,
   toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
   config: IConfigService = stubConfigService(),
-  flags: IFlagService = stubFlag(),
+  readMediaMode: ISessionReadMediaMode = { _serviceBrand: undefined, merged: false },
 ): ReadTool {
   const environment = Object.assign(
     new FakeEnvironment(
@@ -105,7 +104,7 @@ function createReadTool(
     { host: env, fs },
   );
   const resolver = stubAgentEnvironment(environment);
-  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile, toolPolicy, toolRegistry, flags);
+  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile, toolPolicy, toolRegistry, readMediaMode);
 }
 
 function createMergedReadTool(
@@ -122,7 +121,7 @@ function createMergedReadTool(
     undefined,
     undefined,
     undefined,
-    stubFlag(true),
+    { _serviceBrand: undefined, merged: true },
   );
 }
 
@@ -281,7 +280,7 @@ function createRegistryBackedTool(environmentValue: FakeEnvironment) {
     stubProfileService({ image_in: true, video_in: true }),
     { isToolActive: () => true } as unknown as IAgentToolPolicyService,
     { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
-    stubFlag(),
+    { _serviceBrand: undefined, merged: false },
   );
   return { registry, tool };
 }

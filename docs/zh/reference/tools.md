@@ -35,7 +35,7 @@
 
 **`ReadMediaFile`** 将图片或视频以多模态内容发送给模型。它接受 `path`，以及 `region`、`full_resolution` 等可选的图片细节参数；文件大小上限为 100 MB。默认读图会按配置的模型限制压缩；如果自动压缩无法安全满足限制，工具会返回错误且不发送原图，并提示模型先创建更小的副本再读取。是否可用取决于当前模型的视觉能力（`image_in` / `video_in`）。
 
-实验选项可以让 `Read` 直接读取图片和视频。在 TUI 或 `kimi web` 中，可在 `/lab` 或设置 > 实验室中打开、在 `config.toml` 中写入 `[experimental.cli] read_media_merged = true`，或设置 `KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED=1`；在桌面端中，可在设置 > 实验室中打开，或写入 `[experimental.desktop] read_media_merged = true`。更改对正在进行的会话同样生效。开启后，`Read` 会以与 `ReadMediaFile` 相同的 100 MB 上限、压缩策略和视觉能力检查，把图片和视频发送给模型；同时不再提供 `ReadMediaFile`，图片裁剪（`region`、`full_resolution`）不可用，媒体文件也不接受仅适用于文本的参数（`line_offset`、`column_offset`、`n_lines`、`max_chars`）。开启前用过 `ReadMediaFile` 的会话会收到一次提示，说明该工具已合并进 `Read`。
+实验选项可以让 `Read` 直接读取图片和视频。在 TUI 或 `kimi web` 中，可在 `/lab` 或设置 > 实验室中打开、在 `config.toml` 中写入 `[experimental.cli] read_media_merged = true`，或设置 `KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED=1`；在桌面端中，可在设置 > 实验室中打开，或写入 `[experimental.desktop] read_media_merged = true`。更改仅对新建会话生效，已有会话保持启动时的工具集。在开启该选项的会话中，`Read` 会以与 `ReadMediaFile` 相同的 100 MB 上限、压缩策略和视觉能力检查，把图片和视频发送给模型；同时不再提供 `ReadMediaFile`，图片裁剪（`region`、`full_resolution`）不可用，媒体文件也不接受仅适用于文本的参数（`line_offset`、`column_offset`、`n_lines`、`max_chars`）。
 
 ## Shell
 

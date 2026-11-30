@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
 import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
-import { batch, call, say } from '@moonshot-ai/testkit/model';
+import { batch, call, say, type ViewTool } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -21,6 +21,9 @@ import {
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/tools/os/read/flag';
+import { IReadTool } from '#/agent/tools/os/read/read';
+import { IFlagService } from '#/app/flag/flag';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
@@ -428,198 +431,81 @@ describe('Agent resume', () => {
     await resumed.untilTurnEnd();
 
     expect(resumed.llmCalls[0]!.tools.map((tool) => tool.name)).toEqual(liveTools);
-    expect(
-      resumed.context
-        .history()
-        .some(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'legacy_read_media_merged',
-        ),
-    ).toBe(false);
     await live.dispose();
     await resumed.dispose();
   });
 
-  it('announces ReadMediaFile again when read_media_merged is turned off before resume', async (context) => {
+  it('keeps a merged session merged when read_media_merged is turned off before resume', async (context) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kimi-read-media-merged-resume-'));
+    await writeFile(join(cwd, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
     const persistence = new RecordingAgentPersistence([]);
-    const liveFixtures = testkitAgentFixtures(READ_MEDIA_MERGED, { persistence, autoConfigure: false });
-    await liveFixtures.model(context, async (model) => {
-      let liveConfig: TestAgentContext['kimiConfig'] | undefined;
-      await liveFixtures.agent({ model }, async (live) => {
-        live.configure({
-          modelCapabilities: {
-            image_in: true,
-            video_in: false,
-            audio_in: false,
-            thinking: false,
-            tool_use: true,
-            maxContextSize: 0,
-          },
+    try {
+      const liveFixtures = testkitAgentFixtures(READ_MEDIA_MERGED, { persistence, autoConfigure: false, cwd });
+      await liveFixtures.model(context, async (model) => {
+        let liveConfig: TestAgentContext['kimiConfig'] | undefined;
+        await liveFixtures.agent({ model }, async (live) => {
+          live.configure({
+            modelCapabilities: {
+              image_in: true,
+              video_in: false,
+              audio_in: false,
+              thinking: false,
+              tool_use: true,
+              maxContextSize: 0,
+            },
+          });
+          model.script(call('Read', { path: 'pixel.png' }), say('Seen before resume.'));
+          await live.rpc.prompt({ input: [{ type: 'text', text: 'Open the image' }] });
+          await live.untilTurnEnd();
+          const liveTools = model.requests('main')[0]!.view.tools;
+          expect(liveTools.map((tool) => tool.name)).not.toContain('ReadMediaFile');
+          expect(liveTools.find((tool) => tool.name === 'Read')?.description).toContain('image');
+          liveConfig = live.kimiConfig;
         });
-        model.script(say('Response before resume.'));
-        await live.rpc.prompt({ input: [{ type: 'text', text: 'Prompt before resume' }] });
-        await live.untilTurnEnd();
-        const liveTools = model.requests('main').at(-1)!.view.tools;
-        expect(liveTools.map((tool) => tool.name)).not.toContain('ReadMediaFile');
-        expect(liveTools.find((tool) => tool.name === 'Read')?.description).not.toContain('ReadMediaFile');
-        liveConfig = live.kimiConfig;
-      });
 
-      const resumedFixtures = testkitAgentFixtures({
-        persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
-        autoConfigure: false,
-        initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: false } } },
-      });
-      await resumedFixtures.agent({ model }, async (resumed) => {
-        await resumed.restorePersisted();
-        model.script(say('Response after resume.'));
-        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Prompt after resume' }] });
-        await resumed.untilTurnEnd();
-
-        const injections = resumed.context
-          .history()
-          .filter((message) => message.origin?.kind === 'injection');
-        expect(
-          injections.some(
-            (message) =>
-              message.origin?.kind === 'injection' &&
-              message.origin.variant === 'loadable-tools' &&
-              JSON.stringify(message.content).includes('<tools_added>\\nReadMediaFile'),
-          ),
-        ).toBe(true);
-        expect(
-          injections.some(
-            (message) =>
-              message.origin?.kind === 'injection' &&
-              message.origin.variant === 'tool_update_pending' &&
-              JSON.stringify(message.content).includes('Tool \\"Read\\" has an update'),
-          ),
-        ).toBe(true);
-        expect(
-          injections.some(
-            (message) =>
-              message.origin?.kind === 'injection' &&
-              (message.origin.variant === 'legacy_read_media_merged' ||
-                message.origin.variant === 'media_capability'),
-          ),
-        ).toBe(false);
-      });
-    });
-  });
-
-  it('refreshes Read schema, filters retired ReadMediaFile, and guides stray calls when resuming a legacy session', async (context) => {
-    const legacyRecords: WireRecord[] = [
-      resumeProfileRecord(),
-      {
-        type: 'tool_select.initialized',
-        agentId: 'main',
-        tools: [
-          {
-            name: 'Read',
-            description: 'Read a UTF-8 text file only. Use ReadMediaFile for images.',
-            parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-            source: 'builtin',
-            origin: 'initial',
-          },
-          {
-            name: 'ReadMediaFile',
-            description: 'Read media content from a file.',
-            parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-            source: 'builtin',
-            origin: 'initial',
-          },
-        ],
-      } as unknown as WireRecord,
-    ];
-    const persistence = new RecordingAgentPersistence(legacyRecords);
-    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
-      persistence,
-      autoConfigure: false,
-    });
-    await fixtures.model(context, async (model) => {
-      await fixtures.agent({ model }, async (ctx) => {
-        ctx.configure({
-          modelCapabilities: {
-            image_in: true,
-            video_in: true,
-            audio_in: false,
-            thinking: false,
-            tool_use: true,
-            dynamically_loaded_tools: true,
-            maxContextSize: 0,
-          },
+        const resumedFixtures = testkitAgentFixtures({
+          persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
+          autoConfigure: false,
+          cwd,
+          initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: false } } },
         });
-        await ctx.restorePersisted();
-        model.script(
-          call('ReadMediaFile', { path: '/tmp/a.png' }, { id: 'call_legacy_media', invalid: true }),
-          say('Switched to Read.'),
-        );
+        await resumedFixtures.agent({ model }, async (resumed) => {
+          await resumed.restorePersisted();
+          model.script(call('Read', { path: 'pixel.png' }), say('Seen after resume.'));
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Open it again' }] });
+          await resumed.untilTurnEnd();
 
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Open the image' }] });
-        await ctx.untilTurnEnd();
-
-        const firstCallTools = model.requests('main')[0]!.view.tools;
-        const firstCallToolNames = firstCallTools.map((tool) => tool.name);
-        expect(firstCallToolNames).toContain('Read');
-        expect(firstCallToolNames).not.toContain('ReadMediaFile');
-        const readTool = firstCallTools.find((tool) => tool.name === 'Read');
-        expect(readTool?.description).toContain('image');
-        expect(readTool?.description).not.toContain('Use ReadMediaFile');
-        expect(
-          persistence.records.some(
-            (record) =>
-              record.type === 'tool_select.tools_changed' &&
-              JSON.stringify(record).includes('ReadMediaFile'),
-          ),
-        ).toBe(false);
-        expect(
-          ctx.context
+          const requests = model.requests('main');
+          const tools = requests[2]!.view.tools;
+          expect(tools.map((tool) => tool.name)).not.toContain('ReadMediaFile');
+          expect(tools.find((tool) => tool.name === 'Read')?.description).toContain('image');
+          expect(
+            requests[3]!.view.messages.some(
+              (message) =>
+                message.role === 'tool' &&
+                message.parts.some((part) => part.type === 'image'),
+            ),
+          ).toBe(true);
+          const injections = resumed.context
             .history()
-            .some(
+            .filter((message) => message.origin?.kind === 'injection');
+          expect(
+            injections.some(
               (message) =>
                 message.origin?.kind === 'injection' &&
-                message.origin.variant === 'loadable-tools' &&
-                JSON.stringify(message).includes('ReadMediaFile'),
+                (message.origin.variant === 'tool_update_pending' ||
+                  message.origin.variant === 'loadable-tools'),
             ),
-        ).toBe(false);
-        expect(
-          ctx.context
-            .history()
-            .some(
-              (message) =>
-                message.origin?.kind === 'injection' &&
-                message.origin.variant === 'tool_update_pending' &&
-                JSON.stringify(message).includes('\\"Read\\"'),
-            ),
-        ).toBe(false);
-        const secondCallText = JSON.stringify(model.requests('main')[1]!.view.messages);
-        expect(secondCallText).toContain('Tool \\"ReadMediaFile\\" has been merged into \\"Read\\"');
+          ).toBe(false);
+        });
       });
-    });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
-  it('refreshes legacy Read schema even when ReadMediaFile was absent from initial tools', async (context) => {
-    const legacyRecords: WireRecord[] = [
-      resumeProfileRecord(),
-      {
-        type: 'tool_select.initialized',
-        agentId: 'main',
-        tools: [
-          {
-            name: 'Read',
-            description: 'Read a UTF-8 text file only. Use ReadMediaFile for images.',
-            parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-            source: 'builtin',
-            origin: 'initial',
-          },
-        ],
-      } as unknown as WireRecord,
-    ];
-    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
-      persistence: new RecordingAgentPersistence(legacyRecords),
-      autoConfigure: false,
-    });
+  it('ignores mid-session read_media_merged toggles for the session and its subagents', async (context) => {
+    const fixtures = testkitAgentFixtures({ autoConfigure: false });
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (ctx) => {
         ctx.configure({
@@ -632,138 +518,113 @@ describe('Agent resume', () => {
             maxContextSize: 0,
           },
         });
-        await ctx.restorePersisted();
-        model.script(say('Ready to inspect images.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Inspect the screenshot' }] });
+        model.script(say('First turn.'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'First prompt' }] });
+        await ctx.untilTurnEnd();
+        expect(model.requests('main')[0]!.view.tools.map((tool) => tool.name)).toContain('ReadMediaFile');
+
+        ctx.get(IFlagService).setConfigOverrides({ [READ_MEDIA_MERGED_FLAG_ID]: true });
+        model.script(say('Second turn.'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Second prompt' }] });
         await ctx.untilTurnEnd();
 
-        const readTool = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'Read');
-        expect(readTool?.description).toContain('image');
-        expect(readTool?.description).not.toContain('Use ReadMediaFile');
+        const secondTools = model.requests('main')[1]!.view.tools;
+        expect(secondTools.map((tool) => tool.name)).toContain('ReadMediaFile');
+        expect(secondTools.find((tool) => tool.name === 'Read')?.description).toContain('ReadMediaFile');
         expect(
           ctx.context
             .history()
             .some(
               (message) =>
                 message.origin?.kind === 'injection' &&
-                message.origin.variant === 'tool_update_pending' &&
-                JSON.stringify(message).includes('\\"Read\\"'),
+                message.origin.variant === 'tool_update_pending',
             ),
         ).toBe(false);
-        expect(
-          ctx.context
-            .history()
-            .some(
-              (message) =>
-                message.origin?.kind === 'injection' &&
-                message.origin.variant === 'legacy_read_media_merged',
-            ),
-        ).toBe(false);
+
+        const lifecycle = ctx.get(IAgentLifecycleService);
+        const childContext = await lifecycle.create({
+          agentId: 'child-after-toggle',
+          binding: { profile: 'coder', model: ctx.context.data().modelAlias! },
+        });
+        const child = lifecycle.handleOf(childContext.agentId)!;
+        expect(child.accessor.get(IAgentToolRegistryService).resolve('ReadMediaFile')).toBeDefined();
+        expect(child.accessor.get(IReadTool).description).toContain('ReadMediaFile');
       });
     });
   });
 
-  it('explains retired ReadMediaFile once when resuming a legacy session with ReadMediaFile history', async (context) => {
-    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
-      persistence: new RecordingAgentPersistence(legacyReadMediaHistory()),
-      autoConfigure: false,
-    });
-    await fixtures.model(context, async (model) => {
-      await fixtures.agent({ model }, async (ctx) => {
-        ctx.configure({
-          modelCapabilities: {
-            image_in: true,
-            video_in: true,
-            audio_in: false,
-            thinking: false,
-            tool_use: true,
-            dynamically_loaded_tools: true,
-            maxContextSize: 0,
-          },
+  it('keeps legacy Read and ReadMediaFile when resuming a legacy session with read_media_merged enabled', async (context) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kimi-read-media-legacy-resume-'));
+    await writeFile(join(cwd, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
+    const persistence = new RecordingAgentPersistence([]);
+    try {
+      const liveFixtures = testkitAgentFixtures({ persistence, autoConfigure: false, cwd });
+      await liveFixtures.model(context, async (model) => {
+        let liveConfig: TestAgentContext['kimiConfig'] | undefined;
+        let liveTools: readonly ViewTool[] = [];
+        await liveFixtures.agent({ model }, async (live) => {
+          live.configure({
+            modelCapabilities: {
+              image_in: true,
+              video_in: false,
+              audio_in: false,
+              thinking: false,
+              tool_use: true,
+              maxContextSize: 0,
+            },
+          });
+          model.script(call('ReadMediaFile', { path: 'pixel.png' }), say('Seen before resume.'));
+          await live.rpc.prompt({ input: [{ type: 'text', text: 'Open the image' }] });
+          await live.untilTurnEnd();
+          liveTools = model.requests('main')[0]!.view.tools;
+          expect(liveTools.map((tool) => tool.name)).toContain('ReadMediaFile');
+          liveConfig = live.kimiConfig;
         });
-        await ctx.restorePersisted();
-        const mergeReminders = () =>
-          ctx.context
-            .history()
-            .filter(
-              (message) =>
-                message.origin?.kind === 'injection' &&
-                message.origin.variant === 'legacy_read_media_merged',
-            );
 
-        model.script(say('Viewed with Read.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'What about this image?' }] });
-        await ctx.untilTurnEnd();
-
-        expect(mergeReminders()).toHaveLength(1);
-        const firstRequestText = JSON.stringify(model.requests('main')[0]!.view.messages);
-        expect(firstRequestText).toContain('Tool \\"ReadMediaFile\\" has been retired and merged into \\"Read\\"');
-        expect(firstRequestText).toContain('do not call \\"ReadMediaFile\\" again');
-
-        model.script(say('Done.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Thanks' }] });
-        await ctx.untilTurnEnd();
-
-        expect(mergeReminders()).toHaveLength(1);
-      });
-    });
-  });
-
-  it('re-injects the legacy merge reminder only while ReadMediaFile calls survive compaction', async (context) => {
-    const partialCompaction: WireRecord = {
-      type: 'context.apply_compaction',
-      agentId: 'main',
-      summary: 'Earlier turns summarized.',
-      compactedCount: 1,
-      tokensBefore: 100,
-      tokensAfter: 50,
-    } as unknown as WireRecord;
-    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
-      persistence: new RecordingAgentPersistence([...legacyReadMediaHistory(), partialCompaction]),
-      autoConfigure: false,
-    });
-    await fixtures.model(context, async (model) => {
-      await fixtures.agent({ model }, async (ctx) => {
-        ctx.configure({
-          modelCapabilities: {
-            image_in: true,
-            video_in: true,
-            audio_in: false,
-            thinking: false,
-            tool_use: true,
-            dynamically_loaded_tools: true,
-            maxContextSize: 0,
-          },
+        const resumedFixtures = testkitAgentFixtures({
+          persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
+          autoConfigure: false,
+          cwd,
+          initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: true } } },
         });
-        await ctx.restorePersisted();
-        const mergeReminderCount = () =>
-          ctx.context
-            .history()
-            .filter(
+        await resumedFixtures.agent({ model }, async (resumed) => {
+          await resumed.restorePersisted();
+          model.script(
+            call('Read', { path: 'pixel.png' }),
+            call('ReadMediaFile', { path: 'pixel.png' }),
+            say('Still using ReadMediaFile.'),
+          );
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Open it again' }] });
+          await resumed.untilTurnEnd();
+
+          const requests = model.requests('main');
+          expect(requests[2]!.view.tools).toEqual(liveTools);
+          expect(JSON.stringify(requests[3]!.view.messages)).toContain(
+            'use ReadMediaFile for image and video files',
+          );
+          expect(
+            requests[4]!.view.messages.some(
               (message) =>
-                message.origin?.kind === 'injection' &&
-                message.origin.variant === 'legacy_read_media_merged',
-            ).length;
-
-        model.script(say('First turn after resume.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue' }] });
-        await ctx.untilTurnEnd();
-        expect(mergeReminderCount()).toBe(1);
-
-        model.lane('compaction').script(say('Compacted summary.'));
-        const compacted = ctx.once('full_compaction.complete');
-        const completed = ctx.once('compaction.completed');
-        await ctx.rpc.beginCompaction({});
-        await compacted;
-        await completed;
-        expect(mergeReminderCount()).toBe(0);
-
-        model.script(say('Second turn after compaction.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue again' }] });
-        await ctx.untilTurnEnd();
-        expect(mergeReminderCount()).toBe(0);
+                message.role === 'tool' &&
+                message.parts.some((part) => part.type === 'image'),
+            ),
+          ).toBe(true);
+          expect(
+            resumed.context
+              .history()
+              .some(
+                (message) =>
+                  message.origin?.kind === 'injection' &&
+                  (message.origin.variant === 'tool_update_pending' ||
+                    message.origin.variant === 'loadable-tools' ||
+                    message.origin.variant === 'media_capability'),
+              ),
+          ).toBe(false);
+        });
       });
-    });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it('emits a media capability reminder when switching between vision and text-only models', async (context) => {
@@ -832,11 +693,24 @@ describe('Agent resume', () => {
   });
 
   it('emits a media capability reminder when restoring prior media under a text-only model', async (context) => {
-    const legacyRecords: WireRecord[] = [
+    const mergedRecords: WireRecord[] = [
       {
         ...resumeProfileRecord(),
         modelAlias: 'textOnly',
         profileName: 'agent',
+      } as unknown as WireRecord,
+      {
+        type: 'tool_select.initialized',
+        agentId: 'main',
+        tools: [
+          {
+            name: 'Read',
+            description: 'Read a UTF-8 text file, an image, or a video file.',
+            parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+            source: 'builtin',
+            origin: 'initial',
+          },
+        ],
       } as unknown as WireRecord,
       {
         type: 'context.append_message',
@@ -853,7 +727,7 @@ describe('Agent resume', () => {
       contextAppendRecord(1, [{ role: 'assistant', text: 'I see the image.' }]),
     ];
     const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
-      persistence: new RecordingAgentPersistence(legacyRecords),
+      persistence: new RecordingAgentPersistence(mergedRecords),
       autoConfigure: false,
       initialConfig: {
         defaultModel: 'textOnly',
@@ -2006,68 +1880,6 @@ function resumeProfileRecord(): WireRecord {
     thinkingEffort: 'off',
     disallowedTools: [],
   } as unknown as WireRecord;
-}
-
-function legacyReadMediaHistory(): WireRecord[] {
-  return [
-    resumeProfileRecord(),
-    {
-      type: 'tool_select.initialized',
-      agentId: 'main',
-      tools: [
-        {
-          name: 'Read',
-          description: 'Read a UTF-8 text file only. Use ReadMediaFile for images.',
-          parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-          source: 'builtin',
-          origin: 'initial',
-        },
-        {
-          name: 'ReadMediaFile',
-          description: 'Read media content from a file.',
-          parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-          source: 'builtin',
-          origin: 'initial',
-        },
-      ],
-    },
-    {
-      type: 'context.append_message',
-      agentId: 'main',
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: 'What is in this image?' }],
-        toolCalls: [],
-        origin: { kind: 'user' },
-      },
-    },
-    {
-      type: 'context.append_message',
-      agentId: 'main',
-      message: {
-        role: 'assistant',
-        content: [],
-        toolCalls: [
-          {
-            type: 'function',
-            id: 'call_old_media',
-            name: 'ReadMediaFile',
-            arguments: '{"path":"/tmp/old.png"}',
-          },
-        ],
-      },
-    },
-    {
-      type: 'context.append_message',
-      agentId: 'main',
-      message: {
-        role: 'tool',
-        toolCallId: 'call_old_media',
-        content: [{ type: 'text', text: '<image path="/tmp/old.png">' }],
-        toolCalls: [],
-      },
-    },
-  ] as unknown as WireRecord[];
 }
 
 function contextAppendRecord(
