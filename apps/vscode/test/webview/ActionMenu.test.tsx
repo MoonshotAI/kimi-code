@@ -230,10 +230,10 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
     expect(screen.getByText("Disabled · Contact admin")).toBeTruthy();
     const disabledBtn = screen.getByText("Archived Corp").closest("button") as HTMLButtonElement;
     expect(disabledBtn.disabled).toBe(true);
-    expect(screen.getByText("Business workspace · #ab01")).toBeTruthy();
-    expect(screen.getByText("Business workspace · #ab02")).toBeTruthy();
+    expect(screen.getAllByText("Business workspace")).toHaveLength(3);
+    expect(screen.queryByText(/#ab0/)).toBeNull();
 
-    fireEvent.change(searchInput, { target: { value: "nonexistent" } });
+    fireEvent.change(searchInput, { target: { value: "biz_lab01" } });
     expect(await screen.findByText("No matching workspaces")).toBeTruthy();
 
     fireEvent.keyDown(searchInput, { key: "Escape" });

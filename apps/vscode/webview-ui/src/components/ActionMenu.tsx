@@ -217,19 +217,6 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
     }
   }, [open, isLoggedIn, membershipRevokedOpen]);
 
-  const duplicateBusinessNames = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const ws of workspaces) {
-      if (ws.kind !== "business") continue;
-      counts.set(ws.name, (counts.get(ws.name) ?? 0) + 1);
-    }
-    const duplicates = new Set<string>();
-    for (const [name, count] of counts) {
-      if (count > 1) duplicates.add(name);
-    }
-    return duplicates;
-  }, [workspaces]);
-
   const primaryWorkspaces = useMemo(() => {
     if (workspaces.length <= INLINE_WORKSPACE_THRESHOLD) return workspaces;
     const picked: ManagedWorkspaceItem[] = [];
@@ -252,19 +239,12 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
   const filteredWorkspaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return workspaces;
-    return workspaces.filter((ws) => {
-      if (ws.name.toLowerCase().includes(q)) return true;
-      if (ws.kind === "business" && ws.businessId?.toLowerCase().includes(q)) return true;
-      return false;
-    });
+    return workspaces.filter((ws) => ws.name.toLowerCase().includes(q));
   }, [workspaces, searchQuery]);
 
   const formatWorkspaceSubtitle = (ws: ManagedWorkspaceItem): string => {
     if (ws.kind === "personal") return "Personal workspace";
     if (ws.disabled) return "Disabled · Contact admin";
-    if (duplicateBusinessNames.has(ws.name) && ws.businessId) {
-      return `Business workspace · #${ws.businessId.slice(-4)}`;
-    }
     return "Business workspace";
   };
 
