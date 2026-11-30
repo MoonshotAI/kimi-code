@@ -187,6 +187,46 @@ describe('progressive tool disclosure end-to-end', () => {
     });
   });
 
+  it('announces the current loadable catalog in one delta on the first request after compaction', async (context) => {
+    await withTestkitMcpAgent(context, { ready: Promise.resolve(), onWait: () => {} }, async (agent, model) => {
+      agent.get(IAgentToolSelectService);
+      agent.get(IAgentToolSelectAnnouncementsService);
+      agent.get(IAgentToolExecutorService);
+      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+      await agent.restorePersisted();
+      const registry = agent.get(IAgentToolRegistryService);
+      const toolSelect = agent.get(IAgentToolSelectService);
+      const initial = registry.register(new StubMcpTool('mcp__srv__initial'), { source: 'mcp', disclosure: 'deferred' });
+      model.script(say('first reply'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+      await agent.untilTurnEnd();
+      const transient = registry.register(new StubMcpTool('mcp__srv__transient'), { source: 'mcp', disclosure: 'deferred' });
+      await toolSelect.prepareForRequest();
+      transient.dispose();
+      await toolSelect.prepareForRequest();
+      registry.register(new StubMcpTool('mcp__srv__kept'), { source: 'mcp', disclosure: 'deferred' });
+      await toolSelect.prepareForRequest();
+      initial.dispose();
+      model.lane('compaction').script(say('Compacted summary.'));
+      const compacted = agent.once('compaction.completed');
+      await agent.rpc.beginCompaction({});
+      await compacted;
+
+      model.script(say('after compaction'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+      await agent.untilTurnEnd();
+
+      const announcements = model.requests('main').at(-1)!.view.messages
+        .map((message) => message.text)
+        .filter((text) => text.includes('<tools_added>') || text.includes('<tools_removed>'));
+      expect(announcements).toHaveLength(1);
+      expect(announcements[0]).toContain('<tools_removed>\nmcp__srv__initial\n</tools_removed>');
+      expect(announcements[0]).toContain('<tools_added>\nmcp__srv__kept\n</tools_added>');
+      expect(announcements[0]).not.toContain('mcp__srv__transient');
+      await agent.expectResumeMatches();
+    });
+  });
+
   async function expectStartupToolExposed(
     context: TestContext,
     disclosure: 'inline' | 'deferred',

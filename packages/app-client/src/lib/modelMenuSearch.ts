@@ -28,6 +28,13 @@ function findRanges(text: string, query: string): ModelSearchTextRange[] {
   return ranges;
 }
 
+function relevanceScore(result: ModelSearchResult): number {
+  if (result.modelRanges[0]?.start === 0) return 3;
+  if (result.modelRanges.length > 0) return 2;
+  if (result.providerRanges.length > 0) return 1;
+  return 0;
+}
+
 export function searchModelsForMenu(
   models: readonly AppModel[],
   query: string,
@@ -53,5 +60,5 @@ export function searchModelsForMenu(
       matchedProvider: providerRanges.length > 0,
     });
   }
-  return results;
+  return results.toSorted((a, b) => relevanceScore(b) - relevanceScore(a));
 }
