@@ -73,13 +73,6 @@ export function mergeShellEnv(target: Env, shellEnv: Record<string, string>): st
       if (mergePathEntries(target, value)) applied.push('PATH');
       continue;
     }
-    if (key === 'SSH_AUTH_SOCK') {
-      if (value.length > 0 && target[key] !== value) {
-        target[key] = value;
-        applied.push(key);
-      }
-      continue;
-    }
     if (isDenied(key) || target[key] !== undefined) continue;
     target[key] = value;
     applied.push(key);
