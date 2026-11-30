@@ -31,7 +31,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
       models: vue.ref([]),
-      starredModelIds: vue.ref([]),
+      recentModelIds: vue.ref([]),
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
@@ -53,6 +53,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { composerSchema, createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { createComposerEditor } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
@@ -103,6 +104,7 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   }));
   clientState.activeSessionId!.value = null;
+  initClientApi({} as never);
   host = document.createElement('div');
   document.body.append(host);
   mountComposer();
@@ -113,6 +115,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   vi.unstubAllGlobals();
+  resetClientApi();
 });
 
 describe('undo draft across session switches', () => {

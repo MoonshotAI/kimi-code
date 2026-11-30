@@ -6,17 +6,20 @@ import {
   buildAddProviderInput,
   catalogModelToRow,
   catalogNameToProviderId,
+  importedProviderDisplayName,
   kimiCodingProviderFor,
   presetCatalogEntry,
   presetDisplayName,
   PROVIDER_ID_PATTERN,
   PROVIDER_PRESETS,
+  providerDisplayName,
   type ModelRow,
 } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
+import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 
 const emit = defineEmits<{
@@ -102,7 +105,8 @@ function entryDisplayType(entry: AppCatalogProvider): string | null {
 }
 
 const selected = ref<AppCatalogProvider | null>(null);
-const importForm = ref({ id: '', apiKey: '', baseUrl: '', models: [] as ModelRow[] });
+const importForm = ref({ name: '', id: '', apiKey: '', baseUrl: '', models: [] as ModelRow[] });
+const nameEdited = ref(false);
 const tableTouched = ref(false);
 const showApiKey = ref(false);
 const importing = ref(false);
@@ -111,11 +115,13 @@ const importError = ref('');
 function selectEntry(entry: AppCatalogProvider): void {
   selected.value = entry;
   importForm.value = {
+    name: entry.name,
     id: catalogNameToProviderId(entry.name, entry.id),
     apiKey: '',
     baseUrl: kimiCodingProviderFor(entry.id)?.baseUrl ?? entry.baseUrl ?? '',
     models: entry.models.map(catalogModelToRow),
   };
+  nameEdited.value = false;
   tableTouched.value = false;
   importError.value = '';
   showApiKey.value = false;
@@ -126,11 +132,10 @@ function backToCatalogList(): void {
   importError.value = '';
 }
 
-const overwrite = computed(() => {
-  const entry = selected.value;
-  if (entry === null) return false;
+const overwritten = computed(() => {
+  if (selected.value === null) return undefined;
   const id = importForm.value.id.trim();
-  return id !== '' && client.providers.value.some((p) => p.id === id);
+  return id === '' ? undefined : client.providers.value.find((p) => p.id === id);
 });
 
 const importErrorBox = ref<HTMLElement>();
@@ -144,6 +149,7 @@ function showImportError(message: string): void {
 function validateImport(): string | null {
   const form = importForm.value;
   const id = form.id.trim();
+  if (form.name.trim() === '') return t('providers.error.nameRequired');
   if (id === '') return t('providers.error.idRequired');
   if (!PROVIDER_ID_PATTERN.test(id)) return t('providers.error.idInvalid');
   if (form.apiKey.trim() === '') return t('providers.error.apiKeyRequired');
@@ -170,6 +176,10 @@ async function submitImport(): Promise<void> {
     const form = importForm.value;
     const id = form.id.trim();
     const baseUrl = form.baseUrl.trim();
+    const displayName = importedProviderDisplayName(form.name, id, {
+      existing: overwritten.value !== undefined,
+      nameEdited: nameEdited.value,
+    });
     const kimiOverride = kimiCodingProviderFor(entry.id);
     if (kimiOverride !== null) {
       if (baseUrl === '') {
@@ -179,6 +189,7 @@ async function submitImport(): Promise<void> {
       const message = await client.addProvider(
         buildAddProviderInput({
           id,
+          displayName: form.name,
           type: kimiOverride.type,
           apiKey: form.apiKey,
           baseUrl,
@@ -198,6 +209,7 @@ async function submitImport(): Promise<void> {
       apiKey: form.apiKey.trim(),
       ...(baseUrl === '' ? {} : { baseUrl }),
       ...(id === entry.id ? {} : { id }),
+      ...(displayName === undefined ? {} : { displayName }),
     });
     if (message !== null) {
       showImportError(message);
@@ -379,7 +391,14 @@ async function submitRegistry(): Promise<void> {
         <div v-if="selected !== null" class="ap-import">
           <div class="ap-field">
             <label class="ap-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
-            <Input v-model="importForm.id" size="sm" autocomplete="off" spellcheck="false" />
+            <Input
+              v-model="importForm.name"
+              size="sm"
+              autocomplete="off"
+              spellcheck="false"
+              @input="nameEdited = true"
+            />
+            <ProviderIdField v-model="importForm.id" editable />
           </div>
           <div class="ap-field">
             <label class="ap-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
@@ -415,8 +434,8 @@ async function submitRegistry(): Promise<void> {
               spellcheck="false"
             />
           </div>
-          <Banner v-if="overwrite" variant="warning">
-            {{ t('providers.catalog.overwriteWarning') }}
+          <Banner v-if="overwritten !== undefined" variant="warning">
+            {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
           </Banner>
           <div class="ap-field">
             <label class="ap-label">

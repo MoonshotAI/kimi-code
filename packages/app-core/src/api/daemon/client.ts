@@ -6,6 +6,7 @@ import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type {
   AddProviderInput,
+  AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
   EditableTextFile,
@@ -36,6 +37,7 @@ import type {
   AppSession,
   AppSessionRatingReport,
   AppSessionRatingOffer,
+  ServerMeta,
   SessionContextItemDetail,
   SessionContextItemsResponse,
   SessionContextSummary,
@@ -232,6 +234,27 @@ interface WireHealth {
   uptime_sec: number;
 }
 
+interface WireMetaExperimentalBeta {
+  profile?: 'cli' | 'desktop';
+  enabled: boolean;
+  source: 'env' | 'config' | 'default';
+  env: string;
+  config_value?: boolean;
+}
+
+interface WireMetaExperimentalFeature {
+  id: string;
+  title: string;
+  description: string;
+  stage: 'experimental' | 'beta' | 'ga';
+  effect_timing: 'immediate' | 'next-session' | 'restart';
+  env: string;
+  enabled: boolean;
+  active: boolean;
+  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  config_value?: boolean;
+}
+
 interface WireMeta {
   kimi_agent_protocol_version?: string;
   server_version: string;
@@ -242,6 +265,8 @@ interface WireMeta {
   open_in_apps?: string[];
   dangerous_bypass_auth?: boolean;
   experimental_flags?: Record<string, boolean>;
+  experimental_beta?: WireMetaExperimentalBeta;
+  experimental_features?: WireMetaExperimentalFeature[];
   web_title?: string;
 }
 
@@ -366,19 +391,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { status: 'ok', uptimeSec: data.uptime_sec ?? 0 };
   }
 
-  async getMeta(): Promise<{
-    protocolVersion: string;
-    serverVersion: string;
-    serverId: string;
-    startedAt: string;
-    homeDir: string;
-    capabilities: Record<string, boolean>;
-    openInApps: string[];
-    dangerousBypassAuth: boolean;
-    experimentalFlags: Record<string, boolean>;
-    backend: 'v1' | 'v2';
-    webTitle: string;
-  }> {
+  async getMeta(): Promise<ServerMeta> {
     const data = await this.http.get<WireMeta>('/meta');
     return {
       protocolVersion: data.kimi_agent_protocol_version ?? '',
@@ -390,6 +403,33 @@ export class DaemonKimiWebApi implements KimiWebApi {
       openInApps: Array.isArray(data.open_in_apps) ? data.open_in_apps : [],
       dangerousBypassAuth: data.dangerous_bypass_auth === true,
       experimentalFlags: data.experimental_flags ?? {},
+      experimentalBeta: data.experimental_beta
+        ? {
+            profile: data.experimental_beta.profile ?? 'cli',
+            enabled: data.experimental_beta.enabled,
+            source: data.experimental_beta.source,
+            env: data.experimental_beta.env,
+            ...(data.experimental_beta.config_value !== undefined
+              ? { configValue: data.experimental_beta.config_value }
+              : {}),
+          }
+        : undefined,
+      experimentalFeatures: Array.isArray(data.experimental_features)
+        ? data.experimental_features.map((feature) => ({
+            id: feature.id,
+            title: feature.title,
+            description: feature.description,
+            stage: feature.stage,
+            effectTiming: feature.effect_timing,
+            env: feature.env,
+            enabled: feature.enabled,
+            active: feature.active,
+            source: feature.source,
+            ...(feature.config_value !== undefined
+              ? { configValue: feature.config_value }
+              : {}),
+          }))
+        : undefined,
       backend: 'v2',
       webTitle: data.web_title ?? '',
     };
@@ -1769,22 +1809,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.post<WireProvider>('/providers', body);
     return toAppProvider(data);
   }
@@ -1792,23 +1819,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult> {
     const body: WireUpdateProviderRequest = {
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.newId !== undefined) body.new_id = input.newId;
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.put<WireUpdateProviderResult>(
       `/providers/${encodeURIComponent(id)}`,
       body,
@@ -1840,6 +1853,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.apiKey !== undefined) body.api_key = input.apiKey;
     if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
     if (input.id !== undefined) body.id = input.id;
+    if (input.displayName !== undefined) body.display_name = input.displayName;
     const data = await this.http.post<WireImportCatalogProviderResult>(
       '/providers:import_catalog',
       body,
@@ -2223,6 +2237,31 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     };
   }
+}
+
+function toWireProviderFields(
+  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'defaultModel'>,
+): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> {
+  const fields: Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> = {};
+  if (input.displayName !== undefined) fields.display_name = input.displayName;
+  if (input.apiKey !== undefined) fields.api_key = input.apiKey;
+  if (input.baseUrl !== undefined) fields.base_url = input.baseUrl;
+  if (input.defaultModel !== undefined) fields.default_model = input.defaultModel;
+  return fields;
+}
+
+function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderModel {
+  const wire: WireCreateProviderModel = {
+    model: model.model,
+    max_context_size: model.maxContextSize,
+  };
+  if (model.displayName !== undefined) wire.display_name = model.displayName;
+  if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
+  if (model.protocol !== undefined) wire.protocol = model.protocol;
+  if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
+  if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
+  return wire;
 }
 
 function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefreshResult {

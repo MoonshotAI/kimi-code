@@ -16,6 +16,7 @@ import type {
   ConversationTurnHeader,
   UserMessageItem,
 } from '@moonshot-ai/app-core/conversation';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
@@ -62,11 +63,13 @@ async function compileClientModules(): Promise<void> {
 await compileClientModules();
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });
@@ -101,6 +104,8 @@ function session(id: string): AppSession {
 async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean } = {}) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(clientApiMock as never);
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
   const connection: KimiEventConnection = {
@@ -224,7 +229,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
   const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
 
-  return { client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -753,11 +758,122 @@ describe('model turn error notices', () => {
   });
 });
 
+describe('compaction failures', () => {
+  const REFUSED = 'APIStatusError: The example service refused to summarize.';
+  const cancelled = { type: 'notice', level: 'warning', title: 'Context compaction did not finish', code: 'compaction.cancelled' } as const;
+  const failed = { type: 'notice', level: 'error', title: REFUSED, code: 'compaction.failed' } as const;
+  const failure = expect.objectContaining({ severity: 'error', title: 'warnings.agentError.compactionFailed', message: REFUSED });
+  const failedItem = {
+    type: 'system',
+    kind: 'compaction',
+    item_id: 'c0',
+    status: 'ended',
+    outcome: 'failed',
+    created_at: AT,
+    trigger: 'manual',
+    error: { code: 'compaction.failed', message: REFUSED, status_code: 400, request_id: 'req-1' },
+  } as const;
+  const deliverFailure = (h: Awaited<ReturnType<typeof boot>>, sessionId: string) => {
+    h.frame(sessionId, { type: 'turn.started', turn: { turn_id: 'tc', ordinal: 5, kind: 'system', status: 'running', started_at: AT, steps: [] } });
+    h.frame(sessionId, { type: 'item.ended', turn_id: 'tc', item: failedItem });
+    h.frame(sessionId, cancelled);
+    h.frame(sessionId, failed);
+  };
+
+  it('shows why a compaction failed in the transcript of the open session, without a toast', async () => {
+    const h = await boot();
+    const { modelSwitchConfirmStore } = await import('../src/stores/modelSwitchConfirm');
+    const { promptStore } = await import('../src/stores/prompt');
+    h.agentStatus('s1', 'compacting');
+    const settled = modelSwitchConfirmStore().waitCompactionSettled('s1', 60_000);
+    h.agentStatus('s1', 'idle');
+    h.warningsStore().resetWarnings();
+
+    deliverFailure(h, 's1');
+
+    await expect(settled).resolves.toBe('cancelled');
+    expect(promptStore().hasUnsettledCompaction('s1')).toBe(false);
+    await vi.waitFor(() => expect(h.client.turns.value.at(-1)).toMatchObject({
+      role: 'compaction',
+      compaction: {
+        trigger: 'manual',
+        error: { code: 'compaction.failed', message: REFUSED, statusCode: 400, requestId: 'req-1' },
+      },
+    }));
+    expect(h.warningsStore().warnings).toEqual([]);
+  });
+
+  it('keeps the did-not-finish note when nothing failed', async () => {
+    const h = await boot();
+    h.warningsStore().resetWarnings();
+
+    h.frame('s1', cancelled);
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'warning', title: 'warnings.noteLabel', message: 'Context compaction did not finish' }),
+    ]);
+  });
+
+  it('keeps the did-not-finish note of the next cancelled compaction after a failure', async () => {
+    const h = await boot();
+    deliverFailure(h, 's1');
+    h.agentStatus('s1', 'compacting');
+    h.agentStatus('s1', 'idle');
+    h.warningsStore().resetWarnings();
+
+    h.frame('s1', cancelled);
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'warning', title: 'warnings.noteLabel', message: 'Context compaction did not finish' }),
+    ]);
+  });
+
+  it('names a failed compaction in another session as a compaction failure, in one toast', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    h.warningsStore().resetWarnings();
+
+    deliverFailure(h, 's2');
+
+    expect(h.warningsStore().warnings).toEqual([failure]);
+  });
+
+  it('still raises one toast when a compaction in another session fails on authentication', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    h.warningsStore().resetWarnings();
+    const DENIED = 'Unauthorized: the example key was rejected.';
+
+    h.frame('s2', { type: 'turn.started', turn: { turn_id: 'tc', ordinal: 5, kind: 'system', status: 'running', started_at: AT, steps: [] } });
+    h.frame('s2', { type: 'item.ended', turn_id: 'tc', item: { ...failedItem, error: { code: 'provider.auth_error', message: DENIED, status_code: 401 } } });
+    h.frame('s2', cancelled);
+    h.frame('s2', { type: 'notice', level: 'error', title: DENIED, code: 'provider.auth_error' });
+
+    expect(h.warningsStore().warnings).toEqual([
+      expect.objectContaining({ severity: 'error', title: 'warnings.agentError.compactionFailed', message: DENIED }),
+    ]);
+  });
+
+  it('keeps hiding an authentication error of another session that no compaction failure announced', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    await h.client.selectSession('s2');
+    await h.client.selectSession('s1');
+    deliverFailure(h, 's2');
+    h.warningsStore().resetWarnings();
+
+    h.frame('s2', { type: 'notice', level: 'error', title: 'Unauthorized', code: 'provider.auth_error' });
+
+    expect(h.warningsStore().warnings).toEqual([]);
+  });
+});
+
 describe('model availability notices', () => {
   it('opens the model picker from the unavailable-model confirmation dialog', async () => {
     const h = await boot();
     const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
-    const { registerModelPickerOpener } = await import('../src/client/deps');
+    const { registerModelPickerOpener } = await import('../src/contracts');
     const open = vi.fn(async () => {});
     registerModelPickerOpener(open);
     const { current, runAction } = useConfirmDialog();
@@ -882,5 +998,54 @@ describe('session continuation', () => {
     });
     h.agentStatus('s1', 'idle');
     await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+  });
+
+  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+    const h = await boot();
+    const { configStore } = await import('../src/stores/config');
+    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    useContextInspector().setContextInspectorEnabled(false);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+
+    vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
+      serverVersion: '0.0.0',
+      serverId: 'server-1',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      capabilities: {},
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { notify_user: true },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: true,
+        source: 'config',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        configValue: true,
+      },
+      experimentalFeatures: [
+        {
+          id: 'notify_user',
+          title: 'Notify user',
+          description: 'Progress notifications',
+          stage: 'beta',
+          effectTiming: 'next-session',
+          env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+          enabled: true,
+          active: true,
+          source: 'beta-config',
+        },
+      ],
+      backend: 'v2',
+    });
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: [],
+      config: { providers: {}, experimental: { cli: { beta: true } } },
+    });
+
+    await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 });

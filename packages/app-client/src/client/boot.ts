@@ -1,7 +1,8 @@
+import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, traceKeyEvent } from './deps';
+import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -164,10 +165,11 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
       options.signal.throwIfAborted();
       bootRetries.value = 0;
-      const api = getKimiWebApi();
+      const api = getClientApi();
       deps.connectEventsIfNeeded?.();
       bootStage.value = 'server';
       void modelsStore().loadCatalogProviders();
+      void deps.modelProvider.loadProviders();
       void modelSwitchConfirmStore().refresh({ signal: run.signal });
       void effortSwitchStore().refresh({ signal: run.signal });
       await Promise.all([

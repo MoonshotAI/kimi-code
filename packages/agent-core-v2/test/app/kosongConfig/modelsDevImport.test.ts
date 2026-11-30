@@ -14,13 +14,14 @@ import { ModelsDevImportErrors } from '#/app/kosongConfig/errors';
 import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
 import { IModelsDevImportService } from '#/app/kosongConfig/modelsDevImport';
 import '#/app/kosongConfig/modelsDevImportService';
-import { IModelCatalog, type ProviderCatalogItem } from '#/llm-adapter/model/catalog';
-import type { ModelsSection } from '#/llm-adapter/model/model';
-import type { ProvidersSection } from '#/llm-adapter/provider/provider';
+import { type ProviderCatalogItem } from '#/provider-catalog/model/catalog';
+import type { ModelsSection } from '#/provider-catalog/model/model';
+import type { ProvidersSection } from '#/provider-catalog/provider/provider';
 
 import { StubConfigService } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const HOST_HEADERS = { 'User-Agent': 'kimi-test/1.0' };
 
@@ -117,7 +118,7 @@ function stubKosongConfig(): IKosongConfigService {
   return { _serviceBrand: undefined, ready: Promise.resolve() } as IKosongConfigService;
 }
 
-function stubModelCatalog(): IModelCatalog {
+function stubModelCatalog(): IProviderCatalogService {
   return {
     _serviceBrand: undefined,
     getProvider: (id: string): Promise<ProviderCatalogItem> =>
@@ -127,7 +128,7 @@ function stubModelCatalog(): IModelCatalog {
         has_api_key: true,
         status: 'connected',
       } as ProviderCatalogItem),
-  } as unknown as IModelCatalog;
+  } as unknown as IProviderCatalogService;
 }
 
 function createHost(
@@ -142,7 +143,7 @@ function createHost(
   const host = createScopedTestHost([
     [IConfigService, config],
     [IKosongConfigService, stubKosongConfig()],
-    [IModelCatalog, stubModelCatalog()],
+    [IProviderCatalogService, stubModelCatalog()],
     [IBootstrapService, stubBootstrap('/home', {}, { requestHeaders: hostHeaders })],
     [IAgentIdentity, stubAgentIdentity({ slug: identitySlug, hostRequestHeaders: hostHeaders })],
   ]);
@@ -335,6 +336,21 @@ describe('IModelsDevImportService', () => {
     expect(providers['openai']?.apiKeyEnv).toBeUndefined();
   });
 
+  it('keeps the provider display name on a re-import', async () => {
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
+    const { config, imports } = createHost({
+      providers: { openai: { type: 'openai', displayName: 'My OpenAI', apiKey: 'sk-old' } },
+      models: {},
+    });
+
+    await imports.importModelsDevProvider({ catalogId: 'openai', apiKey: 'sk-new' });
+
+    expect((config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {})['openai']).toMatchObject({
+      displayName: 'My OpenAI',
+      apiKey: 'sk-new',
+    });
+  });
+
   it('rejects importing over an OAuth-managed provider', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
     const { imports } = createHost({
@@ -344,6 +360,18 @@ describe('IModelsDevImportService', () => {
       imports.importModelsDevProvider({ catalogId: 'openai' }),
       codes.PROVIDER_OAUTH_MANAGED,
     );
+  });
+
+  it('rejects an import whose model alias keys belong to another provider, without changing config', async () => {
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
+    const owned = { provider: 'gateway', model: 'gpt-4.1', maxContextSize: 1000 };
+    const { config, imports } = createHost({
+      providers: { gateway: { type: 'openai', baseUrl: 'https://gateway.example.test/v1' } },
+      models: { 'openai/gpt-4.1': owned },
+    });
+    await expectError2(imports.importModelsDevProvider({ catalogId: 'openai', apiKey: 'sk-test' }), codes.CATALOG_IMPORT_INVALID);
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {}).not.toHaveProperty('openai');
+    expect((config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {})['openai/gpt-4.1']).toEqual(owned);
   });
 
   it('rejects non-importable entries and needs-base-url entries without a base_url', async () => {

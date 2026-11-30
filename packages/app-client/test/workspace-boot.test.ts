@@ -3,6 +3,7 @@ import { createInitialState } from '@moonshot-ai/app-core/api';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
 import { sessionUrl, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../src/client/boot';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
 import type { ExtendedState } from '../src/client/types';
@@ -106,7 +107,7 @@ function setup() {
   });
   const backfillPinnedSession = vi.fn(async () => 'ok' as 'ok' | 'stale' | 'error');
   const deps = {
-    modelProvider: { loadModels: vi.fn(async () => {}) },
+    modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn(async () => {}) },
     bindSessionRoute: vi.fn(),
     writeSessionUrl: vi.fn(),
     unpinSessions: vi.fn(),
@@ -127,7 +128,8 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   });
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key) => key });
   sessionListStore().resetSessionList();
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
@@ -160,6 +162,7 @@ afterEach(() => {
   for (const boot of boots.splice(0)) boot.cancel();
   sessionListStore().resetSessionList();
   setSessionListHooks(null);
+  resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -244,6 +247,18 @@ describe('workspace boot foreground and follow-up reads', () => {
     await pending;
     expect(sessionsStore().activeSessionId).toBe('live');
     expect(api.getSession).toHaveBeenCalledOnce();
+  });
+
+  it('loads the provider list for provider display names without waiting for it', async () => {
+    const providers = deferred<void>();
+    const { boot, deps } = setup();
+    deps.modelProvider.loadProviders.mockReturnValue(providers.promise);
+
+    await boot.load();
+
+    expect(deps.modelProvider.loadProviders).toHaveBeenCalledOnce();
+    expect(boot.initialized.value).toBe(true);
+    providers.resolve();
   });
 
   it('refreshes the flat sidebar after reload without blocking completion', async () => {
