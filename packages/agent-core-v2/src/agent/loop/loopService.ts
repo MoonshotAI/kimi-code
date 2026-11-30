@@ -176,6 +176,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private quiescenceDepth = 0;
   private historySnapshotDepth = 0;
   private taskReconciliation: Promise<void> | undefined;
+  private deferredCompletions: UserMessage[] = [];
   private loop: Loop | undefined;
   private initialized = false;
   private startPromise: Promise<void> | undefined;
@@ -569,7 +570,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     initialTools?: readonly Tool[],
   ): Promise<void> {
     if (this.initialized) return;
-    let lease = this.runGate.tryAcquire();
+    const lease = this.runGate.tryAcquire();
     try {
       await this.wire.drainPersisted().catch(() => undefined);
       const snapshot = this.journal.snapshot();
@@ -611,9 +612,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         ],
         isLive: (taskId) => this.toolExecutor.handler(taskId)?.snapshot().status === 'running',
       });
-      const pendingWork = (snapshot.input.inbox?.normal?.length ?? 0) + (snapshot.input.inbox?.notify?.length ?? 0);
-      if (lease === undefined && (completions.length > 0 || pendingWork > 0)) lease = this.runGate.acquire();
-      this.createLoopFromSnapshot(snapshot, tools, completions, seededMessages);
+      if (lease === undefined) this.deferredCompletions = [...completions];
+      this.createLoopFromSnapshot(snapshot, tools, lease === undefined ? [] : completions, seededMessages);
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
@@ -800,6 +800,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const baselineTools = loop.state.profile.tools ?? [];
     await this.taskReconciliation;
     const lease = this.runGate.acquire();
+    this.deferredCompletions.length = 0;
     try {
       await loop.reset(async () => {
         this.drainPendingToLoop();
@@ -860,8 +861,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   submit(input: UserMessage | PromptPayload): LoopSubmitResult | Promise<PromptLaunchResult | undefined> {
     if ('input' in input) return this.submitClient(input);
     const { id, entry } = this.admit(input);
-    if (this.loop !== undefined && this.quiescenceDepth === 0) this.loop.submit(entry);
-    else this.pendingSubmissions.push(entry);
+    if (this.loop !== undefined && this.quiescenceDepth === 0) {
+      if (this.deferredCompletions.length > 0) this.loop.remind(...this.deferredCompletions.splice(0));
+      this.loop.submit(entry);
+    } else {
+      this.pendingSubmissions.push(entry);
+    }
     this.maybeSettle();
     return { id };
   }
@@ -1229,6 +1234,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = this.loop;
     if (loop === undefined) return;
     const normal = new Set(loop.state.inbox.normal.map((item) => item.attributes?.promptId));
+    if (this.pendingSubmissions.length > 0 && this.deferredCompletions.length > 0) {
+      loop.remind(...this.deferredCompletions.splice(0));
+    }
     for (const entry of this.pendingSubmissions.splice(0)) {
       const id = entry.attributes?.promptId;
       if (id === undefined || normal.has(id)) continue;
@@ -1328,9 +1336,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.runGate.begin();
     const loop = this.loop;
     if (loop === undefined) return;
+    const deferred = this.deferredCompletions.splice(0);
     const allReminders =
-      this.pendingReminders.length > 0
-        ? [...this.pendingReminders.splice(0), ...reminders]
+      deferred.length > 0 || this.pendingReminders.length > 0
+        ? [...deferred, ...this.pendingReminders.splice(0), ...reminders]
         : reminders;
     if (allReminders.length > 0) {
       loop.remind(...allReminders);

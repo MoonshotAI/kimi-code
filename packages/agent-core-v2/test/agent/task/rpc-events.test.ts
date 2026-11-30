@@ -2,6 +2,7 @@ import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { join } from 'pathe';
 
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -582,7 +583,36 @@ describe('AgentTaskService — notification delivery', () => {
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
   });
 
-  it('restores terminal agent task notifications once after a prompt-only crash and session lock retry', async () => {
+  it('starts an occupied loop read-only when a running background task is restored as lost', async () => {
+    const info = agentInfo({ status: 'running', endedAt: null });
+    const records = taskHistoryRecords([info]);
+    const ctx = track(createTestAgent(
+      taskServices(),
+      sessionService(ISessionRunGate, {
+        _serviceBrand: undefined,
+        begin: () => {
+          throw sessionOccupiedError('test-session');
+        },
+        tryAcquire: () => undefined,
+        acquire: () => {
+          throw sessionOccupiedError('test-session');
+        },
+      }),
+      { persistence: new InMemoryWireRecordPersistence(records) },
+    ));
+    const loop = ctx.get(IAgentLoopService);
+    await loop.start();
+    await loop.settled();
+    expect(ctx.llmCalls).toEqual([]);
+    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
+    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+    await expect(loop.submit({
+      input: [{ type: 'text', text: 'continue' }],
+      promptId: 'occupied-prompt',
+    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  });
+
+  it('defers occupied terminal task notifications until the next prompt and delivers them once', async () => {
     const info = agentInfo();
     const notificationId = `task:${info.taskId}:${info.status}`;
     const crashCtx = track(createTestAgent(taskServices()));
@@ -613,6 +643,7 @@ describe('AgentTaskService — notification delivery', () => {
     const begin = () => {
       if (occupied) throw sessionOccupiedError('test-session');
     };
+    const model = createFakeModel();
     const ctx = track(createTestAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
@@ -627,42 +658,48 @@ describe('AgentTaskService — notification delivery', () => {
           return { sessionId: 'test-session', release };
         },
       }),
-      { persistence: new InMemoryWireRecordPersistence(records) },
+      { persistence: new InMemoryWireRecordPersistence(records), model },
     ));
-    const loop = ctx.get(IAgentLoopService);
-    const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
 
-    await expect(ctx.restorePersisted()).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
-    expect((loop as unknown as { loop?: unknown }).loop).toBeUndefined();
-    expect(createCompletion).toHaveBeenCalledTimes(1);
-    expect(release).not.toHaveBeenCalled();
-    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
-    expect(ctx.llmCalls).toEqual([]);
-    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+      await ctx.restorePersisted();
+      await loop.settled();
+      expect(createCompletion).toHaveBeenCalledTimes(1);
+      expect(release).not.toHaveBeenCalled();
+      expect(taskNotifications(ctx, info.taskId)).toEqual([]);
+      expect(model.requests()).toEqual([]);
+      expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+      await expect(loop.submit({
+        input: [{ type: 'text', text: 'blocked' }],
+        promptId: 'blocked-prompt',
+      })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+      expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
 
-    occupied = false;
-    await loop.start();
-    await loop.settled();
-    await loop.start();
-    await loop.settled();
+      occupied = false;
+      model.script(say('continued'));
+      await loop.submit({
+        input: [{ type: 'text', text: 'next question' }],
+        promptId: 'next-prompt',
+      });
+      await loop.settled();
 
-    expect(createCompletion).toHaveBeenCalledTimes(2);
-    expect(release).toHaveBeenCalledTimes(1);
-    expect(release.mock.invocationCallOrder[0]).toBeGreaterThan(createCompletion.mock.invocationCallOrder[0]!);
-    expect(ctx.llmCalls).toEqual([]);
-    expect(taskNotifications(ctx, info.taskId)).toHaveLength(1);
-    expect(JSON.stringify(taskNotifications(ctx, info.taskId))).toContain('<notification');
-    expect((await ctx.persistedWireRecords()).filter((record) =>
-      record.type === 'turn.prompt' &&
-      (record['origin'] as { kind?: string } | undefined)?.kind === 'task'
-    )).toHaveLength(1);
-    expect((await ctx.persistedWireRecords()).filter((record) =>
-      record.type === 'turn.ended' && record['stopReason'] === 'prompt_only'
-    )).toHaveLength(1);
-    expect((await ctx.persistedWireRecords()).filter((record) =>
-      record.type === 'context.append_message' &&
-      ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
-    )).toHaveLength(1);
+      expect(createCompletion).toHaveBeenCalledTimes(1);
+      expect(model.requests()).toHaveLength(1);
+      expect(taskNotifications(ctx, info.taskId)).toHaveLength(1);
+      expect(JSON.stringify(taskNotifications(ctx, info.taskId))).toContain('<notification');
+      expect((await ctx.persistedWireRecords()).filter((record) =>
+        record.type === 'context.append_message' &&
+        ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
+      )).toHaveLength(1);
+      expect((await ctx.persistedWireRecords()).filter((record) =>
+        record.type === 'turn.ended' && record['stopReason'] === 'prompt_only'
+      )).toHaveLength(0);
+      model.verify();
+    } finally {
+      await model.close();
+    }
   });
 
   it('replays restored terminal process task notifications when undelivered', async () => {
