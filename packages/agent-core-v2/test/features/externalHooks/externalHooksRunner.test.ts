@@ -4,9 +4,17 @@ import { tmpdir } from 'node:os';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Emitter, Event } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ConfigChangedEvent, IConfigService } from '#/app/config/config';
+import type { IPluginService } from '#/app/plugin/plugin';
+import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDef } from '#/features/externalHooks/internal/types';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 
 import { stubLog } from '../../_base/log/stubs';
 import { makeHookRunner } from './runner-stub';
@@ -50,6 +58,55 @@ describe('ExternalHooksRunnerService', () => {
     const results = await runner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
     expect(results).toHaveLength(1);
     expect(results[0]?.action).toBe('block');
+  });
+
+  it('reloads hooks when the hooks config section changes', async () => {
+    let currentHooks: HookDef[] = [];
+    const onDidSectionChange = new Emitter<ConfigChangedEvent>();
+    const runner = new ExternalHooksRunnerService(
+      {
+        _serviceBrand: undefined,
+        ready: Promise.resolve(),
+        get: (section: string) => (section === HOOKS_SECTION ? currentHooks : undefined),
+        onDidSectionChange: onDidSectionChange.event,
+      } as unknown as IConfigService,
+      {
+        _serviceBrand: undefined,
+        enabledHooks: async () => [],
+        onDidReload: Event.None as IPluginService['onDidReload'],
+      } as unknown as IPluginService,
+      {
+        _serviceBrand: undefined,
+        cwd: '',
+        clientIdentity: { productName: 'test', version: '0.0.0-test', platform: 'test_platform' },
+      } as unknown as IBootstrapService,
+      new HostProcessService(),
+      stubLog(),
+      noopTelemetryService,
+    );
+
+    await runner.ready;
+    expect(runner.hasHooksFor('PreToolUse')).toBe(false);
+
+    currentHooks = [
+      { event: 'PreToolUse', matcher: 'Bash', command: nodeCommand('process.exit(2);'), timeout: 5 },
+    ];
+    onDidSectionChange.fire({
+      domain: HOOKS_SECTION,
+      source: 'reload',
+      value: currentHooks,
+      previousValue: [],
+    });
+
+    await vi.waitFor(() => {
+      expect(runner.hasHooksFor('PreToolUse')).toBe(true);
+    });
+    await expect(
+      runner.triggerBlock('PreToolUse', { matcherValue: 'Bash', inputData: {} }),
+    ).resolves.toEqual({ block: true, reason: 'Blocked by PreToolUse hook' });
+
+    runner.dispose();
+    onDidSectionChange.dispose();
   });
 
   it('exposes a triggerBlock helper for block decisions', async () => {
