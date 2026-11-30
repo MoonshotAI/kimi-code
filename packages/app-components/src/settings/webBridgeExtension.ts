@@ -10,6 +10,3 @@ export const WEBBRIDGE_EXTENSION_LINKS = {
 } as const;
 
 export type WebBridgeBrowser = keyof typeof WEBBRIDGE_EXTENSION_LINKS;
-
-export const WEBBRIDGE_EXTENSION_GUIDE_URL =
-  'https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension';

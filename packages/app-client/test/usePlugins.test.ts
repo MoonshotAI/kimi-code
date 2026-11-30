@@ -111,7 +111,6 @@ function resetState(): void {
   state.unsupported = false;
   state.capabilitiesUnsupported = false;
   state.capabilitiesLoadFailed = false;
-  state.extensionHint = false;
   state.busy = {};
   state.rowErrors = {};
 }
@@ -669,7 +668,7 @@ describe('usePlugins', () => {
     expect(state.installed.map((p) => p.id)).toEqual(['vercel-plugin']);
   });
 
-  it('applies the settled capability status immediately and raises the extension hint', async () => {
+  it('applies the settled capability status immediately', async () => {
     apiMock.listCapabilities.mockResolvedValue([capabilityWebbridge]);
     apiMock.installCapability.mockResolvedValue({ install: { running: true } });
     apiMock.getCapability.mockResolvedValue({
@@ -678,26 +677,6 @@ describe('usePlugins', () => {
       install: { running: false },
       steps: [{ id: 'extension', state: 'missing', optional: true }],
     });
-    const { state, setupCapability, dismissExtensionHint, refresh } = usePlugins();
-    await refresh();
-
-    const pending = setupCapability('kimi-webbridge');
-    emitCapabilitySettled('kimi-webbridge');
-    await pending;
-
-    expect(state.capabilities[0]?.install.running).toBe(false);
-    expect(state.extensionHint).toBe(true);
-    dismissExtensionHint();
-    expect(state.extensionHint).toBe(false);
-  });
-
-  it('no extension hint when the extension is already connected', async () => {
-    apiMock.installCapability.mockResolvedValue({ install: { running: true } });
-    apiMock.getCapability.mockResolvedValue({
-      id: 'kimi-webbridge',
-      install: { running: false },
-      steps: [{ id: 'extension', state: 'ok', optional: true }],
-    });
     const { state, setupCapability, refresh } = usePlugins();
     await refresh();
 
@@ -705,7 +684,8 @@ describe('usePlugins', () => {
     emitCapabilitySettled('kimi-webbridge');
     await pending;
 
-    expect(state.extensionHint).toBe(false);
+    expect(state.capabilities[0]?.install.running).toBe(false);
+    expect(state.capabilities[0]?.state).toBe('ready');
   });
 
   it('toggle on a stale row self-heals to not-installed instead of pinning 40419', async () => {
@@ -758,7 +738,7 @@ describe('usePlugins', () => {
     await pending;
 
     expect(state.capabilities[0]?.install.running).toBe(false);
-    expect(state.extensionHint).toBe(true);
+    expect(state.capabilities[0]?.state).toBe('ready');
   });
 
   it('shows the wiring plugin switch right at settle (no dead window)', async () => {
@@ -785,7 +765,6 @@ describe('usePlugins', () => {
     await pending;
 
     expect(state.installed.map((p) => p.id)).toEqual(['kimi-webbridge']);
-    expect(state.extensionHint).toBe(false);
   });
 
   it('queues a forced refresh requested while another is in flight', async () => {
@@ -839,35 +818,6 @@ describe('usePlugins', () => {
 
     expect(state.capabilities[0]?.state).toBe('partial');
     expect(state.rowErrors['kimi-webbridge']).toBeUndefined();
-  });
-
-  it('clears the extension hint once the extension reports connected', async () => {
-    apiMock.listCapabilities.mockResolvedValue([capabilityWebbridge]);
-    apiMock.installCapability.mockResolvedValue({ install: { running: true } });
-    apiMock.getCapability.mockResolvedValue({
-      ...capabilityWebbridge,
-      state: 'ready' as const,
-      install: { running: false },
-      steps: [{ id: 'extension', state: 'missing', optional: true }],
-    });
-    const { state, setupCapability, refresh } = usePlugins();
-    await refresh();
-    const pending = setupCapability('kimi-webbridge');
-    emitCapabilitySettled('kimi-webbridge');
-    await pending;
-    expect(state.extensionHint).toBe(true);
-
-    apiMock.listCapabilities.mockResolvedValue([
-      {
-        ...capabilityWebbridge,
-        steps: [{ id: 'extension', state: 'ok' as const, optional: true }],
-      },
-    ]);
-    await refresh(true);
-
-    await vi.waitFor(() => {
-      expect(state.extensionHint).toBe(false);
-    });
   });
 
   it('clears the update flag when the install lands locally', async () => {
@@ -996,7 +946,7 @@ describe('usePlugins', () => {
     expect(state.rowErrors['kimi-cu']).toBe('daemon rejected');
     apiMock.listCapabilities.mockResolvedValue([capabilityCu]);
     await refresh(true);
-    expect(state.extensionHint).toBe(false);
+    expect(state.capabilities[0]?.id).toBe('kimi-cu');
   });
 
   it('applies a failed settle status before surfacing its error', async () => {
@@ -1064,7 +1014,6 @@ describe('usePlugins', () => {
 
     await setupCapability('kimi-webbridge');
 
-    expect(state.extensionHint).toBe(false);
     expect(state.rowErrors['kimi-webbridge']).toBeUndefined();
   });
 
@@ -1135,7 +1084,7 @@ describe('usePlugins', () => {
     expect(state.installed).toEqual([]);
   });
 
-  it('clears the extension hint via the live capability reconcile', async () => {
+  it('applies extension step updates via the live capability reconcile', async () => {
     apiMock.listCapabilities.mockResolvedValue([capabilityWebbridge]);
     apiMock.installCapability.mockResolvedValue({ install: { running: true } });
     apiMock.getCapability.mockResolvedValue({
@@ -1149,7 +1098,7 @@ describe('usePlugins', () => {
     const pending = setupCapability('kimi-webbridge');
     emitCapabilitySettled('kimi-webbridge');
     await pending;
-    expect(state.extensionHint).toBe(true);
+    expect(state.capabilities[0]?.steps.find((step) => step.id === 'extension')?.state).toBe('missing');
 
     apiMock.listCapabilities.mockResolvedValue([
       {
@@ -1159,7 +1108,7 @@ describe('usePlugins', () => {
     ]);
     handlePluginsShelfEvent({ type: 'pluginsChanged' });
     await vi.waitFor(() => {
-      expect(state.extensionHint).toBe(false);
+      expect(state.capabilities[0]?.steps.find((step) => step.id === 'extension')?.state).toBe('ok');
     });
   });
 
@@ -1815,61 +1764,7 @@ describe('usePlugins', () => {
     expect(officialRows.value[0]?.installedPlugin?.enabled).toBe(false);
   });
 
-  it('shows a ready extension hint on refresh and preserves dismissal after reconnection', async () => {
-    const missing = {
-      ...capabilityWebbridge,
-      state: 'ready' as const,
-      steps: [{ id: 'extension', state: 'missing' as const, optional: true }],
-    };
-    apiMock.listCapabilities.mockResolvedValue([missing]);
-    const { state, refresh, dismissExtensionHint } = usePlugins();
-    await refresh();
-    expect(state.extensionHint).toBe(true);
-
-    dismissExtensionHint();
-    await refresh(true);
-    expect(state.extensionHint).toBe(false);
-
-    apiMock.listCapabilities.mockResolvedValue([
-      { ...missing, steps: [{ id: 'extension', state: 'ok' as const, optional: true }] },
-    ]);
-    await refresh(true);
-    apiMock.listCapabilities.mockResolvedValue([missing]);
-    await refresh(true);
-    expect(state.extensionHint).toBe(false);
-  });
-
-  it('restores a dismissed extension hint after a renderer reload', async () => {
-    const storage = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-      removeItem: (key: string) => storage.delete(key),
-    });
-    const missing = {
-      ...capabilityWebbridge,
-      state: 'ready' as const,
-      steps: [{ id: 'extension', state: 'missing' as const, optional: true }],
-    };
-    apiMock.listCapabilities.mockResolvedValue([missing]);
-    const { state, refresh, dismissExtensionHint } = usePlugins();
-    await refresh();
-    expect(state.extensionHint).toBe(true);
-    dismissExtensionHint();
-
-    vi.resetModules();
-    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(apiMock as never);
-    const reloaded = await import('../src/composables/usePlugins');
-    const next = reloaded.usePlugins();
-    await next.refresh();
-
-    expect(next.state.extensionHint).toBe(false);
-    reloaded.__resetPluginsForTests();
-    vi.unstubAllGlobals();
-  });
-
-  it('keeps a visible extension hint when WebBridge installation is rejected', async () => {
+  it('surfaces rowErrors when WebBridge installation is rejected', async () => {
     const missing = {
       ...capabilityWebbridge,
       state: 'ready' as const,
@@ -1880,32 +1775,9 @@ describe('usePlugins', () => {
     apiMock.installCapability.mockRejectedValue(new Error('installation rejected'));
     const { state, refresh, setupCapability } = usePlugins();
     await refresh();
-    expect(state.extensionHint).toBe(true);
 
     await setupCapability('kimi-webbridge');
 
-    expect(state.extensionHint).toBe(true);
-    expect(state.rowErrors['kimi-webbridge']).toBe('installation rejected');
-  });
-
-  it('preserves a dismissed extension hint when WebBridge installation is rejected', async () => {
-    const missing = {
-      ...capabilityWebbridge,
-      state: 'ready' as const,
-      steps: [{ id: 'extension', state: 'missing' as const, optional: true }],
-    };
-    apiMock.listCapabilities.mockResolvedValue([missing]);
-    apiMock.listPlugins.mockResolvedValue([{ id: 'kimi-webbridge', enabled: true }]);
-    apiMock.installCapability.mockRejectedValue(new Error('installation rejected'));
-    const { state, refresh, setupCapability, dismissExtensionHint } = usePlugins();
-    await refresh();
-    dismissExtensionHint();
-    expect(state.extensionHint).toBe(false);
-
-    await setupCapability('kimi-webbridge');
-    await refresh(true);
-
-    expect(state.extensionHint).toBe(false);
     expect(state.rowErrors['kimi-webbridge']).toBe('installation rejected');
   });
 
@@ -1943,7 +1815,7 @@ describe('usePlugins', () => {
     });
   });
 
-  it('refreshCapability updates a single capability and extension hint without toggling loading', async () => {
+  it('refreshCapability updates a single capability without toggling loading', async () => {
     apiMock.listPluginMarketplace.mockResolvedValue([entryWebbridge]);
     apiMock.listCapabilities.mockResolvedValue([
       {
@@ -1958,7 +1830,6 @@ describe('usePlugins', () => {
     ]);
     const { state, refresh, refreshCapability, rows } = usePlugins();
     await refresh();
-    expect(state.extensionHint).toBe(true);
 
     apiMock.getCapability.mockResolvedValue({
       ...capabilityWebbridge,
@@ -1974,7 +1845,6 @@ describe('usePlugins', () => {
 
     expect(status?.steps.find((step) => step.id === 'extension')?.state).toBe('ok');
     expect(state.loading).toBe(false);
-    expect(state.extensionHint).toBe(false);
     expect(rows.value[0]?.capability?.steps.find((step) => step.id === 'extension')?.state).toBe('ok');
     expect(apiMock.listPluginMarketplace).toHaveBeenCalledTimes(1);
   });

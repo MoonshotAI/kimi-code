@@ -147,7 +147,6 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     unsupported: false,
     capabilitiesUnsupported: false,
     capabilitiesLoadFailed: false,
-    extensionHint: false,
     busy: {},
     rowErrors: {},
   });
@@ -200,9 +199,6 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       }));
     }),
     setupCapability: vi.fn(async () => 'installed' as const),
-    dismissExtensionHint: vi.fn(() => {
-      state.extensionHint = false;
-    }),
     remove: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => {}),
     busyKey: (id: string, action: 'install' | 'remove' | 'toggle') => `${id}:${action}`,
@@ -1188,7 +1184,7 @@ describe('PluginsPanel', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('anchors the browser extension hint to its plugin row', async () => {
+  it('omits the legacy inline extension hint on the list row and keeps the detail guide entry', async () => {
     rowData.push(
       row('kimi-browser-extension', {
         catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -1197,6 +1193,7 @@ describe('PluginsPanel', () => {
         installedPlugin: installed('kimi-browser-extension', 'marketplace'),
         installId: 'kimi-webbridge',
         capabilityRequired: true,
+        displayName: 'Kimi Browser Extension',
         capability: {
           id: 'kimi-webbridge',
           pluginId: 'kimi-browser-extension',
@@ -1204,28 +1201,29 @@ describe('PluginsPanel', () => {
           description: 'Browser automation',
           supported: true,
           state: 'ready',
-          steps: [{ id: 'extension', state: 'missing' }],
+          steps: [
+            { id: 'daemon', state: 'ok' },
+            { id: 'skill', state: 'ok' },
+            { id: 'extension', state: 'missing', optional: true },
+          ],
           install: { running: false },
         },
       }),
-      row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase') }),
     );
     await mountPanel();
-    plugins.state.extensionHint = true;
-    await nextTick();
 
-    const browserRow = host.querySelector('[data-plugin-row="kimi-browser-extension"]')!
-      .closest('.plugin-row')!;
-    const otherRow = host.querySelector('[data-plugin-row="cloudbase"]')!
-      .closest('.plugin-row')!;
-    const hint = host.querySelector('.pp-ext-hint')!;
-    expect(browserRow.contains(hint)).toBe(true);
-    expect(otherRow.contains(hint)).toBe(false);
-    expect(host.querySelectorAll('.pp-ext-hint')).toHaveLength(1);
-
-    hint.querySelector<HTMLButtonElement>('.pp-ext-close')!.click();
-    await nextTick();
     expect(host.querySelector('.pp-ext-hint')).toBeNull();
+    expect(host.textContent).not.toContain('One step left');
+    expect(guideDialog()).toBeNull();
+
+    clickButton('Kimi Browser Extension');
+    await settle();
+    const badge = host.querySelector<HTMLButtonElement>('.plugin-details__status-badge')!;
+    expect(badge.textContent).toContain('Extension not connected');
+
+    badge.click();
+    await settle();
+    expect(guideDialog()).not.toBeNull();
   });
 
   it('uses a secondary install button in rows and keeps the primary action in details', async () => {
@@ -1894,7 +1892,7 @@ describe('PluginsPanel', () => {
       await flushAsync();
 
       expect(guideDialog()).toBeNull();
-      expect(localStorage.getItem('kimi-web.plugins.extension-hint-dismissed')).toBeNull();
+      expect(localStorage.length).toBe(0);
       expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
         plugin_id: 'kimi-webbridge',
         action: 'later',

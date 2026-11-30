@@ -1,28 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Link } from '@moonshot-ai/app-ui';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
-import { WEBBRIDGE_EXTENSION_GUIDE_URL, WEBBRIDGE_EXTENSION_LINKS } from './webBridgeExtension';
 
 const props = defineProps<{ row: PluginViewModel }>();
 const emit = defineEmits<{ details: []; installed: [row: PluginViewModel] }>();
-const { t } = useI18n();
-const { state, dismissExtensionHint } = usePlugins();
 
 const version = computed(() =>
   props.row.installedPlugin?.version ?? props.row.catalogEntry?.version ?? props.row.capability?.version,
 );
-const showExtensionHint = computed(() =>
-  state.extensionHint && props.row.capability?.id === 'kimi-webbridge',
-);
-
-function openExternal(url: string): void {
-  window.open(url, '_blank', 'noopener');
-}
 </script>
 
 <template>
@@ -52,32 +40,6 @@ function openExternal(url: string): void {
         <PluginActions :row="row" install-variant="secondary" @installed="emit('installed', $event)" />
       </div>
       <PluginStatus :row="row" />
-      <div v-if="showExtensionHint" class="pp-ext-hint" role="status">
-        <Icon name="globe" size="md" class="pp-ext-icon" />
-        <span class="pp-ext-title">{{ t('settings.plugins.extensionHintTitle') }}</span>
-        <div class="pp-ext-actions">
-          <Button size="sm" variant="secondary" @click="openExternal(WEBBRIDGE_EXTENSION_LINKS.chrome.url)">
-            Chrome
-            <Icon name="external-link" size="sm" />
-          </Button>
-          <Button size="sm" variant="secondary" @click="openExternal(WEBBRIDGE_EXTENSION_LINKS.edge.url)">
-            Edge
-            <Icon name="external-link" size="sm" />
-          </Button>
-          <Link :href="WEBBRIDGE_EXTENSION_GUIDE_URL" external variant="muted" class="pp-ext-guide">
-            {{ t('settings.plugins.extensionGuide') }}
-          </Link>
-        </div>
-        <IconButton
-          size="sm"
-          class="pp-ext-close"
-          :label="t('settings.plugins.dismissHint')"
-          :tooltip="t('settings.plugins.dismissHint')"
-          @click="dismissExtensionHint"
-        >
-          <Icon name="close" size="md" />
-        </IconButton>
-      </div>
     </div>
   </article>
 </template>
@@ -158,38 +120,5 @@ function openExternal(url: string): void {
   line-height: var(--leading-relaxed);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.pp-ext-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-top: var(--p-hairline) solid var(--color-line);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.pp-ext-icon {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.pp-ext-title {
-  flex: 1;
-  min-width: 180px;
-}
-
-.pp-ext-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.pp-ext-guide,
-.pp-ext-close {
-  flex: none;
 }
 </style>

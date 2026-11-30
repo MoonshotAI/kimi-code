@@ -49,7 +49,6 @@ export interface PluginsShelfState {
   unsupported: boolean;
   capabilitiesUnsupported: boolean;
   capabilitiesLoadFailed: boolean;
-  extensionHint: boolean;
   busy: Record<string, true | undefined>;
   rowErrors: Record<string, string | undefined>;
 }
@@ -65,36 +64,14 @@ const state = reactive<PluginsShelfState>({
   unsupported: false,
   capabilitiesUnsupported: false,
   capabilitiesLoadFailed: false,
-  extensionHint: false,
   busy: {},
   rowErrors: {},
 });
 
 const settleListeners = new Set<(capabilityId: string) => void>();
 const capabilityReconcileErrors = new Set<string>();
-const EXTENSION_HINT_DISMISSED_KEY = 'kimi-web.plugins.extension-hint-dismissed';
-
-function loadExtensionHintDismissed(): boolean {
-  try {
-    return globalThis.localStorage.getItem(EXTENSION_HINT_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function setExtensionHintDismissed(dismissed: boolean): void {
-  extensionHintDismissed = dismissed;
-  try {
-    if (dismissed) globalThis.localStorage.setItem(EXTENSION_HINT_DISMISSED_KEY, '1');
-    else globalThis.localStorage.removeItem(EXTENSION_HINT_DISMISSED_KEY);
-  } catch {
-    return;
-  }
-}
-
 let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
-let extensionHintDismissed = loadExtensionHintDismissed();
 let pendingForceRefresh = false;
 let installedReadGeneration = 0;
 const capabilityReadGenerations = new Map<string, number>();
@@ -109,7 +86,6 @@ export function __resetPluginsForTests(): void {
   capabilityReconcileErrors.clear();
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
-  setExtensionHintDismissed(false);
   pendingForceRefresh = false;
   installedReadGeneration += 1;
   capabilityReadGenerations.clear();
@@ -240,20 +216,6 @@ function isMissingRoute(error: unknown): boolean {
   return isDaemonApiError(error) && error.code === 404;
 }
 
-function syncExtensionHint(): void {
-  const webbridge = state.capabilities.find((capability) => capability.id === 'kimi-webbridge');
-  const extension = webbridge?.steps?.find((step) => step.id === 'extension');
-  if (extension?.state === 'ok') {
-    state.extensionHint = false;
-    return;
-  }
-  state.extensionHint =
-    webbridge?.state === 'ready' &&
-    webbridge.install.error === undefined &&
-    extension !== undefined &&
-    !extensionHintDismissed;
-}
-
 async function refresh(force = false): Promise<void> {
   if (state.loading) {
     if (force) pendingForceRefresh = true;
@@ -304,7 +266,6 @@ async function refresh(force = false): Promise<void> {
       state.capabilitiesUnsupported = isMissingRoute(capabilitiesResult.reason);
       state.capabilitiesLoadFailed = !state.capabilitiesUnsupported;
     }
-    syncExtensionHint();
 
     if (installedResult.status === 'fulfilled') {
       for (const capability of state.capabilities) {
@@ -347,7 +308,6 @@ function clearResolvedCapabilityReconcileErrors(): void {
 async function applySettled(id: string, settled: AppCapabilityStatus): Promise<void> {
   applyCapabilityStatus(settled);
   await reconcilePlugins({ errorId: id });
-  syncExtensionHint();
 }
 
 async function followAndSettle(id: string): Promise<void> {
@@ -424,7 +384,6 @@ async function reconcileCapabilities(): Promise<void> {
   try {
     state.capabilities = await getClientApi().listCapabilities();
     state.capabilitiesLoadFailed = false;
-    syncExtensionHint();
   } catch {
     return;
   }
@@ -789,10 +748,6 @@ async function setupCapability(
       } catch (error) {
         if (!(isDaemonApiError(error) && error.code === 40924)) throw error;
       }
-      if (id === 'kimi-webbridge') {
-        setExtensionHintDismissed(false);
-        syncExtensionHint();
-      }
       const settled = await awaitCapabilitySettle(id);
       if (settled === undefined) return;
       await applySettled(id, settled);
@@ -820,7 +775,6 @@ async function refreshCapability(id: string): Promise<AppCapabilityStatus | unde
     const status = await getClientApi().getCapability(id);
     if (capabilityReadGenerations.get(id) !== generation) return undefined;
     applyCapabilityStatus(status);
-    syncExtensionHint();
     return status;
   } catch {
     return undefined;
@@ -847,7 +801,6 @@ async function requestCapabilityPermissions(
     const status = await getClientApi().requestCapabilityPermissions(id);
     if (capabilityReadGenerations.get(id) === generation) {
       applyCapabilityStatus(status);
-      syncExtensionHint();
     }
     return { status, failed: false };
   } catch (error) {
@@ -959,10 +912,6 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       });
     },
     setupCapability,
-    dismissExtensionHint: () => {
-      setExtensionHintDismissed(true);
-      state.extensionHint = false;
-    },
     remove: async (id: string) => {
       const capability = state.capabilities.find(
         (candidate) => candidate.id === id || candidate.pluginId === id,
