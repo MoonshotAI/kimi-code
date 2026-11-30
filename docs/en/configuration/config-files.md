@@ -512,8 +512,6 @@ Changes take effect on `/reload`; a running TUI does not show a startup trust pr
 
 Within either sub-table, `beta = true` enables all `Beta`-stage features for that profile without overwriting individual boolean entries; `Experimental`-stage features must be enabled individually.
 
-In the desktop app under Settings → Lab, turning on All for Beta features asks for confirmation and also enables new Beta features added later by default. Turning off an individual Beta feature while All is on turns All off and keeps the remaining enabled Beta features on as individual entries.
-
 ```toml
 [experimental.cli]
 beta = true

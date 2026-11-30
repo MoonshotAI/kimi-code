@@ -125,6 +125,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   let configCommittedGeneration = 0;
   let configWriteCommittedGeneration = 0;
   let configWriteQueue: Promise<unknown> = Promise.resolve();
+  let experimentalFlagQueue: Promise<unknown> = Promise.resolve();
   let metaRequestGeneration = 0;
   let metaCommittedGeneration = 0;
   let storeEpoch = 0;
@@ -353,7 +354,16 @@ export const useConfigStore = defineStore('kimi.config', () => {
     }
   }
 
-  async function setExperimentalFlag(id: string, on: boolean): Promise<boolean> {
+  function setExperimentalFlag(id: string, on: boolean): Promise<boolean> {
+    const run = experimentalFlagQueue.then(() => setExperimentalFlagNow(id, on));
+    experimentalFlagQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  async function setExperimentalFlagNow(id: string, on: boolean): Promise<boolean> {
     const profile = activeExperimentalProfile();
     if (profile === null) return false;
     const existing = experimentalFeatures.value.find((feature) => feature.id === id);
@@ -490,6 +500,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     configCommittedGeneration = 0;
     configWriteCommittedGeneration = 0;
     configWriteQueue = Promise.resolve();
+    experimentalFlagQueue = Promise.resolve();
     metaCommittedGeneration = ++metaRequestGeneration;
   }
 
