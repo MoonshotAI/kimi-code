@@ -19,6 +19,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
+  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  resetClientApi();
+  resetKimiClientDeps();
 });
 
 async function flush(): Promise<void> {
@@ -33,7 +36,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
     const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
@@ -45,10 +48,10 @@ describe('SettingsDialog Lab two-tier layout', () => {
     useSidebarTabs().setSidebarTabs(false);
     useContextInspector().setContextInspectorEnabled(false);
 
+    initClientApi({ setConfig, getMeta } as never);
     setKimiClientDeps({
-      api: () => ({ setConfig, getMeta }),
       t: (key: string) => key,
-    } as never);
+    });
 
     configStore().experimentalBeta = {
       profile: 'desktop',

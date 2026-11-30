@@ -23,7 +23,8 @@ import {
   QUOTA_AUTO_RESUME_RETRY_DELAYS_MS,
 } from '../src/client/quotaAutoResume';
 import { isLocalPromptId, stablePromptId } from '../src/client/promptId';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 
 const BASE_MS = Date.parse('2026-11-27T10:00:00.000Z');
@@ -643,7 +644,10 @@ async function bootClient(opts: {
       },
     },
   );
-  setKimiClientDeps({ api: () => routedApi as unknown as KimiWebApi, t: (key) => key });
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
+  initFreshClientApi(routedApi as unknown as KimiWebApi);
+  setFreshKimiClientDeps({ t: (key) => key });
 
   const workspaces = opts.sshBackground === true
     ? [
@@ -784,6 +788,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    resetClientApi();
     resetKimiClientDeps();
     vi.unstubAllGlobals();
     vi.resetModules();
@@ -952,6 +957,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    resetClientApi();
     resetKimiClientDeps();
     vi.unstubAllGlobals();
     vi.resetModules();
@@ -1185,6 +1191,7 @@ describe('quotaAutoContinue card view and preference wiring', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    resetClientApi();
     resetKimiClientDeps();
     vi.unstubAllGlobals();
     vi.resetModules();

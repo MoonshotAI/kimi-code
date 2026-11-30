@@ -28,7 +28,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeAll(() => {
-  setKimiClientDeps({ api: () => { throw new Error('unused'); }, t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params as never)) });
+  setKimiClientDeps({ t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params as never)) });
 });
 
 afterAll(() => resetKimiClientDeps());

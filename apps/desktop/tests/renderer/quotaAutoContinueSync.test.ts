@@ -202,7 +202,7 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       }),
     };
 
-    const { setKimiClientDeps, resetKimiClientDeps, useKimiWebClient } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, resetClientApi, setKimiClientDeps, resetKimiClientDeps, useKimiWebClient } = await import('@moonshot-ai/app-client/client');
     const agentState = (status: 'idle' | 'running') => ({
       status,
       compacting: false,
@@ -218,7 +218,8 @@ describe('quota auto-continue sync across session error cards and Settings', () 
     const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
 
     const i18n = createKimiI18n({ locale: 'en' });
-    setKimiClientDeps({ api: () => api as KimiWebApi, t: (key) => i18n.global.t(key) });
+    initClientApi(api as KimiWebApi);
+    setKimiClientDeps({ t: (key) => i18n.global.t(key) });
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s1');
@@ -355,6 +356,7 @@ describe('quota auto-continue sync across session error cards and Settings', () 
     expect(settingsSwitch().getAttribute('aria-checked')).toBe('true');
     expect(cards()[0]!.querySelector('.tf-resume-at')).toBeNull();
     expect(cards()[1]!.querySelector('.tf-resume-at')?.textContent?.trim()).toBe('Auto-resuming at 11:45 AM');
+    resetClientApi();
     resetKimiClientDeps();
   }, 60_000);
 });
