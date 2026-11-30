@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSession, GitStatusBatchResult } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
 import { sessionInfoStore } from '../../../../packages/app-client/src/stores/sessionInfo';
 import { sessionsStore } from '../../../../packages/app-client/src/stores/sessions';
@@ -32,6 +33,7 @@ afterEach(() => {
   host?.remove();
   sessionInfoStore().unobserve('s1');
   sessionsStore().setSessions([]);
+  resetClientApi();
   resetKimiClientDeps();
   app = undefined;
   host = undefined;
@@ -42,7 +44,8 @@ describe('SessionInfoPanel observation', () => {
     const response = deferred<GitStatusBatchResult>();
     const getGitStatusBatch = vi.fn().mockReturnValue(response.promise);
     const getPullRequestBatch = vi.fn().mockResolvedValue({ results: {}, errors: {} });
-    setKimiClientDeps({ api: () => ({ getGitStatusBatch, getPullRequestBatch }) as never, t: (key) => key });
+    initClientApi({ getGitStatusBatch, getPullRequestBatch } as never);
+    setKimiClientDeps({ t: (key) => key });
 
     host = document.createElement('div');
     document.body.append(host);

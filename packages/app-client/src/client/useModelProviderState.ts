@@ -42,7 +42,7 @@ export interface PersistSessionProfilePatch {
 }
 
 export interface UseModelProviderStateDeps {
-  api: KimiWebApi;
+  api: () => KimiWebApi;
   pushOperationFailure: (
     operation: string,
     err: unknown,
@@ -196,7 +196,7 @@ export function useModelProviderState(
 
   async function loadModels(onError?: (error: unknown) => void): Promise<boolean> {
     try {
-      store.setModels(await api.listModels());
+      store.setModels(await api().listModels());
       resolveActiveThinking();
       return true;
     } catch (err) {
@@ -208,7 +208,7 @@ export function useModelProviderState(
 
   async function loadProviders(): Promise<void> {
     try {
-      store.setProviders(await api.listProviders());
+      store.setProviders(await api().listProviders());
     } catch (err) {
       pushOperationFailure('loadProviders', err);
     }
@@ -344,12 +344,12 @@ export function useModelProviderState(
       await retryWhileOccupied(sid, async () => {
         if (snapshot === undefined) {
           const parts = attachmentsToContent(attachments);
-          await submitWithNetworkRetry(() => api.activateSkill(sid, skillName, activationArgs, parts, { skillPath: opts?.skillPath, promptId }));
+          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { skillPath: opts?.skillPath, promptId }));
         } else {
           const prompt = { text: '', attachments: attachments ?? [], snapshot };
           const parts = buildPromptContent(prompt);
           const metadata = buildPromptMetadata(prompt);
-          await submitWithNetworkRetry(() => api.activateSkill(sid, skillName, activationArgs, parts, { metadata, skillPath: opts?.skillPath, promptId }));
+          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { metadata, skillPath: opts?.skillPath, promptId }));
         }
       });
       return true;
@@ -365,12 +365,12 @@ export function useModelProviderState(
   }
 
   async function getProvider(id: string): Promise<AppProviderDetail> {
-    return api.getProvider(id);
+    return api().getProvider(id);
   }
 
   async function addProvider(input: AddProviderInput): Promise<string | null> {
     try {
-      await api.addProvider(input);
+      await api().addProvider(input);
       forgetRefreshFailures();
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -383,7 +383,7 @@ export function useModelProviderState(
 
   async function updateProvider(id: string, input: UpdateProviderInput): Promise<string | null> {
     try {
-      await api.updateProvider(id, input);
+      await api().updateProvider(id, input);
       forgetRefreshFailures();
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -396,7 +396,7 @@ export function useModelProviderState(
 
   async function deleteProvider(id: string): Promise<DeleteProviderResult | null> {
     try {
-      const result = await api.deleteProvider(id);
+      const result = await api().deleteProvider(id);
       forgetRefreshFailures();
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -439,7 +439,7 @@ export function useModelProviderState(
 
   async function refreshProvider(id: string): Promise<void> {
     try {
-      const result = await api.refreshProvider(id);
+      const result = await api().refreshProvider(id);
       notifyProviderRefreshFailures('refreshProvider', result, [id]);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -450,7 +450,7 @@ export function useModelProviderState(
 
   async function refreshAllProviders(): Promise<void> {
     try {
-      const result = await api.refreshAllProviders();
+      const result = await api().refreshAllProviders();
       notifyProviderRefreshFailures('refreshAllProviders', result, [
         ...result.changed.map((change) => change.providerId),
         ...result.unchanged,
@@ -469,7 +469,7 @@ export function useModelProviderState(
     changed: ProviderRefreshResult['changed'];
   }> {
     try {
-      const result = await api.refreshOAuthProviderModels();
+      const result = await api().refreshOAuthProviderModels();
       if (result.failed.length > 0) {
         return { ok: false, failed: result.failed, changed: result.changed };
       }
@@ -492,7 +492,7 @@ export function useModelProviderState(
     | { kind: 'error' }
   > {
     try {
-      const items = await api.listCatalogProviders();
+      const items = await api().listCatalogProviders();
       return { kind: 'ok', items };
     } catch (err) {
       if (err instanceof DaemonApiError && err.code === undefined) {
@@ -507,7 +507,7 @@ export function useModelProviderState(
     input: ImportCatalogProviderInput,
   ): Promise<string | null> {
     try {
-      await api.importCatalogProvider(input);
+      await api().importCatalogProvider(input);
       forgetRefreshFailures();
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -522,7 +522,7 @@ export function useModelProviderState(
     input: ImportCustomRegistryInput,
   ): Promise<{ providers: AppProvider[]; modelsImported: number } | string> {
     try {
-      const result = await api.importCustomRegistry(input);
+      const result = await api().importCustomRegistry(input);
       forgetRefreshFailures();
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
@@ -535,14 +535,14 @@ export function useModelProviderState(
 
   async function startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult | { error: string }> {
     try {
-      return await api.startOAuthLogin(region);
+      return await api().startOAuthLogin(region);
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
 
   async function getOAuthRegion(): Promise<OAuthRegion | null> {
-    return api.getOAuthRegion();
+    return api().getOAuthRegion();
   }
 
   async function pollOAuthLogin(): Promise<{
@@ -552,7 +552,7 @@ export function useModelProviderState(
     errorMessage?: string;
   } | null> {
     try {
-      return await api.pollOAuthLogin();
+      return await api().pollOAuthLogin();
     } catch (err) {
       logWarn('[kimi-code] pollOAuthLogin failed', err);
       return null;
@@ -561,13 +561,13 @@ export function useModelProviderState(
 
   async function cancelOAuthLogin(): Promise<void> {
     try {
-      await api.cancelOAuthLogin();
+      await api().cancelOAuthLogin();
     } catch {}
   }
 
   async function getUsage(): Promise<ManagedQuotaResult> {
     try {
-      return await api.getUsage();
+      return await api().getUsage();
     } catch (err) {
       return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
     }
