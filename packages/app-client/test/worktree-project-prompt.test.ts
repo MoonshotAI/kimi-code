@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorkspace, WorktreeLookup } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { onToast } from '../src/client/toast';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../src/composables/useWorktreeManageDialogs';
@@ -47,8 +48,8 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.addWorkspace.mockImplementation(async (input) => makeWorkspace('wm_new', input.root));
   api.lookupWorktree.mockResolvedValue(null);
+  initClientApi(api as never);
   setKimiClientDeps({
-    api: () => api as never,
     t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   });
   setProductTracker(noopProductTracker);
@@ -68,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   offToast();
   resetWorktreeManageDialogs();
+  resetClientApi();
   resetKimiClientDeps();
 });
 

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedUserInfo, ManagedUserInfoResult } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { authStore } from '../src/stores/auth';
 import { modelsStore } from '../src/stores/models';
 
-const getKimiWebApiMock = vi.fn();
 
 const profile: ManagedUserInfo = {
   userId: 'u_1',
@@ -27,15 +27,14 @@ function flushUserInfo(): Promise<void> {
 }
 
 function mockApi(getAuth: unknown, getUserInfo?: unknown): void {
-  getKimiWebApiMock.mockReturnValue({
+  initClientApi({
     getAuth,
     getUserInfo: getUserInfo ?? vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
-  });
+  } as never);
 }
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
   authStore().resetAuth();
   authStore().connectIssue = null;
   modelsStore().setModelsReady(false);
@@ -43,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 

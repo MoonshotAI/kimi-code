@@ -2,7 +2,7 @@
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { worktreesStore, type WorktreeRemovalItem } from '@moonshot-ai/app-client/stores';
 import { appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '@moonshot-ai/app-client/testing';
@@ -107,7 +107,8 @@ beforeEach(() => {
     items: paths.map((path) => worktreeRisk(path.split('/').at(-1)!)),
     errors: {},
   }));
-  setKimiClientDeps({ api: () => api as never, t: (key, params) => msg(key, params) });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key, params) => msg(key, params) });
   worktreesStore().reset();
   resetWorktreeManageDialogs();
 });
@@ -117,6 +118,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   resetWorktreeManageDialogs();
   worktreesStore().reset();
+  resetClientApi();
   resetKimiClientDeps();
   document.body.innerHTML = '';
   vi.unstubAllGlobals();

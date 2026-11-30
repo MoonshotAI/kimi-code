@@ -19,7 +19,7 @@ import {
   type WorktreeSourcePreference,
   type WorktreeSourceSelection,
 } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from '../client/deps';
+import { getClientApi } from '../client/api';
 import { clientPinia } from './pinia';
 
 export interface WorkspaceBranchesState {
@@ -112,7 +112,7 @@ export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnviron
     const isCurrent = (): boolean => requestSeqByWorkspace.get(workspaceId) === seq;
     const promise = (async () => {
       try {
-        const info = await getKimiWebApi().getWorkspaceGitBranches(workspaceId);
+        const info = await getClientApi().getWorkspaceGitBranches(workspaceId);
         if (!isCurrent()) return;
         branchesByWorkspace.value = { ...branchesByWorkspace.value, [workspaceId]: { status: 'ready', info } };
       } catch {

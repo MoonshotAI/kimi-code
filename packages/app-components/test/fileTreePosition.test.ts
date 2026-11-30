@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { InsertPathMentionKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { clientPinia, filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -61,7 +61,7 @@ afterEach(() => {
   app = null;
   host.remove();
   window.localStorage.clear();
-  resetKimiClientDeps();
+  resetClientApi();
   closeFileContextMenu();
   insertPathMention = undefined;
   vi.useRealTimers();
@@ -276,7 +276,7 @@ describe('FileTreePositionMenu', () => {
 describe('FileTreeSidebar root', () => {
   it('loads the root again after its session tree is cleared', async () => {
     const listDirectory = vi.fn().mockResolvedValue({ items: [], truncated: false });
-    setKimiClientDeps({ api: () => ({ listDirectory }) as unknown as KimiWebApi });
+    initClientApi({ listDirectory } as unknown as KimiWebApi);
     mount(FileTreeSidebar, { sessionId: 's-cleared', cwd: '/repo', selectedPath: null });
     await vi.waitFor(() => expect(filesStore().fileTreeBySession['s-cleared']?.children['.']).toEqual([]));
     expect(listDirectory).toHaveBeenCalledTimes(1);
@@ -305,9 +305,7 @@ describe('FileTreeSidebar search', () => {
       ],
       truncated: false,
     });
-    setKimiClientDeps({
-      api: () => ({ listDirectory, suggestFilesAtRoots }) as unknown as KimiWebApi,
-    });
+    initClientApi({ listDirectory, suggestFilesAtRoots } as unknown as KimiWebApi);
     const onSelect = vi.fn();
     const root = mount(FileTreeSidebar, {
       sessionId: 's1',

@@ -16,7 +16,7 @@ import {
   shouldRemindWorktreeDisk,
   type WorktreeProjectGroup,
 } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from '../client/deps';
+import { getClientApi } from '../client/api';
 import { clientPinia } from './pinia';
 
 export type WorktreeRemovalState = 'waiting' | 'deleting' | 'deleted' | 'failed';
@@ -120,7 +120,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     if (refreshSizes) refreshingSizes.value = true;
     const promise = (async () => {
       try {
-        const list = await getKimiWebApi().listWorktrees(refreshSizes ? { refreshSizes: true } : undefined);
+        const list = await getClientApi().listWorktrees(refreshSizes ? { refreshSizes: true } : undefined);
         if (seq !== listSeq) return false;
         items.value = list.items;
         setTotalSize(list.totalSizeBytes);
@@ -162,7 +162,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   async function inspect(paths: readonly string[]): Promise<WorktreeInspection | null> {
     if (paths.length === 0) return { items: [], errors: {} };
     try {
-      return await getKimiWebApi().inspectWorktrees([...paths]);
+      return await getClientApi().inspectWorktrees([...paths]);
     } catch {
       return null;
     }
@@ -196,7 +196,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
         if (next === undefined) break;
         patchRemoval(next.path, { state: 'deleting', reason: undefined, output: undefined });
         try {
-          const result = await getKimiWebApi().removeWorktree({ path: next.path, deleteBranch: next.deleteBranch });
+          const result = await getClientApi().removeWorktree({ path: next.path, deleteBranch: next.deleteBranch });
           patchRemoval(next.path, { state: 'deleted', branchDeleted: result.branchDeleted });
           forgetWorktree(next.path);
           removedAny = true;

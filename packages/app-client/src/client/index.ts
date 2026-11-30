@@ -5,11 +5,10 @@ export * from './useTaskClock';
 export * from './useSideChat';
 export * from './useModelProviderState';
 export type { ChatGateVerdict } from '../lib/chatGate';
+export { initClientApi, resetClientApi, getClientApi, getDeviceApi } from './api';
 export {
   setKimiClientDeps,
   resetKimiClientDeps,
-  getKimiWebApi,
-  getDeviceApi,
   t,
   type KimiClientDeps,
   type SessionCreatedSource,

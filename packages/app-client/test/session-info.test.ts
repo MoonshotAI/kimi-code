@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppSession, AppWorkspace, GitStatusEntry, GitStatusBatchResult, PullRequestBatchResult } from '@moonshot-ai/app-core/api';
 import type { WorkspaceFolder } from '@moonshot-ai/app-core/client';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionInfoStore } from '../src/stores/sessionInfo';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
-const getKimiWebApiMock = vi.fn();
 
 function gitStatus(branch: string): GitStatusEntry {
   return { branch, ahead: 0, behind: 0, entries: {}, additions: 1, deletions: 0, pullRequest: null };
@@ -46,12 +46,11 @@ function prBatch(
 }
 
 function mockBatches(getGitStatusBatch: unknown, getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}))) {
-  getKimiWebApiMock.mockReturnValue({ getGitStatusBatch, getPullRequestBatch });
+  initClientApi({ getGitStatusBatch, getPullRequestBatch } as never);
 }
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
   sessionsStore().setSessions([]);
   workspacesStore().workspaces = [];
   for (const id of ['s1', 's2', 's3']) sessionInfoStore().discard(id);
@@ -59,6 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const id of ['s1', 's2', 's3']) sessionInfoStore().discard(id);
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -406,7 +406,7 @@ describe('sessionInfoStore', () => {
     const getSessionContextSummary = vi.fn()
       .mockResolvedValueOnce(summary1)
       .mockReturnValueOnce(nextSummary.promise);
-    getKimiWebApiMock.mockReturnValue({ getSessionContextSummary });
+    initClientApi({ getSessionContextSummary } as never);
 
     await sessionInfoStore().observeContext('s1');
     expect(getSessionContextSummary).toHaveBeenCalledExactlyOnceWith('s1', undefined, { background: true });
@@ -435,7 +435,7 @@ describe('sessionInfoStore', () => {
       .mockResolvedValueOnce(summary)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(summary);
-    getKimiWebApiMock.mockReturnValue({ getSessionContextSummary });
+    initClientApi({ getSessionContextSummary } as never);
 
     await sessionInfoStore().observeContext('s1');
     await sessionInfoStore().refreshContext('s1');

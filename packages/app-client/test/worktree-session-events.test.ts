@@ -103,7 +103,9 @@ describe('useKimiWebClient worktree session', () => {
         return connection;
       }),
     };
-    setKimiClientDeps({ api: () => api as KimiWebApi, t: (key) => key });
+    const fresh = await import('../src/client/api');
+    fresh.initClientApi(api as KimiWebApi);
+    setKimiClientDeps({ t: (key) => key });
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { useNewSessionEnvironment } = await import('../src/composables/useNewSessionEnvironment');

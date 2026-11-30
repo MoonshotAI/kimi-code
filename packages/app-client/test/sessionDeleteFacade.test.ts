@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, AppSessionWorktree, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppSessionWorktree } from '@moonshot-ai/app-core/api';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps, setKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
 import { appSession, sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.connectEvents = vi.fn(() => ({
     subscribeConversation: vi.fn(),
@@ -25,13 +27,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });
 
-async function freshFacade() {
+async function freshFacade(overrides?: Partial<KimiClientDeps>) {
   vi.stubGlobal('WebSocket', class { close(): void {} });
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
+  initFreshClientApi(clientApiMock as never);
+  setFreshKimiClientDeps({ t: (key) => key, ...overrides });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { worktreesStore } = await import('../src/stores/worktrees');
@@ -213,9 +220,8 @@ describe('session deletion hook', () => {
   it('reports a deletion only for sessions that are really deleted, not archived ones', async () => {
     const destroyed = vi.fn();
     const deleted = vi.fn();
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key, onSessionDestroyed: destroyed, onSessionDeleted: deleted });
     clientApiMock.archiveSession = vi.fn().mockResolvedValue(undefined);
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { client, sessions, confirmDialog } = await freshFacade({ onSessionDestroyed: destroyed, onSessionDeleted: deleted });
     sessions.setSessions([session('s1'), session('s2'), session('s3')]);
 
     await client.archiveSessionWithToast('s2');
@@ -372,11 +378,9 @@ describe('deleteSessionWithToast', () => {
   });
 
   it('prefers the caller-provided title over the raw id in the confirm message', async () => {
-    setKimiClientDeps({
-      api: () => clientApiMock as unknown as KimiWebApi,
+    const { client, sessions, confirmDialog } = await freshFacade({
       t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}`,
     });
-    const { client, sessions, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1')]);
 
     const pending = client.deleteSessionWithToast('sess/opaque-id', { title: 'Refactor auth flow' });

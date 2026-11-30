@@ -3,7 +3,7 @@ import { nextTick, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import type { AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
-import { onToast, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores';
 import { memoryStorage } from '@moonshot-ai/app-client/testing';
@@ -70,7 +70,8 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.getWorkspaceGitBranches.mockResolvedValue(repo);
   api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 0 });
-  setKimiClientDeps({ api: () => api as never, t: (key, params) => msg(key, params ?? {}) });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key, params) => msg(key, params ?? {}) });
   workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
   environment().reset();
   worktreesStore().reset();
@@ -84,6 +85,7 @@ afterEach(() => {
   cleanup();
   rendered = null;
   stopToasts?.();
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import WorkspaceEditDialog from '../src/dialogs/WorkspaceEditDialog.vue';
 import type { AppHost } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
 
@@ -13,8 +13,8 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  initClientApi({ listHostSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) } as never);
   setKimiClientDeps({
-    api: () => ({ listHostSshConfig: async () => ({ configPath: '', exists: false, hosts: [] }) }) as never,
     t: (key) => key,
   });
   host = document.createElement('div');
@@ -27,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   app = null;
+  resetClientApi();
   resetKimiClientDeps();
   host.remove();
   document.body.innerHTML = '';
@@ -125,11 +126,11 @@ describe('WorkspaceEditDialog create mode', () => {
   });
 
   it('keeps unconfigured SSH aliases out of the project source list', async () => {
-    setKimiClientDeps({
-      api: () => ({
+    initClientApi({
         listHostSshConfig: async () => ({ configPath: '/home/me/.ssh/config', exists: true, hosts: [{ alias: 'test', hostName: 'example.test', user: 'dev', port: 22 }] }),
         connectHost: async (id: string) => sshHost(id, { status: 'ready' }),
-      }) as never,
+      } as never);
+    setKimiClientDeps({
       t: (key) => key,
     });
     const manageHosts = vi.fn();
@@ -454,6 +455,40 @@ describe('WorkspaceEditDialog shared behavior', () => {
       name: 'root',
       dirs: ['/a/root', '/a/second', '/a/extra'],
       projectConfigDirs: ['/a/extra'],
+    });
+  });
+
+  it('treats a picked directory as listed when it differs only in separators, letter case or a trailing slash', async () => {
+    const pick = vi.fn(async () => ['C:\\repo\\extra', 'c:\\repo\\EXTRA\\', 'C:\\repo\\new']);
+    const { submit } = mountDialog({ mode: 'edit', initialName: 'repo', initialDirs: ['C:/repo', 'C:/repo/extra'], pick });
+    await nextTick();
+
+    document.querySelector<HTMLButtonElement>('.we-add-directory')!.click();
+    await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
+    await nextTick();
+    expect(dirRows()).toHaveLength(3);
+    submitButton().click();
+    expect(submit).toHaveBeenCalledWith({
+      name: 'repo',
+      dirs: ['C:/repo', 'C:/repo/extra', 'C:\\repo\\new'],
+      projectConfigDirs: [],
+    });
+  });
+
+  it('imports only the project config directories that are not listed under another separator form', async () => {
+    const { submit } = mountDialog({
+      initialDirs: ['C:/repo', 'C:/repo/shared'],
+      importProjectConfig: async () => ['C:\\repo\\shared', 'C:\\repo\\docs'],
+    });
+    await nextTick();
+
+    document.querySelector<HTMLButtonElement>('.we-dirs-actions .ui-button')!.click();
+    await vi.waitFor(() => expect(dirRows()).toHaveLength(3));
+    submitButton().click();
+    expect(submit).toHaveBeenCalledWith({
+      name: 'repo',
+      dirs: ['C:/repo', 'C:/repo/shared', 'C:\\repo\\docs'],
+      projectConfigDirs: ['C:\\repo\\docs'],
     });
   });
 });

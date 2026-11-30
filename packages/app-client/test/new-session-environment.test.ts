@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { clientNewSessionEnvironmentHost } from '../src/composables/useNewSessionEnvironment';
 import { useNewSessionEnvironmentStore } from '../src/stores/newSessionEnvironment';
@@ -25,8 +26,8 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage(storage));
   getWorkspaceGitBranches.mockReset();
   getWorkspaceGitBranches.mockResolvedValue(repo());
+  initClientApi({ getWorkspaceGitBranches } as never);
   setKimiClientDeps({
-    api: () => ({ getWorkspaceGitBranches }) as never,
     t: (key) => key,
   });
   const store = workspacesStore();
@@ -38,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   workspacesStore().workspaces = [];
   workspacesStore().storedActiveWorkspaceId = null;
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree, RemoveWorktreeResult, WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { onToast } from '../src/client/toast';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
@@ -56,8 +57,8 @@ beforeEach(() => {
     errors: {},
   }));
   api.removeWorktree.mockResolvedValue({ removed: true, branchDeleted: false });
+  initClientApi(api as never);
   setKimiClientDeps({
-    api: () => api as never,
     t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   });
   worktreesStore().reset();
@@ -73,6 +74,7 @@ afterEach(() => {
   resetWorktreeManageDialogs();
   worktreesStore().reset();
   registerWorktreeSettingsOpener(() => undefined);
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });
