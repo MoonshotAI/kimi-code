@@ -156,12 +156,11 @@ export function projectContext(
         content: [...openMessage.message.content, part],
       };
     },
-    appendOpenToolCall: (call) => {
+    insertOpenToolCall: (call, _display, position) => {
       if (openMessage === undefined || openMessage.message.role !== 'assistant') return;
-      openMessage.message = {
-        ...openMessage.message,
-        toolCalls: [...openMessage.message.toolCalls, call],
-      };
+      const toolCalls = [...openMessage.message.toolCalls];
+      toolCalls.splice(position ?? toolCalls.length, 0, call);
+      openMessage.message = { ...openMessage.message, toolCalls };
     },
     dropOpenAssistant: () => {
       if (openMessage === undefined) return;
@@ -501,6 +500,7 @@ export function projectContext(
       case 'mcp.tools_discovered':
       case 'tool_select.initialized':
       case 'tool_select.tools_changed':
+      case 'tools.settled':
       case 'mcp.server_failed':
       case 'mcp.server_failure_resolved':
       case 'file_history.checkpoint':

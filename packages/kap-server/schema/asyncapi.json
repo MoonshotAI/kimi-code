@@ -113,8 +113,8 @@
             "event_created_at": {
               "type": "string"
             },
-            "goal_mode_available": {
-              "type": "boolean"
+            "missing_model": {
+              "type": "string"
             },
             "model": {
               "type": "string"
@@ -130,8 +130,10 @@
             "plan_mode": {
               "type": "boolean"
             },
-            "plan_mode_available": {
-              "type": "boolean"
+            "profile_revision": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             },
             "session_id": {
               "minLength": 1,
@@ -148,16 +150,10 @@
             "swarm_mode": {
               "type": "boolean"
             },
-            "swarm_mode_available": {
-              "type": "boolean"
-            },
             "thinking": {
               "type": "string"
             },
             "tower_mode": {
-              "type": "boolean"
-            },
-            "tower_mode_available": {
               "type": "boolean"
             },
             "type": {
@@ -171,10 +167,6 @@
             "plan_mode",
             "swarm_mode",
             "tower_mode",
-            "plan_mode_available",
-            "swarm_mode_available",
-            "tower_mode_available",
-            "goal_mode_available",
             "type",
             "session_id",
             "agent_id",
@@ -1648,6 +1640,35 @@
                       },
                       "type": "object"
                     },
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "retryable": {
+                          "type": "boolean"
+                        },
+                        "status_code": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
                     "instruction": {
                       "type": "string"
                     },
@@ -2667,11 +2688,26 @@
                       "type": "boolean"
                     },
                     "experimental": {
-                      "additionalProperties": {
-                        "type": "boolean"
-                      },
-                      "propertyNames": {
-                        "type": "string"
+                      "additionalProperties": false,
+                      "properties": {
+                        "cli": {
+                          "additionalProperties": {
+                            "type": "boolean"
+                          },
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "desktop": {
+                          "additionalProperties": {
+                            "type": "boolean"
+                          },
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        }
                       },
                       "type": "object"
                     },
@@ -2745,23 +2781,6 @@
                       "type": "boolean"
                     },
                     "thinking": {},
-                    "tools": {
-                      "properties": {
-                        "disabled": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "enabled": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "type": "object"
-                    },
                     "yolo": {
                       "type": "boolean"
                     }
@@ -3493,6 +3512,14 @@
             },
             "turn": {
               "properties": {
+                "continuation": {
+                  "enum": [
+                    "turn",
+                    "background",
+                    "none"
+                  ],
+                  "type": "string"
+                },
                 "duration_ms": {
                   "minimum": 0,
                   "type": "number"
@@ -3919,6 +3946,14 @@
             "turns": {
               "items": {
                 "properties": {
+                  "continuation": {
+                    "enum": [
+                      "turn",
+                      "background",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
                   "duration_ms": {
                     "minimum": 0,
                     "type": "number"
@@ -5009,6 +5044,35 @@
                                   "type": "object"
                                 }
                               },
+                              "type": "object"
+                            },
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "type": "string"
+                                },
+                                "message": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "request_id": {
+                                  "type": "string"
+                                },
+                                "retryable": {
+                                  "type": "boolean"
+                                },
+                                "status_code": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "message"
+                              ],
                               "type": "object"
                             },
                             "instruction": {

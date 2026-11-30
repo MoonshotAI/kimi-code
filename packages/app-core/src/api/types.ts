@@ -1,5 +1,6 @@
 
 import type { ToolMedia } from '../client/types';
+import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
 import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
 import type { RcDeviceList } from '../lib/rcDevicesApi';
 
@@ -20,19 +21,6 @@ export interface PageRequest {
 }
 
 export type AppNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
-
-export type AppNoticePosition = 'top-center' | 'top-right' | 'bottom-center' | 'bottom-right';
-
-export interface AppNoticeDetail {
-  label: string;
-  value: string;
-}
-
-export interface AppNoticeCopyLink {
-  label: string;
-  copiedLabel: string;
-  url: string;
-}
 
 export interface AppNotice {
   severity: AppNoticeSeverity;
@@ -471,10 +459,6 @@ export interface AppAgentState {
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
-  planModeAvailable?: boolean;
-  swarmModeAvailable?: boolean;
-  towerModeAvailable?: boolean;
-  goalModeAvailable?: boolean;
 }
 
 export interface AppAgentUsage {
@@ -758,11 +742,6 @@ export interface AppConfigProvider {
   hasApiKey: boolean;
 }
 
-export interface AppToolsConfig {
-  enabled?: string[];
-  disabled?: string[];
-}
-
 export interface AppHostDefinition {
   host: string;
   identityFile?: string;
@@ -816,6 +795,13 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export type ExperimentalProfile = 'cli' | 'desktop';
+
+export interface AppExperimentalConfig {
+  cli?: Record<string, boolean>;
+  desktop?: Record<string, boolean>;
+}
+
 export interface AppConfig {
   providers: Record<string, AppConfigProvider>;
   defaultProvider?: string;
@@ -827,7 +813,6 @@ export interface AppConfig {
     force?: boolean;
     defaultEffort?: string;
   } | null;
-  tools?: AppToolsConfig;
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;
@@ -842,15 +827,10 @@ export interface AppConfig {
   extraSkillDirs?: string[];
   loopControl?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
-}
-
-export interface AppToolCatalogEntry {
-  name: string;
-  source: 'builtin' | 'skill' | 'mcp';
 }
 
 export interface EditableTextFile {
@@ -1029,7 +1009,7 @@ export interface ReadRequestOptions {
 export type CreateFeedbackInput =
   | {
     kind: 'global';
-    source: 'sidebar' | 'command';
+    source: 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
     session_id?: string;
@@ -1065,6 +1045,43 @@ export interface RemoteControlStatus {
   };
 }
 
+export interface ServerExperimentalBeta {
+  profile: ExperimentalProfile;
+  enabled: boolean;
+  source: 'env' | 'config' | 'default';
+  env: string;
+  configValue?: boolean;
+}
+
+export interface ServerExperimentalFeature {
+  id: string;
+  title: string;
+  description: string;
+  stage: 'experimental' | 'beta' | 'ga';
+  effectTiming: 'immediate' | 'next-session' | 'restart';
+  env: string;
+  enabled: boolean;
+  active: boolean;
+  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  configValue?: boolean;
+}
+
+export interface ServerMeta {
+  protocolVersion: string;
+  serverVersion: string;
+  serverId: string;
+  startedAt: string;
+  homeDir: string;
+  capabilities: Record<string, boolean>;
+  openInApps: string[];
+  dangerousBypassAuth: boolean;
+  experimentalFlags: Record<string, boolean>;
+  experimentalBeta?: ServerExperimentalBeta;
+  experimentalFeatures?: ServerExperimentalFeature[];
+  backend: 'v1' | 'v2';
+  webTitle: string;
+}
+
 export type PromptPredictionCancelReason =
   | 'input'
   | 'escape'
@@ -1079,7 +1096,7 @@ export type PromptPredictionCancelReason =
 export interface KimiWebApi {
   dispose(): void;
   getHealth(): Promise<{ status: 'ok'; uptimeSec: number }>;
-  getMeta(): Promise<{ protocolVersion: string; serverVersion: string; serverId: string; startedAt: string; homeDir: string; capabilities: Record<string, boolean>; openInApps: string[]; dangerousBypassAuth: boolean; experimentalFlags: Record<string, boolean>; backend: 'v1' | 'v2'; webTitle: string }>;
+  getMeta(): Promise<ServerMeta>;
   getRemoteControlStatus(): Promise<RemoteControlStatus>;
   setRemoteControlEnabled(enabled: boolean): Promise<RemoteControlStatus>;
   listRemoteControlDevices(): Promise<RcDeviceList>;
@@ -1148,7 +1165,6 @@ export interface KimiWebApi {
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
-  listToolCatalog(): Promise<AppToolCatalogEntry[]>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;

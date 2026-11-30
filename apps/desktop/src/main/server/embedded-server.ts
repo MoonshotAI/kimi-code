@@ -30,6 +30,7 @@ import { collectBrowserDialogReminder, forgetSessionBrowserDialogs } from '../br
 export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
+  readonly recoverHosts: () => void;
   readonly shutdownTelemetry: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
@@ -115,6 +116,9 @@ export async function startDesktopServer(
     return {
       origin: `http://${handle.host}:${handle.port}`,
       port: handle.port,
+      recoverHosts: () => {
+        handle.hostBridges.recover();
+      },
       shutdownTelemetry: () => telemetry?.shutdown() ?? Promise.resolve(),
       close,
     };

@@ -167,6 +167,88 @@ describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
     const meta = await makeApi().getMeta();
 
     expect(meta.webTitle).toBe('');
+    expect(meta.experimentalBeta).toBeUndefined();
+    expect(meta.experimentalFeatures).toBeUndefined();
+  });
+
+  it('maps experimental_beta and experimental_features wire fields to camelCase', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        envelope({
+          ...wireMeta,
+          experimental_beta: {
+            profile: 'desktop',
+            enabled: true,
+            source: 'config',
+            env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+            config_value: true,
+          },
+          experimental_features: [
+            {
+              id: 'notify_user',
+              title: 'NotifyUser tool',
+              description: 'Send structured updates.',
+              env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+              stage: 'beta',
+              effect_timing: 'next-session',
+              enabled: true,
+              active: true,
+              source: 'beta-config',
+              config_value: false,
+            },
+            {
+              id: 'tower',
+              title: 'Tower mode',
+              description: 'Coordinate multiple agents.',
+              env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+              stage: 'experimental',
+              effect_timing: 'restart',
+              enabled: true,
+              active: false,
+              source: 'config',
+              config_value: true,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.experimentalBeta).toEqual({
+      profile: 'desktop',
+      enabled: true,
+      source: 'config',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      configValue: true,
+    });
+    expect(meta.experimentalFeatures).toEqual([
+      {
+        id: 'notify_user',
+        title: 'NotifyUser tool',
+        description: 'Send structured updates.',
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        stage: 'beta',
+        effectTiming: 'next-session',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+        configValue: false,
+      },
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Coordinate multiple agents.',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: true,
+        active: false,
+        source: 'config',
+        configValue: true,
+      },
+    ]);
   });
 });
 
@@ -194,37 +276,5 @@ describe('host text editing', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(40409)).mockResolvedValueOnce(response(40411)));
     await expect(makeApi().readHostTextFile(path)).resolves.toEqual({ path, content: '', revision: null });
     await expect(makeApi().readHostTextFile(path)).rejects.toMatchObject({ code: 40411 });
-  });
-});
-
-
-describe('DaemonKimiWebApi tools config and catalog', () => {
-  it('maps tools from getConfig and setConfig', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      envelope({ providers: {}, tools: { enabled: ['Read'], disabled: ['Bash'] } }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const config = await makeApi().setConfig({ tools: { enabled: ['Read'], disabled: ['Bash'] } });
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain('/config');
-    expect(JSON.parse(init.body as string)).toEqual({
-      tools: { enabled: ['Read'], disabled: ['Bash'] },
-    });
-    expect(config.tools).toEqual({ enabled: ['Read'], disabled: ['Bash'] });
-  });
-
-  it('loads the session-independent tool catalog', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      envelope({ tools: [{ name: 'Bash', source: 'builtin' }] }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const tools = await makeApi().listToolCatalog();
-
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toContain('/tools/catalog');
-    expect(tools).toEqual([{ name: 'Bash', source: 'builtin' }]);
   });
 });

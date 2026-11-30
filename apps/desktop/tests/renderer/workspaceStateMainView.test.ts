@@ -5,19 +5,18 @@ import type { AppSession } from '@moonshot-ai/app-core/api';
 import { sessionsStore } from '@moonshot-ai/app-client/stores';
 import {
   resetKimiClientDeps,
-  setKimiClientDeps,
+  setKimiClientDeps, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
 import { createWorkspaceRig } from '@moonshot-ai/app-client/testing';
 
-const getKimiWebApiMock = vi.fn();
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
 });
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -87,7 +86,7 @@ interface SetupOptions {
 function createState({ initialPath = '/', sessions = [], activeSessionId }: SetupOptions = {}) {
   const win = stubWindow(initialPath);
   const listSessions = vi.fn().mockResolvedValue({ items: sessions, hasMore: false });
-  getKimiWebApiMock.mockReturnValue({
+  initClientApi({
     getAuth: vi.fn().mockResolvedValue({ modelsReady: true, providersCount: 0, managedProvider: null }),
     getHealth: vi.fn().mockResolvedValue(null),
     getMeta: vi.fn().mockResolvedValue(null),
@@ -102,7 +101,7 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
       health: () => ({ connected: false, open: false, stale: false }),
       close: vi.fn(),
     })),
-  });
+  } as never);
 
   const rawState = {
     mainView: 'chat' as 'chat' | 'sessionAdmin',
@@ -194,7 +193,6 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
 
 describe('mainView ↔ URL binding (session admin page)', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();

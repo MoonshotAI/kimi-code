@@ -1,4 +1,5 @@
 
+import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
@@ -19,6 +20,8 @@ import {
   logWarn,
   mergeWorkspaces,
   migrateWorkspaceLocalOverrides,
+  nativePath,
+  panelRoots,
   pruneRecencyFloor,
   pinnedWorkspaceKey,
   reconcileRecencyFloor,
@@ -37,11 +40,12 @@ import {
   STORAGE_KEYS,
   stripSurroundingQuotes,
   workspaceRootKey,
+  type PanelRoots,
   type PinnedInsertTarget,
   type SessionUrlMode,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi, t } from '../client/deps';
+import { t } from '../client/deps';
 import { track } from '../contracts';
 import { sessionsStore } from './sessions';
 import { pinnedOrderStore } from './pinnedOrder';
@@ -148,13 +152,16 @@ export interface SessionGroupsMapping {
 }
 
 function shortenHome(path: string, home: string | null): string {
-  if (home && path.startsWith(home)) {
-    const rest = path.slice(home.length);
-    return rest ? `~${rest}` : '~';
+  const display = nativePath(path);
+  if (!home) {
+    const m = path.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+    return m ? `~${m[1] ?? ''}` : display;
   }
-  const m = path.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
-  if (m) return `~${m[1] ?? ''}`;
-  return path;
+  const homeKey = workspaceRootKey(home);
+  const pathKey = workspaceRootKey(path);
+  if (pathKey === homeKey) return '~';
+  if (!pathKey.startsWith(`${homeKey}/`)) return display;
+  return `~${display.slice(home.replace(/[\\/]+$/, '').length)}`;
 }
 
 function applyWorkspaceNameOverrides(workspaces: AppWorkspace[]): AppWorkspace[] {
@@ -272,7 +279,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       name: w.name,
       root: w.root,
       hostId: w.hostId,
-      shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : w.root,
+      shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
       additionalDirs: w.additionalDirs,
       sessionCount: w.sessionCount,
     }));
@@ -302,6 +309,19 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   });
 
   const isLocalWorkspace = computed<boolean>(() => visibleWorkspace.value?.hostId === undefined);
+
+  function sessionPanelRoots(session: AppSession): PanelRoots {
+    const id = workspaceIdForSession(session);
+    return panelRoots(session, workspaces.value.find((w) => w.id === id));
+  }
+
+  const activePanelRoots = computed<PanelRoots>(() => {
+    const sessionId = sessionsStore().activeSessionId;
+    const session = sessionId === undefined ? undefined : sessionsStore().sessions.find((s) => s.id === sessionId);
+    return session === undefined ? panelRoots(undefined, visibleWorkspace.value ?? undefined) : sessionPanelRoots(session);
+  });
+
+  const activePanelRoot = computed<string>(() => activePanelRoots.value.root);
 
   function clearWorkspaceTrustState(workspaceIds: readonly string[], clearCached = false): void {
     let trustChanged = false;
@@ -415,6 +435,35 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     },
   );
 
+  const requestedWorkspaceIds = new Set<string>();
+
+  async function listUnseenWorkspaces(sessions: readonly Pick<AppSession, 'workspaceId'>[]): Promise<void> {
+    const seen = new Set([...workspaces.value.map((w) => w.id), ...requestedWorkspaceIds]);
+    const unseen = sessions.flatMap(({ workspaceId: id }) => (id === undefined || seen.has(id) ? [] : [id]));
+    if (unseen.length === 0) return;
+    for (const id of unseen) requestedWorkspaceIds.add(id);
+    const requestedAt = removalClock;
+    try {
+      const list = await getClientApi().listWorkspaces();
+      for (const { id } of list) requestedWorkspaceIds.delete(id);
+      showRelistedWorkspaces(list, requestedAt);
+      const known = new Set([...workspaces.value.map((w) => w.id), ...hiddenWorkspaceIds.value]);
+      const added = list.filter((w) => !known.has(w.id));
+      if (added.length > 0) workspaces.value = [...applyWorkspaceNameOverrides(added), ...workspaces.value];
+    } catch (err) {
+      for (const id of unseen) requestedWorkspaceIds.delete(id);
+      logWarn('[kimi-code] listing the projects of unseen sessions failed', err);
+    }
+  }
+
+  watch(
+    () => sessionsStore().sessions,
+    (sessions, previous) => {
+      const known = new Set(previous.map((s) => s.id));
+      void listUnseenWorkspaces(sessions.filter((s) => !known.has(s.id)));
+    },
+  );
+
   function selectWorkspace(id: string): void {
     storedActiveWorkspaceId.value = id;
     saveActiveWorkspace(id);
@@ -471,8 +520,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   async function loadWorkspaces(
     trace?: <T>(step: 'list' | 'home', request: () => Promise<T>) => Promise<T>,
   ): Promise<void> {
+    const requestedAt = removalClock;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const [list, home] = await Promise.all([
         (trace?.('list', () => api.listWorkspaces()) ?? api.listWorkspaces()).catch(() => undefined),
         (trace?.('home', () => api.getFsHome()) ?? api.getFsHome()).catch(() => ({ home: '', recentRoots: [] })),
@@ -480,9 +530,11 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       if (list === undefined) {
         workspaces.value = [];
       } else {
+        showRelistedWorkspaces(list, requestedAt);
         const migrated = migrateWorkspaceLocalOverrides(list);
         if (migrated !== null) hiddenWorkspaceIds.value = migrated.hiddenWorkspaceIds;
         workspaces.value = applyWorkspaceNameOverrides(list);
+        void listUnseenWorkspaces(sessionsStore().sessions);
       }
       fsHome.value = home.home || null;
       recentRoots.value = home.recentRoots;
@@ -508,10 +560,31 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   function hideWorkspace(id: string): void {
     unpinWorkspace(id);
+    requestedWorkspaceIds.delete(id);
     if (id && !hiddenWorkspaceIds.value.includes(id)) {
       hiddenWorkspaceIds.value = [...hiddenWorkspaceIds.value, id];
       saveHiddenWorkspaceIds(hiddenWorkspaceIds.value);
     }
+  }
+
+  const removalSettledAt = new Map<string, number>();
+  let removalClock = 0;
+
+  function settleRemoval(id: string): void {
+    removalClock += 1;
+    removalSettledAt.set(id, removalClock);
+  }
+
+  function showRelistedWorkspaces(list: readonly AppWorkspace[], requestedAt: number): void {
+    const relisted = new Set(
+      list
+        .filter((w) => w.kind === 'implicit' && (removalSettledAt.get(w.id) ?? 0) <= requestedAt)
+        .map((w) => w.id),
+    );
+    const hidden = hiddenWorkspaceIds.value.filter((id) => !relisted.has(id));
+    if (hidden.length === hiddenWorkspaceIds.value.length) return;
+    hiddenWorkspaceIds.value = hidden;
+    saveHiddenWorkspaceIds(hidden);
   }
 
   function removeWorkspaceEntries(id: string, _root?: string): void {
@@ -616,6 +689,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     const root =
       workspaces.value.find((w) => w.id === event.workspaceId)?.root ?? event.root;
     hideWorkspace(event.workspaceId);
+    settleRemoval(event.workspaceId);
     removeWorkspaceEntries(event.workspaceId);
     const removingActiveWorkspace =
       storedActiveWorkspaceId.value === event.workspaceId || storedActiveWorkspaceId.value === root;
@@ -704,7 +778,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         ? createAttempt
         : { fingerprint, idempotencyKey: uuidv4() };
     createAttempt = attempt;
-    const api = getKimiWebApi();
+    const api = getClientApi();
     try {
       const ws = await api.addWorkspace({ root: trimmed, idempotencyKey: attempt.idempotencyKey });
       upsertWorkspacePreserveOrder(ws);
@@ -759,7 +833,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         : { fingerprint, idempotencyKey: uuidv4() };
     createAttempt = attempt;
     try {
-      const ws = await getKimiWebApi().addWorkspace({
+      const ws = await getClientApi().addWorkspace({
         root,
         name: input.name,
         additionalDirs: additionalDirs.length > 0 ? additionalDirs : undefined,
@@ -786,8 +860,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }): Promise<boolean> {
     const current = workspaces.value.find((w) => w.id === input.id);
     const primary = input.primary;
-    if (primary !== undefined && current !== undefined && primary !== current.root) {
-      if (!current.additionalDirs.includes(primary)) {
+    const primaryKey = primary === undefined ? undefined : workspaceRootKey(primary);
+    if (primary !== undefined && current !== undefined && primaryKey !== workspaceRootKey(current.root)) {
+      if (!current.additionalDirs.some((dir) => workspaceRootKey(dir) === primaryKey)) {
         const added = await saveWorkspace({
           id: input.id,
           additionalDirs: [...current.additionalDirs, primary],
@@ -803,10 +878,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     if (input.name !== undefined) patch.name = input.name;
     if (input.additionalDirs !== undefined) patch.additionalDirs = input.additionalDirs;
     const previousWorkspace = workspaces.value.find((w) => w.id === input.id);
-    const previousDirs = new Set(previousWorkspace?.additionalDirs ?? []);
-    const projectConfigDirs = new Set(input.projectConfigDirs ?? []);
+    const previousDirs = new Set((previousWorkspace?.additionalDirs ?? []).map(workspaceRootKey));
+    const projectConfigDirs = new Set((input.projectConfigDirs ?? []).map(workspaceRootKey));
     try {
-      const ws = await getKimiWebApi().updateWorkspace(input.id, patch);
+      const ws = await getClientApi().updateWorkspace(input.id, patch);
       const overrides = loadWorkspaceNameOverridesById();
       if (input.id in overrides) {
         delete overrides[input.id];
@@ -814,7 +889,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       }
       upsertWorkspacePreserveOrder(ws);
       if (input.additionalDirs !== undefined) {
-        const nextDirs = new Set(ws.additionalDirs);
+        const nextDirs = new Set(ws.additionalDirs.map(workspaceRootKey));
         for (const dir of nextDirs) {
           if (!previousDirs.has(dir)) {
             track('workspace_dir_added', {
@@ -853,7 +928,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   async function setWorkspacePrimary(input: { id: string; path: string }): Promise<boolean> {
     const previousWorkspace = workspaces.value.find((w) => w.id === input.id);
     try {
-      const ws = await getKimiWebApi().setWorkspacePrimary(input.id, input.path);
+      const ws = await getClientApi().setWorkspacePrimary(input.id, input.path);
       upsertWorkspacePreserveOrder(ws);
       if (workspaceRootsChanged(previousWorkspace, ws)) {
         workspacesHooks?.refreshWorkspaceSkills(ws, previousWorkspace);
@@ -893,10 +968,12 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       activeSession && sessionBelongsToWorkspace(activeSession, id),
     );
     hideWorkspace(id);
+    removalSettledAt.set(id, Number.POSITIVE_INFINITY);
     let removed = false;
     try {
-      await getKimiWebApi().deleteWorkspace(id);
+      await getClientApi().deleteWorkspace(id);
       removed = true;
+      settleRemoval(id);
     } catch (err) {
       logWarn('[kimi-code] deleteWorkspace registry cleanup failed for', id, err);
     }
@@ -939,7 +1016,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setTrustLoading(workspaceId, true);
     request.promise = (async (): Promise<WorkspaceTrustResult> => {
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         const { trusted } = options === undefined
           ? await api.getWorkspaceTrust(workspaceId)
           : await api.getWorkspaceTrust(workspaceId, options);
@@ -968,7 +1045,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   async function trustWorkspace(workspaceId: string): Promise<WorkspaceTrustResult> {
     try {
-      const { trusted } = await getKimiWebApi().trustWorkspace(workspaceId);
+      const { trusted } = await getClientApi().trustWorkspace(workspaceId);
       trustInflight.delete(workspaceId);
       setTrustLoading(workspaceId, false);
       trustByWorkspaceId.value = { ...trustByWorkspaceId.value, [workspaceId]: trusted };
@@ -1006,6 +1083,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     activeWorkspaceId,
     visibleWorkspace,
     isLocalWorkspace,
+    sessionPanelRoots,
+    activePanelRoots,
+    activePanelRoot,
     selectWorkspace,
     setWorkspaceSortMode,
     reorderWorkspaces,
@@ -1014,6 +1094,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     togglePinWorkspace,
     reconcileOrder,
     loadWorkspaces,
+    listUnseenWorkspaces,
     upsertWorkspacePreserveOrder,
     hideWorkspace,
     removeWorkspaceEntries,

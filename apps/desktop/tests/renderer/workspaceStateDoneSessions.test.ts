@@ -2,20 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   resetKimiClientDeps,
-  setKimiClientDeps,
+  setKimiClientDeps, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
 import { createWorkspaceRig } from '@moonshot-ai/app-client/testing';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 import { sessionListStore, sessionsStore, setSessionListHooks } from '@moonshot-ai/app-client/stores';
 
-const getKimiWebApiMock = vi.fn();
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
   sessionListStore().resetSessionList();
 });
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -74,7 +73,7 @@ function createState({ pages = [], pooled = [] }: SetupOptions = {}) {
   const restoreSessionMock = vi.fn().mockImplementation((id: string) =>
     Promise.resolve({ ...pooledSession(id), title: `title-${id}` }),
   );
-  getKimiWebApiMock.mockReturnValue({
+  initClientApi({
     listSessions,
     archiveSession: archiveSessionMock,
     restoreSession: restoreSessionMock,
@@ -84,7 +83,7 @@ function createState({ pages = [], pooled = [] }: SetupOptions = {}) {
       health: () => ({ connected: false, open: false, stale: false }),
       close: vi.fn(),
     })),
-  });
+  } as never);
 
   sessionsStore().setSessions([...pooled] as never);
   const rawState = {
@@ -171,7 +170,6 @@ function createState({ pages = [], pooled = [] }: SetupOptions = {}) {
 
 describe('done sessions (status view 已完成 tab)', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
   });
 
   it('ensureDoneSessions seeds the first page with the archived filter', async () => {

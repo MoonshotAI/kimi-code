@@ -1,3 +1,4 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 
@@ -8,7 +9,6 @@ import {
   type SessionContextSummary,
 } from '@moonshot-ai/app-core/api';
 import { workspaceFolders, type WorkspaceFolder } from '@moonshot-ai/app-core/client';
-import { getKimiWebApi } from '../client/deps';
 import { sessionsStore } from './sessions';
 import { workspacesStore } from './workspaces';
 import { clientPinia } from './pinia';
@@ -46,9 +46,8 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
   function foldersForSession(sessionId: string): WorkspaceFolder[] {
     const session = sessionsStore().sessions.find((item) => item.id === sessionId);
     if (!session) return [];
-    const workspaceId = workspacesStore().workspaceIdForSession(session);
-    const workspace = workspacesStore().mergedWorkspaces.find((item) => item.id === workspaceId);
-    return workspaceFolders({ root: workspace?.root ?? session.cwd, additionalDirs: workspace?.additionalDirs ?? [] });
+    const { root, roots } = workspacesStore().sessionPanelRoots(session);
+    return workspaceFolders({ root, additionalDirs: roots.slice(1) });
   }
 
   function rows(sessionId: string): SessionFolderInfoRow[] {
@@ -84,7 +83,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     const folders = observedBySession.value[sessionId] ?? [];
     const promise = (async () => {
       if (folders.length === 0) return;
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const roots = folders.map(folder => folder.path);
       try {
         const batch = await api.getGitStatusBatch(sessionId, { roots, includePullRequest: false }, options);
@@ -211,7 +210,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
       if (!sessionId) return;
       let getSummary: KimiContextSummaryGetter | undefined;
       try {
-        const api = getKimiWebApi() as { getSessionContextSummary?: KimiContextSummaryGetter };
+        const api = getClientApi() as { getSessionContextSummary?: KimiContextSummaryGetter };
         if (typeof api.getSessionContextSummary === 'function') {
           getSummary = api.getSessionContextSummary.bind(api);
         }

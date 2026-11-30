@@ -317,10 +317,6 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   plan_mode: boolean;
   swarm_mode: boolean;
   tower_mode: boolean;
-  plan_mode_available: boolean;
-  swarm_mode_available: boolean;
-  tower_mode_available: boolean;
-  goal_mode_available: boolean;
 }
 
 export interface WireContextFrame extends WireAgentFrameBase {
@@ -490,7 +486,6 @@ export interface WireConfig {
   default_provider?: string;
   default_model?: string;
   secondary_model?: unknown;
-  tools?: { enabled?: string[]; disabled?: string[] };
   models?: Record<string, unknown>;
   thinking?: unknown;
   plan_mode?: boolean;
@@ -505,7 +500,10 @@ export interface WireConfig {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: {
+    cli?: Record<string, boolean>;
+    desktop?: Record<string, boolean>;
+  };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;

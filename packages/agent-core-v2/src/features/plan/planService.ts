@@ -3,19 +3,19 @@ import * as win32Path from 'node:path/win32';
 
 import { createHash, randomUUID } from 'node:crypto';
 
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import {
@@ -67,9 +67,9 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
-    @IInstantiationService private readonly instantiation: IInstantiationService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
+    @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
   ) {
     super();
     this.agentState.contributeState(planKey);
@@ -192,22 +192,13 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (this.isActive) {
       throw new Error2(ErrorCodes.SESSION_PLAN_MODE_INVALID, 'Already in plan mode');
     }
-    const exitPlanModeActive = this.instantiation.invokeFunction((accessor) =>
-      accessor.get(IAgentToolPolicyService).isToolActive('ExitPlanMode'),
-    );
-    if (!exitPlanModeActive) {
-      throw new Error2(
-        ErrorCodes.SESSION_PLAN_MODE_INVALID,
-        'Plan mode requires the ExitPlanMode tool; enable it before entering plan mode',
-      );
-    }
-
     const target = this.planFileTarget(id);
     let enterRecorded = false;
     try {
       if (target !== undefined) {
         await this.ensurePlanDirectory(target);
       }
+      await this.modeMutex.current?.beforePlanEnter();
       await this.dispatcher.dispatch(new PlanModeEnter({ agentId: this.agentCtx.agentId, id }));
       this.telemetry.setContext({ mode: 'plan' });
       enterRecorded = true;
