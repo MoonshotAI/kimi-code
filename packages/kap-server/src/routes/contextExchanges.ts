@@ -1,10 +1,16 @@
+import { STATUS_CODES } from 'node:http';
+
 import {
   IAgentLlmExchangeLogService,
   IAgentLoopService,
+  IProviderCatalogService,
   ISessionTokenCountingService,
   missingConfiguredModelAlias,
+  redactHttpHeaders,
+  resolveProtocolEndpointUrl,
   sha256Json,
   type IAgentScopeHandle,
+  type LlmExchangeHttpInfo,
   type LlmExchangeMessageEntry,
   type LlmExchangeNextPreview,
   type LlmExchangeRecord,
@@ -20,6 +26,7 @@ import type {
   ContextExchangeBrief,
   ContextExchangeDelta,
   ContextExchangeDetail,
+  ContextExchangeHttp,
   ContextExchangeKind,
   ContextExchangesResponse,
   ContextExchangeStatus,
@@ -68,6 +75,7 @@ interface UnifiedExchangeNode {
   readonly messages: readonly LlmExchangeMessageEntry[];
   readonly messageHashes: readonly string[];
   readonly wireBody?: unknown;
+  readonly http?: LlmExchangeHttpInfo;
   readonly response?: LlmExchangeRecord['response'];
 }
 
@@ -1287,6 +1295,91 @@ function buildSuggestions(
   return suggestions;
 }
 
+function synthesizeFallbackHttpInfo(
+  catalog: IProviderCatalogService | undefined,
+  modelAlias: string | undefined,
+  protocol: string | undefined,
+  modelName: string | undefined,
+  wireBody: unknown,
+): LlmExchangeHttpInfo {
+  const effectiveProtocol = protocol ?? 'openai';
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'text/event-stream',
+  };
+  let url: string | undefined;
+  let betaApi = false;
+
+  if (catalog !== undefined && modelAlias) {
+    try {
+      const resolved = catalog.get(modelAlias);
+      betaApi = resolved.providerOptions?.betaApi === true;
+      url = resolveProtocolEndpointUrl(
+        effectiveProtocol,
+        resolved.endpoint.baseUrl,
+        modelName ?? resolved.spec.name,
+        true,
+        betaApi,
+      );
+      if (resolved.endpoint.credentials !== undefined) {
+        if (effectiveProtocol === 'anthropic') {
+          headers['x-api-key'] = '••••••••';
+        } else if (effectiveProtocol === 'google-genai' || effectiveProtocol === 'google_genai') {
+          headers['x-goog-api-key'] = '••••••••';
+        } else {
+          headers['authorization'] = 'Bearer ••••••••';
+        }
+      }
+      Object.assign(headers, redactHttpHeaders(resolved.endpoint.headers));
+    } catch {
+      url = undefined;
+    }
+  }
+
+  if (
+    effectiveProtocol === 'anthropic' &&
+    !betaApi &&
+    isRecordObject(wireBody) &&
+    Array.isArray(wireBody['_betas'])
+  ) {
+    const betas = (wireBody['_betas'] as readonly unknown[]).filter(
+      (b): b is string => typeof b === 'string' && b.length > 0,
+    );
+    if (betas.length > 0) {
+      headers['anthropic-beta'] = betas.join(',');
+    }
+  }
+
+  return {
+    method: 'POST',
+    ...(url === undefined ? {} : { url }),
+    requestHeaders: headers,
+  };
+}
+
+function buildExchangeHttpDetail(node: UnifiedExchangeNode): ContextExchangeHttp {
+  const baseHttp = node.http;
+  const rawRespHeaders = baseHttp?.responseHeaders ?? node.response?.headers;
+  const responseHeaders = rawRespHeaders !== undefined ? { ...rawRespHeaders } : {};
+  const headersCaptured = rawRespHeaders !== undefined && Object.keys(rawRespHeaders).length > 0;
+  const statusCode =
+    baseHttp?.statusCode ??
+    node.response?.statusCode ??
+    node.response?.error?.statusCode ??
+    (node.status === 'completed' ? 200 : undefined);
+  const statusText = statusCode === undefined ? undefined : STATUS_CODES[statusCode];
+
+  return {
+    method: baseHttp?.method ?? 'POST',
+    ...(baseHttp?.url === undefined ? {} : { url: baseHttp.url }),
+    ...(statusCode === undefined ? {} : { status_code: statusCode }),
+    ...(statusText === undefined ? {} : { status_text: statusText }),
+    request_headers: { ...baseHttp?.requestHeaders },
+    response_headers: responseHeaders,
+    headers_captured: headersCaptured,
+  };
+}
+
 function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
   readonly recordedCount: number;
   readonly nodes: readonly UnifiedExchangeNode[];
@@ -1296,6 +1389,12 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
   const loop = agent.accessor.get(IAgentLoopService);
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService);
   const exchangeLog = agent.accessor.get(IAgentLlmExchangeLogService);
+  let catalog: IProviderCatalogService | undefined;
+  try {
+    catalog = agent.accessor.get(IProviderCatalogService);
+  } catch {
+    catalog = undefined;
+  }
   const legacyStatus = readLegacyStatus(agent);
 
   return exchangeLog.readExchanges().then((recorded) => {
@@ -1341,6 +1440,9 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       messages: rec.messages,
       messageHashes: rec.messages.map(canonicalMessageHash),
       wireBody: rec.wireBody,
+      http:
+        rec.http ??
+        synthesizeFallbackHttpInfo(catalog, rec.modelAlias, rec.protocol, rec.model, rec.wireBody),
       ...(rec.response === undefined ? {} : { response: rec.response }),
     }));
 
@@ -1353,6 +1455,7 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
 
     const lastRecordedMax = recordedNodes.at(-1)?.maxContextTokens;
     const nextMaxContextTokens = nextPreview.maxContextTokens ?? lastRecordedMax;
+    const nextAlias = nextPreview.modelAlias ?? loop.data().modelAlias ?? undefined;
     const nextNode: UnifiedExchangeNode = {
       id: 'next',
       kind: 'next',
@@ -1372,6 +1475,15 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       messages: nextPreview.messages,
       messageHashes: nextPreview.messages.map(canonicalMessageHash),
       ...(nextPreview.wireBody === undefined ? {} : { wireBody: nextPreview.wireBody }),
+      http:
+        nextPreview.http ??
+        synthesizeFallbackHttpInfo(
+          catalog,
+          nextAlias,
+          nextPreview.protocol,
+          nextModel,
+          nextPreview.wireBody,
+        ),
     };
 
     const resolvedFallbackMax =
@@ -1572,6 +1684,8 @@ export async function readSessionContextExchangeDetail(
               }),
         };
 
+  const httpDetail = buildExchangeHttpDetail(target.node);
+
   return {
     exchange: target.summary,
     tools_audit: toolsAudit,
@@ -1581,6 +1695,7 @@ export async function readSessionContextExchangeDetail(
     files,
     commands,
     suggestions,
+    http: httpDetail,
     ...(target.node.wireBody === undefined ? {} : { wire_body: target.node.wireBody }),
     ...(responseMeta === undefined ? {} : { response_meta: responseMeta }),
   };

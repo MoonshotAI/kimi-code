@@ -40,6 +40,14 @@ export interface LlmExchangeResponseError {
   readonly statusCode?: number;
 }
 
+export interface LlmExchangeHttpInfo {
+  readonly method: string;
+  readonly url?: string;
+  readonly statusCode?: number;
+  readonly requestHeaders?: Readonly<Record<string, string>>;
+  readonly responseHeaders?: Readonly<Record<string, string>>;
+}
+
 export interface LlmExchangeResponse {
   readonly message?: LlmExchangeMessageEntry;
   readonly usage?: TokenUsage;
@@ -48,6 +56,8 @@ export interface LlmExchangeResponse {
   readonly rawFinishReason?: string | null;
   readonly requestId?: string;
   readonly messageId?: string;
+  readonly statusCode?: number;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly error?: LlmExchangeResponseError;
 }
 
@@ -79,6 +89,7 @@ export interface LlmExchangeRecord {
   readonly messages: readonly LlmExchangeMessageEntry[];
   readonly messageHashes: readonly string[];
   readonly wireBody: unknown;
+  readonly http?: LlmExchangeHttpInfo;
   readonly response?: LlmExchangeResponse;
 }
 
@@ -108,12 +119,17 @@ export interface LlmExchangeNextPreview {
   readonly messages: readonly LlmExchangeMessageEntry[];
   readonly messageHashes: readonly string[];
   readonly wireBody?: unknown;
+  readonly http?: LlmExchangeHttpInfo;
 }
 
 export interface IAgentLlmExchangeLogService {
   readonly _serviceBrand: undefined;
 
   beginAttempt(input: LlmExchangeCaptureInput): string;
+  recordResponseHeaders?(
+    exchangeId: string,
+    headers: Readonly<Record<string, string>>,
+  ): void;
   completeAttempt(exchangeId: string, outcome: Extract<LlmOutcome, { type: 'done' }>): void;
   failAttempt(
     exchangeId: string,
@@ -122,6 +138,7 @@ export interface IAgentLlmExchangeLogService {
     requestId?: string,
     usage?: TokenUsage,
     timing?: LlmTiming,
+    responseHeaders?: Readonly<Record<string, string>>,
   ): void;
   readExchanges(): Promise<readonly LlmExchangeRecord[]>;
   buildNextPreview(input: {
@@ -136,6 +153,7 @@ export interface IAgentLlmExchangeLogService {
     readonly tools: readonly ToolDescription[];
     readonly messages: readonly Message[];
     readonly wireBody?: unknown;
+    readonly http?: LlmExchangeHttpInfo;
   }): LlmExchangeNextPreview;
 }
 
@@ -255,6 +273,131 @@ export function encodeRequestWireBody(request: LlmRequest): unknown {
   } catch {
     return undefined;
   }
+}
+
+const SENSITIVE_HEADER_PATTERN =
+  /(?:^|[-_])(?:auth|authorization|proxy[-_]?authorization|cookie|set[-_]?cookie|secret|password|passwd|credential|signature|api[-_]?key|access[-_]?token|refresh[-_]?token|session[-_]?token|security[-_]?token|bearer)(?:$|[-_])/i;
+
+const SAFE_RATE_HEADER_PATTERN = /ratelimit|usage|token[-_]?count/i;
+
+const MASKED_CREDENTIAL = '••••••••';
+
+export function redactHttpHeaderValue(name: string, value: string): string {
+  const lower = name.trim().toLowerCase();
+  const trimmed = value.trim();
+  if (lower === 'authorization' || lower === 'proxy-authorization') {
+    const spaceIdx = trimmed.indexOf(' ');
+    if (spaceIdx > 0) {
+      const scheme = trimmed.slice(0, spaceIdx);
+      return `${scheme} ${MASKED_CREDENTIAL}`;
+    }
+    return MASKED_CREDENTIAL;
+  }
+  if (!SAFE_RATE_HEADER_PATTERN.test(lower) && SENSITIVE_HEADER_PATTERN.test(lower)) {
+    return MASKED_CREDENTIAL;
+  }
+  if (/^(?:Bearer|Basic)\s+\S+/i.test(trimmed)) {
+    const scheme = trimmed.slice(0, trimmed.indexOf(' '));
+    return `${scheme} ${MASKED_CREDENTIAL}`;
+  }
+  if (/^(?:sk-|rk-|pk-|ak-|eyJ)[A-Za-z0-9._-]{8,}/.test(trimmed)) {
+    return MASKED_CREDENTIAL;
+  }
+  return value;
+}
+
+export function redactHttpHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  if (headers === undefined) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(headers)) {
+    if (typeof val !== 'string' || key.trim().length === 0) continue;
+    out[key.toLowerCase()] = redactHttpHeaderValue(key, val);
+  }
+  return out;
+}
+
+export function resolveProtocolEndpointUrl(
+  protocol: string,
+  baseUrl: string | undefined,
+  model: string,
+  stream = true,
+  betaApi = false,
+): string | undefined {
+  const cleanBase = baseUrl?.trim().replace(/\/+$/, '');
+  if (!cleanBase) return undefined;
+  switch (protocol) {
+    case 'openai':
+      return `${cleanBase}/chat/completions`;
+    case 'openai_responses':
+    case 'openai-responses':
+      return `${cleanBase}/responses`;
+    case 'anthropic': {
+      const messagesPath = cleanBase.endsWith('/v1')
+        ? `${cleanBase}/messages`
+        : `${cleanBase}/v1/messages`;
+      return betaApi ? `${messagesPath}?beta=true` : messagesPath;
+    }
+    case 'google-genai':
+    case 'google_genai': {
+      if (cleanBase.includes('/models/')) return cleanBase;
+      const action = stream ? 'streamGenerateContent' : 'generateContent';
+      return `${cleanBase}/models/${encodeURIComponent(model)}:${action}`;
+    }
+    default:
+      return cleanBase;
+  }
+}
+
+export function buildOutboundRequestHttpInfo(
+  request: LlmRequest,
+  protocol: string,
+  wireBody: unknown,
+): LlmExchangeHttpInfo {
+  const stream = request.protocol.stream !== false;
+  const protoOpts = request.protocol.options as { readonly betaApi?: boolean } | undefined;
+  const betaApi = protoOpts?.betaApi === true;
+  const baseUrl = request.endpoint?.baseUrl ?? request.endpoint?.defaultBaseUrl;
+  const url = resolveProtocolEndpointUrl(protocol, baseUrl, request.model.spec.name, stream, betaApi);
+
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: stream ? 'text/event-stream' : 'application/json',
+  };
+
+  if (request.endpoint?.credentials !== undefined) {
+    if (protocol === 'anthropic') {
+      headers['x-api-key'] = MASKED_CREDENTIAL;
+    } else if (protocol === 'google-genai' || protocol === 'google_genai') {
+      headers['x-goog-api-key'] = MASKED_CREDENTIAL;
+    } else {
+      headers['authorization'] = `Bearer ${MASKED_CREDENTIAL}`;
+    }
+  }
+
+  if (
+    protocol === 'anthropic' &&
+    !betaApi &&
+    wireBody !== null &&
+    typeof wireBody === 'object' &&
+    Array.isArray((wireBody as Record<string, unknown>)['_betas'])
+  ) {
+    const betas = ((wireBody as Record<string, unknown>)['_betas'] as readonly unknown[]).filter(
+      (b): b is string => typeof b === 'string' && b.length > 0,
+    );
+    if (betas.length > 0) {
+      headers['anthropic-beta'] = betas.join(',');
+    }
+  }
+
+  Object.assign(headers, redactHttpHeaders(request.endpoint?.headers));
+
+  return {
+    method: 'POST',
+    ...(url === undefined ? {} : { url }),
+    requestHeaders: headers,
+  };
 }
 
 export function normalizeExchangeTool(

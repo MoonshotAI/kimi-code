@@ -1,338 +1,410 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, SegmentedControl, Select, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard, formatTokens } from '@moonshot-ai/app-core/lib';
 import type {
   SessionContextExchangeDetail,
   SessionContextExchangeSummary,
-  SessionContextProfilerItem,
 } from '@moonshot-ai/app-core/api';
 import JsonTree from './JsonTree.vue';
 import {
-  formatSignedTokens,
-  presentProfilerItem,
-  type InspectableEntity,
-  type PresentedProfilerItem,
+  cacheHitPercent,
+  exchangeTps,
+  formatDurationMs,
+  formatTps,
+  splitHighlightSegments,
+  type HighlightSegment,
 } from './contextProfilerHelpers';
 
-const NONE_COMPARE_VALUE = '__none__';
+type WireSide = 'headers' | 'request' | 'response';
 
 const props = withDefaults(
   defineProps<{
-    tab?: 'delta' | 'wire';
     detail: SessionContextExchangeDetail;
     exchanges?: readonly SessionContextExchangeSummary[];
-    compareBaseId?: string | null;
-    isCustomCompare?: boolean;
-    compareLoading?: boolean;
+    selectedExchangeId?: string;
+    focusedTurnId?: number | null;
     searchQuery?: string;
+    inDualColumn?: boolean;
   }>(),
   {
-    tab: 'wire',
-    compareBaseId: null,
-    isCustomCompare: false,
-    compareLoading: false,
+    exchanges: () => [],
+    selectedExchangeId: undefined,
+    focusedTurnId: null,
     searchQuery: '',
+    inDualColumn: false,
   },
 );
 
 const emit = defineEmits<{
-  inspect: [entities: InspectableEntity[], index: number];
-  jumpExchange: [exchangeId: string];
-  selectComparePair: [baseId: string | null, targetId: string];
-  resetCompareBase: [];
   'update:searchQuery': [val: string];
+  'update:focusedTurnId': [turnId: number | null];
+  selectExchange: [exchangeId: string];
 }>();
 
 const { t } = useI18n();
 
-const wireSide = ref<'request' | 'response'>('request');
-const wireFocus = ref<'all' | 'params' | 'messages' | 'tools'>('all');
+const wireSide = ref<WireSide>('headers');
 const wireCopyState = ref<'idle' | 'copied'>('idle');
+const stepsOpen = ref(false);
+const stepPopoverWrapRef = ref<HTMLElement | null>(null);
+const collapsedSections = ref<Set<'general' | 'response' | 'request'>>(new Set());
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+watch(
+  () => props.focusedTurnId,
+  (turnId) => {
+    if (turnId !== null && turnId !== undefined) {
+      stepsOpen.value = true;
+    }
+  },
+  { immediate: true },
+);
 
 const normalizedQuery = computed(() => props.searchQuery.trim().toLowerCase());
 
-function deltaItemLabel(item: SessionContextProfilerItem): PresentedProfilerItem {
-  return presentProfilerItem(item, (key, params) =>
-    typeof params === 'string' ? t(key, params) : t(key, params ?? {}),
-  );
+function hl(text: string | undefined): HighlightSegment[] {
+  return splitHighlightSegments(text ?? '', props.searchQuery);
 }
 
-function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number): string {
-  return `${prefix}:${idx}:${item.id}:${item.hash}`;
+function toggleSection(section: 'general' | 'response' | 'request'): void {
+  const next = new Set(collapsedSections.value);
+  if (next.has(section)) {
+    next.delete(section);
+  } else {
+    next.add(section);
+  }
+  collapsedSections.value = next;
 }
 
-function openDeltaItem(list: readonly SessionContextProfilerItem[], idx: number): void {
-  emit(
-    'inspect',
-    list.map((item) => ({ kind: 'item' as const, item })),
-    idx,
-  );
+interface StepRowViewModel {
+  ex: SessionContextExchangeSummary;
+  seqLabel: string;
+  scopeLabel: string;
+  switchedModel?: string;
+  statusTone: 'ok' | 'warn' | 'danger' | 'live' | 'preview';
+  inputText: string;
+  outputText?: string;
+  durationMs?: number;
+  hoverable: boolean;
 }
 
-function matchesDeltaItem(item: SessionContextProfilerItem, q: string): boolean {
-  if (!q) return true;
-  const roleLabel = t(`inspector.role.${item.role}`, item.role).toLowerCase();
-  if (item.role.toLowerCase().includes(q) || roleLabel.includes(q)) return true;
-  if (item.title.toLowerCase().includes(q) || item.preview.toLowerCase().includes(q)) return true;
-  if (item.name && item.name.toLowerCase().includes(q)) return true;
-  if (item.tool_meta?.file_path?.toLowerCase().includes(q)) return true;
-  if (item.tool_meta?.command?.toLowerCase().includes(q)) return true;
-  const pres = deltaItemLabel(item);
-  if (pres.codeLabel?.toLowerCase().includes(q)) return true;
-  if (pres.primaryText?.toLowerCase().includes(q)) return true;
-  if (pres.secondaryText?.toLowerCase().includes(q)) return true;
-  return false;
-}
-
-const systemDeltaTokens = computed(() => {
-  const sc = props.detail.delta?.system_changed;
-  if (!sc) return 0;
-  return sc.after_tokens - sc.before_tokens;
-});
-
-const baselineConversationItems = computed(() =>
-  props.detail.items.filter((it) => it.role !== 'system' && it.role !== 'definition'),
+const recordedCount = computed(
+  () => props.exchanges.filter((ex) => ex.kind !== 'next').length,
 );
 
-const baselinePrefixTokens = computed(() => {
-  const sysTok = props.detail.exchange.groups
-    .filter((g) => g.role === 'system' || g.role === 'definition')
-    .reduce((s, g) => s + g.tokens, 0);
-  if (sysTok > 0) return sysTok;
-  const sysItemTok = props.detail.items
-    .filter((it) => it.role === 'system')
-    .reduce((s, it) => s + it.tokens, 0);
-  return sysItemTok + props.detail.tools_audit.total_tokens;
-});
+const allStepRows = computed<StepRowViewModel[]>(() => {
+  const list = props.exchanges;
+  if (list.length === 0) return [];
 
-const baselineMessagesTokens = computed(() =>
-  baselineConversationItems.value.reduce((s, it) => s + it.tokens, 0),
-);
-
-const filteredBaselineItems = computed(() => {
-  const q = normalizedQuery.value;
-  if (!q) return baselineConversationItems.value;
-  return baselineConversationItems.value.filter((item) => matchesDeltaItem(item, q));
-});
-
-const filteredAddedItems = computed(() => {
-  const list = props.detail.delta?.added_items ?? [];
-  const q = normalizedQuery.value;
-  if (!q) return list;
-  return list.filter((item) => matchesDeltaItem(item, q));
-});
-
-const filteredRemovedItems = computed(() => {
-  const list = props.detail.delta?.removed_items ?? [];
-  const q = normalizedQuery.value;
-  if (!q) return list;
-  return list.filter((item) => matchesDeltaItem(item, q));
-});
-
-const exchangeList = computed(() => props.exchanges ?? []);
-
-const turnStepCounts = computed(() => {
-  const counts = new Map<number, number>();
-  for (const ex of exchangeList.value) {
-    if (ex.kind === 'next' || ex.kind === 'compaction' || ex.turn_id === undefined) {
-      continue;
-    }
-    counts.set(ex.turn_id, (counts.get(ex.turn_id) ?? 0) + 1);
-  }
-  return counts;
-});
-
-function formatCompareOptionLabel(ex: SessionContextExchangeSummary): string {
-  if (ex.kind === 'next') {
-    return `${t('inspector.profiler.nextPreviewShort')} · ${formatTokens(ex.tokens.input)}`;
-  }
-  const seq = ex.seq ?? 1;
-  let tag = `#${seq}`;
-  if (ex.turn_id !== undefined) {
-    const turnSteps = turnStepCounts.value.get(ex.turn_id) ?? 1;
-    const loc =
-      turnSteps <= 1 || ex.step === undefined
-        ? t('inspector.profiler.requestTurnOnly', { turn: ex.turn_id })
-        : t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: ex.step });
-    tag = `#${seq} · ${loc}`;
-  }
-  return `${tag} · ${formatTokens(ex.tokens.input)}`;
-}
-
-const targetExchangeIndex = computed(() =>
-  exchangeList.value.findIndex((ex) => ex.id === props.detail.exchange.id),
-);
-
-const defaultPrevExchangeId = computed<string | null>(() => {
-  const idx = targetExchangeIndex.value;
-  if (idx <= 0) return null;
-  return exchangeList.value[idx - 1]?.id ?? null;
-});
-
-const compareBaseSelectValue = computed<string>(() => {
-  if (props.compareBaseId) return props.compareBaseId;
-  if (props.detail.delta?.previous_exchange_id) return props.detail.delta.previous_exchange_id;
-  return defaultPrevExchangeId.value ?? NONE_COMPARE_VALUE;
-});
-
-const compareBaseOptions = computed(() => {
-  const list = exchangeList.value;
-  const targetId = props.detail.exchange.id;
-  const prevId = defaultPrevExchangeId.value;
-  const opts: { value: string; label: string }[] = [];
-
-  if (targetExchangeIndex.value <= 0) {
-    opts.push({ value: NONE_COMPARE_VALUE, label: t('inspector.profiler.compareNoneOption') });
-  }
-
+  const turnCounts = new Map<number, number>();
   for (const ex of list) {
-    if (ex.id === targetId) continue;
-    const baseLabel = formatCompareOptionLabel(ex);
-    opts.push({
-      value: ex.id,
-      label: ex.id === prevId ? `${baseLabel}${t('inspector.profiler.comparePrevSuffix')}` : baseLabel,
-    });
+    if (ex.kind === 'next' || ex.turn_id === undefined) continue;
+    turnCounts.set(ex.turn_id, (turnCounts.get(ex.turn_id) ?? 0) + 1);
   }
-  return opts;
-});
 
-const compareTargetOptions = computed(() =>
-  exchangeList.value.map((ex) => ({
-    value: ex.id,
-    label: formatCompareOptionLabel(ex),
-  })),
-);
+  const turnSeen = new Map<number, number>();
+  let prevRecordedModel: string | undefined;
 
-const compareStepSpan = computed(() => {
-  const list = exchangeList.value;
-  const baseId = props.detail.delta?.previous_exchange_id;
-  if (!baseId) return 1;
-  const bIdx = list.findIndex((ex) => ex.id === baseId);
-  const tIdx = targetExchangeIndex.value;
-  if (bIdx >= 0 && tIdx > bIdx) return tIdx - bIdx;
-  return 1;
-});
+  return list.map((ex) => {
+    let seqLabel = ex.seq !== undefined ? `#${ex.seq}` : 'Next';
+    let scopeLabel = '';
+    if (ex.kind === 'next') {
+      seqLabel = 'Next';
+      scopeLabel = 'Preview';
+    } else if (ex.kind === 'compaction') {
+      scopeLabel = 'Compaction';
+    } else if (ex.turn_id !== undefined) {
+      const idxInTurn = (turnSeen.get(ex.turn_id) ?? 0) + 1;
+      turnSeen.set(ex.turn_id, idxInTurn);
+      const totalInTurn = turnCounts.get(ex.turn_id) ?? 1;
+      scopeLabel =
+        totalInTurn > 1
+          ? t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: idxInTurn })
+          : t('inspector.profiler.requestTurnOnly', { turn: ex.turn_id });
+    }
 
-const cacheBreakSummaryText = computed(() => {
-  const cb = props.detail.exchange.cache_break;
-  if (!cb) return '';
-  const prevTotal = props.detail.delta?.previous_input_tokens ?? 0;
-  const currTotal = props.detail.exchange.tokens.input;
-  if (prevTotal > 0 && currTotal > 0) {
-    const prevPct = Math.min(100, Math.round((cb.prev_cache_read / prevTotal) * 100));
-    const currPct = Math.min(100, Math.round((cb.curr_cache_read / currTotal) * 100));
-    return t('inspector.profiler.cacheBreakRateSummary', {
-      prevPct,
-      currPct,
-      curr: formatTokens(cb.curr_cache_read),
-      total: formatTokens(currTotal),
-    });
-  }
-  return t('inspector.profiler.cacheBreakSummary', {
-    prev: formatTokens(cb.prev_cache_read),
-    curr: formatTokens(cb.curr_cache_read),
+    let switchedModel: string | undefined;
+    if (ex.kind !== 'next' && ex.model) {
+      if (prevRecordedModel && prevRecordedModel !== ex.model) {
+        switchedModel = ex.model;
+      }
+      prevRecordedModel = ex.model;
+    }
+
+    let statusTone: StepRowViewModel['statusTone'] = 'ok';
+    if (ex.kind === 'next') statusTone = 'preview';
+    else if (ex.status === 'in_flight') statusTone = 'live';
+    else if (ex.status === 'failed') statusTone = 'danger';
+    else if (ex.status === 'aborted' || ex.cache_break) statusTone = 'warn';
+
+    const ttft = ex.timing?.ttft_ms ?? 0;
+    const stream = ex.timing?.stream_ms ?? 0;
+    const dur = ex.timing?.duration_ms ?? (ttft + stream > 0 ? ttft + stream : undefined);
+
+    const hasTelemetry =
+      ex.kind !== 'next' &&
+      Boolean(
+        ex.model ||
+          ((ex.seq ?? 2) > 1 && cacheHitPercent(ex) !== null) ||
+          ex.timing?.ttft_ms !== undefined ||
+          (ex.timing?.stream_ms !== undefined && ex.timing.stream_ms > 0) ||
+          exchangeTps(ex) !== null ||
+          ex.cache_break ||
+          ex.error,
+      );
+
+    return {
+      ex,
+      seqLabel,
+      scopeLabel,
+      ...(switchedModel ? { switchedModel } : {}),
+      statusTone,
+      inputText: formatTokens(ex.tokens.input),
+      ...(ex.tokens.output !== undefined && ex.tokens.output > 0
+        ? { outputText: `+${formatTokens(ex.tokens.output)}` }
+        : {}),
+      ...(dur !== undefined && dur > 0 ? { durationMs: dur } : {}),
+      hoverable: hasTelemetry,
+    };
   });
 });
 
-function handleCompareBaseChange(val: string): void {
-  if (val === NONE_COMPARE_VALUE) {
-    emit('resetCompareBase');
-    return;
+const visibleStepRows = computed<StepRowViewModel[]>(() => {
+  if (props.focusedTurnId === null || props.focusedTurnId === undefined) {
+    return allStepRows.value;
   }
-  const list = exchangeList.value;
-  const targetId = props.detail.exchange.id;
-  const pickedIdx = list.findIndex((ex) => ex.id === val);
-  const currIdx = targetExchangeIndex.value;
-  if (pickedIdx < 0 || val === targetId) return;
+  const matched = allStepRows.value.filter((r) => r.ex.turn_id === props.focusedTurnId);
+  return matched.length > 0 ? matched : allStepRows.value;
+});
 
-  if (currIdx >= 0 && pickedIdx > currIdx) {
-    emit('selectComparePair', targetId, val);
-    return;
+const activeExchangeId = computed(
+  () => props.selectedExchangeId ?? props.detail.exchange.id,
+);
+
+const activeStepRow = computed<StepRowViewModel | undefined>(() =>
+  allStepRows.value.find((r) => r.ex.id === activeExchangeId.value),
+);
+
+const activeVisibleIdx = computed(() =>
+  visibleStepRows.value.findIndex((r) => r.ex.id === activeExchangeId.value),
+);
+
+const canStepPrev = computed(() => activeVisibleIdx.value > 0);
+const canStepNext = computed(
+  () =>
+    activeVisibleIdx.value >= 0 &&
+    activeVisibleIdx.value < visibleStepRows.value.length - 1,
+);
+
+function stepAdjacent(delta: -1 | 1): void {
+  const nextRow = visibleStepRows.value[activeVisibleIdx.value + delta];
+  if (nextRow) {
+    emit('selectExchange', nextRow.ex.id);
   }
-  if (val === defaultPrevExchangeId.value) {
-    emit('resetCompareBase');
-    return;
-  }
-  emit('selectComparePair', val, targetId);
 }
-
-function handleCompareTargetChange(val: string): void {
-  const targetId = props.detail.exchange.id;
-  if (val === targetId) return;
-  const list = exchangeList.value;
-  const newTargetIdx = list.findIndex((ex) => ex.id === val);
-
-  if (props.isCustomCompare && props.compareBaseId) {
-    const baseIdx = list.findIndex((ex) => ex.id === props.compareBaseId);
-    if (baseIdx >= 0 && newTargetIdx > baseIdx) {
-      emit('selectComparePair', props.compareBaseId, val);
-      return;
-    }
-    if (baseIdx > newTargetIdx && newTargetIdx >= 0) {
-      emit('selectComparePair', val, props.compareBaseId);
-      return;
-    }
-  }
-  emit('selectComparePair', null, val);
-}
-
-const hasResponseMeta = computed(() => Boolean(props.detail.response_meta));
-
-const wireSideOptions = computed(() => [
-  { value: 'request', label: t('inspector.profiler.wireRequestTab') },
-  { value: 'response', label: t('inspector.profiler.wireResponseTab') },
-]);
 
 const wireBodyObj = computed<Record<string, unknown> | null>(() => {
   const wb = props.detail.wire_body;
-  return wb && typeof wb === 'object' && !Array.isArray(wb) ? (wb as Record<string, unknown>) : null;
+  return wb && typeof wb === 'object' && !Array.isArray(wb)
+    ? (wb as Record<string, unknown>)
+    : null;
 });
 
-const wireMessagesKey = computed(() => {
-  const wb = wireBodyObj.value;
-  if (!wb) return null;
-  if (Array.isArray(wb['messages'])) return 'messages';
-  if (Array.isArray(wb['input'])) return 'input';
-  if (Array.isArray(wb['contents'])) return 'contents';
-  return null;
+const wireRequestModel = computed<string | null>(() => {
+  const model = wireBodyObj.value?.['model'] ?? props.detail.exchange.model;
+  return typeof model === 'string' && model.trim() ? model.trim() : null;
 });
 
-const wireFocusOptions = computed(() => {
-  const wb = wireBodyObj.value;
-  if (!wb) return [];
-  const msgKey = wireMessagesKey.value;
-  const msgCount = msgKey && Array.isArray(wb[msgKey]) ? (wb[msgKey] as unknown[]).length : 0;
-  const toolsArr = Array.isArray(wb['tools']) ? (wb['tools'] as unknown[]) : [];
-  return [
-    { value: 'all', label: t('inspector.all') },
-    { value: 'params', label: t('inspector.profiler.wireTopParams') },
-    ...(msgKey ? [{ value: 'messages', label: t('inspector.profiler.wireMessagesCount', { n: msgCount }) }] : []),
-    ...(toolsArr.length > 0 ? [{ value: 'tools', label: t('inspector.profiler.wireToolsCount', { n: toolsArr.length }) }] : []),
-  ];
+const wireResponseFinishReason = computed<string | null>(() => {
+  const fr = props.detail.response_meta?.finish_reason ?? props.detail.exchange.finish_reason;
+  return typeof fr === 'string' && fr.trim() ? fr.trim() : null;
 });
 
-const focusedWireValue = computed<unknown>(() => {
-  if (wireSide.value === 'response' && hasResponseMeta.value) return props.detail.response_meta ?? null;
-  const wb = wireBodyObj.value;
-  if (!wb) return props.detail.wire_body ?? null;
-  if (wireFocus.value === 'messages' && wireMessagesKey.value) {
-    return wb[wireMessagesKey.value];
+const wireResponseRequestId = computed<string | null>(() => {
+  const id = props.detail.response_meta?.request_id ?? props.detail.exchange.request_id;
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+});
+
+const httpMethod = computed(() => props.detail.http?.method ?? 'POST');
+const httpUrl = computed(() => props.detail.http?.url ?? null);
+
+const statusDisplay = computed<{
+  text: string;
+  tone: 'ok' | 'warn' | 'danger' | 'live' | 'preview';
+}>(() => {
+  const ex = props.detail.exchange;
+  const code = props.detail.http?.status_code ?? ex.error?.status_code;
+  const statusText = props.detail.http?.status_text;
+  if (ex.kind === 'next' || ex.status === 'preview') {
+    return { text: t('inspector.profiler.wireStatusPreview'), tone: 'preview' };
   }
-  if (wireFocus.value === 'tools') {
-    return wb['tools'] ?? null;
+  if (ex.status === 'in_flight') {
+    return {
+      text: code ? `${code} · ${t('inspector.profiler.wireStatusInFlight')}` : t('inspector.profiler.wireStatusInFlight'),
+      tone: 'live',
+    };
   }
-  if (wireFocus.value === 'params') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(wb)) {
-      if (k === 'messages' || k === 'input' || k === 'contents' || k === 'tools') continue;
-      out[k] = v;
+  if (ex.status === 'aborted') {
+    return { text: t('inspector.profiler.wireStatusAborted'), tone: 'warn' };
+  }
+  if (ex.status === 'failed') {
+    const label = code
+      ? `${code}${statusText ? ` ${statusText}` : ''}`
+      : t('inspector.profiler.wireStatusFailed');
+    return { text: label, tone: 'danger' };
+  }
+  const okCode = code ?? 200;
+  const okText = statusText ?? (okCode === 200 ? 'OK' : '');
+  return { text: okText ? `${okCode} ${okText}` : String(okCode), tone: 'ok' };
+});
+
+interface HeaderRowEntry {
+  key: string;
+  value: string;
+  monoValue?: boolean;
+}
+
+const generalRows = computed<HeaderRowEntry[]>(() => {
+  const ex = props.detail.exchange;
+  const rows: HeaderRowEntry[] = [];
+  if (httpUrl.value) {
+    rows.push({ key: t('inspector.profiler.wireFieldUrl'), value: httpUrl.value, monoValue: true });
+  }
+  rows.push({
+    key: t('inspector.profiler.wireFieldMethod'),
+    value: httpMethod.value,
+    monoValue: true,
+  });
+  rows.push({
+    key: t('inspector.profiler.wireFieldStatus'),
+    value: statusDisplay.value.text,
+    monoValue: true,
+  });
+
+  if (wireResponseRequestId.value) {
+    rows.push({
+      key: t('inspector.profiler.wireFieldRequestId'),
+      value: wireResponseRequestId.value,
+      monoValue: true,
+    });
+  }
+
+  const modelParts = [
+    wireRequestModel.value,
+    ex.thinking_effort && ex.thinking_effort !== 'off' ? `thinking:${ex.thinking_effort}` : undefined,
+  ].filter((x): x is string => Boolean(x));
+  if (modelParts.length > 0) {
+    rows.push({
+      key: t('inspector.profiler.wireFieldModel'),
+      value: modelParts.join(' · '),
+      monoValue: true,
+    });
+  }
+
+  if (ex.attempt > 1) {
+    rows.push({
+      key: t('inspector.profiler.wireFieldScope'),
+      value: ex.recovery_projection
+        ? `Attempt ${ex.attempt} (${ex.recovery_projection})`
+        : `Attempt ${ex.attempt}`,
+      monoValue: true,
+    });
+  }
+
+  if (ex.timing && (ex.timing.duration_ms !== undefined || ex.timing.ttft_ms !== undefined)) {
+    const totalMs =
+      ex.timing.duration_ms ?? ((ex.timing.ttft_ms ?? 0) + (ex.timing.stream_ms ?? 0));
+    const timingParts: string[] = [formatDurationMs(totalMs)];
+    if (ex.timing.ttft_ms !== undefined) {
+      timingParts.push(`TTFT ${formatDurationMs(ex.timing.ttft_ms)}`);
     }
-    return out;
+    if (ex.timing.stream_ms !== undefined && ex.timing.stream_ms > 0) {
+      timingParts.push(`Stream ${formatDurationMs(ex.timing.stream_ms)}`);
+    }
+    const tps = exchangeTps(ex);
+    if (tps !== null) {
+      timingParts.push(`${formatTps(tps)} tok/s`);
+    }
+    rows.push({
+      key: t('inspector.profiler.wireFieldTiming'),
+      value: timingParts.join(' · '),
+      monoValue: true,
+    });
   }
-  return wb;
+
+  const tok = ex.tokens;
+  if (tok.input > 0 || (tok.output ?? 0) > 0) {
+    const usageParts: string[] = [`${formatTokens(tok.input)} in`];
+    if ((ex.seq ?? 2) > 1 && tok.cache_read !== undefined && tok.cache_read > 0) {
+      usageParts.push(`${formatTokens(tok.cache_read)} cached`);
+    }
+    if (tok.output !== undefined && tok.output > 0) {
+      usageParts.push(`${formatTokens(tok.output)} out`);
+    }
+    if (tok.cache_creation && tok.cache_creation > 0) {
+      usageParts.push(`+${formatTokens(tok.cache_creation)} cache_write`);
+    }
+    rows.push({
+      key: t('inspector.profiler.wireFieldUsage'),
+      value: usageParts.join(' · '),
+      monoValue: true,
+    });
+  }
+
+  return rows;
+});
+
+const responseHeaderRows = computed<HeaderRowEntry[]>(() => {
+  const raw = props.detail.http?.response_headers;
+  if (!raw) return [];
+  return Object.entries(raw)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => ({ key, value }));
+});
+
+const requestHeaderRows = computed<HeaderRowEntry[]>(() => {
+  const raw = props.detail.http?.request_headers;
+  if (!raw || Object.keys(raw).length === 0) {
+    return [
+      { key: 'content-type', value: 'application/json' },
+      { key: 'accept', value: 'text/event-stream' },
+    ];
+  }
+  return Object.entries(raw)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => ({ key, value }));
+});
+
+function filterHeaderRows(rows: readonly HeaderRowEntry[], q: string): HeaderRowEntry[] {
+  if (!q) return [...rows];
+  return rows.filter(
+    (r) => r.key.toLowerCase().includes(q) || r.value.toLowerCase().includes(q),
+  );
+}
+
+const filteredGeneralRows = computed(() => filterHeaderRows(generalRows.value, normalizedQuery.value));
+const filteredResponseHeaderRows = computed(() =>
+  filterHeaderRows(responseHeaderRows.value, normalizedQuery.value),
+);
+const filteredRequestHeaderRows = computed(() =>
+  filterHeaderRows(requestHeaderRows.value, normalizedQuery.value),
+);
+
+const hasHeadersMatch = computed(
+  () =>
+    !normalizedQuery.value ||
+    filteredGeneralRows.value.length > 0 ||
+    filteredResponseHeaderRows.value.length > 0 ||
+    filteredRequestHeaderRows.value.length > 0,
+);
+
+const activeWireValue = computed<unknown>(() => {
+  if (wireSide.value === 'response') {
+    return props.detail.response_meta ?? null;
+  }
+  return wireBodyObj.value ?? props.detail.wire_body ?? null;
 });
 
 function filterJsonNode(node: unknown, q: string): { matched: boolean; value: unknown } {
@@ -346,15 +418,9 @@ function filterJsonNode(node: unknown, q: string): { matched: boolean; value: un
     const indexed: Record<string, unknown> = {};
     let anyMatch = false;
     node.forEach((item, idx) => {
-      const keyLabel = `[${idx}]`;
-      if (keyLabel.includes(q)) {
-        indexed[keyLabel] = item;
-        anyMatch = true;
-        return;
-      }
       const res = filterJsonNode(item, q);
       if (res.matched) {
-        indexed[keyLabel] = res.value;
+        indexed[`[${idx}]`] = res.value;
         anyMatch = true;
       }
     });
@@ -378,7 +444,7 @@ function filterJsonNode(node: unknown, q: string): { matched: boolean; value: un
 }
 
 const filteredWireResult = computed(() => {
-  const base = focusedWireValue.value;
+  const base = activeWireValue.value;
   if (!base) return { hasPayload: false, matched: false, value: null as unknown };
   const q = normalizedQuery.value;
   if (!q) return { hasPayload: true, matched: true, value: base };
@@ -386,10 +452,51 @@ const filteredWireResult = computed(() => {
   return { hasPayload: true, matched: res.matched, value: res.value };
 });
 
-async function copyWireJson(): Promise<void> {
-  const target = filteredWireResult.value.matched ? filteredWireResult.value.value : focusedWireValue.value;
-  if (!target) return;
-  const ok = await copyTextToClipboard(JSON.stringify(target, null, 2));
+function buildHeadersCopyText(): string {
+  const lines: string[] = [];
+  lines.push(`# ${t('inspector.profiler.wireGeneralSection')}`);
+  for (const row of generalRows.value) {
+    lines.push(`${row.key}: ${row.value}`);
+  }
+  if (responseHeaderRows.value.length > 0) {
+    lines.push('', `# ${t('inspector.profiler.wireResponseHeadersSection')}`);
+    for (const row of responseHeaderRows.value) {
+      lines.push(`${row.key}: ${row.value}`);
+    }
+  }
+  if (requestHeaderRows.value.length > 0) {
+    lines.push('', `# ${t('inspector.profiler.wireRequestHeadersSection')}`);
+    for (const row of requestHeaderRows.value) {
+      lines.push(`${row.key}: ${row.value}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+const canCopyCurrentTab = computed(() => {
+  if (wireSide.value === 'headers') return true;
+  return Boolean(activeWireValue.value);
+});
+
+const copyButtonLabel = computed(() => {
+  if (wireCopyState.value === 'copied') return t('inspector.copied');
+  return wireSide.value === 'headers'
+    ? t('inspector.profiler.copyHeaders')
+    : t('inspector.copyJson');
+});
+
+async function copyActiveContent(): Promise<void> {
+  let content = '';
+  if (wireSide.value === 'headers') {
+    content = buildHeadersCopyText();
+  } else {
+    const target = filteredWireResult.value.matched
+      ? filteredWireResult.value.value
+      : activeWireValue.value;
+    if (!target) return;
+    content = JSON.stringify(target, null, 2);
+  }
+  const ok = await copyTextToClipboard(content);
   if (!ok) return;
   wireCopyState.value = 'copied';
   clearTimeout(copyTimer);
@@ -398,353 +505,460 @@ async function copyWireJson(): Promise<void> {
   }, 1500);
 }
 
-onBeforeUnmount(() => clearTimeout(copyTimer));
+function handleDocumentPointerDown(ev: PointerEvent): void {
+  if (!stepsOpen.value) return;
+  const target = ev.target instanceof Node ? ev.target : null;
+  if (target && stepPopoverWrapRef.value?.contains(target)) return;
+  stepsOpen.value = false;
+  closeStepHover();
+}
+
+function handleWindowKeyDown(ev: KeyboardEvent): void {
+  if (ev.key === 'Escape' && stepsOpen.value) {
+    ev.stopPropagation();
+    stepsOpen.value = false;
+    closeStepHover();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('scroll', closeStepHover, true);
+  document.addEventListener('pointerdown', handleDocumentPointerDown);
+  window.addEventListener('keydown', handleWindowKeyDown);
+});
+
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer);
+  window.removeEventListener('scroll', closeStepHover, true);
+  document.removeEventListener('pointerdown', handleDocumentPointerDown);
+  window.removeEventListener('keydown', handleWindowKeyDown);
+});
+
+const diagRootRef = ref<HTMLElement | null>(null);
+const stepHoverRef = ref<HTMLElement | null>(null);
+const hoveredStepRow = ref<StepRowViewModel | null>(null);
+const hoveredStepAnchor = ref<HTMLElement | null>(null);
+const stepHoverPositioned = ref(false);
+const stepHoverStyle = ref<Record<string, string>>({});
+
+interface StepHoverCardRow {
+  label: string;
+  value: string;
+  subValue?: string;
+  warn?: boolean;
+}
+
+const activeStepHoverCard = computed(() => {
+  const row = hoveredStepRow.value;
+  if (!row || row.ex.kind === 'next') return null;
+  const ex = row.ex;
+  const rows: StepHoverCardRow[] = [];
+
+  if (ex.model) {
+    rows.push({
+      label: t('inspector.profiler.wireFieldModel'),
+      value: ex.model,
+    });
+  }
+
+  const hitPct = (ex.seq ?? 2) > 1 ? cacheHitPercent(ex) : null;
+  if (hitPct !== null) {
+    const subValue =
+      ex.tokens.cache_read !== undefined && ex.tokens.input > 0
+        ? `(${formatTokens(ex.tokens.cache_read)} / ${formatTokens(ex.tokens.input)})`
+        : undefined;
+    rows.push({
+      label: 'Cache',
+      value: `${hitPct}%`,
+      ...(subValue ? { subValue } : {}),
+      ...(ex.cache_break ? { warn: true } : {}),
+    });
+  }
+
+  if (ex.timing?.ttft_ms !== undefined) {
+    rows.push({
+      label: 'TTFT',
+      value: formatDurationMs(ex.timing.ttft_ms),
+    });
+  }
+
+  if (ex.timing?.stream_ms !== undefined && ex.timing.stream_ms > 0) {
+    rows.push({
+      label: 'Stream',
+      value: formatDurationMs(ex.timing.stream_ms),
+    });
+  }
+
+  const tps = exchangeTps(ex);
+  if (tps !== null) {
+    rows.push({
+      label: 'Throughput',
+      value: `${formatTps(tps)} tok/s`,
+    });
+  }
+
+  if (rows.length === 0 && !ex.cache_break && !ex.error) return null;
+
+  const footerNote = ex.error?.message
+    ? ex.error.message
+    : ex.cache_break
+      ? `${t('inspector.profiler.cacheBreakBadge')} · ${t(`inspector.profiler.cacheBreakReason.${ex.cache_break.reason}`)}`
+      : undefined;
+
+  return {
+    title: row.seqLabel,
+    ...(row.scopeLabel ? { subTitle: row.scopeLabel } : {}),
+    tokensText: row.outputText ? `${row.inputText} ${row.outputText}` : row.inputText,
+    rows,
+    ...(footerNote
+      ? { footerNote, footerTone: ex.error ? ('danger' as const) : ('warn' as const) }
+      : {}),
+  };
+});
+
+function positionStepHover(): void {
+  const anchorEl = hoveredStepAnchor.value;
+  const card = stepHoverRef.value;
+  if (!anchorEl || !anchorEl.isConnected || !card) {
+    stepHoverPositioned.value = false;
+    return;
+  }
+  const anchorRect = anchorEl.getBoundingClientRect();
+  const rootRect = diagRootRef.value?.getBoundingClientRect();
+  const cw = card.offsetWidth || 228;
+  const ch = card.offsetHeight || 104;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const margin = 8;
+  const gap = 6;
+
+  let top = anchorRect.bottom + gap;
+  if (top + ch > vh - margin && anchorRect.top - gap - ch >= margin) {
+    top = anchorRect.top - gap - ch;
+  }
+
+  const minLeft = rootRect ? Math.max(margin, rootRect.left + 8) : margin;
+  const maxRightEdge = rootRect ? Math.min(vw - margin, rootRect.right - 8) : vw - margin;
+  const maxLeft = Math.max(minLeft, maxRightEdge - cw);
+  const left = Math.min(Math.max(anchorRect.right - cw, minLeft), maxLeft);
+
+  stepHoverStyle.value = {
+    top: `${Math.round(top)}px`,
+    left: `${Math.round(left)}px`,
+  };
+  stepHoverPositioned.value = true;
+}
+
+function openStepHover(row: StepRowViewModel, ev: MouseEvent): void {
+  if (row.ex.kind === 'next') {
+    closeStepHover();
+    return;
+  }
+  hoveredStepRow.value = row;
+  hoveredStepAnchor.value = ev.currentTarget instanceof HTMLElement ? ev.currentTarget : null;
+  stepHoverPositioned.value = false;
+  void nextTick(() => {
+    positionStepHover();
+  });
+}
+
+function closeStepHover(): void {
+  if (hoveredStepRow.value === null) return;
+  hoveredStepRow.value = null;
+  hoveredStepAnchor.value = null;
+  stepHoverPositioned.value = false;
+}
 </script>
 
 <template>
-  <div class="diag-root">
-    <template v-if="tab === 'delta'">
-      <div v-if="exchangeList.length > 1" class="delta-compare-bar">
-        <div class="compare-pickers">
-          <span class="compare-field-label">{{ t('inspector.profiler.compareBaseLabel') }}</span>
-          <Select
-            size="sm"
-            class="compare-select"
-            :model-value="compareBaseSelectValue"
-            :options="compareBaseOptions"
-            :aria-label="t('inspector.profiler.compareBaseLabel')"
-            @update:model-value="handleCompareBaseChange"
-          />
-          <span class="compare-arrow" aria-hidden="true">→</span>
-          <span class="compare-field-label">{{ t('inspector.profiler.compareTargetLabel') }}</span>
-          <Select
-            size="sm"
-            class="compare-select"
-            :model-value="detail.exchange.id"
-            :options="compareTargetOptions"
-            :aria-label="t('inspector.profiler.compareTargetLabel')"
-            @update:model-value="handleCompareTargetChange"
-          />
-          <Spinner v-if="compareLoading" size="xs" />
-        </div>
-
+  <div ref="diagRootRef" class="diag-root" :class="{ 'is-dual': inDualColumn }">
+    <div class="wire-bar">
+      <div class="wire-side-switch" role="tablist">
         <button
-          v-if="isCustomCompare"
           type="button"
-          class="compare-reset-btn"
-          @click="emit('resetCompareBase')"
+          role="tab"
+          class="wire-side-btn is-first"
+          :class="{ 'is-active': wireSide === 'headers' }"
+          :aria-selected="wireSide === 'headers'"
+          @click="wireSide = 'headers'"
         >
-          {{ t('inspector.profiler.compareResetPrev') }}
+          {{ t('inspector.profiler.wireHeadersTab') }}
         </button>
-        <span v-else-if="exchangeList.length > 2" class="compare-hint">
-          {{ t('inspector.profiler.compareShiftHint') }}
-        </span>
+        <button
+          type="button"
+          role="tab"
+          class="wire-side-btn"
+          :class="{ 'is-active': wireSide === 'request' }"
+          :aria-selected="wireSide === 'request'"
+          @click="wireSide = 'request'"
+        >
+          {{ t('inspector.profiler.wireRequestTab') }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="wire-side-btn"
+          :class="{ 'is-active': wireSide === 'response' }"
+          :aria-selected="wireSide === 'response'"
+          @click="wireSide = 'response'"
+        >
+          {{ t('inspector.profiler.wireResponseTab') }}
+        </button>
       </div>
 
-      <template v-if="!detail.delta">
-        <div class="diag-card equation-card">
-          <div class="equation-top">
-            <Badge size="sm" variant="neutral">
-              {{ t('inspector.profiler.deltaBaselineBadge') }}
-            </Badge>
-          </div>
+      <span
+        v-if="wireSide === 'response' && wireResponseFinishReason"
+        class="wire-finish-hint"
+      >
+        {{ t('inspector.profiler.wireFinishBadge', { reason: wireResponseFinishReason }) }}
+      </span>
 
-          <div class="equation-grid is-three">
-            <div class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaBasePrefix') }}</span>
-              <span class="eq-val">{{ formatTokens(baselinePrefixTokens) }}</span>
-            </div>
-            <div class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaInitialMessages') }}</span>
-              <span class="eq-val" :class="{ 'is-pos': baselineMessagesTokens > 0 }">
-                {{ baselineMessagesTokens > 0 ? `+${formatTokens(baselineMessagesTokens)}` : '0' }}
-              </span>
-            </div>
-            <div class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaCurrInput') }}</span>
-              <span class="eq-val is-strong">{{ formatTokens(detail.exchange.tokens.input) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <section v-if="filteredBaselineItems.length > 0" class="delta-section">
-          <div class="delta-sec-head is-added">
-            <span>{{ t('inspector.profiler.initialItemsTitle', { n: filteredBaselineItems.length }) }}</span>
-            <span class="delta-sec-sum">
-              +{{ formatTokens(filteredBaselineItems.reduce((s, i) => s + i.tokens, 0)) }}
-            </span>
-          </div>
-          <div class="delta-rows">
-            <button
-              v-for="(item, idx) in filteredBaselineItems"
-              :key="itemKey('init', item, idx)"
-              type="button"
-              class="delta-item-row"
-              :data-context-role="item.role"
-              @click="openDeltaItem(filteredBaselineItems, idx)"
-            >
-              <span class="role-dot" aria-hidden="true" />
-              <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
-              <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
-                <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
-                <span v-if="pres.primaryText" class="delta-title">{{ pres.primaryText }}</span>
-                <span v-if="pres.secondaryText" class="delta-sub">{{ pres.secondaryText }}</span>
-              </template>
-              <span class="delta-tokens">+{{ formatTokens(item.tokens) }}</span>
-            </button>
-          </div>
-        </section>
-
-        <div v-else-if="normalizedQuery && baselineConversationItems.length > 0" class="diag-empty">
-          <span>{{ t('inspector.noMatches') }}</span>
-          <button
-            type="button"
-            class="reset-filter-btn"
-            @click="emit('update:searchQuery', '')"
-          >
-            {{ t('inspector.clearFilter') }}
-          </button>
-        </div>
-
-        <div v-else class="diag-empty">
-          {{ t('inspector.profiler.noDeltaItems') }}
-        </div>
-      </template>
-
-      <template v-else>
-        <div class="diag-card equation-card">
-          <div class="equation-top">
-            <Badge
-              size="sm"
-              :variant="detail.delta.prefix_intact ? 'info' : 'success'"
-            >
-              {{
-                detail.delta.prefix_intact
-                  ? t('inspector.profiler.prefixPreserved')
-                  : `✂ ${t('inspector.profiler.prefixRewritten')}`
-              }}
-            </Badge>
-            <button
-              v-if="detail.delta.previous_seq !== undefined"
-              type="button"
-              class="prev-jump-btn"
-              @click="emit('jumpExchange', detail.delta.previous_exchange_id)"
-            >
-              {{ t('inspector.profiler.jumpToExchange', { seq: detail.delta.previous_seq }) }}
-            </button>
-          </div>
-
-          <div class="equation-grid">
-            <div class="eq-cell">
-              <span class="eq-label">
-                {{
-                  isCustomCompare
-                    ? t('inspector.profiler.deltaBaseInput')
-                    : t('inspector.profiler.deltaPrevInput')
-                }}
-              </span>
-              <span class="eq-val">{{ formatTokens(detail.delta.previous_input_tokens) }}</span>
-            </div>
-            <div v-if="isCustomCompare && compareStepSpan > 1" class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaStepSpan') }}</span>
-              <span class="eq-val">{{ t('inspector.profiler.deltaStepSpanVal', { n: compareStepSpan }) }}</span>
-            </div>
-            <div v-else class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaPrevOutput') }}</span>
-              <span class="eq-val">+{{ formatTokens(detail.delta.previous_output_tokens) }}</span>
-            </div>
-            <div class="eq-cell">
-              <span class="eq-label">{{ t('inspector.profiler.deltaNetChange') }}</span>
-              <span
-                class="eq-val"
-                :class="{
-                  'is-neg': detail.delta.net_delta_tokens < 0,
-                  'is-pos': detail.delta.net_delta_tokens > 0,
-                }"
-              >
-                {{ formatSignedTokens(detail.delta.net_delta_tokens) }}
-              </span>
-            </div>
-            <div class="eq-cell">
-              <span class="eq-label">
-                {{
-                  isCustomCompare
-                    ? t('inspector.profiler.deltaTargetInput')
-                    : t('inspector.profiler.deltaCurrInput')
-                }}
-              </span>
-              <span class="eq-val is-strong">{{ formatTokens(detail.delta.current_input_tokens) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="detail.exchange.cache_break && !isCustomCompare" class="diag-card cache-break-card">
-          <div class="cb-head">
-            <Icon name="warning" size="sm" class="cb-icon" />
-            <span>{{ cacheBreakSummaryText }}</span>
-            <span class="cb-reason">
-              · {{ t(`inspector.profiler.cacheBreakReason.${detail.exchange.cache_break.reason}`) }}
-            </span>
-          </div>
-        </div>
-
+      <div class="wire-bar-right">
         <div
-          v-if="
-            detail.delta.system_changed ||
-            detail.delta.tools_added.length > 0 ||
-            detail.delta.tools_removed.length > 0
-          "
-          class="diag-card schema-diff-card"
+          v-if="recordedCount > 0"
+          ref="stepPopoverWrapRef"
+          class="wire-step-popover-wrap"
         >
-          <div v-if="detail.delta.system_changed" class="schema-diff-row">
-            <Badge size="sm" variant="warning">
+          <button
+            v-if="focusedTurnId !== null && focusedTurnId !== undefined"
+            type="button"
+            class="wire-turn-filter-chip"
+            data-testid="wire-clear-turn-filter"
+            @click="emit('update:focusedTurnId', null)"
+          >
+            <span>
               {{
-                t('inspector.profiler.systemChangedBadge', {
-                  delta: formatSignedTokens(systemDeltaTokens),
+                t('inspector.profiler.wireTurnStepsChip', {
+                  turn: focusedTurnId,
+                  n: visibleStepRows.length,
                 })
               }}
-            </Badge>
-          </div>
-          <div v-if="detail.delta.tools_added.length > 0" class="schema-diff-row">
-            <span class="diff-label">{{ t('inspector.profiler.toolsAddedLabel') }}:</span>
-            <code
-              v-for="entry in detail.delta.tools_added"
-              :key="entry.name"
-              class="diff-chip is-added"
+            </span>
+            <Icon name="close" size="sm" />
+          </button>
+
+          <button
+            type="button"
+            class="wire-steps-toggle"
+            data-testid="wire-steps-toggle"
+            :class="{ 'is-open': stepsOpen }"
+            :aria-expanded="stepsOpen"
+            @click="stepsOpen = !stepsOpen"
+          >
+            <span
+              v-if="activeStepRow"
+              class="step-dot"
+              :data-tone="activeStepRow.statusTone"
+              aria-hidden="true"
+            />
+            <span class="wire-meta-seq">
+              {{ activeStepRow?.seqLabel ?? t('inspector.profiler.wireStepsTitle') }}
+            </span>
+            <span v-if="activeStepRow?.scopeLabel" class="wire-active-step-scope">
+              {{ activeStepRow.scopeLabel }}
+            </span>
+            <Icon
+              name="chevron-down"
+              size="sm"
+              class="wire-steps-caret"
+              :class="{ 'is-open': stepsOpen }"
+            />
+          </button>
+
+          <div v-if="stepsOpen" class="wire-steps-popover" role="listbox">
+            <button
+              v-for="row in visibleStepRows"
+              :key="row.ex.id"
+              type="button"
+              role="option"
+              class="wire-step-row"
+              data-testid="wire-step-row"
+              :data-exchange-id="row.ex.id"
+              :class="{ 'is-selected': row.ex.id === activeExchangeId }"
+              :aria-selected="row.ex.id === activeExchangeId"
+              @click="emit('selectExchange', row.ex.id)"
             >
-              +{{ entry.name }}
-            </code>
-          </div>
-          <div v-if="detail.delta.tools_removed.length > 0" class="schema-diff-row">
-            <span class="diff-label">{{ t('inspector.profiler.toolsRemovedLabel') }}:</span>
-            <code
-              v-for="entry in detail.delta.tools_removed"
-              :key="entry.name"
-              class="diff-chip is-removed"
-            >
-              −{{ entry.name }}
-            </code>
+              <span class="step-row-left">
+                <span class="step-dot" :data-tone="row.statusTone" aria-hidden="true" />
+                <span class="step-seq">{{ row.seqLabel }}</span>
+                <span v-if="row.scopeLabel" class="step-scope">{{ row.scopeLabel }}</span>
+                <span v-if="row.switchedModel" class="step-model-tag">{{ row.switchedModel }}</span>
+              </span>
+              <span
+                class="step-right-metrics"
+                :class="{ 'is-hoverable': row.hoverable }"
+                @mouseenter="openStepHover(row, $event)"
+                @mouseleave="closeStepHover"
+              >
+                <span class="step-metric-text">
+                  {{
+                    row.durationMs !== undefined
+                      ? `${row.inputText} · ${formatDurationMs(row.durationMs)}`
+                      : row.inputText
+                  }}
+                </span>
+              </span>
+            </button>
           </div>
         </div>
 
-        <section v-if="filteredAddedItems.length > 0" class="delta-section">
-          <div class="delta-sec-head is-added">
-            <span>+ {{ t('inspector.profiler.addedItemsTitle', { n: filteredAddedItems.length }) }}</span>
-            <span class="delta-sec-sum">
-              +{{ formatTokens(filteredAddedItems.reduce((s, i) => s + i.tokens, 0)) }}
-            </span>
-          </div>
-          <div class="delta-rows">
-            <button
-              v-for="(item, idx) in filteredAddedItems"
-              :key="itemKey('add', item, idx)"
-              type="button"
-              class="delta-item-row"
-              :data-context-role="item.role"
-              @click="openDeltaItem(filteredAddedItems, idx)"
-            >
-              <span class="role-dot" aria-hidden="true" />
-              <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
-              <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
-                <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
-                <span v-if="pres.primaryText" class="delta-title">{{ pres.primaryText }}</span>
-                <span v-if="pres.secondaryText" class="delta-sub">{{ pres.secondaryText }}</span>
-              </template>
-              <span class="delta-tokens">+{{ formatTokens(item.tokens) }}</span>
-            </button>
-          </div>
-        </section>
-
-        <section v-if="filteredRemovedItems.length > 0" class="delta-section">
-          <div class="delta-sec-head is-removed">
-            <span>− {{ t('inspector.profiler.removedItemsTitle', { n: filteredRemovedItems.length }) }}</span>
-            <span class="delta-sec-sum">
-              −{{ formatTokens(filteredRemovedItems.reduce((s, i) => s + i.tokens, 0)) }}
-            </span>
-          </div>
-          <div class="delta-rows">
-            <button
-              v-for="(item, idx) in filteredRemovedItems"
-              :key="itemKey('rem', item, idx)"
-              type="button"
-              class="delta-item-row is-removed-row"
-              :data-context-role="item.role"
-              @click="openDeltaItem(filteredRemovedItems, idx)"
-            >
-              <span class="role-dot" aria-hidden="true" />
-              <span class="delta-role">{{ t(`inspector.role.${item.role}`, item.role) }}</span>
-              <template v-for="pres in [deltaItemLabel(item)]" :key="item.id">
-                <code v-if="pres.codeLabel" class="delta-code">{{ pres.codeLabel }}</code>
-                <span v-if="pres.primaryText" class="delta-title">{{ pres.primaryText }}</span>
-                <span v-if="pres.secondaryText" class="delta-sub">{{ pres.secondaryText }}</span>
-              </template>
-              <span class="delta-tokens">−{{ formatTokens(item.tokens) }}</span>
-            </button>
-          </div>
-        </section>
-
-        <div
-          v-if="
-            normalizedQuery &&
-            filteredAddedItems.length === 0 &&
-            filteredRemovedItems.length === 0 &&
-            (detail.delta.added_items.length > 0 || detail.delta.removed_items.length > 0)
-          "
-          class="diag-empty"
-        >
-          <span>{{ t('inspector.noMatches') }}</span>
+        <div v-if="visibleStepRows.length > 1" class="wire-step-arrows">
           <button
             type="button"
-            class="reset-filter-btn"
-            @click="emit('update:searchQuery', '')"
+            class="wire-step-arrow"
+            :disabled="!canStepPrev"
+            :aria-label="t('inspector.profiler.prevRequest')"
+            @click="stepAdjacent(-1)"
           >
-            {{ t('inspector.clearFilter') }}
+            <Icon name="chevron-left" size="sm" />
+          </button>
+          <button
+            type="button"
+            class="wire-step-arrow"
+            :disabled="!canStepNext"
+            :aria-label="t('inspector.profiler.nextRequest')"
+            @click="stepAdjacent(1)"
+          >
+            <Icon name="chevron-right" size="sm" />
           </button>
         </div>
 
-        <div
-          v-else-if="
-            detail.delta.added_items.length === 0 &&
-            detail.delta.removed_items.length === 0 &&
-            !detail.delta.system_changed &&
-            detail.delta.tools_added.length === 0 &&
-            detail.delta.tools_removed.length === 0
-          "
-          class="diag-empty"
+        <IconButton
+          v-if="canCopyCurrentTab"
+          size="xs"
+          class="wire-copy-btn"
+          :class="{ 'is-copied': wireCopyState === 'copied' }"
+          :label="copyButtonLabel"
+          :tooltip="copyButtonLabel"
+          @click="copyActiveContent"
         >
-          {{ t('inspector.profiler.noDeltaItems') }}
-        </div>
-      </template>
+          <Icon :name="wireCopyState === 'copied' ? 'check' : 'copy'" size="sm" />
+        </IconButton>
+      </div>
+    </div>
+
+    <template v-if="wireSide === 'headers'">
+      <div v-if="!hasHeadersMatch" class="diag-empty">
+        <span>{{ t('inspector.noMatches') }}</span>
+        <button
+          type="button"
+          class="reset-filter-btn"
+          @click="emit('update:searchQuery', '')"
+        >
+          {{ t('inspector.clearFilter') }}
+        </button>
+      </div>
+      <div v-else class="devtools-headers">
+        <section v-if="filteredGeneralRows.length > 0" class="hdr-section">
+          <button
+            type="button"
+            class="hdr-section-head"
+            :aria-expanded="!collapsedSections.has('general')"
+            @click="toggleSection('general')"
+          >
+            <Icon
+              name="chevron-right"
+              size="sm"
+              class="hdr-chevron"
+              :class="{ 'is-open': !collapsedSections.has('general') }"
+            />
+            <span>{{ t('inspector.profiler.wireGeneralSection') }}</span>
+          </button>
+          <div v-if="!collapsedSections.has('general')" class="hdr-kv-list">
+            <div v-for="row in filteredGeneralRows" :key="row.key" class="hdr-kv-row">
+              <span class="hdr-key">
+                <template v-for="(seg, idx) in hl(row.key)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+              <span class="hdr-val" :class="{ 'is-mono': row.monoValue }">
+                <span
+                  v-if="row.key === t('inspector.profiler.wireFieldStatus')"
+                  class="step-dot is-inline-dot"
+                  :data-tone="statusDisplay.tone"
+                  aria-hidden="true"
+                />
+                <template v-for="(seg, idx) in hl(row.value)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="filteredResponseHeaderRows.length > 0" class="hdr-section">
+          <button
+            type="button"
+            class="hdr-section-head"
+            :aria-expanded="!collapsedSections.has('response')"
+            @click="toggleSection('response')"
+          >
+            <Icon
+              name="chevron-right"
+              size="sm"
+              class="hdr-chevron"
+              :class="{ 'is-open': !collapsedSections.has('response') }"
+            />
+            <span>{{ t('inspector.profiler.wireResponseHeadersSection') }}</span>
+            <span class="hdr-count">({{ responseHeaderRows.length }})</span>
+          </button>
+          <div v-if="!collapsedSections.has('response')" class="hdr-kv-list">
+            <div v-for="row in filteredResponseHeaderRows" :key="row.key" class="hdr-kv-row">
+              <span class="hdr-key is-mono">
+                <template v-for="(seg, idx) in hl(row.key)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+              <span class="hdr-val is-mono">
+                <template v-for="(seg, idx) in hl(row.value)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="filteredRequestHeaderRows.length > 0" class="hdr-section">
+          <button
+            type="button"
+            class="hdr-section-head"
+            :aria-expanded="!collapsedSections.has('request')"
+            @click="toggleSection('request')"
+          >
+            <Icon
+              name="chevron-right"
+              size="sm"
+              class="hdr-chevron"
+              :class="{ 'is-open': !collapsedSections.has('request') }"
+            />
+            <span>{{ t('inspector.profiler.wireRequestHeadersSection') }}</span>
+            <span class="hdr-count">({{ requestHeaderRows.length }})</span>
+          </button>
+          <div v-if="!collapsedSections.has('request')" class="hdr-kv-list">
+            <div v-for="row in filteredRequestHeaderRows" :key="row.key" class="hdr-kv-row">
+              <span class="hdr-key is-mono">
+                <template v-for="(seg, idx) in hl(row.key)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+              <span class="hdr-val is-mono">
+                <template v-for="(seg, idx) in hl(row.value)" :key="idx">
+                  <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
     </template>
 
     <template v-else>
-      <div
-        v-if="hasResponseMeta || wireFocusOptions.length > 1 || focusedWireValue"
-        class="wire-toolbar"
-      >
-        <SegmentedControl
-          v-if="hasResponseMeta"
-          v-model="wireSide"
-          size="xs"
-          :options="wireSideOptions"
-        />
-        <SegmentedControl
-          v-if="wireSide === 'request' && wireFocusOptions.length > 1"
-          v-model="wireFocus"
-          size="xs"
-          :options="wireFocusOptions"
-        />
-        <button
-          v-if="focusedWireValue"
-          type="button"
-          class="wire-copy-btn"
-          @click="copyWireJson"
-        >
-          <Icon :name="wireCopyState === 'copied' ? 'check' : 'copy'" size="sm" />
-          <span>{{ wireCopyState === 'copied' ? t('inspector.copied') : t('inspector.copyJson') }}</span>
-        </button>
-      </div>
-
       <div v-if="!filteredWireResult.hasPayload" class="diag-empty">
         <span>
           {{
@@ -764,7 +978,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
           {{ t('inspector.clearFilter') }}
         </button>
       </div>
-      <div v-else class="wire-tree-box">
+      <div v-else class="wire-tree-body">
         <JsonTree
           :value="filteredWireResult.value"
           :force-open="Boolean(normalizedQuery)"
@@ -773,6 +987,45 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
         />
       </div>
     </template>
+
+    <Teleport to="body">
+      <div
+        v-if="activeStepHoverCard"
+        ref="stepHoverRef"
+        class="step-hover-card"
+        :class="{ 'is-positioned': stepHoverPositioned }"
+        :style="stepHoverStyle"
+        role="tooltip"
+      >
+        <div class="step-tip-head">
+          <span class="step-tip-title-group">
+            <span class="step-tip-title">{{ activeStepHoverCard.title }}</span>
+            <span v-if="activeStepHoverCard.subTitle" class="step-tip-scope">
+              {{ activeStepHoverCard.subTitle }}
+            </span>
+          </span>
+          <span class="step-tip-tokens">{{ activeStepHoverCard.tokensText }}</span>
+        </div>
+
+        <div v-if="activeStepHoverCard.rows.length > 0" class="step-tip-rows">
+          <div v-for="r in activeStepHoverCard.rows" :key="r.label" class="step-tip-row">
+            <span class="step-tip-label">{{ r.label }}</span>
+            <span class="step-tip-val" :class="{ 'is-warn': r.warn }">
+              <span>{{ r.value }}</span>
+              <span v-if="r.subValue" class="step-tip-sub">{{ r.subValue }}</span>
+            </span>
+          </div>
+        </div>
+
+        <div
+          v-if="activeStepHoverCard.footerNote"
+          class="step-tip-footer"
+          :class="{ 'is-danger': activeStepHoverCard.footerTone === 'danger' }"
+        >
+          {{ activeStepHoverCard.footerNote }}
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -780,9 +1033,13 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 .diag-root {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
+  gap: 6px;
+  padding: 6px var(--space-3) max(var(--space-4), var(--pfc-host-h, 0px));
   min-width: 0;
+}
+
+.diag-root.is-dual {
+  padding-inline: var(--space-4);
 }
 
 .diag-root button:focus,
@@ -790,336 +1047,431 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
   outline: none;
 }
 
-.wire-copy-btn:focus-visible,
-.reset-filter-btn:focus-visible,
-.compare-reset-btn:focus-visible,
-.prev-jump-btn:focus-visible,
-.delta-item-row:focus-visible {
-  box-shadow: var(--p-focus-ring);
+.wire-side-btn:focus-visible,
+.wire-steps-toggle:focus-visible,
+.wire-step-row:focus-visible,
+.wire-step-arrow:focus-visible,
+.wire-turn-filter-chip:focus-visible,
+.hdr-section-head:focus-visible,
+.reset-filter-btn:focus-visible {
+  box-shadow: inset var(--p-focus-ring);
 }
 
-.diag-card {
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-  padding: var(--space-3);
+.ctx-hl {
+  background: var(--color-search-match);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
 }
 
-.delta-compare-bar {
+.wire-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
+  gap: 6px;
+  min-height: 26px;
+  padding-bottom: 5px;
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
+  min-width: 0;
 }
 
-.compare-pickers {
-  display: flex;
+.wire-side-switch {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.compare-field-label {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  font-weight: var(--weight-medium);
-}
-
-.compare-select {
-  width: auto;
-  min-width: 0;
-  max-width: 184px;
-  flex: 0 1 auto;
-  height: 24px;
-}
-
-.compare-select :deep(.ui-select__trigger) {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-xs);
-  border-color: var(--color-line);
-  background: var(--color-bg);
-  font-size: 11.5px;
-  font-weight: var(--weight-medium);
-}
-
-.compare-arrow {
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.compare-reset-btn {
+  gap: 2px;
   flex: none;
+}
+
+.wire-side-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
   height: 22px;
-  padding: 0 var(--space-2);
-  border: var(--p-hairline) solid var(--color-accent-bd);
-  border-radius: var(--radius-full);
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  font-size: 11px;
-  font-family: var(--font-ui);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.compare-reset-btn:hover {
-  opacity: 0.88;
-}
-
-.compare-hint {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--color-text-faint);
-}
-
-.equation-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.equation-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.prev-jump-btn {
-  padding: var(--space-05) var(--space-2);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-1);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-family: var(--font-ui);
-  cursor: pointer;
-}
-
-.prev-jump-btn:hover {
-  color: var(--color-text);
-  border-color: var(--color-line-strong);
-}
-
-.equation-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-1-5);
-}
-
-.equation-grid.is-three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.eq-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-05);
-  padding: var(--space-1-5) var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--color-fill-1);
-}
-
-.eq-label {
-  font-size: 10.5px;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.eq-val {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-
-.eq-val.is-strong {
-  font-weight: var(--weight-section-label);
-}
-
-.eq-val.is-neg {
-  color: var(--color-success);
-}
-
-.eq-val.is-pos {
-  color: var(--color-accent);
-}
-
-.cache-break-card {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-bd);
-  padding: var(--space-2) var(--space-3);
-}
-
-.cb-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-
-.cb-icon {
-  flex: none;
-  color: var(--color-warning);
-}
-
-.cb-reason {
-  font-weight: var(--weight-regular);
-  font-size: 11px;
-  color: var(--color-text-muted);
-}
-
-.schema-diff-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.schema-diff-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  font-size: 11px;
-}
-
-.diff-label {
-  color: var(--color-text-muted);
-}
-
-.diff-chip {
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-xs);
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.diff-chip.is-added {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-
-.diff-chip.is-removed {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-
-.delta-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.delta-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-
-.delta-sec-head.is-added {
-  color: var(--color-text);
-}
-
-.delta-sec-head.is-removed {
-  color: var(--color-success);
-}
-
-.delta-sec-sum {
-  font-family: var(--font-ui);
-}
-
-.delta-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  padding: var(--space-1);
-  background: var(--color-bg);
-}
-
-.delta-item-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: 28px;
-  padding: var(--space-1) var(--space-2);
+  padding: 0 6px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: var(--weight-regular);
+  line-height: 1;
   cursor: pointer;
-  text-align: left;
-  min-width: 0;
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 
-.delta-item-row:hover {
+.wire-side-btn.is-first {
+  margin-left: -6px;
+}
+
+.wire-side-btn:hover {
+  color: var(--color-text);
   background: var(--color-hover);
 }
 
-.is-removed-row .delta-title {
-  color: var(--color-text-muted);
-}
-
-.role-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-context-segment);
-  background: var(--context-color, var(--color-text-faint));
-}
-
-.delta-role {
-  flex: none;
-  font-size: 11px;
-  color: var(--color-text-faint);
-}
-
-.delta-code {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+.wire-side-btn.is-active {
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
   color: var(--color-text);
+  font-weight: var(--weight-medium);
 }
 
-.delta-title,
-.delta-sub {
-  flex: 1;
-  min-width: 0;
+.wire-finish-hint {
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.wire-bar-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wire-step-popover-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wire-steps-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 5px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.wire-steps-toggle:hover,
+.wire-steps-toggle.is-open {
+  background: var(--color-hover);
+}
+
+.wire-meta-seq {
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
   white-space: nowrap;
 }
 
-.delta-sub {
+.wire-active-step-scope {
   color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wire-steps-caret {
+  flex: none;
+  color: var(--color-text-faint);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.wire-steps-caret.is-open {
+  transform: rotate(180deg);
+  color: var(--color-text-muted);
+}
+
+.wire-turn-filter-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 5px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wire-steps-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: var(--z-tooltip);
+  width: 268px;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.wire-step-row {
+  appearance: none;
+  width: 100%;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 3px 7px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.wire-step-row:hover {
+  background: var(--color-hover);
+}
+
+.wire-step-row.is-selected {
+  background: var(--color-accent-soft);
+}
+
+.step-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.step-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-success);
+}
+
+.step-dot[data-tone="warn"] {
+  background: var(--color-warning);
+}
+
+.step-dot[data-tone="danger"] {
+  background: var(--color-danger);
+}
+
+.step-dot[data-tone="live"] {
+  background: var(--color-accent);
+}
+
+.step-dot[data-tone="preview"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.25px var(--color-text-faint);
+}
+
+.step-dot.is-inline-dot {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.step-seq {
+  flex: none;
+  min-width: 22px;
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+}
+
+.wire-step-row.is-selected .step-seq {
+  color: var(--color-accent);
+}
+
+.step-scope {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.step-model-tag {
+  font-size: 10.5px;
+  color: var(--color-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-right-metrics {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.step-right-metrics.is-hoverable .step-metric-text {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 2.5px;
+  text-decoration-thickness: 1px;
+}
+
+.step-right-metrics.is-hoverable:hover .step-metric-text {
+  text-decoration-color: currentColor;
+  color: var(--color-text);
+}
+
+.wire-step-arrows {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.wire-step-arrow {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.wire-step-arrow:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.wire-step-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.wire-copy-btn.is-copied {
+  color: var(--color-success);
+}
+
+.devtools-headers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hdr-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line, var(--color-subtle));
+}
+
+.hdr-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.hdr-section-head {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: var(--weight-section-label);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.hdr-section-head:hover {
+  background: var(--color-hover);
+}
+
+.hdr-chevron {
+  flex: none;
+  margin-left: -2px;
+  color: var(--color-text-faint);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.hdr-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.hdr-count {
+  font-size: 10.5px;
+  font-weight: var(--weight-regular);
+  color: var(--color-text-faint);
+}
+
+.hdr-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0 2px 14px;
+}
+
+.hdr-kv-row {
+  display: grid;
+  grid-template-columns: minmax(104px, 140px) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.hdr-key {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.hdr-val {
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.hdr-key.is-mono,
+.hdr-val.is-mono {
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 
-.delta-tokens {
-  margin-left: auto;
-  flex: none;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--color-text-muted);
+.wire-tree-body {
+  margin-inline: calc(var(--space-2) * -1);
+  overflow-x: auto;
 }
 
 .diag-empty {
@@ -1134,54 +1486,134 @@ onBeforeUnmount(() => clearTimeout(copyTimer));
 }
 
 .reset-filter-btn {
-  height: 24px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-bg);
-  color: var(--color-text);
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: 11px;
   cursor: pointer;
 }
 
 .reset-filter-btn:hover {
-  background: var(--color-fill-1);
-}
-
-.wire-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  flex-wrap: wrap;
-}
-
-.wire-copy-btn {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 24px;
-  padding: 0 var(--space-2);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-family: var(--font-ui);
-  cursor: pointer;
-}
-
-.wire-copy-btn:hover {
   color: var(--color-text);
-  background: var(--color-hover);
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
 }
 
-.wire-tree-box {
-  border: var(--p-hairline) solid var(--color-line);
+.step-hover-card {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  width: max-content;
+  min-width: 196px;
+  max-width: 296px;
+  padding: 8px 10px;
   border-radius: var(--radius-md);
-  background: var(--color-bg);
-  padding: var(--space-2);
-  overflow-x: auto;
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-ui);
+  font-variant-numeric: proportional-nums;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.step-hover-card.is-positioned {
+  opacity: 1;
+}
+
+.step-tip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 11.5px;
+}
+
+.step-tip-title-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.step-tip-title {
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.step-tip-scope {
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+  white-space: nowrap;
+}
+
+.step-tip-tokens {
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.step-tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+
+.step-tip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 11px;
+}
+
+.step-tip-label {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.step-tip-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.step-tip-val.is-warn {
+  color: var(--color-warning);
+}
+
+.step-tip-sub {
+  font-size: 10.5px;
+  font-weight: var(--weight-regular);
+  color: var(--color-text-faint);
+}
+
+.step-tip-footer {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: var(--p-hairline) solid var(--color-line);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  color: var(--color-warning);
+  max-width: 270px;
+  overflow-wrap: anywhere;
+}
+
+.step-tip-footer.is-danger {
+  color: var(--color-danger);
 }
 </style>

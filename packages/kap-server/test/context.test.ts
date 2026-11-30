@@ -750,6 +750,13 @@ describe('context routes on restored sessions and dynamic tools', () => {
       attempt: 1,
       startedAt: 4000,
       request: {
+        endpoint: {
+          baseUrl: 'https://api.example.test/v1',
+          headers: {
+            Authorization: 'Bearer YOUR_API_KEY',
+            'X-Client-App': 'kimi-inspector-test',
+          },
+        },
         model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
         protocol: fakeProtocol,
         profile: { systemPrompt: '# Identity\nYou are Kimi Code.', tools },
@@ -759,6 +766,12 @@ describe('context routes on restored sessions and dynamic tools', () => {
     exchangeLog.completeAttempt(req3Id, {
       type: 'done',
       message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Done!' }], toolCalls: [] } as never,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'x-request-id': 'req_trace_3',
+        'x-ratelimit-remaining-tokens': '98000',
+        'set-cookie': 'sid=YOUR_API_KEY',
+      },
       usage: { inputCacheRead: 900, inputCacheCreation: 0, inputOther: 200, output: 40 },
       finish: { finishReason: 'completed', rawFinishReason: 'stop' },
       requestId: 'req_trace_3',
@@ -803,6 +816,25 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(postCompactDetail.delta?.prefix_intact).toBe(false);
     expect(postCompactDetail.delta?.net_delta_tokens).toBe(-1320);
     expect(postCompactDetail.delta?.removed_items.length).toBeGreaterThanOrEqual(3);
+    expect(postCompactDetail.http).toEqual({
+      method: 'POST',
+      url: 'https://api.example.test/v1/chat/completions',
+      status_code: 200,
+      status_text: 'OK',
+      headers_captured: true,
+      request_headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        authorization: 'Bearer ••••••••',
+        'x-client-app': 'kimi-inspector-test',
+      },
+      response_headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'x-request-id': 'req_trace_3',
+        'x-ratelimit-remaining-tokens': '98000',
+        'set-cookie': '••••••••',
+      },
+    });
 
     const missing = await getEnvelope<null>(`/api/v1/sessions/${sid}/context/exchanges/req-999`);
     expect(missing.code).toBe(ErrorCode.MESSAGE_NOT_FOUND);

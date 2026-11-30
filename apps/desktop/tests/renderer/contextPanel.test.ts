@@ -390,6 +390,7 @@ const activity = ref('idle');
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   Element.prototype.scrollIntoView = vi.fn();
   status.value = { ctxUsed: 42_300, ctxMax: 256_000, modelId: 'kimi-k2.5' };
   activity.value = 'idle';
@@ -454,14 +455,30 @@ function clickMainTab(root: HTMLElement, labelIncludes: string): void {
 }
 
 function clickSegment(scope: ParentNode, labelIncludes: string): void {
-  const buttons = [...scope.querySelectorAll<HTMLButtonElement>('.ui-seg [role="tab"]')];
+  const buttons = [
+    ...scope.querySelectorAll<HTMLButtonElement>(
+      '.ui-seg [role="tab"], .wire-side-switch [role="tab"], .dlg-mode-switch [role="tab"]',
+    ),
+  ];
   const match = buttons.find((b) => b.textContent?.includes(labelIncludes));
   if (!match) throw new Error(`Segment containing "${labelIncludes}" not found`);
   match.click();
 }
 
+async function openTocPopover(root: HTMLElement): Promise<HTMLElement> {
+  const trigger = root.querySelector<HTMLButtonElement>('[data-testid="toc-popover-trigger"]');
+  if (!trigger) throw new Error('TOC popover trigger not found');
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    trigger.click();
+    await settle();
+  }
+  const card = root.querySelector<HTMLElement>('.toc-popover-card');
+  if (!card) throw new Error('TOC popover card did not open');
+  return card;
+}
+
 describe('ContextPanel HTTP Exchange Profiler', () => {
-  it('renders clean window capacity bar without global model pill and shows lightweight model on assistant items', async () => {
+  it('renders clean window capacity bar without model clutter, two-tab switch bar, and Collapse/Expand All chapter control', async () => {
     const root = await mountPanel(400);
 
     expect(mocks.getSessionContextExchanges).toHaveBeenCalledWith('s1', undefined, undefined);
@@ -470,23 +487,47 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const headline = root.querySelector('.headline-numbers')!;
     expect(headline.textContent).toContain('41.3k');
     expect(headline.textContent).toContain('16.5%');
-    expect(headline.textContent).not.toContain('Kimi K2.5');
-    expect(headline.textContent).toContain('上下文用量');
+    expect(root.querySelector('[data-testid="context-current-model"]')).toBeNull();
+    expect(headline.textContent).not.toContain('上下文用量');
     expect(headline.textContent).not.toContain('剩 ');
+    expect(root.querySelector('.primary-usage')?.getAttribute('aria-label')).toBe('上下文用量');
+    expect(root.querySelector('.primary-usage .usage-meter')).toBeNull();
+    expect(root.querySelector('.zoom-header-meta .area-legend-marker')).toBeNull();
 
-    const seqModel = root.querySelector('.row-model');
-    expect(seqModel?.textContent).toBe('Kimi K2.5');
+    expect(root.querySelector('.chapters-host .row-model')).toBeNull();
 
     const allToolbarTabs = [...root.querySelectorAll('.detail-switch-bar [role="tab"]')].map((el) =>
       el.textContent?.trim(),
     );
-    expect(allToolbarTabs).toEqual(['上下文构成', '变更对比', '原始报文']);
+    expect(allToolbarTabs).toEqual(['上下文构成', '原始报文']);
+    expect(root.querySelector('.detail-switch-bar .ui-seg')).toBeNull();
+    expect(root.querySelectorAll('.detail-switch-bar .underline-tab').length).toBe(2);
+
+    const foldAllBtn = root.querySelector<HTMLButtonElement>('[data-testid="toggle-all-chapters"]')!;
+    expect(foldAllBtn).toBeTruthy();
+    expect(foldAllBtn.getAttribute('aria-label')).toBe('收起全部');
+    foldAllBtn.click();
+    await settle();
+    expect(foldAllBtn.getAttribute('aria-label')).toBe('展开全部');
+    const chapterHeads = [...root.querySelectorAll<HTMLButtonElement>('.chapter-head')];
+    expect(chapterHeads.length).toBeGreaterThan(1);
+    expect(chapterHeads.every((h) => h.getAttribute('aria-expanded') === 'false')).toBe(true);
+    expect(root.querySelector('.chapter-model')?.textContent?.trim()).toBe('Kimi K2.5');
+    foldAllBtn.click();
+    await settle();
+    expect(chapterHeads.every((h) => h.getAttribute('aria-expanded') === 'true')).toBe(true);
+
+    const searchLabel = root.querySelector<HTMLLabelElement>('.detail-switch-bar .ctx-search')!;
+    expect(searchLabel.classList.contains('is-active')).toBe(false);
+    searchLabel.click();
+    expect(document.activeElement).toBe(searchLabel.querySelector('.ctx-search-input'));
     expect(root.querySelector('.delta-filter-btn')).toBeNull();
 
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(bars.length).toBe(3);
+    const popCard1 = await openTocPopover(root);
+    const reqChips1 = popCard1.querySelectorAll<HTMLButtonElement>('.toc-req-chip');
+    expect(reqChips1.length).toBe(3);
 
-    bars[0]!.click();
+    popCard1.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
     await settle();
     expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'req-1', undefined, undefined);
     expect(root.textContent).toContain('84.3k');
@@ -494,7 +535,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('.zoom-req-title')).toBeNull();
     expect(root.querySelector('.primary-usage .ui-tip')).toBeNull();
 
-    bars[0]!.click();
+    const popCard2 = await openTocPopover(root);
+    popCard2.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
     await settle();
     expect(root.textContent).toContain('41.3k');
     expect(root.querySelector('.aux-pill')).toBeNull();
@@ -532,9 +574,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(document.body.querySelector('.ui-dialog')).toBeNull();
 
     const sysChip = root.querySelector<HTMLButtonElement>('.role-chip[data-role-chip="system"]')!;
+    expect(root.querySelector('.role-chip[data-role-chip="all"]')).toBeNull();
     sysChip.click();
     await settle();
     expect(sysChip.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('.role-chip[data-role-chip="all"]')).toBeTruthy();
     expect(root.textContent).toContain('Communicating with the user');
 
     const defSeg = root.querySelector<HTMLButtonElement>('.comp-seg[data-context-role="definition"]')!;
@@ -565,7 +609,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     defSeg.click();
     await settle();
-    expect(root.querySelector('.role-chip[data-role-chip="all"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(defSeg.getAttribute('aria-pressed')).toBe('false');
+    expect(root.querySelector('.role-chip[data-role-chip="all"]')).toBeNull();
   });
 
   it('supports inline compaction inspection, file/command search, and inline switch to raw wire JSON view', async () => {
@@ -601,6 +646,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     clickMainTab(root, '原始报文');
     await settle();
+    expect(root.textContent).toContain('200 OK');
+    clickSegment(root, 'Request');
+    await settle();
     expect(root.textContent).toContain('max_tokens');
 
     const wireSearch = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
@@ -614,7 +662,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     wireSearch.dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
 
-    clickSegment(root, '响应');
+    clickSegment(root, 'Response');
     await settle();
     expect(root.textContent).toContain('req_xyz_002');
   });
@@ -645,8 +693,10 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     await sessionInfoStore().refresh('s1');
     await settle();
     expect(root.querySelector('.ui-empty')).toBeNull();
-    expect(root.querySelector('.timeline-card')).toBeTruthy();
-    expect(root.querySelectorAll('.waterfall-col').length).toBe(3);
+    expect(root.querySelector('.timeline-card')).toBeNull();
+    expect(root.querySelector('[data-testid="toc-popover-trigger"]')).toBeTruthy();
+    const popCard = await openTocPopover(root);
+    expect(popCard.querySelectorAll('.toc-req-chip').length).toBe(3);
 
     cleanupMount();
     mocks.getSessionContextItems.mockClear();
@@ -764,11 +814,10 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('.dual-workbench')).toBeTruthy();
     expect(root.textContent).toContain('工具定义');
     expect(root.textContent).toContain('上下文已压缩');
-    expect(root.textContent).toContain('压缩/改写');
-
-    const rightTabs = [...root.querySelectorAll<HTMLButtonElement>('.dual-right [role="tab"]')];
-    expect(rightTabs.map((b) => b.textContent?.trim())).toEqual(['变更对比', '原始报文']);
-    rightTabs.find((b) => b.textContent?.trim() === '原始报文')!.click();
+    expect(root.querySelector('.dual-right .dual-col-label')?.textContent?.trim()).toBe('原始报文');
+    expect(root.querySelector('.dual-right .ui-seg')).toBeNull();
+    expect(root.textContent).toContain('200 OK');
+    clickSegment(root.querySelector('.dual-right')!, 'Request');
     await settle();
     expect(root.textContent).toContain('max_tokens');
 
@@ -912,10 +961,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const overviewHead = detailHost.querySelector('.context-overview-head')!;
     expect(root.querySelector('.timeline-top-band')).toBeNull();
     expect(detailHost.firstElementChild).toBe(overviewHead);
-    expect(overviewHead.querySelector('.zoom-header')?.textContent).toContain('上下文用量');
+    expect(overviewHead.querySelector('.zoom-header')?.textContent).toContain('10.8k');
+    expect(overviewHead.querySelector('.zoom-header')?.textContent).not.toContain('上下文用量');
     expect(overviewHead.querySelector('.zoom-header')?.textContent).not.toContain('共 3 次请求');
     expect(overviewHead.querySelector('.trend-count')).toBeNull();
-    expect(overviewHead.querySelector('.timeline-card')).toBeTruthy();
+    expect(overviewHead.querySelector('.timeline-card')).toBeNull();
     expect(overviewHead.querySelector('.composition-bar')).toBeTruthy();
     expect(detailHost.querySelector('.profiler-tabs')).toBeTruthy();
     expect(root.querySelector('.selected-zoom-card')).toBeNull();
@@ -927,54 +977,37 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(zoomHeader.firstElementChild?.classList.contains('primary-usage')).toBe(true);
     expect(zoomHeader.querySelector('.zoom-identity')).toBeNull();
 
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(bars.length).toBe(4);
-    expect(root.querySelector('svg.area-plot-svg')).toBeTruthy();
-    const wfCols = [...root.querySelectorAll<SVGGElement>('.waterfall-col')];
-    expect(wfCols.length).toBe(4);
-    expect(wfCols[0]!.querySelector('.wf-delta.is-init')).toBeTruthy();
-    expect(root.querySelectorAll('.wf-bridge').length).toBe(3);
-    expect(wfCols[3]!.querySelector('.wf-delta.is-preview')).toBeTruthy();
-
-    const yTicks = [...root.querySelectorAll<HTMLElement>('.chart-y-axis .y-axis-tick')];
-    expect(yTicks.length).toBeGreaterThanOrEqual(3);
-    expect(yTicks.at(-1)!.textContent?.trim()).toBe('0');
-
     const toolChip = detailHost.querySelector<HTMLButtonElement>('.role-chip[data-role-chip="tool"]')!;
     toolChip.click();
     await settle();
-    expect(root.querySelector('.wf-role-seg[data-context-role="tool"]')?.classList.contains('is-visible')).toBe(true);
-    expect(root.querySelector('.wf-role-seg[data-context-role="system"]')?.classList.contains('is-dim')).toBe(true);
+    expect(root.querySelector('.comp-seg[data-context-role="system"]')?.classList.contains('is-dim')).toBe(true);
     detailHost.querySelector<HTMLButtonElement>('.role-chip[data-role-chip="all"]')!.click();
     await settle();
 
-    const firstTopY = Math.min(
-      Number.parseFloat(wfCols[0]!.querySelector('.wf-delta')!.getAttribute('y') || '0'),
-      Number.parseFloat(wfCols[0]!.querySelector('.wf-base')?.getAttribute('y') || '999'),
-    );
-    const thirdTopY = Math.min(
-      Number.parseFloat(wfCols[2]!.querySelector('.wf-delta')!.getAttribute('y') || '0'),
-      Number.parseFloat(wfCols[2]!.querySelector('.wf-base')?.getAttribute('y') || '999'),
-    );
-    expect(firstTopY).toBeGreaterThan(thirdTopY);
-
-    bars[0]!.click();
+    let popCard = await openTocPopover(root);
+    expect(popCard.querySelectorAll('.toc-req-chip').length).toBe(4);
+    popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
     await settle();
-    expect(bars[0]!.getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('.zoom-req-title')).toBeNull();
     expect(root.querySelector('.live-pill-btn')).toBeNull();
 
-    bars[0]!.click();
+    popCard = await openTocPopover(root);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-1"]')?.getAttribute('aria-pressed')).toBe('true');
+    popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
     await settle();
-    expect(bars[0]!.getAttribute('aria-pressed')).toBe('false');
-    expect(bars[2]!.getAttribute('aria-pressed')).toBe('true');
 
-    bars[3]!.click();
+    popCard = await openTocPopover(root);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-1"]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-3"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
-    expect(bars[3]!.getAttribute('aria-pressed')).toBe('true');
-    bars[3]!.click();
+    popCard = await openTocPopover(root);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="next"]')?.getAttribute('aria-pressed')).toBe('true');
+    popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
-    expect(bars[2]!.getAttribute('aria-pressed')).toBe('true');
+    popCard = await openTocPopover(root);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-3"]')?.getAttribute('aria-pressed')).toBe('true');
 
     expect(overviewHead.querySelector('[role="switch"]')).toBeNull();
     expect(root.querySelector('.cache-legend-row')).toBeNull();
@@ -982,57 +1015,21 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('[data-cache-kind]')).toBeNull();
   });
 
-  it('scrolls timeline bar layout horizontally on wheel without changing selected request and steps via keyboard arrows', async () => {
-    const root = await mountPanel(440);
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(bars.length).toBe(3);
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
-    expect(root.querySelector('.cache-legend-row')).toBeNull();
-
-    const trendBars = root.querySelector<HTMLElement>('.trend-bars')!;
-    Object.defineProperty(trendBars, 'clientWidth', { value: 300, configurable: true });
-    Object.defineProperty(trendBars, 'scrollWidth', { value: 960, configurable: true });
-    trendBars.scrollLeft = 100;
-
-    trendBars.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 120, deltaY: 0 }));
-    await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
-
-    trendBars.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 0, deltaY: 80 }));
-    await settle();
-    expect(trendBars.scrollLeft).toBe(180);
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
-
-    trendBars.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
-    await settle();
-    expect(bars[2]!.classList.contains('is-selected')).toBe(true);
-
-    trendBars.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }));
-    await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
-
-    trendBars.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }));
-    await settle();
-    expect(bars[0]!.classList.contains('is-selected')).toBe(true);
-  });
-
-  it('keeps selected request card stable while hovering bars, renders structured Turn/Step + user/reply hover card, and adapts bar ticks from sparse to 43-turn dense sessions', async () => {
+  it('keeps selected request card stable while hovering TOC request chips, renders structured Turn/Step + user/reply hover card, and scales cleanly to 43-step dense sessions', async () => {
     const sparseRoot = await mountPanel(420);
-    expect(sparseRoot.querySelector('.trend-bars')?.classList.contains('is-sparse')).toBe(true);
     expect(sparseRoot.querySelector('.zoom-req-title')).toBeNull();
 
-    const sparseBars = sparseRoot.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect([...sparseBars].every((b) => !b.querySelector('.bar-tick')!.classList.contains('is-tick-hidden'))).toBe(true);
-
-    sparseBars[0]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    const sparsePop = await openTocPopover(sparseRoot);
+    const req1Chip = sparsePop.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!;
+    req1Chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
     await settle();
     expect(sparseRoot.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
     const sparseHoverCard = document.body.querySelector('.bar-hover-card');
     expect(sparseHoverCard?.querySelector('.bar-tip-title')?.textContent).toBe('请求 #1 · Turn 1');
 
-    sparseBars[0]!.click();
+    req1Chip.click();
     await settle();
-    expect(sparseBars[0]!.getAttribute('aria-label')).toBe('请求 #1 · Turn 1');
+    expect(req1Chip.getAttribute('aria-label')).toBe('请求 #1 · Turn 1');
     expect(sparseRoot.querySelector('.headline-numbers .usage-used')?.textContent).toBe('84.3k');
 
     app?.unmount();
@@ -1106,25 +1103,17 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     });
 
     const denseRoot = await mountPanel(860);
-    expect(denseRoot.querySelector('.trend-bars')?.classList.contains('is-dense')).toBe(true);
     expect(denseRoot.querySelector('.headline-numbers')?.textContent).not.toContain('+289');
     expect(denseRoot.querySelector('.exchange-brief-card')).toBeNull();
     expect(denseRoot.querySelector('.is-turn-start')).toBeNull();
 
-    const denseBars = denseRoot.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(denseBars.length).toBe(44);
+    let densePop = await openTocPopover(denseRoot);
+    const denseChips = densePop.querySelectorAll<HTMLButtonElement>('.toc-req-chip');
+    expect(denseChips.length).toBe(44);
 
-    const visibleTickLabelsBefore = [...denseBars]
-      .map((b) => b.querySelector('.bar-tick')!)
-      .filter((tick) => !tick.classList.contains('is-tick-hidden'))
-      .map((tick) => tick.textContent?.trim());
-    expect(visibleTickLabelsBefore.length).toBeLessThan(15);
-    expect(visibleTickLabelsBefore).toContain('#1');
-    expect(visibleTickLabelsBefore).not.toContain('#23');
-
-    denseBars[22]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    const chip23 = densePop.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-23"]')!;
+    chip23.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
     await settle();
-    expect(denseBars[22]!.querySelector('.bar-tick')!.classList.contains('is-tick-hidden')).toBe(false);
     const hoverCard = document.body.querySelector('.bar-hover-card')!;
     expect(hoverCard).toBeTruthy();
     expect(hoverCard.querySelector('.bar-tip-title')?.textContent).toBe('请求 #23 · Turn 5 · Step 3');
@@ -1135,54 +1124,57 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(hoverCard.textContent).not.toContain('拿到结果');
     expect(hoverCard.textContent).not.toContain('printf');
 
-    denseBars[22]!.click();
+    chip23.click();
     await settle();
-    expect(denseBars[22]!.classList.contains('is-selected')).toBe(true);
-    expect(denseBars[22]!.getAttribute('aria-label')).toBe('请求 #23 · Turn 5 · Step 3');
+    expect(chip23.getAttribute('aria-label')).toBe('请求 #23 · Turn 5 · Step 3');
     expect(denseRoot.querySelector('.live-pill-btn')).toBeNull();
     expect(denseRoot.querySelector('.zoom-req-title')).toBeNull();
 
-    denseBars[22]!.click();
+    densePop = await openTocPopover(denseRoot);
+    expect(densePop.querySelector('.toc-req-chip[data-exchange-id="req-23"]')?.classList.contains('is-selected')).toBe(true);
+    densePop.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-23"]')!.click();
     await settle();
-    expect(denseBars[22]!.classList.contains('is-selected')).toBe(false);
-    expect(denseBars[42]!.classList.contains('is-selected')).toBe(true);
 
-    denseBars[43]!.click();
+    densePop = await openTocPopover(denseRoot);
+    expect(densePop.querySelector('.toc-req-chip[data-exchange-id="req-23"]')?.classList.contains('is-selected')).toBe(false);
+    expect(densePop.querySelector('.toc-req-chip[data-exchange-id="req-43"]')?.classList.contains('is-selected')).toBe(true);
+
+    densePop.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
-    expect(denseBars[43]!.classList.contains('is-selected')).toBe(true);
-    denseBars[43]!.click();
+    densePop = await openTocPopover(denseRoot);
+    expect(densePop.querySelector('.toc-req-chip[data-exchange-id="next"]')?.classList.contains('is-selected')).toBe(true);
+    densePop.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
-    expect(denseBars[42]!.classList.contains('is-selected')).toBe(true);
+    densePop = await openTocPopover(denseRoot);
+    expect(densePop.querySelector('.toc-req-chip[data-exchange-id="req-43"]')?.classList.contains('is-selected')).toBe(true);
   });
 
   it('steps requests with ArrowLeft and ArrowRight anywhere in the panel while yielding to inputs, editors, and external controls', async () => {
     const root = await mountPanel(420);
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(bars.length).toBe(3);
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }));
     await settle();
-    expect(bars[0]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('[data-testid="toc-popover-trigger"] .toc-trigger-val')?.textContent).toBe('#1');
     expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('84.3k');
 
-    const roleChip = root.querySelector<HTMLButtonElement>('.role-chip[data-role-chip="all"]')!;
+    const roleChip = root.querySelector<HTMLButtonElement>('.role-chip[data-role-chip="system"]')!;
     roleChip.focus();
     roleChip.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
     await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
     expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
 
-    bars[1]!.focus();
-    bars[1]!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
+    const tocTrigger = root.querySelector<HTMLButtonElement>('[data-testid="toc-popover-trigger"]')!;
+    tocTrigger.focus();
+    tocTrigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
     await settle();
-    expect(bars[2]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('[data-testid="toc-popover-trigger"] .toc-trigger-val')?.textContent).toBe('当前');
 
     const searchInput = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
     searchInput.focus();
     searchInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }));
     await settle();
-    expect(bars[2]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('[data-testid="toc-popover-trigger"] .toc-trigger-val')?.textContent).toBe('当前');
 
     searchInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }));
     await settle();
@@ -1190,7 +1182,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }));
     await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
 
     const externalComposer = document.createElement('div');
     externalComposer.setAttribute('contenteditable', 'true');
@@ -1201,7 +1193,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }),
     );
     await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
     externalComposer.remove();
 
     const externalTabBtn = document.createElement('button');
@@ -1212,98 +1204,107 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }),
     );
     await settle();
-    expect(bars[1]!.classList.contains('is-selected')).toBe(true);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
     externalTabBtn.remove();
   });
 
-  it('diffs adjacent requests by default, supports Shift+click arbitrary two-request diff, filters diff items, and marks cache breaks on timeline bars', async () => {
-    const fixture = buildFixtureExchanges();
-    const req1WithBreak = {
-      ...fixture.list.exchanges[0]!,
-      cache_break: {
-        reason: 'tools_changed' as const,
-        prev_cache_read: 90_000,
-        curr_cache_read: 20_000,
-      },
-    };
-    mocks.getSessionContextExchanges.mockResolvedValue({
-      ...fixture.list,
-      exchanges: [req1WithBreak, fixture.list.exchanges[1]!, fixture.list.exchanges[2]!],
-    });
-    mocks.getSessionContextExchangeDetail.mockImplementation(
-      async (_sid: string, exchangeId: string) =>
-        exchangeId === 'req-1'
-          ? { ...fixture.details['req-1']!, exchange: req1WithBreak }
-          : fixture.details[exchangeId] ?? fixture.details['req-2'],
-    );
-
+  it('captures Cmd+F / Ctrl+F when focus is inside the panel, highlights matches in both context chapters and raw JSON tree, and clears on Escape', async () => {
     const root = await mountPanel(420);
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    expect(root.querySelector('.cache-break-mark[data-exchange-id="req-1"]')).toBeTruthy();
-    expect(root.querySelector('.compaction-mark[data-exchange-id="req-2"]')).toBeTruthy();
 
-    bars[0]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    await settle();
-    expect(document.body.querySelector('.bar-hover-card')?.textContent).toContain('缓存回落 · 工具定义变更');
-    bars[0]!.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
-    await settle();
+    let leakedToConversationFind = false;
+    const docListener = (ev: KeyboardEvent) => {
+      if (!ev.defaultPrevented && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'f') {
+        leakedToConversationFind = true;
+      }
+    };
+    document.addEventListener('keydown', docListener);
 
-    clickMainTab(root, '变更对比');
-    await settle();
+    try {
+      const profilerSection = root.querySelector<HTMLElement>('.context-profiler')!;
+      profilerSection.focus();
 
-    expect(root.querySelector('.delta-compare-bar')?.textContent).toContain('Shift+点击柱子选基准');
-    expect(root.textContent).toContain('压缩/改写');
-    expect(root.textContent).toContain('新增');
-    expect(root.textContent).toContain('移除');
-    expect(root.textContent).toContain('历史压缩/改写');
+      const findEvent = new KeyboardEvent('keydown', {
+        key: 'f',
+        code: 'KeyF',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      profilerSection.dispatchEvent(findEvent);
+      await settle();
 
-    const deltaSearch = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
-    deltaSearch.value = 'Composer.vue';
-    deltaSearch.dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
-    expect(root.textContent).toContain('没有匹配的上下文项');
+      expect(findEvent.defaultPrevented).toBe(true);
+      expect(leakedToConversationFind).toBe(false);
+      const searchInput = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
+      expect(document.activeElement).toBe(searchInput);
 
-    deltaSearch.value = 'stacktrace';
-    deltaSearch.dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
+      searchInput.value = 'Composer.vue';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
 
-    const filteredRows = root.querySelectorAll<HTMLButtonElement>('.delta-item-row');
-    expect(filteredRows.length).toBe(1);
-    filteredRows[0]!.click();
-    await settle();
-    expect(document.body.querySelector('.ui-dialog')?.textContent).toContain(
-      'Full stacktrace from earlier run',
-    );
-    document.body.querySelector<HTMLButtonElement>('.ui-dialog [aria-label="关闭详情"]')!.click();
-    await settle();
+      const browserMarks = [...root.querySelectorAll<HTMLElement>('.browser-root mark.ctx-hl')];
+      expect(browserMarks.length).toBeGreaterThan(0);
+      expect(browserMarks.some((m) => m.textContent?.toLowerCase() === 'composer.vue')).toBe(true);
+      expect(root.querySelector('.chapters-host')).toBeTruthy();
 
-    deltaSearch.value = '';
-    deltaSearch.dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await settle();
+      expect(searchInput.value).toBe('');
+      expect(root.querySelectorAll('.browser-root mark.ctx-hl').length).toBe(0);
 
-    bars[2]!.click();
-    await settle();
-    expect(bars[2]!.classList.contains('is-selected')).toBe(true);
+      clickMainTab(root, '原始报文');
+      await settle();
+      expect(root.querySelector('.diag-root .ui-seg')).toBeNull();
+      const wireTabs = [...root.querySelectorAll<HTMLButtonElement>('.wire-side-switch [role="tab"]')].map(
+        (b) => b.textContent?.trim(),
+      );
+      expect(wireTabs).toEqual(['Headers', 'Request', 'Response']);
 
-    bars[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
-    await settle();
-    expect(bars[0]!.classList.contains('is-compare-base')).toBe(true);
-    expect(bars[2]!.classList.contains('is-selected')).toBe(true);
-    expect(root.querySelector('.area-compare-band')).toBeTruthy();
-    expect(root.querySelector('.wf-delta.is-compare-base')).toBeTruthy();
-    expect(root.textContent).toContain('基准输入');
-    expect(root.textContent).toContain('跨越请求');
-    expect(root.textContent).toContain('目标输入');
+      clickSegment(root, 'Request');
+      await settle();
 
-    const resetBtn = root.querySelector<HTMLButtonElement>('.compare-reset-btn')!;
-    expect(resetBtn.textContent?.trim()).toBe('恢复对比上一次');
-    resetBtn.click();
-    await settle();
-    expect(bars[0]!.classList.contains('is-compare-base')).toBe(false);
-    expect(root.textContent).toContain('上次输入');
+      const ctrlFindEvent = new KeyboardEvent('keydown', {
+        key: 'f',
+        code: 'KeyF',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      profilerSection.dispatchEvent(ctrlFindEvent);
+      await settle();
+
+      const wireInput = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
+      expect(document.activeElement).toBe(wireInput);
+      wireInput.value = 'max_tokens';
+      wireInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+
+      const jsonMarks = [...root.querySelectorAll<HTMLElement>('.diag-root mark.ctx-hl')];
+      expect(jsonMarks.some((m) => m.textContent === 'max_tokens')).toBe(true);
+
+      const outsideInput = document.createElement('input');
+      document.body.appendChild(outsideInput);
+      outsideInput.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      outsideInput.focus();
+      const externalFind = new KeyboardEvent('keydown', {
+        key: 'f',
+        code: 'KeyF',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      outsideInput.dispatchEvent(externalFind);
+      expect(externalFind.defaultPrevented).toBe(false);
+      expect(leakedToConversationFind).toBe(true);
+      outsideInput.remove();
+    } finally {
+      document.removeEventListener('keydown', docListener);
+    }
   });
 
-  it('unifies role chips and zoomed composition bar with stacked area bands, isolating layers on hover and filtering on click', async () => {
+  it('unifies borderless role legend chips and composition bar, dimming peer segments on hover and filtering on click without header legend clutter', async () => {
     const fixture = buildFixtureExchanges();
     const req1WithBreak = {
       ...fixture.list.exchanges[0]!,
@@ -1328,12 +1329,14 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const chipsGroup = root.querySelector('.role-filter-chips');
     expect(chipsGroup).toBeTruthy();
     expect(root.querySelector('.area-legend')).toBeNull();
-    expect(chipsGroup?.querySelector('.area-legend-marker')).toBeNull();
-    expect(root.querySelector('.zoom-header-meta .area-legend-marker.is-compaction')?.textContent).toContain('压缩');
-    expect(root.querySelector('.zoom-header-meta .area-legend-marker.is-cache-break')?.textContent).toContain('缓存回落');
+    expect(root.querySelector('.area-legend-marker')).toBeNull();
+    expect(chipsGroup?.querySelector('[data-role-chip="all"]')).toBeNull();
 
     const toolChipBtn = root.querySelector<HTMLButtonElement>(
       '.role-chip[data-role-chip="tool"]',
+    )!;
+    const systemChipBtn = root.querySelector<HTMLButtonElement>(
+      '.role-chip[data-role-chip="system"]',
     )!;
     const toolCompSeg = root.querySelector<HTMLButtonElement>(
       '.comp-seg[data-context-role="tool"]',
@@ -1341,169 +1344,68 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const systemCompSeg = root.querySelector<HTMLButtonElement>(
       '.comp-seg[data-context-role="system"]',
     )!;
-    const toolBand = root.querySelector('.wf-role-seg[data-context-role="tool"]')!;
-    const systemBand = root.querySelector('.wf-role-seg[data-context-role="system"]')!;
     expect(toolChipBtn).toBeTruthy();
     expect(toolCompSeg).toBeTruthy();
-    expect(toolBand.classList.contains('is-dim')).toBe(false);
-    expect(systemBand.classList.contains('is-dim')).toBe(false);
 
     toolChipBtn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
     await settle();
-    expect(toolBand.classList.contains('is-visible')).toBe(true);
-    expect(toolBand.classList.contains('is-highlighted')).toBe(true);
-    expect(toolBand.classList.contains('is-dim')).toBe(false);
-    expect(systemBand.classList.contains('is-dim')).toBe(true);
+    expect(toolCompSeg.classList.contains('is-highlighted')).toBe(true);
     expect(systemCompSeg.classList.contains('is-dim')).toBe(true);
+    expect(systemChipBtn.classList.contains('is-dim')).toBe(true);
 
     toolChipBtn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
     await settle();
-    expect(toolBand.classList.contains('is-visible')).toBe(false);
-    expect(toolBand.classList.contains('is-highlighted')).toBe(false);
-    expect(systemBand.classList.contains('is-dim')).toBe(false);
+    expect(toolCompSeg.classList.contains('is-highlighted')).toBe(false);
     expect(systemCompSeg.classList.contains('is-dim')).toBe(false);
+    expect(systemChipBtn.classList.contains('is-dim')).toBe(false);
 
     toolCompSeg.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
     await settle();
-    expect(toolBand.classList.contains('is-visible')).toBe(true);
-    expect(toolBand.classList.contains('is-highlighted')).toBe(true);
-    expect(systemBand.classList.contains('is-dim')).toBe(true);
+    expect(toolCompSeg.classList.contains('is-highlighted')).toBe(true);
+    expect(systemCompSeg.classList.contains('is-dim')).toBe(true);
+    expect(systemChipBtn.classList.contains('is-dim')).toBe(true);
 
     toolCompSeg.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
     await settle();
-    expect(toolBand.classList.contains('is-visible')).toBe(false);
-    expect(toolBand.classList.contains('is-highlighted')).toBe(false);
-    expect(systemBand.classList.contains('is-dim')).toBe(false);
+    expect(toolCompSeg.classList.contains('is-highlighted')).toBe(false);
+    expect(systemCompSeg.classList.contains('is-dim')).toBe(false);
 
     toolChipBtn.click();
     await settle();
     expect(toolChipBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(toolBand.classList.contains('is-visible')).toBe(true);
-    expect(systemBand.classList.contains('is-dim')).toBe(true);
+    expect(systemCompSeg.classList.contains('is-dim')).toBe(true);
+    expect(chipsGroup?.querySelector('[data-role-chip="all"]')).toBeTruthy();
     expect(root.querySelector('.seq-row[data-context-role="system"]')).toBeNull();
 
     toolChipBtn.click();
     await settle();
     expect(toolChipBtn.getAttribute('aria-pressed')).toBe('false');
-    expect(toolBand.classList.contains('is-visible')).toBe(false);
-    expect(systemBand.classList.contains('is-dim')).toBe(false);
+    expect(systemCompSeg.classList.contains('is-dim')).toBe(false);
+    expect(chipsGroup?.querySelector('[data-role-chip="all"]')).toBeNull();
     expect(root.querySelector('.seq-row[data-context-role="system"]')).toBeTruthy();
   });
 
-  it('renders smooth stacked area chart with turn boundary dividers and full-column slice highlight without bottom tick clutter', async () => {
-    const baseFixture = buildFixtureExchanges();
-    const req1Step2 = {
-      ...baseFixture.list.exchanges[0]!,
-      id: 'req-1b',
-      seq: 2,
-      turn_id: 1,
-      step: 2,
-    };
-    const req2Turn2 = {
-      ...baseFixture.list.exchanges[1]!,
-      seq: 3,
-      turn_id: 2,
-      step: 1,
-    };
-    const multiStepExchanges = [
-      baseFixture.list.exchanges[0]!,
-      req1Step2,
-      req2Turn2,
-      baseFixture.list.exchanges[2]!,
-    ];
-    mocks.getSessionContextExchanges.mockResolvedValue({
-      ...baseFixture.list,
-      exchanges: multiStepExchanges,
-    });
-    mocks.getSessionContextExchangeDetail.mockImplementation(
-      async (_sid: string, exchangeId: string) =>
-        exchangeId === 'req-1b'
-          ? { ...baseFixture.details['req-1']!, exchange: req1Step2 }
-          : exchangeId === 'req-2'
-            ? { ...baseFixture.details['req-2']!, exchange: req2Turn2 }
-            : baseFixture.details[exchangeId] ?? baseFixture.details['req-2'],
-    );
-
-    const root = await mountPanel(420);
-
-    expect(root.querySelector('.chart-style-switch')).toBeNull();
-    expect(root.querySelector('.area-request-ticks')).toBeNull();
-    expect(root.querySelector('.area-request-seams')).toBeNull();
-    expect(root.querySelector('.area-turn-divider[data-turn-id="2"]')).toBeTruthy();
-    expect(root.querySelector('.area-legend-marker.is-turn-divider')).toBeNull();
-    expect(root.querySelector('.area-slice-band.is-selected')).toBeTruthy();
-
-    const bars = root.querySelectorAll<HTMLButtonElement>('.bar-slot');
-    bars[0]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    await settle();
-    expect(root.querySelector('.area-slice-band.is-hovered')).toBeTruthy();
-    bars[0]!.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
-    await settle();
-    expect(root.querySelector('.area-slice-band.is-hovered')).toBeNull();
-  });
-
-  it('throttles turn dividers cleanly at high request density while preserving slice highlight', async () => {
-    const baseFixture = buildFixtureExchanges();
-    const denseExchanges = Array.from({ length: 85 }, (_, i) => ({
-      ...baseFixture.list.exchanges[0]!,
-      id: `dense-${i + 1}`,
-      seq: i + 1,
-      turn_id: Math.floor(i / 5) + 1,
-      step: (i % 5) + 1,
-      tokens: {
-        ...baseFixture.list.exchanges[0]!.tokens,
-        input: 15_000 + i * 2_000,
-      },
-    }));
-    mocks.getSessionContextExchanges.mockResolvedValue({
-      ...baseFixture.list,
-      exchanges: denseExchanges,
-    });
-    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, id: string) => ({
-      ...baseFixture.details['req-1']!,
-      exchange: denseExchanges.find((e) => e.id === id) ?? denseExchanges.at(-1)!,
-    }));
-
-    const denseRoot = await mountPanel(420);
-    expect(denseRoot.querySelector('.area-request-ticks')).toBeNull();
-    expect(denseRoot.querySelectorAll('.area-turn-divider').length).toBeGreaterThan(5);
-    expect(denseRoot.querySelector('.area-slice-band.is-selected')).toBeTruthy();
-  });
-
-  it('renders delta waterfall timeline with aligned Y-axis labels and proportional UI numeric typography', async () => {
+  it('enforces borderless perf-capsule aesthetic across role chips, TOC trigger, chapter headers, and proportional UI numeric typography', async () => {
     const root = await mountPanel(420);
     expect(root.querySelector('.variant-pill')).toBeNull();
-    expect(root.querySelectorAll('.waterfall-col').length).toBe(3);
-    expect(root.querySelector('.wf-delta.is-init')).toBeTruthy();
-    expect(root.querySelector('.wf-delta.is-drop')).toBeTruthy();
-    expect(root.querySelector('.wf-delta.is-preview')).toBeTruthy();
-    expect(root.querySelector('.compaction-mark[data-exchange-id="req-2"]')).toBeTruthy();
-
-    const yAxisTicks = [...root.querySelectorAll<HTMLElement>('.chart-y-axis .y-axis-tick')];
-    const gridLines = [
-      ...root.querySelectorAll<SVGLineElement>('svg.area-plot-svg .area-grid-line, svg.area-plot-svg .area-baseline'),
-    ];
-    expect(yAxisTicks.length).toBeGreaterThanOrEqual(3);
-    expect(yAxisTicks.length).toBe(gridLines.length);
-    expect(yAxisTicks[0]!.textContent?.trim()).toMatch(/k$/i);
-    expect(yAxisTicks.at(-1)!.textContent?.trim()).toBe('0');
-
-    for (let i = 0; i < yAxisTicks.length; i += 1) {
-      const topPx = Number.parseFloat(yAxisTicks[i]!.style.top);
-      const lineY = Number.parseFloat(gridLines[i]!.getAttribute('y1') || '0');
-      expect(topPx).toBeCloseTo(lineY, 2);
-    }
-    expect(root.querySelectorAll('svg.area-plot-svg .area-x-tick').length).toBeGreaterThanOrEqual(2);
+    expect(root.querySelector('.timeline-card')).toBeNull();
+    expect(root.querySelector('.area-legend-marker')).toBeNull();
+    expect(root.querySelector('.chapter-pct')).toBeNull();
+    expect(root.querySelector('.seq-index')).toBeNull();
 
     const readRel = (relPath: string) =>
       readFileSync(resolve(import.meta.dirname, relPath), 'utf8');
     const contextPanelCss = readRel('../../src/renderer/inspector/ContextPanel.vue');
+    const browserCss = readRel('../../src/renderer/inspector/ContextCategoryBrowser.vue');
     expect(contextPanelCss).not.toContain('--font-mono');
     expect(contextPanelCss).not.toContain('tabular-nums');
     expect(contextPanelCss).toMatch(/\.perf-capsule\s*\{[^}]*border:\s*none;/);
-    expect(contextPanelCss).toMatch(/\.timeline-card\s*\{[^}]*border:\s*none;/);
-    expect(contextPanelCss).not.toMatch(/\.wf-delta\.is-grow\s*\{[^}]*--insp-today-blue/);
-    expect(readRel('../../src/renderer/inspector/ContextCategoryBrowser.vue')).not.toContain('tabular-nums');
+    expect(contextPanelCss).toMatch(/\.role-chip\s*\{[^}]*border:\s*none;/);
+    expect(contextPanelCss).toMatch(/\.toc-popover-trigger\s*\{[^}]*border:\s*none;/);
+    expect(browserCss).toMatch(/\.seq-card\s*\{[^}]*border:\s*none;/);
+    expect(browserCss).toMatch(/\.seq-kind\s*\{[^}]*border:\s*none;/);
+    expect(browserCss).not.toContain('inset 2px 0 0');
+    expect(browserCss).not.toContain('tabular-nums');
     expect(readRel('../../src/renderer/inspector/ContextDiagnosticsTabs.vue')).not.toContain('tabular-nums');
     expect(readRel('../../src/renderer/inspector/ContextItemDialog.vue')).not.toContain('tabular-nums');
   });
@@ -1681,14 +1583,10 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     );
 
     const root = await mountPanel(420);
-    expect(root.querySelector('.timeline-card')).not.toBeNull();
-    expect(root.querySelectorAll('.waterfall-col').length).toBe(3);
-    expect(root.querySelector('.wf-delta.is-init')).toBeTruthy();
-    expect(root.querySelector('.wf-delta.is-grow')).toBeTruthy();
-    expect(root.querySelector('.wf-delta.is-drop.is-preview')).toBeTruthy();
-    expect(root.querySelector('.compaction-mark[data-exchange-id="next"]')).toBeTruthy();
+    expect(root.querySelector('.timeline-card')).toBeNull();
+    const popCard = await openTocPopover(root);
     expect(
-      root.querySelector('.bar-slot[data-exchange-id="next"]')?.getAttribute('aria-pressed'),
+      popCard.querySelector('.toc-req-chip[data-exchange-id="next"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
     expect(root.textContent).toContain('74.7k');
     expect(root.textContent).toContain('上下文已压缩');
@@ -1745,12 +1643,12 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const root = await mountPanel(960);
     expect(root.querySelector('.secondary-metrics')).toBeNull();
 
-    const capacityMeter = root.querySelector<HTMLElement>(
-      '.primary-usage [data-testid="usage-capacity-meter"]',
-    );
-    expect(capacityMeter).not.toBeNull();
-    const capacityFill = capacityMeter?.querySelector<HTMLElement>('.usage-meter-fill');
-    expect(Number.parseFloat(capacityFill?.style.width || '0')).toBeGreaterThan(15);
+    expect(
+      root.querySelector('.primary-usage [data-testid="usage-capacity-meter"]'),
+    ).toBeNull();
+    expect(root.querySelector('.primary-usage .usage-used')?.textContent).toBe('41.3k');
+    expect(root.querySelector('.primary-usage .usage-max')?.textContent).toContain('/ 250k');
+    expect(root.querySelector('.primary-usage .usage-pct')?.textContent?.trim()).toBe('16.5%');
 
     const capsule = root.querySelector('.zoom-header-meta [data-testid="perf-capsule"]');
     expect(capsule).not.toBeNull();
@@ -1767,8 +1665,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       capsule?.querySelector<SVGCircleElement>('[data-perf-metric="ttft"] .perf-spark-dot');
     expect(Number(ttftDot()?.getAttribute('cx'))).toBe(24);
 
-    const req1Bar = root.querySelector<HTMLButtonElement>('.bar-slot[data-exchange-id="req-1"]')!;
-    req1Bar.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    const popCard = await openTocPopover(root);
+    const req1Chip = popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!;
+    req1Chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
     await settle();
     expect(Number(ttftDot()?.getAttribute('cx'))).toBe(2);
 
@@ -1776,7 +1675,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(tipText).toContain('缓存 93%');
     expect(tipText).toContain('首字 280ms');
     expect(tipText).toContain('600 tok/s');
-    req1Bar.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    req1Chip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
   });
 
   it('renders cache ring without multi-point sparklines when only one request is recorded', async () => {
@@ -1843,12 +1742,13 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     );
 
     const root = await mountPanel(960);
-    expect(root.querySelector('.wf-delta.is-drop')).toBeNull();
-    expect(root.querySelector('.compaction-mark')).toBeNull();
-    expect(root.querySelectorAll('.wf-delta.is-steady').length).toBe(2);
+    expect(root.querySelector('.dual-left .anomaly-bar')).toBeNull();
+    const popCard = await openTocPopover(root);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-fail"]')?.textContent?.trim()).toBe('#2');
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="next"]')?.textContent).not.toContain('✂');
   });
 
-  it('unifies system prompt, modal tool definitions with inline tool diffs, and messages into one sequential list while formatting cache break hit-rate drops cleanly', async () => {
+  it('unifies system prompt, modal tool definitions with inline tool diffs, and messages into chaptered context rows without sequence line numbers while formatting cache break hit-rate drops cleanly', async () => {
     const fixture = buildFixtureExchanges();
     const modelSwitchTurn: SessionContextExchangeSummary = {
       ...fixture.list.exchanges[0]!,
@@ -1893,23 +1793,28 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     const root = await mountPanel(440);
     expect(root.querySelector('.prefix-card')).toBeNull();
-    const browserSeqCards = root.querySelectorAll('.browser-root .seq-card');
-    expect(browserSeqCards.length).toBe(1);
+    expect(root.querySelectorAll('.browser-root .chapter-section').length).toBeGreaterThanOrEqual(2);
+    expect(root.querySelector('.browser-root .seq-index')).toBeNull();
+    expect(root.querySelector('.browser-root .chapter-pct')).toBeNull();
 
-    const seqRows = [...browserSeqCards[0]!.querySelectorAll<HTMLButtonElement>(':scope > .seq-row')];
+    const seqRows = [...root.querySelectorAll<HTMLButtonElement>('.browser-root .seq-card > .seq-row')];
     expect(seqRows[0]?.getAttribute('data-context-role')).toBe('system');
-    expect(seqRows[0]?.querySelector('.seq-index')?.textContent?.trim()).toBe('01');
     expect(seqRows[1]?.getAttribute('data-context-role')).toBe('definition');
-    expect(seqRows[1]?.querySelector('.seq-index')?.textContent?.trim()).toBe('02');
     expect(seqRows[1]?.textContent).toContain('3 项');
     expect(seqRows[1]?.textContent).toContain('+select_tools');
     expect(seqRows[1]?.textContent).toContain('−Skill');
-    expect(seqRows[2]?.querySelector('.seq-index')?.textContent?.trim()).toBe('03');
 
     expect(root.querySelector('.seq-fold-bar')).toBeNull();
     expect(root.textContent).not.toContain('上下文已压缩 · 替换');
-    expect(root.textContent).toContain('缓存命中率 99% → 1%（768 / 78.4k）');
-    expect(root.textContent).toContain('模型切换');
+    expect(root.querySelector('.anomaly-bar')).toBeNull();
+    expect(root.textContent).not.toContain('缓存回落');
+    expect(root.querySelector('[data-testid="context-current-model"]')).toBeNull();
+    expect(root.querySelector('.chapter-model.is-switched')?.textContent?.trim()).toBe(
+      'kimi-for-coding',
+    );
+    expect(root.querySelector('.chapter-cache')).toBeNull();
+    expect(root.querySelector('.chapter-cache-dot')).toBeNull();
+    expect(root.querySelector('.chapter-share-track')).toBeNull();
 
     seqRows[1]!.click();
     await settle();
@@ -1928,5 +1833,880 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const sysDialog = document.body.querySelector<HTMLElement>('.context-message[data-context-role="system"]');
     expect(sysDialog?.querySelector('.message-title')?.textContent?.trim()).toBe('系统提示词');
     expect(sysDialog?.querySelector('.message-position')?.textContent?.trim()).toMatch(/^1 \/ /);
+  });
+
+  it('renders bespoke per-archetype dialog views for system, tools atlas, shell/diff calls, tool outputs, and unwrapped reminders', async () => {
+    const fixture = buildFixtureExchanges();
+    const longShellCommand =
+      'pnpm --filter @moonshot-ai/agent-core-v2 exec vitest run --reporter=agent ' +
+      'packages/agent-core-v2/test/agent/loop/loopService.test.ts ' +
+      'packages/agent-core-v2/test/agent/loop/requestObservation.test.ts ' +
+      'packages/kap-server/test/context.test.ts --bail=1 --passWithNoTests && echo DONE_MARKER_TAIL';
+    expect(longShellCommand.length).toBeGreaterThan(270);
+
+    const richDetail: SessionContextExchangeDetail = {
+      ...fixture.details['req-2']!,
+      items: [
+        fixture.details['req-2']!.items[0]!,
+        fixture.details['req-2']!.items[1]!,
+        {
+          id: 'call-shell',
+          hash: 'h-cs',
+          role: 'assistant',
+          segment: 'tool_call',
+          name: 'Bash',
+          model: 'kimi-k2.5',
+          title: 'Bash · pnpm test',
+          preview: 'pnpm test',
+          tokens: 520,
+          has_media: false,
+          tool_meta: {
+            tool_name: 'Bash',
+            command: longShellCommand,
+            args: {
+              command: longShellCommand,
+              description: 'Run loop and context verification suites',
+              timeout: 30_000,
+            },
+          },
+          parts: [{ kind: 'function', name: 'Bash', data: { command: longShellCommand } }],
+        },
+        {
+          id: 'call-diff',
+          hash: 'h-cd',
+          role: 'assistant',
+          segment: 'tool_call',
+          name: 'StrReplace',
+          model: 'kimi-k2.5',
+          title: 'StrReplace · src/App.vue',
+          preview: 'StrReplace',
+          tokens: 610,
+          has_media: false,
+          tool_meta: {
+            tool_name: 'StrReplace',
+            file_path: 'apps/desktop/src/renderer/App.vue',
+            args: {
+              path: 'apps/desktop/src/renderer/App.vue',
+              old_string: 'const legacy = true;\nrenderLegacy();',
+              new_string: 'const modern = true;\nrenderModern();\nverifyState();',
+              replace_all: true,
+            },
+          },
+          parts: [{ kind: 'function', name: 'StrReplace', data: {} }],
+        },
+        {
+          id: 'res-native-lines',
+          hash: 'h-rn',
+          role: 'tool',
+          name: 'Read',
+          title: 'Read · src/App.vue',
+          preview: '1\timport Vue',
+          tokens: 1_400,
+          has_media: false,
+          line_count: 3,
+          tool_meta: {
+            tool_name: 'Read',
+            file_path: 'apps/desktop/src/renderer/App.vue',
+            duration_ms: 18,
+            args: { file_path: 'apps/desktop/src/renderer/App.vue' },
+          },
+          parts: [
+            {
+              kind: 'text',
+              text: '     1\timport { computed } from "vue";\n     2\tconst ready = true;\n     3\texport { ready };',
+            },
+          ],
+        },
+        {
+          id: 'res-err',
+          hash: 'h-re',
+          role: 'tool',
+          name: 'Bash',
+          title: 'Bash · exit 1',
+          preview: 'ERR_ASSERTION',
+          tokens: 800,
+          has_media: false,
+          is_error: true,
+          line_count: 2,
+          tool_meta: {
+            tool_name: 'Bash',
+            command: 'pnpm test:broken',
+            duration_ms: 420,
+            args: { command: 'pnpm test:broken' },
+          },
+          parts: [{ kind: 'text', text: 'AssertionError: expected 1 to be 2\n  at test.ts:14:9' }],
+        },
+        {
+          id: 'rem-1',
+          hash: 'h-rem',
+          role: 'reminder',
+          name: 'plan_mode',
+          title: 'Injection · plan_mode',
+          preview: '<system-reminder>',
+          tokens: 300,
+          has_media: false,
+          parts: [
+            {
+              kind: 'text',
+              text: '<system-reminder>\nRead-only planning mode is active.\n</system-reminder>',
+            },
+          ],
+        },
+      ],
+    };
+
+    mocks.getSessionContextExchangeDetail.mockResolvedValue(richDetail);
+    const root = await mountPanel(440);
+    const seqRows = [...root.querySelectorAll<HTMLButtonElement>('.browser-root .seq-card > .seq-row')];
+    expect(seqRows.length).toBe(8);
+
+    seqRows[0]!.click();
+    await settle();
+    const sysDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="system"]')!;
+    expect(sysDlg).toBeTruthy();
+    expect(sysDlg.querySelector('.dlg-token-capsule')).toBeNull();
+    expect(sysDlg.querySelector('.dlg-share-track')).toBeNull();
+    expect(sysDlg.querySelector('.dlg-token-val.is-hoverable')?.textContent?.trim()).toBe('6.2k');
+    expect(sysDlg.querySelector('.sys-map-card')).toBeNull();
+    expect(sysDlg.querySelectorAll('.sys-sec-item').length).toBe(2);
+    expect(sysDlg.querySelectorAll('.dlg-mode-switch [role="tab"]').length).toBe(2);
+    expect(sysDlg.querySelector('.context-part')).toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    await settle();
+    const toolsDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="tools_catalog"]')!;
+    expect(toolsDlg).toBeTruthy();
+    expect(toolsDlg.querySelector('.tools-spectrum-bar')).toBeNull();
+    expect(toolsDlg.querySelector('.tool-row-meter')).toBeNull();
+    expect(toolsDlg.querySelectorAll('.tool-card-box').length).toBe(3);
+    expect(toolsDlg.querySelectorAll('.tool-source-pill').length).toBe(1);
+    expect(toolsDlg.querySelector('.tool-source-pill')?.textContent?.trim()).toBe('MCP');
+    expect(toolsDlg.querySelector('.param-sig-opt')?.textContent).toBe('?');
+
+    const unusedChip = [...toolsDlg.querySelectorAll<HTMLButtonElement>('.quick-chip')].find((b) =>
+      b.textContent?.includes('未调用'),
+    )!;
+    unusedChip.click();
+    await settle();
+    expect(toolsDlg.querySelectorAll('.tool-card-box').length).toBe(2);
+    unusedChip.click();
+    await settle();
+    expect(toolsDlg.querySelectorAll('.tool-card-box').length).toBe(3);
+
+    toolsDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const compactDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="compaction"]')!;
+    expect(compactDlg).toBeTruthy();
+    expect(compactDlg.querySelector('.artifact-banner.is-compaction')?.textContent).toContain('1');
+
+    compactDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const shellCallDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="tool_call"]')!;
+    expect(shellCallDlg.querySelector('.call-terminal-well')?.textContent).toContain('DONE_MARKER_TAIL');
+    expect(shellCallDlg.textContent).toContain('Run loop and context verification suites');
+    expect(shellCallDlg.textContent).toContain('30000');
+
+    shellCallDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const diffCallDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="tool_call"]')!;
+    expect(diffCallDlg.querySelector('.diff-pane.is-del')?.textContent).toContain('renderLegacy()');
+    expect(diffCallDlg.querySelector('.diff-pane.is-add')?.textContent).toContain('verifyState()');
+    expect(diffCallDlg.textContent).toContain('全局替换');
+    expect(diffCallDlg.textContent).toContain('−2');
+    expect(diffCallDlg.textContent).toContain('+3');
+
+    diffCallDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const readResDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="tool_result"]')!;
+    expect(readResDlg.querySelector('.code-lines')?.classList.contains('has-gutter')).toBe(false);
+
+    readResDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const errResDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="tool_result"]')!;
+    expect(errResDlg.querySelector('.tool-output-card')?.classList.contains('is-error')).toBe(true);
+    expect(errResDlg.querySelector('.code-lines')?.classList.contains('has-gutter')).toBe(true);
+
+    errResDlg.querySelector<HTMLButtonElement>('button[aria-label="下一条"]')!.click();
+    await settle();
+    const remDlg = document.body.querySelector<HTMLElement>('.context-message[data-archetype="reminder"]')!;
+    expect(remDlg.querySelector('.artifact-banner')).toBeNull();
+    expect(remDlg.querySelector('.message-title')?.textContent?.trim()).toBe('plan_mode');
+    expect(remDlg.querySelector('.editorial-doc')?.textContent).toContain('Read-only planning mode is active.');
+    expect(remDlg.querySelector('.editorial-doc')?.textContent).not.toContain('</system-reminder>');
+
+    clickSegment(remDlg, '原文');
+    await settle();
+    expect(remDlg.querySelector('.raw-wire-pre')?.textContent).toContain('</system-reminder>');
+  });
+
+  it('orchestrates expanded dual-column workbench with request stepper, streamlined raw wire pane, per-turn cache rings, and mid-session model switch telemetry without cache-break text banners', async () => {
+    const fixture = buildFixtureExchanges();
+    const turn2Ex: SessionContextExchangeSummary = {
+      ...fixture.list.exchanges[1]!,
+      kind: 'turn',
+      turn_id: 2,
+      step: 1,
+      model: 'kimi-for-coding',
+      tokens: {
+        input: 41_300,
+        output: 600,
+        cache_read: 4_000,
+        measured: true,
+        max: 250_000,
+        delta_input: 1_200,
+      },
+      cache_break: {
+        reason: 'model_changed',
+        prev_cache_read: 70_000,
+        curr_cache_read: 4_000,
+      },
+    };
+    const multiTurnDetail: SessionContextExchangeDetail = {
+      ...fixture.details['req-2']!,
+      exchange: turn2Ex,
+      items: [
+        ...fixture.details['req-1']!.items,
+        {
+          id: 'item-u-t2-switch',
+          hash: 'h-u-t2-switch',
+          role: 'user',
+          title: 'User Prompt',
+          preview: '切到 coding 模型继续分析',
+          tokens: 180,
+          has_media: false,
+          entered_seq: 2,
+          entered_turn_id: 2,
+          entered_exchange_id: 'req-2',
+          parts: [{ kind: 'text', text: '切到 coding 模型继续分析' }],
+        },
+        {
+          id: 'item-a-t2-switch',
+          hash: 'h-a-t2-switch',
+          role: 'assistant',
+          segment: 'reply',
+          model: 'kimi-for-coding',
+          title: 'Reply',
+          preview: '已切换模型继续处理。',
+          tokens: 240,
+          has_media: false,
+          entered_seq: 2,
+          entered_turn_id: 2,
+          entered_exchange_id: 'req-2',
+          parts: [{ kind: 'text', text: '已切换模型继续处理。' }],
+        },
+      ],
+    };
+
+    mocks.getSessionContextExchanges.mockResolvedValue({
+      ...fixture.list,
+      events: [],
+      exchanges: [fixture.list.exchanges[0]!, turn2Ex, fixture.list.exchanges[2]!],
+    });
+    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, exchangeId: string) =>
+      exchangeId === 'req-2' ? multiTurnDetail : fixture.details[exchangeId] ?? multiTurnDetail,
+    );
+
+    const root = await mountPanel(1280);
+    expect(root.querySelector('.dual-workbench')).toBeTruthy();
+    expect(root.querySelector('.dual-left [data-testid="toc-popover-trigger"]')).toBeTruthy();
+
+    expect(root.textContent).not.toContain('缓存回落');
+    expect(root.querySelector('.anomaly-bar')).toBeNull();
+
+    const turn2Section = root.querySelector<HTMLElement>('.chapter-section[data-chapter-id="turn-2"]')!;
+    expect(turn2Section).toBeTruthy();
+    expect(turn2Section.querySelector('.chapter-model.is-switched')?.textContent?.trim()).toBe(
+      'kimi-for-coding',
+    );
+    expect(turn2Section.querySelector('.chapter-cache')).toBeNull();
+    expect(turn2Section.querySelector('.chapter-share-track')).toBeNull();
+
+    const turn2Meta = turn2Section.querySelector<HTMLElement>('.chapter-meta')!;
+    turn2Meta.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    await settle();
+    const chapterTipText = document.body.querySelector('.chapter-hover-card')?.textContent ?? '';
+    expect(chapterTipText).toContain('Turn 2');
+    expect(chapterTipText).toContain('kimi-for-coding');
+    expect(chapterTipText).toContain('窗口占比');
+    expect(chapterTipText).toContain('缓存命中');
+    expect(chapterTipText).toContain('10%');
+    expect(chapterTipText).toContain('首字耗时');
+    expect(chapterTipText).toContain('tok/s');
+    expect(chapterTipText).toContain('缓存回落 · 模型切换');
+    turn2Meta.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    await settle();
+    expect(document.body.querySelector('.chapter-hover-card')).toBeNull();
+
+    const popCard = await openTocPopover(root);
+    const req2Chip = popCard.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-2"]')!;
+    req2Chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    await settle();
+    const hoverCardText = document.body.querySelector('.bar-hover-card')?.textContent ?? '';
+    expect(hoverCardText).toContain('kimi-for-coding');
+    expect(hoverCardText).toContain('缓存 10%');
+    expect(hoverCardText).toContain('模型切换');
+    expect(hoverCardText).not.toContain('缓存回落');
+    req2Chip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+
+    expect(root.querySelector('.dual-right .wire-bar .wire-meta-seq')?.textContent?.trim()).toBe('#2');
+    expect(root.querySelector('.dual-right .wire-steps-panel')).toBeNull();
+
+    const prevStepBtn = root.querySelector<HTMLButtonElement>('.workbench-req-capsule button[aria-label="上一次请求"]')!;
+    prevStepBtn.click();
+    await settle();
+    expect(root.querySelector('.req-active-label')?.textContent).toContain('请求 #1');
+    expect(root.querySelector('[data-testid="context-current-model"]')).toBeNull();
+    const resetLiveBtn = root.querySelector<HTMLButtonElement>('.workbench-reset-live')!;
+    expect(resetLiveBtn).toBeTruthy();
+    resetLiveBtn.click();
+    await settle();
+    expect(root.querySelector('.workbench-reset-live')).toBeNull();
+  });
+
+  it('drives finalized inline TOC popover (Scheme E) with chapter jumps, multi-step request chips, collapsible chapters, and outside/Escape dismissal', async () => {
+    const step2: SessionContextExchangeSummary = {
+      id: 'req-3',
+      seq: 3,
+      kind: 'turn',
+      status: 'completed',
+      attempt: 1,
+      started_at: 1_700_000_020_000,
+      timing: { ttft_ms: 210, duration_ms: 820 },
+      model: 'kimi-k2.5',
+      turn_id: 2,
+      step: 2,
+      tokens: {
+        input: 56_900,
+        output: 410,
+        cache_read: 40_000,
+        measured: true,
+      },
+      groups: [
+        { role: 'system', count: 1, tokens: 4_100 },
+        { role: 'definition', count: 3, tokens: 12_000 },
+        { role: 'user', count: 2, tokens: 2_000 },
+        { role: 'assistant', count: 2, tokens: 1_200 },
+        { role: 'tool', count: 3, tokens: 37_600 },
+      ],
+      brief: {
+        prompt: '排查 config.toml 加载耗时',
+        entered: 'Read · ~/.kimi-code/config.toml',
+        reply: '定位完成',
+      },
+    };
+
+    const baseFx = buildFixtureExchanges();
+    const multiStepDetail: SessionContextExchangeDetail = {
+      ...baseFx.details['req-2']!,
+      exchange: step2,
+      items: [
+        ...baseFx.details['req-2']!.items,
+        {
+          id: 'item-u-t2',
+          hash: 'h-u-t2',
+          role: 'user',
+          title: 'User Prompt',
+          preview: '排查 config.toml 加载耗时',
+          tokens: 120,
+          has_media: false,
+          entered_seq: 2,
+          entered_turn_id: 2,
+          entered_exchange_id: 'req-2',
+          parts: [{ kind: 'text', text: '排查 config.toml 加载耗时' }],
+        },
+        {
+          id: 'item-tool-t2-s2',
+          hash: 'h-tool-t2-s2',
+          role: 'tool',
+          title: 'Read · config.toml',
+          preview: '[providers]',
+          tokens: 14_600,
+          has_media: false,
+          entered_seq: 3,
+          entered_turn_id: 2,
+          entered_exchange_id: 'req-3',
+          parts: [{ kind: 'text', text: '[providers]' }],
+        },
+      ],
+    };
+
+    mocks.getSessionContextExchanges.mockResolvedValue({
+      ...baseFx.list,
+      exchanges: [baseFx.list.exchanges[0]!, baseFx.list.exchanges[1]!, step2],
+    });
+    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, exId: string) => {
+      if (exId === 'req-3') return multiStepDetail;
+      return baseFx.details[exId] ?? multiStepDetail;
+    });
+
+    const root = await mountPanel(420);
+    expect(root.querySelector('[data-testid="scheme-lab-bar"]')).toBeNull();
+    expect(root.querySelector('.timeline-card')).toBeNull();
+
+    const popTrigger = root.querySelector<HTMLButtonElement>('[data-testid="toc-popover-trigger"]')!;
+    expect(popTrigger).toBeTruthy();
+    expect(popTrigger.querySelector('.toc-trigger-label')?.textContent).toBe('目录');
+    expect(popTrigger.querySelector('.toc-trigger-val')?.textContent).toBe('T2');
+    expect(popTrigger.textContent).not.toContain('(#');
+
+    const prefixHead = root.querySelector<HTMLButtonElement>('.chapter-section[data-chapter-id="prefix"] > .chapter-head')!;
+    expect(prefixHead.querySelector('.chapter-pct')).toBeNull();
+    expect(prefixHead.querySelector('.chapter-cache')).toBeNull();
+    expect(prefixHead.querySelector('.chapter-share-track')).toBeNull();
+    expect(prefixHead.querySelector('.chapter-meta')?.textContent).not.toContain('%');
+    prefixHead.click();
+    await settle();
+    expect(prefixHead.getAttribute('aria-expanded')).toBe('false');
+    prefixHead.click();
+    await settle();
+    expect(prefixHead.getAttribute('aria-expanded')).toBe('true');
+
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    popTrigger.click();
+    await settle();
+    const popCard = root.querySelector<HTMLElement>('.toc-popover-card')!;
+    expect(popCard).toBeTruthy();
+    expect(popCard.querySelectorAll('.toc-pop-steps.is-leading .toc-req-chip').length).toBe(1);
+    expect(popCard.querySelectorAll('.toc-pop-item .toc-pop-steps .toc-req-chip').length).toBe(2);
+
+    const popItems = [...popCard.querySelectorAll<HTMLElement>('.toc-pop-item')];
+    expect(popItems[0]?.querySelector('.toc-req-chip')).toBeNull();
+
+    const popRows = [...popCard.querySelectorAll<HTMLButtonElement>('.toc-pop-row')];
+    expect(popRows.length).toBeGreaterThanOrEqual(2);
+    popRows[0]!.click();
+    await settle();
+    expect(root.querySelector('.toc-popover-card')).toBeNull();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(popTrigger.querySelector('.toc-trigger-val')?.textContent).toBe('固定前缀');
+
+    popTrigger.click();
+    await settle();
+    expect(root.querySelector('.toc-popover-card')).toBeTruthy();
+    window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    await settle();
+    expect(root.querySelector('.toc-popover-card')).toBeNull();
+
+    popTrigger.click();
+    await settle();
+    expect(root.querySelector('.toc-popover-card')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(root.querySelector('.toc-popover-card')).toBeNull();
+  });
+
+  it('groups closing assistant replies with their originating 0-based turn and strips system-reminder noise', async () => {
+    const { buildContextTimelineChapters } = await import(
+      '../../src/renderer/inspector/contextProfilerHelpers'
+    );
+    const chapters = buildContextTimelineChapters({
+      systemItems: [
+        {
+          id: 'sys-1',
+          hash: 'hs',
+          role: 'system',
+          title: 'System',
+          preview: 'sys',
+          tokens: 10_000,
+          has_media: false,
+          parts: [],
+        },
+      ],
+      toolsTokens: 20_000,
+      toolsCount: 12,
+      streamItems: [
+        {
+          id: 'u0-rem',
+          hash: 'h1',
+          role: 'user',
+          title: 'User',
+          preview: '<system-reminder> <tools_added> mcp__foo',
+          tokens: 110,
+          has_media: false,
+          entered_seq: 1,
+          entered_turn_id: 0,
+          entered_exchange_id: 'r1',
+          parts: [],
+        },
+        {
+          id: 'u0-hi',
+          hash: 'h2',
+          role: 'user',
+          title: 'User',
+          preview: '你好',
+          tokens: 10,
+          has_media: false,
+          entered_seq: 1,
+          entered_turn_id: 0,
+          entered_exchange_id: 'r1',
+          parts: [],
+        },
+        {
+          id: 'a0-reply',
+          hash: 'h3',
+          role: 'assistant',
+          segment: 'reply',
+          title: 'Reply',
+          preview: '你好！很高兴为你服务',
+          tokens: 90,
+          has_media: false,
+          entered_seq: 2,
+          entered_turn_id: 1,
+          entered_exchange_id: 'r2',
+          parts: [],
+        },
+        {
+          id: 'u1-next',
+          hash: 'h4',
+          role: 'user',
+          title: 'User',
+          preview: '看看 K31 有多快',
+          tokens: 25,
+          has_media: false,
+          entered_seq: 2,
+          entered_turn_id: 1,
+          entered_exchange_id: 'r2',
+          parts: [],
+        },
+      ],
+      exchanges: [
+        {
+          id: 'r1',
+          seq: 1,
+          kind: 'turn',
+          status: 'completed',
+          attempt: 1,
+          started_at: 1,
+          turn_id: 0,
+          tokens: { input: 30_120, output: 90, cache_read: 30_000, measured: true },
+          groups: [],
+          brief: {},
+        },
+        {
+          id: 'r2',
+          seq: 2,
+          kind: 'turn',
+          status: 'completed',
+          attempt: 1,
+          started_at: 2,
+          turn_id: 1,
+          tokens: { input: 30_235, output: 120, cache_read: 0, measured: true },
+          cache_break: { reason: 'model_changed', prev_cache_read: 30_000, curr_cache_read: 0 },
+          groups: [],
+          brief: {},
+        },
+      ],
+      totalInputTokens: 30_235,
+      prefixLabel: '固定前缀',
+      compactionLabel: '压缩',
+      compactionShortLabel: '压缩',
+      nextShortLabel: '待发',
+      turnLabel: (n) => `Turn ${n}`,
+      turnShortLabel: (n) => `T${n}`,
+    });
+
+    expect(chapters.map((c) => c.shortLabel)).toEqual(['固定前缀', 'T1', 'T2']);
+    const t1 = chapters[1]!;
+    const t2 = chapters[2]!;
+    expect(t1.promptSnippet).toBe('你好');
+    expect(t1.itemIds).toEqual(['u0-rem', 'u0-hi', 'a0-reply']);
+    expect(t1.seqRangeLabel).toBe('#1');
+    expect(t1.hasCacheBreak).toBe(false);
+    expect(t2.promptSnippet).toBe('看看 K31 有多快');
+    expect(t2.itemIds).toEqual(['u1-next']);
+    expect(t2.seqRangeLabel).toBe('#2');
+    expect(t2.hasCacheBreak).toBe(true);
+  });
+
+  it('links multi-step chapter pills into DevTools-style Raw Steps & HTTP Headers inspector', async () => {
+    const fixture = buildFixtureExchanges();
+    const step2a: SessionContextExchangeSummary = {
+      ...fixture.list.exchanges[1]!,
+      kind: 'turn',
+      turn_id: 2,
+      step: 1,
+    };
+    const step2b: SessionContextExchangeSummary = {
+      ...step2a,
+      id: 'req-3',
+      seq: 3,
+      turn_id: 2,
+      step: 2,
+      tokens: {
+        input: 44_200,
+        measured: true,
+        max: 250_000,
+        output: 310,
+        cache_read: 41_000,
+        delta_input: 2_900,
+      },
+      timing: { ttft_ms: 360, stream_ms: 820, duration_ms: 1_180 },
+      brief: { prompt: 'Run tests', reply: 'All tests passed' },
+    };
+
+    mocks.getSessionContextExchanges.mockResolvedValue({
+      ...fixture.list,
+      exchanges: [fixture.list.exchanges[0]!, step2a, step2b, fixture.list.exchanges[2]!],
+    });
+    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, exchangeId: string) => {
+      const base =
+        exchangeId === 'req-1'
+          ? fixture.details['req-1']!
+          : exchangeId === 'req-3'
+            ? { ...fixture.details['req-2']!, exchange: step2b }
+            : exchangeId === 'next'
+              ? fixture.details['next']!
+              : { ...fixture.details['req-2']!, exchange: step2a };
+      return {
+        ...base,
+        http: {
+          method: 'POST',
+          url: 'https://api.example.test/v1/chat/completions',
+          status_code: 200,
+          status_text: 'OK',
+          headers_captured: true,
+          request_headers: {
+            'content-type': 'application/json',
+            accept: 'text/event-stream',
+            authorization: 'Bearer ••••••••',
+            'x-msh-platform': 'kimi-desktop',
+          },
+          response_headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'x-request-id': `trace-${exchangeId}`,
+          },
+        },
+      };
+    });
+
+    const root = await mountPanel(420);
+
+    const stepTrigger = root.querySelector<HTMLElement>('[data-testid="chapter-steps-trigger"]')!;
+    expect(stepTrigger).toBeTruthy();
+    expect(stepTrigger.textContent?.trim()).toBe('2 steps');
+
+    stepTrigger.click();
+    await settle();
+
+    expect(root.querySelector('[data-testid="toc-popover-trigger"]')).toBeNull();
+    expect(root.querySelector('.devtools-headers')).toBeTruthy();
+    expect(root.querySelector('.step-waterfall')).toBeNull();
+    const stepRows = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="wire-step-row"]')];
+    expect(stepRows.map((r) => r.getAttribute('data-exchange-id'))).toEqual(['req-2', 'req-3']);
+    expect(stepRows[0]?.textContent).toContain('Turn 2 · Step 1');
+    expect(stepRows[1]?.textContent).toContain('Turn 2 · Step 2');
+
+    const headersText = root.querySelector('.devtools-headers')?.textContent ?? '';
+    expect(headersText).toContain('General');
+    expect(headersText).toContain('Response Headers');
+    expect(headersText).toContain('Request Headers');
+    expect(headersText).toContain('https://api.example.test/v1/chat/completions');
+    expect(headersText).toContain('POST');
+    expect(headersText).toContain('200 OK');
+    expect(headersText).toContain('Bearer ••••••••');
+    expect(headersText).toContain('x-msh-platform');
+    expect(headersText).toContain('trace-req-3');
+
+    stepRows[0]!.click();
+    await settle();
+    expect(root.querySelector('.devtools-headers')?.textContent).toContain('trace-req-2');
+
+    const clearTurnChip = root.querySelector<HTMLButtonElement>('[data-testid="wire-clear-turn-filter"]')!;
+    clearTurnChip.click();
+    await settle();
+    expect(root.querySelectorAll('[data-testid="wire-step-row"]').length).toBe(4);
+
+    const stepRightMetrics = root.querySelector<HTMLElement>(
+      '[data-testid="wire-step-row"][data-exchange-id="req-3"] .step-right-metrics',
+    )!;
+    expect(stepRightMetrics).toBeTruthy();
+    expect(stepRightMetrics.classList.contains('is-hoverable')).toBe(true);
+    const previewRightMetrics = root.querySelector<HTMLElement>(
+      '[data-testid="wire-step-row"][data-exchange-id="next"] .step-right-metrics',
+    )!;
+    expect(previewRightMetrics.classList.contains('is-hoverable')).toBe(false);
+    stepRightMetrics.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await settle();
+
+    const stepHoverCard = document.body.querySelector<HTMLElement>('.step-hover-card');
+    expect(stepHoverCard).toBeTruthy();
+    expect(stepHoverCard?.textContent).toContain('#3');
+    expect(stepHoverCard?.textContent).toContain('Turn 2 · Step 2');
+    expect(stepHoverCard?.textContent).toContain('TTFT');
+    expect(stepHoverCard?.textContent).toContain('360ms');
+    expect(stepHoverCard?.textContent).toContain('Stream');
+    expect(stepHoverCard?.textContent).toContain('820ms');
+    expect(stepHoverCard?.textContent).toContain('tok/s');
+
+    stepRightMetrics.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    await settle();
+    expect(document.body.querySelector('.step-hover-card')).toBeNull();
+  });
+
+  it('renders structured step hover cards on step-backed stream sub-rows and skips plain user rows', async () => {
+    const fixture = buildFixtureExchanges();
+    const step2a: SessionContextExchangeSummary = {
+      ...fixture.list.exchanges[1]!,
+      id: 'req-2',
+      seq: 2,
+      kind: 'turn',
+      status: 'completed',
+      turn_id: 2,
+      step: 1,
+      model: 'kimi-k2-5',
+      tokens: {
+        input: 41_300,
+        measured: true,
+        max: 250_000,
+        output: 180,
+        cache_read: 38_500,
+      },
+      timing: { ttft_ms: 420, stream_ms: 600, duration_ms: 1_020 },
+    };
+    const step2b: SessionContextExchangeSummary = {
+      ...step2a,
+      id: 'req-3',
+      seq: 3,
+      turn_id: 2,
+      step: 2,
+      tokens: {
+        input: 44_200,
+        measured: true,
+        max: 250_000,
+        output: 310,
+        cache_read: 41_000,
+      },
+      timing: { ttft_ms: 360, stream_ms: 620, duration_ms: 980 },
+    };
+
+    const multiStepItems: SessionContextExchangeDetail['items'] = [
+      fixture.details['next']!.items[0]!,
+      {
+        id: 'm2-u',
+        hash: 'h-m2-u',
+        role: 'user',
+        title: 'Inspect and run tests',
+        preview: 'Inspect and run tests',
+        tokens: 120,
+        has_media: false,
+        entered_exchange_id: 'req-2',
+        entered_seq: 2,
+        parts: [{ kind: 'text', text: 'Inspect and run tests', tokens: 120 }],
+      },
+      {
+        id: 'm2-call',
+        hash: 'h-m2-call',
+        role: 'assistant',
+        segment: 'tool_call',
+        title: 'Shell(pnpm test)',
+        preview: 'pnpm test',
+        tokens: 180,
+        has_media: false,
+        entered_exchange_id: 'req-3',
+        entered_seq: 3,
+        parts: [{ kind: 'function', name: 'Shell', text: 'pnpm test', tokens: 180 }],
+      },
+      {
+        id: 'm2-tool',
+        hash: 'h-m2-tool',
+        role: 'tool',
+        title: 'Shell · pnpm test',
+        preview: '12 passed',
+        tokens: 640,
+        has_media: false,
+        line_count: 18,
+        entered_exchange_id: 'req-3',
+        entered_seq: 3,
+        tool_meta: {
+          tool_name: 'Shell',
+          duration_ms: 1_450,
+        },
+        parts: [{ kind: 'text', text: '12 passed', tokens: 640 }],
+      },
+      {
+        id: 'm2-reply',
+        hash: 'h-m2-reply',
+        role: 'assistant',
+        segment: 'reply',
+        title: 'Assistant Reply',
+        preview: 'All tests passed cleanly.',
+        tokens: 310,
+        has_media: false,
+        entered_exchange_id: 'next',
+        parts: [{ kind: 'text', text: 'All tests passed cleanly.', tokens: 310 }],
+      },
+    ];
+
+    mocks.getSessionContextExchanges.mockResolvedValue({
+      ...fixture.list,
+      exchanges: [fixture.list.exchanges[0]!, step2a, step2b, fixture.list.exchanges[2]!],
+    });
+    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, exchangeId: string) => ({
+      ...(exchangeId === 'req-1'
+        ? fixture.details['req-1']!
+        : exchangeId === 'next'
+          ? fixture.details['next']!
+          : fixture.details['req-2']!),
+      items: multiStepItems,
+    }));
+
+    const root = await mountPanel(420);
+
+    const userRight = root.querySelector<HTMLElement>('[data-item-id="m2-u"] .item-right')!;
+    expect(userRight).toBeTruthy();
+    expect(userRight.querySelector('.row-tokens')?.classList.contains('is-hoverable')).toBe(false);
+    userRight.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await settle();
+    expect(document.body.querySelector('.chapter-hover-card')).toBeNull();
+
+    expect(
+      root.querySelector('.chapter-section[data-chapter-id="turn-2"] .chapter-tok')?.classList.contains('is-hoverable'),
+    ).toBe(true);
+
+    const step1CallRight = root.querySelector<HTMLElement>('[data-item-id="m2-call"] .item-right')!;
+    expect(step1CallRight).toBeTruthy();
+    expect(step1CallRight.querySelector('.row-tokens')?.classList.contains('is-hoverable')).toBe(true);
+    step1CallRight.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await settle();
+
+    let hoverCard = document.body.querySelector<HTMLElement>('.chapter-hover-card');
+    expect(hoverCard).toBeTruthy();
+    expect(hoverCard?.textContent).toContain('#2 · Turn 2 · Step 1');
+    expect(hoverCard?.textContent).toContain('420ms');
+    expect(hoverCard?.textContent).toContain('600ms');
+    expect(hoverCard?.textContent).toContain('300 tok/s');
+
+    step1CallRight.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    await settle();
+    expect(document.body.querySelector('.chapter-hover-card')).toBeNull();
+
+    const step2ReplyRight = root.querySelector<HTMLElement>('[data-item-id="m2-reply"] .item-right')!;
+    step2ReplyRight.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await settle();
+
+    hoverCard = document.body.querySelector<HTMLElement>('.chapter-hover-card');
+    expect(hoverCard).toBeTruthy();
+    expect(hoverCard?.textContent).toContain('#3 · Turn 2 · Step 2');
+    expect(hoverCard?.textContent).toContain('360ms');
+    expect(hoverCard?.textContent).toContain('500 tok/s');
+
+    step2ReplyRight.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    await settle();
+
+    const toolRight = root.querySelector<HTMLElement>('[data-item-id="m2-tool"] .item-right')!;
+    toolRight.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await settle();
+
+    hoverCard = document.body.querySelector<HTMLElement>('.chapter-hover-card');
+    expect(hoverCard).toBeTruthy();
+    expect(hoverCard?.textContent).toContain('1.45s');
+    expect(hoverCard?.textContent).toContain('18 行');
+    expect(hoverCard?.textContent).toContain('#3 · Turn 2 · Step 2');
+
+    toolRight.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    await settle();
+    expect(document.body.querySelector('.chapter-hover-card')).toBeNull();
   });
 });

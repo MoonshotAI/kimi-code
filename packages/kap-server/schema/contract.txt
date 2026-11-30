@@ -1191,6 +1191,16 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].tokens: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[].write_count: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.files[]: object closed
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.headers_captured: boolean
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.method: string minLength=1
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.request_headers: object
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.request_headers{*}: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.response_headers: object
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.response_headers{*}: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.status_text: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.url: string optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http: object closed optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items: array
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items[]: shape 4f24848e
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.assistant_message: any optional

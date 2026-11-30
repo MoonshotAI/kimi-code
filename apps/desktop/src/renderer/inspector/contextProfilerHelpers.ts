@@ -2,7 +2,6 @@ import { getKimiWebApi } from '@moonshot-ai/app-client/client';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
 import type {
   ReadRequestOptions,
-  SessionContextExchangeDelta,
   SessionContextExchangeDetail,
   SessionContextExchangeSummary,
   SessionContextExchangesResponse,
@@ -351,6 +350,325 @@ export function formatCompactArgValue(val: unknown): string {
   return encoded.length > 260 ? `${encoded.slice(0, 257)}…` : encoded;
 }
 
+const PATH_LIKE_ARG_KEYS = new Set([
+  'file_path',
+  'path',
+  'filePath',
+  'target_file',
+  'target_directory',
+  'working_directory',
+  'cwd',
+]);
+
+const PRIMARY_TARGET_KEYS = [
+  'file_path',
+  'path',
+  'filePath',
+  'target_file',
+  'pattern',
+  'glob_pattern',
+  'query',
+  'url',
+  'skill',
+  'subagent_type',
+] as const;
+
+const KNOWN_CONTEXT_ENVELOPE_TAGS = new Set([
+  'system-reminder',
+  'system_reminder',
+  'reminder',
+  'skill',
+  'context',
+  'hook-output',
+  'user-prompt-submit-hook',
+]);
+
+export function splitDisplayPath(rawPath: string): { dir: string; base: string } {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return { dir: '', base: '' };
+  const normalizedEnd =
+    trimmed.length > 1 && (trimmed.endsWith('/') || trimmed.endsWith('\\'))
+      ? trimmed.slice(0, -1)
+      : trimmed;
+  const slashIdx = Math.max(normalizedEnd.lastIndexOf('/'), normalizedEnd.lastIndexOf('\\'));
+  if (slashIdx < 0) return { dir: '', base: trimmed };
+  return {
+    dir: trimmed.slice(0, slashIdx + 1),
+    base: trimmed.slice(slashIdx + 1),
+  };
+}
+
+export function unwrapContextEnvelope(rawText: string): { tag?: string; body: string } {
+  const trimmed = rawText.trim();
+  const match = /^<([a-zA-Z][a-zA-Z0-9_-]*)(?:\s[^>]*)?>([\s\S]*?)<\/\1>$/.exec(trimmed);
+  if (!match) return { body: rawText };
+  const tagName = match[1]!;
+  const inner = match[2]!;
+  if (!KNOWN_CONTEXT_ENVELOPE_TAGS.has(tagName.toLowerCase())) {
+    return { body: rawText };
+  }
+  if (inner.includes(`</${tagName}>`)) {
+    return { body: rawText };
+  }
+  const cleanBody = inner.trim();
+  if (!cleanBody) return { body: rawText };
+  return { tag: tagName, body: cleanBody };
+}
+
+export interface StructuredArgField {
+  key: string;
+  kind: 'scalar' | 'path' | 'multiline' | 'json';
+  scalarText?: string;
+  blockText?: string;
+  jsonValue?: unknown;
+}
+
+export type ClassifiedToolCall =
+  | {
+      kind: 'shell';
+      toolName: string;
+      command: string;
+      description?: string;
+      restFields: StructuredArgField[];
+    }
+  | {
+      kind: 'diff';
+      toolName: string;
+      filePath?: string;
+      oldText: string;
+      newText: string;
+      replaceAll: boolean;
+      restFields: StructuredArgField[];
+    }
+  | {
+      kind: 'write';
+      toolName: string;
+      filePath: string;
+      content: string;
+      restFields: StructuredArgField[];
+    }
+  | {
+      kind: 'structured';
+      toolName: string;
+      targetField?: StructuredArgField;
+      fields: StructuredArgField[];
+      rawFallback?: unknown;
+    };
+
+function toStructuredArgField(key: string, val: unknown): StructuredArgField {
+  if (val === null || typeof val === 'boolean' || typeof val === 'number') {
+    return { key, kind: 'scalar', scalarText: String(val) };
+  }
+  if (typeof val === 'string') {
+    if (!val.includes('\n') && PATH_LIKE_ARG_KEYS.has(key) && val.length <= 260) {
+      return { key, kind: 'path', scalarText: val };
+    }
+    if (!val.includes('\n') && val.length <= 160) {
+      return { key, kind: 'scalar', scalarText: val };
+    }
+    return { key, kind: 'multiline', blockText: val };
+  }
+  if (Array.isArray(val) && val.every((v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) {
+    const inline = JSON.stringify(val);
+    if (inline && inline.length <= 100) {
+      return { key, kind: 'scalar', scalarText: inline };
+    }
+  }
+  return { key, kind: 'json', jsonValue: val };
+}
+
+function resolveRawToolArgs(item: SessionContextProfilerItem): unknown {
+  if (item.tool_meta?.args !== undefined) return item.tool_meta.args;
+  const fnPart = item.parts.find((p) => p.kind === 'function');
+  if (fnPart?.data !== undefined) return fnPart.data;
+  return undefined;
+}
+
+export function classifyToolCallPayload(item: SessionContextProfilerItem): ClassifiedToolCall {
+  const toolName = item.tool_meta?.tool_name || item.name || item.title;
+  const rawArgs = resolveRawToolArgs(item);
+  if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+    return {
+      kind: 'structured',
+      toolName,
+      fields: [],
+      ...(rawArgs !== undefined ? { rawFallback: rawArgs } : {}),
+    };
+  }
+
+  const record = rawArgs as Record<string, unknown>;
+  const cmdKey = typeof record['command'] === 'string' ? 'command' : typeof record['cmd'] === 'string' ? 'cmd' : null;
+  if (cmdKey !== null) {
+    const command = record[cmdKey] as string;
+    const description =
+      typeof record['description'] === 'string' && record['description'].trim().length > 0
+        ? record['description'].trim()
+        : undefined;
+    const restFields = Object.entries(record)
+      .filter(([k]) => k !== cmdKey && k !== 'description')
+      .map(([k, v]) => toStructuredArgField(k, v));
+    return {
+      kind: 'shell',
+      toolName,
+      command,
+      ...(description ? { description } : {}),
+      restFields,
+    };
+  }
+
+  const oldKey = typeof record['old_string'] === 'string' ? 'old_string' : typeof record['old_str'] === 'string' ? 'old_str' : null;
+  const newKey = typeof record['new_string'] === 'string' ? 'new_string' : typeof record['new_str'] === 'string' ? 'new_str' : null;
+  if (oldKey !== null && newKey !== null) {
+    const pathKey = ['path', 'file_path', 'filePath', 'target_file'].find((k) => typeof record[k] === 'string');
+    const filePath = pathKey ? (record[pathKey] as string) : item.tool_meta?.file_path;
+    const excluded = new Set<string>([oldKey, newKey, 'replace_all', ...(pathKey ? [pathKey] : [])]);
+    const restFields = Object.entries(record)
+      .filter(([k]) => !excluded.has(k))
+      .map(([k, v]) => toStructuredArgField(k, v));
+    return {
+      kind: 'diff',
+      toolName,
+      ...(filePath ? { filePath } : {}),
+      oldText: record[oldKey] as string,
+      newText: record[newKey] as string,
+      replaceAll: record['replace_all'] === true,
+      restFields,
+    };
+  }
+
+  const writeContentKey =
+    typeof record['contents'] === 'string'
+      ? 'contents'
+      : typeof record['content'] === 'string'
+        ? 'content'
+        : null;
+  const writePathKey = ['path', 'file_path', 'filePath', 'target_file'].find(
+    (k) => typeof record[k] === 'string' && (record[k] as string).trim().length > 0,
+  );
+  if (writeContentKey !== null && writePathKey !== undefined) {
+    const restFields = Object.entries(record)
+      .filter(([k]) => k !== writeContentKey && k !== writePathKey)
+      .map(([k, v]) => toStructuredArgField(k, v));
+    return {
+      kind: 'write',
+      toolName,
+      filePath: record[writePathKey] as string,
+      content: record[writeContentKey] as string,
+      restFields,
+    };
+  }
+
+  const allFields = Object.entries(record).map(([k, v]) => toStructuredArgField(k, v));
+  const targetIdx = allFields.findIndex(
+    (f) =>
+      (f.kind === 'path' || f.kind === 'scalar') &&
+      (PRIMARY_TARGET_KEYS as readonly string[]).includes(f.key) &&
+      Boolean(f.scalarText?.trim()),
+  );
+  if (targetIdx >= 0) {
+    const targetField = allFields[targetIdx]!;
+    const fields = allFields.filter((_, idx) => idx !== targetIdx);
+    return { kind: 'structured', toolName, targetField, fields };
+  }
+  return { kind: 'structured', toolName, fields: allFields };
+}
+
+export interface ToolResultProvenance {
+  toolName: string;
+  command?: string;
+  inlineFields: StructuredArgField[];
+  extraFields: StructuredArgField[];
+}
+
+export function buildToolResultProvenance(item: SessionContextProfilerItem): ToolResultProvenance {
+  const toolName = item.tool_meta?.tool_name || item.name || item.title;
+  const rawArgs = resolveRawToolArgs(item);
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    const record = rawArgs as Record<string, unknown>;
+    const cmdKey =
+      typeof record['command'] === 'string'
+        ? 'command'
+        : typeof record['cmd'] === 'string'
+          ? 'cmd'
+          : null;
+    if (cmdKey !== null) {
+      const command = (record[cmdKey] as string).trim();
+      const extraFields = Object.entries(record)
+        .filter(([k]) => k !== cmdKey)
+        .map(([k, v]) => toStructuredArgField(k, v));
+      return { toolName, command, inlineFields: [], extraFields };
+    }
+
+    const allFields = Object.entries(record).map(([k, v]) => toStructuredArgField(k, v));
+    const inlineFields: StructuredArgField[] = [];
+    const extraFields: StructuredArgField[] = [];
+    for (const field of allFields) {
+      if (
+        (field.kind === 'path' || field.kind === 'scalar') &&
+        inlineFields.length < 3 &&
+        (field.scalarText?.length ?? 0) <= 180
+      ) {
+        inlineFields.push(field);
+      } else {
+        extraFields.push(field);
+      }
+    }
+    return { toolName, inlineFields, extraFields };
+  }
+
+  if (item.tool_meta?.command) {
+    return { toolName, command: item.tool_meta.command, inlineFields: [], extraFields: [] };
+  }
+  if (item.tool_meta?.file_path) {
+    return {
+      toolName,
+      inlineFields: [{ key: 'file_path', kind: 'path', scalarText: item.tool_meta.file_path }],
+      extraFields: [],
+    };
+  }
+  return { toolName, inlineFields: [], extraFields: [] };
+}
+
+const NATIVE_LINE_NUM_RE = /^\s*\d+(?:\t|\s*→\s?|\s*\|\s?)/;
+
+export function analyzeOutputLines(rawText: string): {
+  lines: string[];
+  hasNativeLineNumbers: boolean;
+  formattedText: string;
+} {
+  if (!rawText) return { lines: [], hasNativeLineNumbers: false, formattedText: '' };
+  let working = rawText;
+  const trimmed = rawText.trim();
+  if (
+    !trimmed.includes('\n') &&
+    trimmed.length > 60 &&
+    ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']')))
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        working = JSON.stringify(parsed, null, 2);
+      }
+    } catch {}
+  }
+  const normalized = working.endsWith('\n') ? working.slice(0, -1) : working;
+  const lines = normalized.split('\n');
+  if (lines.length <= 1) {
+    return { lines, hasNativeLineNumbers: false, formattedText: working };
+  }
+  const sample = lines.filter((line) => line.trim().length > 0).slice(0, 24);
+  if (sample.length < 2) {
+    return { lines, hasNativeLineNumbers: false, formattedText: working };
+  }
+  const hits = sample.filter((line) => NATIVE_LINE_NUM_RE.test(line)).length;
+  return {
+    lines,
+    hasNativeLineNumbers: hits >= Math.ceil(sample.length * 0.7),
+    formattedText: working,
+  };
+}
+
 export function cacheHitPercent(ex: SessionContextExchangeSummary): number | null {
   const read = ex.tokens.cache_read;
   const input = ex.tokens.input;
@@ -589,99 +907,36 @@ export function localizeLifecycleEvent(
   };
 }
 
-export function computeArbitraryExchangeDelta(
-  baseDetail: SessionContextExchangeDetail,
-  targetDetail: SessionContextExchangeDetail,
-): SessionContextExchangeDelta {
-  if (
-    targetDetail.delta &&
-    targetDetail.delta.previous_exchange_id === baseDetail.exchange.id
-  ) {
-    return targetDetail.delta;
+export interface HighlightSegment {
+  text: string;
+  match: boolean;
+}
+
+export function splitHighlightSegments(text: string, query: string): HighlightSegment[] {
+  if (!text) return [];
+  const q = query.trim();
+  if (!q) return [{ text, match: false }];
+  const escaped = q
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replaceAll('\\\\', '/')
+    .replaceAll('/', '[\\\\/]');
+  const re = new RegExp(escaped, 'gi');
+  const out: HighlightSegment[] = [];
+  let lastIdx = 0;
+  for (;;) {
+    const m = re.exec(text);
+    if (!m || m[0].length === 0) break;
+    if (m.index > lastIdx) {
+      out.push({ text: text.slice(lastIdx, m.index), match: false });
+    }
+    out.push({ text: m[0], match: true });
+    lastIdx = m.index + m[0].length;
   }
-
-  const baseSys = baseDetail.items.find((it) => it.role === 'system');
-  const currSys = targetDetail.items.find((it) => it.role === 'system');
-  const baseSysTok = baseSys?.tokens ?? 0;
-  const currSysTok = currSys?.tokens ?? 0;
-  const sysChanged =
-    baseSysTok !== currSysTok || (baseSys?.preview ?? '') !== (currSys?.preview ?? '');
-
-  const baseToolNames = new Set(baseDetail.tools.map((tl) => tl.name));
-  const currToolNames = new Set(targetDetail.tools.map((tl) => tl.name));
-  const toolsAdded = targetDetail.tools
-    .filter((tl) => !baseToolNames.has(tl.name))
-    .map((tl) => ({ name: tl.name, source: tl.source, tokens: tl.tokens }));
-  const toolsRemoved = baseDetail.tools
-    .filter((tl) => !currToolNames.has(tl.name))
-    .map((tl) => ({ name: tl.name, source: tl.source, tokens: tl.tokens }));
-
-  const baseConv = baseDetail.items.filter(
-    (it) => it.role !== 'system' && it.role !== 'definition',
-  );
-  const currConv = targetDetail.items.filter(
-    (it) => it.role !== 'system' && it.role !== 'definition',
-  );
-
-  const prefixIntact =
-    baseConv.length <= currConv.length &&
-    baseConv.every((it, idx) => it.hash === currConv[idx]?.hash);
-
-  let addedItems: SessionContextProfilerItem[];
-  let removedItems: SessionContextProfilerItem[];
-
-  if (prefixIntact) {
-    addedItems = currConv.slice(baseConv.length);
-    removedItems = [];
-  } else {
-    const baseHashCounts = new Map<string, number>();
-    for (const it of baseConv) {
-      baseHashCounts.set(it.hash, (baseHashCounts.get(it.hash) ?? 0) + 1);
-    }
-    addedItems = [];
-    for (const it of currConv) {
-      const rem = baseHashCounts.get(it.hash) ?? 0;
-      if (rem > 0) {
-        baseHashCounts.set(it.hash, rem - 1);
-      } else {
-        addedItems.push(it);
-      }
-    }
-
-    const currHashCounts = new Map<string, number>();
-    for (const it of currConv) {
-      currHashCounts.set(it.hash, (currHashCounts.get(it.hash) ?? 0) + 1);
-    }
-    removedItems = [];
-    for (const it of baseConv) {
-      const rem = currHashCounts.get(it.hash) ?? 0;
-      if (rem > 0) {
-        currHashCounts.set(it.hash, rem - 1);
-      } else {
-        removedItems.push(it);
-      }
-    }
+  if (out.length === 0) return [{ text, match: false }];
+  if (lastIdx < text.length) {
+    out.push({ text: text.slice(lastIdx), match: false });
   }
-
-  return {
-    previous_exchange_id: baseDetail.exchange.id,
-    ...(baseDetail.exchange.seq !== undefined
-      ? { previous_seq: baseDetail.exchange.seq }
-      : {}),
-    previous_input_tokens: baseDetail.exchange.tokens.input,
-    previous_output_tokens: baseDetail.exchange.tokens.output ?? 0,
-    current_input_tokens: targetDetail.exchange.tokens.input,
-    net_delta_tokens:
-      targetDetail.exchange.tokens.input - baseDetail.exchange.tokens.input,
-    prefix_intact: prefixIntact,
-    system_changed: sysChanged
-      ? { before_tokens: baseSysTok, after_tokens: currSysTok }
-      : null,
-    tools_added: toolsAdded,
-    tools_removed: toolsRemoved,
-    added_items: addedItems,
-    removed_items: removedItems,
-  };
+  return out;
 }
 
 export interface ExchangeBriefDigest {
@@ -902,4 +1157,520 @@ export function buildExchangeBriefDigests(
   }
 
   return out;
+}
+
+export type ContextTocAnchor =
+  | { kind: 'chapter'; chapterId: string }
+  | { kind: 'seq'; seq: number; exchangeId: string }
+  | { kind: 'exchange'; exchangeId: string };
+
+export interface ContextTimelineChapter {
+  id: string;
+  kind: 'prefix' | 'compaction' | 'turn';
+  turnId?: number;
+  label: string;
+  shortLabel: string;
+  promptSnippet?: string;
+  seqStart?: number;
+  seqEnd?: number;
+  seqRangeLabel?: string;
+  exchangeIds: string[];
+  targetExchangeId?: string;
+  itemIds: string[];
+  firstItemId?: string;
+  tokens: number;
+  sharePct: number;
+  hasCacheBreak: boolean;
+  cacheBreakReason?: NonNullable<SessionContextExchangeSummary['cache_break']>['reason'];
+  dominantRole: string;
+  model?: string;
+  modelChanged?: boolean;
+  cacheHitPct?: number;
+  cacheReadTokens?: number;
+  cacheEligibleTokens?: number;
+  ttftMs?: number;
+  avgTps?: number;
+  stepCount?: number;
+}
+
+export interface BuildTimelineChaptersInput {
+  systemItems: readonly SessionContextProfilerItem[];
+  toolsTokens: number;
+  toolsCount: number;
+  streamItems: readonly SessionContextProfilerItem[];
+  exchanges: readonly SessionContextExchangeSummary[];
+  totalInputTokens: number;
+  prefixLabel: string;
+  prefixSubLabel?: string;
+  compactionLabel: string;
+  compactionShortLabel: string;
+  nextShortLabel: string;
+  turnLabel: (turnId: number) => string;
+  turnShortLabel: (turnId: number) => string;
+}
+
+function cleanPromptPreviewNoise(raw: string): string {
+  return raw
+    .replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, ' ')
+    .replace(/^<system-reminder\b[\s\S]*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildContextTimelineChapters(
+  input: BuildTimelineChaptersInput,
+): ContextTimelineChapter[] {
+  const {
+    systemItems,
+    toolsTokens,
+    toolsCount,
+    streamItems,
+    exchanges,
+    totalInputTokens,
+    prefixLabel,
+    prefixSubLabel,
+    compactionLabel,
+    compactionShortLabel,
+    nextShortLabel,
+    turnLabel,
+    turnShortLabel,
+  } = input;
+
+  const chapters: ContextTimelineChapter[] = [];
+  const denom = Math.max(1, totalInputTokens);
+
+  const exById = new Map<string, SessionContextExchangeSummary>();
+  const exBySeq = new Map<number, SessionContextExchangeSummary>();
+  const exsByTurn = new Map<number, SessionContextExchangeSummary[]>();
+  for (const ex of exchanges) {
+    exById.set(ex.id, ex);
+    if (ex.seq !== undefined) exBySeq.set(ex.seq, ex);
+    if (ex.turn_id !== undefined && ex.kind !== 'next') {
+      const bucket = exsByTurn.get(ex.turn_id) ?? [];
+      bucket.push(ex);
+      exsByTurn.set(ex.turn_id, bucket);
+    }
+  }
+
+  const sysTokens = systemItems.reduce((sum, it) => sum + Math.max(0, it.tokens), 0);
+  const prefixTotal = sysTokens + Math.max(0, toolsTokens);
+  if (systemItems.length > 0 || toolsCount > 0 || prefixTotal > 0) {
+    const prefixItemIds = systemItems.map((it) => it.id);
+    const firstId = systemItems[0]?.id ?? (toolsCount > 0 ? '__tools__' : undefined);
+    chapters.push({
+      id: 'prefix',
+      kind: 'prefix',
+      label: prefixLabel,
+      shortLabel: prefixLabel,
+      ...(prefixSubLabel ? { promptSnippet: prefixSubLabel } : {}),
+      exchangeIds: exchanges[0] ? [exchanges[0].id] : [],
+      ...(exchanges[0] ? { targetExchangeId: exchanges[0].id } : {}),
+      itemIds: prefixItemIds,
+      ...(firstId ? { firstItemId: firstId } : {}),
+      tokens: prefixTotal,
+      sharePct: Math.max(1, Math.round((prefixTotal / denom) * 100)),
+      hasCacheBreak: false,
+      dominantRole: toolsTokens >= sysTokens ? 'definition' : 'system',
+    });
+  }
+
+  interface MutableBucket {
+    key: string;
+    kind: 'compaction' | 'turn';
+    turnId?: number;
+    items: SessionContextProfilerItem[];
+    closingItemIds: Set<string>;
+    hasUserItem: boolean;
+  }
+
+  const buckets: MutableBucket[] = [];
+  let syntheticTurn = 0;
+
+  for (const item of streamItems) {
+    if (item.role === 'compaction') {
+      const prev = buckets.at(-1);
+      if (prev && prev.kind === 'compaction') {
+        prev.items.push(item);
+      } else {
+        buckets.push({
+          key: `compaction-${buckets.length}`,
+          kind: 'compaction',
+          items: [item],
+          closingItemIds: new Set(),
+          hasUserItem: false,
+        });
+      }
+      continue;
+    }
+
+    const matchedEx =
+      (item.entered_exchange_id ? exById.get(item.entered_exchange_id) : undefined) ??
+      (item.entered_seq !== undefined ? exBySeq.get(item.entered_seq) : undefined);
+    const explicitTurn = item.entered_turn_id ?? matchedEx?.turn_id;
+
+    const prev = buckets.at(-1);
+    if (
+      explicitTurn !== undefined &&
+      prev?.kind === 'turn' &&
+      prev.turnId !== undefined &&
+      explicitTurn !== prev.turnId &&
+      item.role === 'assistant'
+    ) {
+      prev.items.push(item);
+      prev.closingItemIds.add(item.id);
+      continue;
+    }
+
+    let resolvedTurn: number;
+    if (explicitTurn !== undefined) {
+      resolvedTurn = explicitTurn;
+      if (resolvedTurn > syntheticTurn) syntheticTurn = resolvedTurn;
+    } else {
+      if (item.role === 'user') {
+        const cleaned = cleanPromptPreviewNoise(item.preview);
+        if (!prev || prev.kind !== 'turn' || (prev.hasUserItem && cleaned.length > 0)) {
+          syntheticTurn += 1;
+        }
+      } else if (syntheticTurn === 0) {
+        syntheticTurn = 1;
+      }
+      resolvedTurn = syntheticTurn;
+    }
+
+    const key = `turn-${resolvedTurn}`;
+    if (prev && prev.key === key) {
+      prev.items.push(item);
+      if (item.role === 'user' && cleanPromptPreviewNoise(item.preview).length > 0) {
+        prev.hasUserItem = true;
+      }
+    } else {
+      buckets.push({
+        key,
+        kind: 'turn',
+        turnId: resolvedTurn,
+        items: [item],
+        closingItemIds: new Set(),
+        hasUserItem:
+          item.role === 'user' && cleanPromptPreviewNoise(item.preview).length > 0,
+      });
+    }
+  }
+
+  const rawTurnIds = buckets
+    .filter((b) => b.kind === 'turn' && b.turnId !== undefined)
+    .map((b) => b.turnId!);
+  const turnDisplayOffset =
+    rawTurnIds.length > 0 && Math.min(...rawTurnIds) === 0 ? 1 : 0;
+
+  let prevTurnModel: string | undefined;
+
+  for (const bucket of buckets) {
+    const tokSum = bucket.items.reduce((sum, it) => sum + Math.max(0, it.tokens), 0);
+    const roleTotals = new Map<string, number>();
+    let userSnippet: string | undefined;
+    let fallbackRawUserSnippet: string | undefined;
+    const seqs: number[] = [];
+    const exIdSet = new Set<string>();
+    let hasNext = false;
+
+    for (const it of bucket.items) {
+      roleTotals.set(it.role, (roleTotals.get(it.role) ?? 0) + Math.max(0, it.tokens));
+      if (it.role === 'user' && it.preview.trim()) {
+        if (!fallbackRawUserSnippet) {
+          fallbackRawUserSnippet = truncateBriefSnippet(it.preview, 28);
+        }
+        const cleaned = cleanPromptPreviewNoise(it.preview);
+        if (!userSnippet && cleaned) {
+          userSnippet = truncateBriefSnippet(cleaned, 28);
+        }
+      }
+      if (!bucket.closingItemIds.has(it.id)) {
+        if (it.entered_seq !== undefined) seqs.push(it.entered_seq);
+        if (it.entered_exchange_id) {
+          exIdSet.add(it.entered_exchange_id);
+          if (it.entered_exchange_id === 'next') hasNext = true;
+        }
+      }
+    }
+
+    if (bucket.kind === 'turn' && bucket.turnId !== undefined) {
+      const turnExs = exsByTurn.get(bucket.turnId) ?? [];
+      for (const tex of turnExs) {
+        exIdSet.add(tex.id);
+        if (tex.seq !== undefined) seqs.push(tex.seq);
+        if (!userSnippet && tex.brief?.prompt?.trim()) {
+          const cleanedBrief = cleanPromptPreviewNoise(tex.brief.prompt);
+          if (cleanedBrief) {
+            userSnippet = truncateBriefSnippet(cleanedBrief, 28);
+          }
+        }
+      }
+    }
+    if (!userSnippet && fallbackRawUserSnippet) {
+      userSnippet = fallbackRawUserSnippet;
+    }
+
+    let dominantRole = bucket.kind === 'compaction' ? 'compaction' : 'user';
+    let bestRoleTok = -1;
+    for (const [role, rTok] of roleTotals) {
+      if (rTok > bestRoleTok) {
+        bestRoleTok = rTok;
+        dominantRole = role;
+      }
+    }
+
+    const minSeq = seqs.length > 0 ? Math.min(...seqs) : undefined;
+    const maxSeq = seqs.length > 0 ? Math.max(...seqs) : undefined;
+    let seqRangeLabel: string | undefined;
+    if (minSeq !== undefined && maxSeq !== undefined) {
+      seqRangeLabel = minSeq === maxSeq ? `#${minSeq}` : `#${minSeq}–#${maxSeq}`;
+    } else if (hasNext) {
+      seqRangeLabel = nextShortLabel;
+    }
+
+    const exchangeIds = [...exIdSet];
+    const chapterExIdSet = new Set<string>();
+    for (const id of exchangeIds) {
+      const ex = exById.get(id);
+      if (!ex || ex.kind === 'next') continue;
+      if (
+        bucket.kind === 'turn' &&
+        bucket.turnId !== undefined &&
+        ex.turn_id !== undefined &&
+        ex.turn_id !== bucket.turnId
+      ) {
+        continue;
+      }
+      chapterExIdSet.add(ex.id);
+    }
+    for (const s of seqs) {
+      const ex = exBySeq.get(s);
+      if (!ex || ex.kind === 'next') continue;
+      if (
+        bucket.kind === 'turn' &&
+        bucket.turnId !== undefined &&
+        ex.turn_id !== undefined &&
+        ex.turn_id !== bucket.turnId
+      ) {
+        continue;
+      }
+      chapterExIdSet.add(ex.id);
+    }
+    const chapterExs = exchanges.filter((ex) => chapterExIdSet.has(ex.id));
+
+    const fallbackItemModel = bucket.items
+      .toReversed()
+      .find((it) => it.role === 'assistant' && it.model)?.model;
+    const rawModel = chapterExs.at(-1)?.model ?? fallbackItemModel;
+    const firstChapterEx = chapterExs[0];
+    const firstExIdx = firstChapterEx ? exchanges.indexOf(firstChapterEx) : -1;
+    const priorExchangeModel =
+      firstExIdx > 0 ? exchanges[firstExIdx - 1]?.model : undefined;
+    const refPrevModel = prevTurnModel ?? priorExchangeModel;
+    let modelChanged = chapterExs.some((ex) => ex.cache_break?.reason === 'model_changed');
+    if (bucket.kind === 'turn' && rawModel) {
+      if (refPrevModel !== undefined && refPrevModel !== rawModel) {
+        modelChanged = true;
+      }
+      prevTurnModel = rawModel;
+    }
+
+    let sumCacheRead = 0;
+    let sumCacheEligible = 0;
+    let sumTtftMs = 0;
+    let ttftCount = 0;
+    let sumOutTokens = 0;
+    let sumStreamMs = 0;
+    let cacheBreakReason:
+      | NonNullable<SessionContextExchangeSummary['cache_break']>['reason']
+      | undefined;
+
+    for (const ex of chapterExs) {
+      if (!cacheBreakReason && ex.cache_break?.reason) {
+        cacheBreakReason = ex.cache_break.reason;
+      }
+      if (ex.tokens.measured && ex.tokens.cache_read !== undefined && ex.tokens.input > 0) {
+        sumCacheRead += ex.tokens.cache_read;
+        sumCacheEligible += ex.tokens.input;
+      }
+      if (ex.status === 'completed' && ex.timing?.ttft_ms !== undefined) {
+        sumTtftMs += ex.timing.ttft_ms;
+        ttftCount += 1;
+      }
+      if (
+        ex.status === 'completed' &&
+        ex.tokens.measured &&
+        ex.tokens.output !== undefined &&
+        ex.tokens.output > 0 &&
+        ex.timing?.duration_ms !== undefined
+      ) {
+        const streamMs =
+          ex.timing.ttft_ms !== undefined
+            ? ex.timing.duration_ms - ex.timing.ttft_ms
+            : ex.timing.duration_ms;
+        if (streamMs >= 50) {
+          sumOutTokens += ex.tokens.output;
+          sumStreamMs += streamMs;
+        }
+      }
+    }
+
+    const cacheHitPct =
+      sumCacheEligible > 0
+        ? Math.min(100, Math.round((sumCacheRead / sumCacheEligible) * 100))
+        : undefined;
+    const ttftMs = ttftCount > 0 ? sumTtftMs / ttftCount : undefined;
+    const avgTps = sumStreamMs > 0 ? sumOutTokens / (sumStreamMs / 1000) : undefined;
+    const stepCount = chapterExs.length > 0 ? chapterExs.length : undefined;
+
+    const hasCacheBreak =
+      Boolean(cacheBreakReason) ||
+      exchangeIds.some((id) => Boolean(exById.get(id)?.cache_break)) ||
+      seqs.some((s) => Boolean(exBySeq.get(s)?.cache_break));
+
+    const targetExchangeId =
+      chapterExs.at(-1)?.id ??
+      exchangeIds.at(-1) ??
+      (maxSeq !== undefined ? exBySeq.get(maxSeq)?.id : undefined);
+
+    if (bucket.kind === 'compaction') {
+      chapters.push({
+        id: bucket.key,
+        kind: 'compaction',
+        label: compactionLabel,
+        shortLabel: compactionShortLabel,
+        ...(seqRangeLabel ? { seqRangeLabel } : {}),
+        exchangeIds,
+        ...(targetExchangeId ? { targetExchangeId } : {}),
+        itemIds: bucket.items.map((it) => it.id),
+        ...(bucket.items[0] ? { firstItemId: bucket.items[0].id } : {}),
+        tokens: tokSum,
+        sharePct: Math.max(1, Math.round((tokSum / denom) * 100)),
+        hasCacheBreak,
+        ...(cacheBreakReason ? { cacheBreakReason } : {}),
+        dominantRole: 'compaction',
+        ...(rawModel ? { model: rawModel } : {}),
+        ...(cacheHitPct !== undefined ? { cacheHitPct } : {}),
+        ...(sumCacheEligible > 0
+          ? { cacheReadTokens: sumCacheRead, cacheEligibleTokens: sumCacheEligible }
+          : {}),
+        ...(ttftMs !== undefined ? { ttftMs } : {}),
+        ...(avgTps !== undefined ? { avgTps } : {}),
+        ...(stepCount !== undefined ? { stepCount } : {}),
+      });
+      continue;
+    }
+
+    const rawTid = bucket.turnId ?? 1;
+    const displayTid = rawTid + turnDisplayOffset;
+    chapters.push({
+      id: bucket.key,
+      kind: 'turn',
+      turnId: rawTid,
+      label: turnLabel(displayTid),
+      shortLabel: turnShortLabel(displayTid),
+      ...(userSnippet ? { promptSnippet: userSnippet } : {}),
+      ...(minSeq !== undefined ? { seqStart: minSeq } : {}),
+      ...(maxSeq !== undefined ? { seqEnd: maxSeq } : {}),
+      ...(seqRangeLabel ? { seqRangeLabel } : {}),
+      exchangeIds,
+      ...(targetExchangeId ? { targetExchangeId } : {}),
+      itemIds: bucket.items.map((it) => it.id),
+      ...(bucket.items[0] ? { firstItemId: bucket.items[0].id } : {}),
+      tokens: tokSum,
+      sharePct: Math.max(1, Math.round((tokSum / denom) * 100)),
+      hasCacheBreak,
+      ...(cacheBreakReason ? { cacheBreakReason } : {}),
+      dominantRole,
+      ...(rawModel ? { model: rawModel } : {}),
+      ...(modelChanged ? { modelChanged: true } : {}),
+      ...(cacheHitPct !== undefined ? { cacheHitPct } : {}),
+      ...(sumCacheEligible > 0
+        ? { cacheReadTokens: sumCacheRead, cacheEligibleTokens: sumCacheEligible }
+        : {}),
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      ...(avgTps !== undefined ? { avgTps } : {}),
+      ...(stepCount !== undefined ? { stepCount } : {}),
+    });
+  }
+
+  return chapters;
+}
+
+export interface ExchangeDeltaPulse {
+  id: string;
+  seq?: number;
+  turnId?: number;
+  isTurnStart: boolean;
+  isNext: boolean;
+  isCompacted: boolean;
+  hasCacheBreak: boolean;
+  deltaTokens: number;
+  heightPct: number;
+  heat: 'low' | 'mid' | 'high' | 'warn' | 'drop';
+}
+
+export function buildExchangeDeltaPulses(
+  exchanges: readonly SessionContextExchangeSummary[],
+  compactedIds: ReadonlySet<string>,
+): ExchangeDeltaPulse[] {
+  if (exchanges.length === 0) return [];
+
+  const rawDeltas = exchanges.map((ex, idx) => {
+    if (idx === 0) {
+      const staticPrefix = ex.groups
+        .filter((g) => g.role === 'system' || g.role === 'definition')
+        .reduce((sum, g) => sum + Math.max(0, g.tokens), 0);
+      const dynamicInit = ex.tokens.input - staticPrefix;
+      return dynamicInit > 0 ? dynamicInit : ex.tokens.input;
+    }
+    const prev = exchanges[idx - 1]!;
+    return ex.tokens.input - prev.tokens.input;
+  });
+
+  const maxAbs = Math.max(1, ...rawDeltas.map((d) => Math.abs(d)));
+  let prevTurnId: number | undefined;
+
+  return exchanges.map((ex, idx) => {
+    const d = rawDeltas[idx]!;
+    const isCompacted =
+      ex.kind === 'compaction' ||
+      compactedIds.has(ex.id) ||
+      (ex.kind !== 'next' && ex.tokens.measured && d < -1000);
+    const hasCacheBreak = Boolean(ex.cache_break);
+    const heightPct = Math.max(14, Math.min(100, Math.round((Math.abs(d) / maxAbs) * 100)));
+    const isTurnStart =
+      idx > 0 &&
+      ex.kind !== 'next' &&
+      ex.turn_id !== undefined &&
+      prevTurnId !== undefined &&
+      ex.turn_id !== prevTurnId;
+    if (ex.kind !== 'next' && ex.turn_id !== undefined) {
+      prevTurnId = ex.turn_id;
+    }
+
+    let heat: ExchangeDeltaPulse['heat'] = 'low';
+    if (isCompacted || d < 0) {
+      heat = 'drop';
+    } else if (hasCacheBreak) {
+      heat = 'warn';
+    } else if (d >= 8_000 || heightPct >= 68) {
+      heat = 'high';
+    } else if (d >= 1_500 || heightPct >= 32) {
+      heat = 'mid';
+    }
+
+    return {
+      id: ex.id,
+      ...(ex.seq !== undefined ? { seq: ex.seq } : {}),
+      ...(ex.turn_id !== undefined ? { turnId: ex.turn_id } : {}),
+      isTurnStart,
+      isNext: ex.kind === 'next',
+      isCompacted,
+      hasCacheBreak,
+      deltaTokens: d,
+      heightPct,
+      heat,
+    };
+  });
 }

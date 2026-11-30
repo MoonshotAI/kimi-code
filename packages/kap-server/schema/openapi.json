@@ -15823,6 +15823,48 @@
                               },
                               "type": "array"
                             },
+                            "http": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "headers_captured": {
+                                  "type": "boolean"
+                                },
+                                "method": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "request_headers": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "response_headers": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "status_code": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "status_text": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "method",
+                                "request_headers",
+                                "response_headers",
+                                "headers_captured"
+                              ],
+                              "type": "object"
+                            },
                             "items": {
                               "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkItems"
                             },

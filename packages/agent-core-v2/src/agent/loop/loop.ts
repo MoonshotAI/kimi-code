@@ -9,6 +9,7 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { Hooks } from '#/hooks';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
+import type { LlmExchangeHttpInfo } from '#/agent/llmExchange/llmExchange';
 import type {
   BindAgentInput,
   EffectiveProfileReader,
@@ -262,6 +263,7 @@ export interface LoopNextRequestPreview extends LoopRequestContent {
   readonly maxOutputTokens?: number;
   readonly thinkingEffort?: string;
   readonly wireBody?: unknown;
+  readonly http?: LlmExchangeHttpInfo;
 }
 
 export interface IAgentLoopService extends EffectiveProfileReader {

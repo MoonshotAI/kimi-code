@@ -309,6 +309,17 @@ export const contextSuggestionSchema = z.object({
 });
 export type ContextSuggestion = z.infer<typeof contextSuggestionSchema>;
 
+export const contextExchangeHttpSchema = z.object({
+  method: z.string().min(1),
+  url: z.string().optional(),
+  status_code: z.number().int().optional(),
+  status_text: z.string().optional(),
+  request_headers: z.record(z.string(), z.string()),
+  response_headers: z.record(z.string(), z.string()),
+  headers_captured: z.boolean(),
+});
+export type ContextExchangeHttp = z.infer<typeof contextExchangeHttpSchema>;
+
 export const contextResponseMetaSchema = z.object({
   usage: z.unknown().optional(),
   timing: z.unknown().optional(),
@@ -330,6 +341,7 @@ export const contextExchangeDetailSchema = z.object({
   files: z.array(contextFileActivitySchema),
   commands: z.array(contextCommandActivitySchema),
   suggestions: z.array(contextSuggestionSchema),
+  http: contextExchangeHttpSchema.optional(),
   wire_body: z.unknown().optional(),
   response_meta: contextResponseMetaSchema.optional(),
 });

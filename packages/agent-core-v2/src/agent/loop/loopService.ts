@@ -101,6 +101,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import {
+  buildOutboundRequestHttpInfo,
   encodeRequestWireBody,
   IAgentLlmExchangeLogService,
 } from '#/agent/llmExchange/llmExchange';
@@ -570,6 +571,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       });
       const model = requestModelOf(base);
       const wireBody = encodeRequestWireBody(base);
+      const http = buildOutboundRequestHttpInfo(base, model.protocol, wireBody);
       const maxOut = base.model.maxOutputTokens;
       const maxContextTokens =
         config.resolved.model.maxInputSize ??
@@ -588,6 +590,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         ...(typeof maxOut === 'number' ? { maxOutputTokens: maxOut } : {}),
         thinkingEffort: config.resolved.thinkingLevel,
         ...(wireBody === undefined ? {} : { wireBody }),
+        http,
       };
     } catch {
       const modelAlias = this.data().modelAlias || undefined;

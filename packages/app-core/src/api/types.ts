@@ -1646,6 +1646,16 @@ export interface SessionContextResponseMeta {
   error?: SessionContextExchangeError;
 }
 
+export interface SessionContextExchangeHttp {
+  method: string;
+  url?: string;
+  status_code?: number;
+  status_text?: string;
+  request_headers: Record<string, string>;
+  response_headers: Record<string, string>;
+  headers_captured: boolean;
+}
+
 export interface SessionContextExchangeDetail {
   exchange: SessionContextExchangeSummary;
   tools_audit: SessionContextToolsAuditSummary;
@@ -1655,6 +1665,7 @@ export interface SessionContextExchangeDetail {
   files: SessionContextFileActivity[];
   commands: SessionContextCommandActivity[];
   suggestions: SessionContextSuggestion[];
+  http?: SessionContextExchangeHttp;
   wire_body?: unknown;
   response_meta?: SessionContextResponseMeta;
 }

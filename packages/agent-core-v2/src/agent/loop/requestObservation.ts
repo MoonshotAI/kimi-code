@@ -15,7 +15,13 @@ import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degr
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
+import {
+  llmErrorRequestId,
+  llmStatusErrorMessage,
+  type LlmOutcome,
+  type LlmRunEvent,
+  type LlmTiming,
+} from '@moonshot-ai/core/llm/response';
 import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
@@ -280,13 +286,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       observation.setRequestId(event.requestId);
       return;
     }
-    if (event.type === 'llm.delta.response_header') return;
+    if (event.type === 'llm.delta.response_header') {
+      if (observation.activeExchangeId !== undefined) {
+        this.exchangeLog?.recordResponseHeaders?.(observation.activeExchangeId, event.headers);
+      }
+      return;
+    }
     if (event.type !== 'llm.retry') return;
     if (observation.activeExchangeId !== undefined) {
       const statusCode =
         'statusCode' in event.error && typeof event.error.statusCode === 'number'
           ? event.error.statusCode
           : undefined;
+      const retryHeaders = event.headers ?? llmStatusErrorMessage(event.error)?.headers ?? undefined;
       this.exchangeLog?.failAttempt(
         observation.activeExchangeId,
         'failed',
@@ -298,6 +310,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         llmErrorRequestId(event.error) ?? observation.currentRequestId,
         event.usage,
         event.timing,
+        retryHeaders,
       );
       observation.activeExchangeId = undefined;
     }
@@ -420,6 +433,9 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     error: unknown,
     signal: AbortSignal,
     outcomeRequestId?: string,
+    outcomeUsage?: TokenUsage,
+    outcomeTiming?: LlmTiming,
+    outcomeHeaders?: Readonly<Record<string, string>>,
   ): void {
     const aborted = isAbortError(error) || signal.aborted;
     const requestId = aborted
@@ -433,6 +449,9 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         : isLlmErrorMessage(error)
           ? error.message
           : String(error);
+      const errHeaders =
+        outcomeHeaders ??
+        (isLlmErrorMessage(error) ? (llmStatusErrorMessage(error)?.headers ?? undefined) : undefined);
       this.exchangeLog?.failAttempt(
         observation.activeExchangeId,
         aborted ? 'aborted' : 'failed',
@@ -444,6 +463,9 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
               ...(statusCode === undefined ? {} : { statusCode }),
             },
         requestId,
+        outcomeUsage,
+        outcomeTiming,
+        errHeaders,
       );
       observation.activeExchangeId = undefined;
     }
@@ -713,8 +735,17 @@ export class AgentRequestObservation implements LoopLlmRunObservation {
 
   settle(outcome: LlmOutcome, signal: AbortSignal): void {
     if (outcome.type === 'done') this.observer.completeRequest(this, outcome);
-    else if (outcome.type === 'failed') this.observer.failRequest(this, outcome.error, signal, outcome.requestId);
-    else this.observer.abortRequest(this);
+    else if (outcome.type === 'failed') {
+      this.observer.failRequest(
+        this,
+        outcome.error,
+        signal,
+        outcome.requestId,
+        outcome.usage,
+        outcome.timing,
+        outcome.headers,
+      );
+    } else this.observer.abortRequest(this);
   }
 
   setRequestId(requestId: string | null | undefined, active = true): void {

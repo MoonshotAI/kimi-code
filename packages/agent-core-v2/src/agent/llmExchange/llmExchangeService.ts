@@ -17,14 +17,17 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import {
   AGENT_LLM_EXCHANGES_RECORD_KEY,
+  buildOutboundRequestHttpInfo,
   classifyExchangeKind,
   encodeRequestWireBody,
   IAgentLlmExchangeLogService,
   normalizeExchangeMessage,
   normalizeExchangeTool,
+  redactHttpHeaders,
   sha256Json,
   sha256Text,
   type LlmExchangeCaptureInput,
+  type LlmExchangeHttpInfo,
   type LlmExchangeKind,
   type LlmExchangeMessageEntry,
   type LlmExchangeNextPreview,
@@ -70,6 +73,7 @@ interface ExchangeLogEntry {
   readonly toolsHash: string;
   readonly messageHashes: readonly string[];
   readonly wireSkeleton?: unknown;
+  readonly http?: LlmExchangeHttpInfo;
   readonly response?: LlmExchangeResponse;
 }
 
@@ -294,6 +298,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
             messages,
             messageHashes: raw.messageHashes,
             wireBody,
+            ...(raw.http === undefined ? {} : { http: raw.http }),
             ...(raw.response === undefined ? {} : { response: raw.response }),
           });
         }
@@ -370,6 +375,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     const messages = input.request.content.messages.map((msg) => normalizeExchangeMessage(msg, sources));
     const messageHashes = messages.map((msg) => sha256Json(msg));
     const wireBody = encodeRequestWireBody(input.request);
+    const http = buildOutboundRequestHttpInfo(input.request, input.protocol, wireBody);
 
     const maxOutput = input.request.model.maxOutputTokens;
     const maxOutputTokens = typeof maxOutput === 'number' ? maxOutput : undefined;
@@ -412,10 +418,62 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       messages,
       messageHashes,
       wireBody,
+      http,
     };
 
     this.inFlight.set(id, record);
+    const credProvider = input.request.endpoint?.credentials;
+    if (credProvider !== undefined) {
+      void Promise.resolve()
+        .then(() => credProvider.resolve())
+        .then((cred) => {
+          const current = this.inFlight.get(id);
+          if (current === undefined || cred?.headers === undefined) return;
+          const mergedReqHeaders = {
+            ...current.http?.requestHeaders,
+            ...redactHttpHeaders(cred.headers),
+          };
+          this.inFlight.set(id, {
+            ...current,
+            http: {
+              method: current.http?.method ?? 'POST',
+              ...(current.http?.url === undefined ? {} : { url: current.http.url }),
+              ...(current.http?.statusCode === undefined ? {} : { statusCode: current.http.statusCode }),
+              requestHeaders: mergedReqHeaders,
+              ...(current.http?.responseHeaders === undefined
+                ? {}
+                : { responseHeaders: current.http.responseHeaders }),
+            },
+          });
+        })
+        .catch(() => {});
+    }
     return id;
+  }
+
+  recordResponseHeaders(
+    exchangeId: string,
+    headers: Readonly<Record<string, string>>,
+  ): void {
+    const active = this.inFlight.get(exchangeId);
+    if (active === undefined) return;
+    const redacted = redactHttpHeaders(headers);
+    if (Object.keys(redacted).length === 0) return;
+    this.inFlight.set(exchangeId, {
+      ...active,
+      http: {
+        method: active.http?.method ?? 'POST',
+        ...(active.http?.url === undefined ? {} : { url: active.http.url }),
+        statusCode: active.http?.statusCode ?? 200,
+        ...(active.http?.requestHeaders === undefined
+          ? {}
+          : { requestHeaders: active.http.requestHeaders }),
+        responseHeaders: {
+          ...active.http?.responseHeaders,
+          ...redacted,
+        },
+      },
+    });
   }
 
   completeAttempt(exchangeId: string, outcome: Extract<LlmOutcome, { type: 'done' }>): void {
@@ -424,8 +482,24 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     this.inFlight.delete(exchangeId);
     const sources = this.toolSourceMap();
     const responseMessage = normalizeExchangeMessage(outcome.message, sources);
+    const mergedRespHeaders = {
+      ...active.http?.responseHeaders,
+      ...redactHttpHeaders(outcome.headers),
+    };
+    const hasRespHeaders = Object.keys(mergedRespHeaders).length > 0;
+    const updatedHttp: LlmExchangeHttpInfo = {
+      method: active.http?.method ?? 'POST',
+      ...(active.http?.url === undefined ? {} : { url: active.http.url }),
+      statusCode: 200,
+      ...(active.http?.requestHeaders === undefined
+        ? {}
+        : { requestHeaders: active.http.requestHeaders }),
+      ...(hasRespHeaders ? { responseHeaders: mergedRespHeaders } : {}),
+    };
     const response: LlmExchangeResponse = {
       message: responseMessage,
+      statusCode: 200,
+      ...(hasRespHeaders ? { headers: mergedRespHeaders } : {}),
       ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
       ...(outcome.timing === undefined ? {} : { timing: outcome.timing }),
       ...(outcome.finish === undefined
@@ -438,7 +512,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       ...(outcome.messageId === undefined ? {} : { messageId: outcome.messageId }),
     };
 
-    this.finalizeAndPersist(active, 'completed', active.kind === 'turn', response);
+    this.finalizeAndPersist({ ...active, http: updatedHttp }, 'completed', active.kind === 'turn', response);
   }
 
   failAttempt(
@@ -448,17 +522,35 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     requestId?: string,
     usage?: TokenUsage,
     timing?: LlmTiming,
+    responseHeaders?: Readonly<Record<string, string>>,
   ): void {
     const active = this.inFlight.get(exchangeId);
     if (active === undefined) return;
     this.inFlight.delete(exchangeId);
+    const mergedRespHeaders = {
+      ...active.http?.responseHeaders,
+      ...redactHttpHeaders(responseHeaders),
+    };
+    const hasRespHeaders = Object.keys(mergedRespHeaders).length > 0;
+    const statusCode = error?.statusCode ?? active.http?.statusCode;
+    const updatedHttp: LlmExchangeHttpInfo = {
+      method: active.http?.method ?? 'POST',
+      ...(active.http?.url === undefined ? {} : { url: active.http.url }),
+      ...(statusCode === undefined ? {} : { statusCode }),
+      ...(active.http?.requestHeaders === undefined
+        ? {}
+        : { requestHeaders: active.http.requestHeaders }),
+      ...(hasRespHeaders ? { responseHeaders: mergedRespHeaders } : {}),
+    };
     const response: LlmExchangeResponse = {
+      ...(statusCode === undefined ? {} : { statusCode }),
+      ...(hasRespHeaders ? { headers: mergedRespHeaders } : {}),
       ...(error === undefined ? {} : { error }),
       ...(requestId === undefined ? {} : { requestId }),
       ...(usage === undefined ? {} : { usage }),
       ...(timing === undefined ? {} : { timing }),
     };
-    this.finalizeAndPersist(active, status, false, response);
+    this.finalizeAndPersist({ ...active, http: updatedHttp }, status, false, response);
   }
 
   private finalizeAndPersist(
@@ -515,6 +607,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       toolsHash: finalized.toolsHash,
       messageHashes: finalized.messageHashes,
       ...(wireSkeleton === undefined ? {} : { wireSkeleton }),
+      ...(finalized.http === undefined ? {} : { http: finalized.http }),
       response,
     };
     this.appendEntry(entry);
@@ -537,6 +630,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
     readonly tools: readonly ToolDescription[];
     readonly messages: readonly Message[];
     readonly wireBody?: unknown;
+    readonly http?: LlmExchangeHttpInfo;
   }): LlmExchangeNextPreview {
     const sources = this.toolSourceMap();
     const tools = input.tools.map((tool) => normalizeExchangeTool(tool, sources));
@@ -567,6 +661,7 @@ export class AgentLlmExchangeLogService extends Service implements IAgentLlmExch
       messages,
       messageHashes,
       wireBody: resolvedWireBody,
+      ...(input.http === undefined ? {} : { http: input.http }),
     };
   }
 }

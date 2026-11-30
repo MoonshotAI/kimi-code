@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Button, Icon } from '@moonshot-ai/app-ui';
+import { splitHighlightSegments, type HighlightSegment } from './contextProfilerHelpers';
 
 const props = withDefaults(
   defineProps<{
@@ -58,6 +59,16 @@ const summary = computed(() => {
   if (kind.value === 'string') return JSON.stringify(stringText.value);
   return String(props.value);
 });
+
+const nameSegments = computed<HighlightSegment[]>(() =>
+  props.name !== undefined ? splitHighlightSegments(props.name, props.searchQuery) : [],
+);
+const summarySegments = computed<HighlightSegment[]>(() =>
+  splitHighlightSegments(summary.value, props.searchQuery),
+);
+const leafValueSegments = computed<HighlightSegment[]>(() =>
+  splitHighlightSegments(isLongString.value && expanded.value ? stringText.value : summary.value, props.searchQuery),
+);
 </script>
 
 <template>
@@ -78,7 +89,21 @@ const summary = computed(() => {
     :open="isOpen"
     @toggle="manualOpen = ($event.target as HTMLDetailsElement).open"
   >
-    <summary><Icon class="disclosure" name="chevron-right" size="sm" /><span v-if="name !== undefined" class="key">{{ name }}</span><span class="meta">{{ summary }}</span></summary>
+    <summary>
+      <Icon class="disclosure" name="chevron-right" size="sm" />
+      <span v-if="name !== undefined" class="key">
+        <template v-for="(seg, idx) in nameSegments" :key="idx">
+          <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+          <template v-else>{{ seg.text }}</template>
+        </template>
+      </span>
+      <span class="meta">
+        <template v-for="(seg, idx) in summarySegments" :key="idx">
+          <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+          <template v-else>{{ seg.text }}</template>
+        </template>
+      </span>
+    </summary>
     <div v-if="isOpen" class="children">
       <JsonTree
         v-for="[key, child] in entries"
@@ -92,8 +117,18 @@ const summary = computed(() => {
     </div>
   </details>
   <div v-else class="json-leaf" :class="{ multiline: isLongString && expanded }">
-    <span v-if="name !== undefined" class="key">{{ name }}</span>
-    <span class="value" :data-kind="kind">{{ isLongString && expanded ? stringText : summary }}</span>
+    <span v-if="name !== undefined" class="key">
+      <template v-for="(seg, idx) in nameSegments" :key="idx">
+        <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+        <template v-else>{{ seg.text }}</template>
+      </template>
+    </span>
+    <span class="value" :data-kind="kind">
+      <template v-for="(seg, idx) in leafValueSegments" :key="idx">
+        <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
+        <template v-else>{{ seg.text }}</template>
+      </template>
+    </span>
     <Button v-if="isLongString" size="xs" variant="text" @click="expanded = !expanded">{{ expanded ? '−' : `+${String(value).length.toLocaleString()}` }}</Button>
   </div>
 </template>
@@ -106,7 +141,7 @@ summary { cursor: pointer; list-style: none; user-select: none; }
 summary::-webkit-details-marker { display: none; }
 summary:hover, .json-leaf:hover { background: var(--color-hover); }
 summary:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.disclosure { color: var(--color-text-faint); flex: none; align-self: center; }
+.disclosure { color: var(--color-text-faint); flex: none; align-self: center; margin-left: -2px; }
 details[open] > summary > .disclosure { transform: rotate(90deg); }
 .children { margin-left: var(--space-3); padding-left: var(--space-2); border-left: var(--p-hairline) solid var(--color-line); }
 .key { color: var(--color-text-muted); flex: none; }
@@ -117,4 +152,5 @@ details[open] > summary > .disclosure { transform: rotate(90deg); }
 .value[data-kind="string"] { color: var(--color-syntax-string); }
 .value[data-kind="number"] { color: var(--color-syntax-number); }
 .value[data-kind="boolean"], .value[data-kind="null"] { color: var(--color-syntax-keyword); }
+.ctx-hl { background: var(--color-search-match); color: inherit; border-radius: 2px; padding: 0 1px; }
 </style>

@@ -6,8 +6,8 @@ import {
   Button,
   EmptyState,
   Icon,
+  IconButton,
   ScrollArea,
-  SegmentedControl,
   Skeleton,
   Tooltip,
 } from '@moonshot-ai/app-ui';
@@ -17,6 +17,8 @@ import {
   formatTokenEstimate,
   formatTokenShare,
   formatTokens,
+  isFindKeyEvent,
+  modelDisplayName,
 } from '@moonshot-ai/app-core/lib';
 import type {
   ReadRequestOptions,
@@ -29,81 +31,29 @@ import ContextDiagnosticsTabs from './ContextDiagnosticsTabs.vue';
 import ContextItemDialog from './ContextItemDialog.vue';
 import {
   CONTEXT_ROLE_ORDER,
+  buildContextTimelineChapters,
   buildExchangeBriefDigests,
+  buildExchangeDeltaPulses,
   buildMetricSparkline,
   cacheHitPercent,
-  computeArbitraryExchangeDelta,
   useContextExchangeClient,
   computeSessionTelemetrySummary,
   exchangeTps,
   formatDurationMs,
+  formatSignedTokens,
   formatTps,
   truncateBriefSnippet,
+  type ContextTimelineChapter,
+  type ContextTocAnchor,
   type InspectableEntity,
   type MetricSparklineGeometry,
   type MetricSparklineSample,
 } from './contextProfilerHelpers';
 
-type ViewMode = 'visual' | 'delta' | 'wire';
-type RightPaneMode = 'delta' | 'wire';
+type ViewMode = 'visual' | 'wire';
 
 const DUAL_COLUMN_WIDTH = 880;
 const RUNNING_REFRESH_MIN_INTERVAL_MS = 350;
-const PLOT_HEIGHT = 80;
-const PLOT_TOP_PAD = 10;
-const PLOT_BOTTOM_Y = 75;
-const PLOT_PAD_X = 14;
-const WATERFALL_MIN_STEP_PX = 11;
-const Y_AXIS_GUTTER_PX = 36;
-
-let chartInstanceSeq = 0;
-
-interface WaterfallChartPoint {
-  id: string;
-  index: number;
-  ex: SessionContextExchangeSummary;
-  x: number;
-  y: number;
-  colLeft: number;
-  colRight: number;
-  slotWidthPx: number;
-  anchorOffsetPx: number;
-  isCompacted: boolean;
-  isCacheBreak: boolean;
-}
-
-interface ChartTurnDivider {
-  x: number;
-  turnId: number;
-  exchangeId: string;
-}
-
-interface YAxisTick {
-  value: number;
-  y: number;
-  label: string;
-  isZero: boolean;
-}
-
-interface WaterfallRoleSeg {
-  role: string;
-  y: number;
-  h: number;
-}
-
-interface WaterfallColumn {
-  pt: WaterfallChartPoint;
-  x: number;
-  w: number;
-  baseY: number;
-  baseH: number;
-  deltaY: number;
-  deltaH: number;
-  kind: 'init' | 'grow' | 'steady' | 'drop';
-  markerY: number;
-  bridge: { x1: number; x2: number; y: number } | null;
-  roleSegs: WaterfallRoleSeg[];
-}
 
 const props = defineProps<{
   sessionId: string;
@@ -116,14 +66,10 @@ const exchangeClient = useContextExchangeClient();
 const infoStore = sessionInfoStore();
 
 const rootRef = ref<HTMLElement | null>(null);
-const trendBarsRef = ref<HTMLElement | null>(null);
 const barHoverRef = ref<HTMLElement | null>(null);
 const barHoverPositioned = ref(false);
 const barHoverStyle = ref<Record<string, string>>({});
 const panelWidth = ref(props.initialWidth ?? 0);
-const chartViewportWidth = ref(0);
-const chartUid = ++chartInstanceSeq;
-const areaCompareGradId = `ctx-diff-grad-${chartUid}`;
 const loading = ref(false);
 const detailLoading = ref(false);
 const error = ref('');
@@ -136,27 +82,27 @@ const hoveredExchangeId = ref<string | null>(null);
 const hoveredLegendRole = ref<string | null>(null);
 
 const activeView = ref<ViewMode>('visual');
-const rightPaneTab = ref<RightPaneMode>('delta');
+const focusedTocAnchor = shallowRef<ContextTocAnchor | null>(null);
+const scrollSpyChapterId = ref<string | null>(null);
+const tocPopoverOpen = ref(false);
+const collapsedChapterIds = ref<Set<string>>(new Set());
+const focusedWireTurnId = ref<number | null>(null);
 const selectedRoles = ref<string[]>([]);
 const searchQuery = ref('');
-const deltaSearchQuery = ref('');
 const wireSearchQuery = ref('');
-const customCompareBaseId = ref<string | null>(null);
-const compareBaseDetail = shallowRef<SessionContextExchangeDetail | null>(null);
-const compareLoading = ref(false);
 const dialogState = ref<{ entities: InspectableEntity[]; index: number } | null>(null);
+const panelHasRecentInteraction = ref(false);
 
 const detailCache = new Map<string, SessionContextExchangeDetail>();
 let listReqSeq = 0;
 let detailReqSeq = 0;
-let compareReqSeq = 0;
 let resizeObserver: ResizeObserver | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshInFlight = false;
 let refreshQueued = false;
 let refreshDeferredForDialog = false;
 let lastRefreshCompletedAt = 0;
-let skipNextBarAutoScroll = false;
+let programmaticTocScrollUntil = 0;
 
 const isDualColumn = computed(() => panelWidth.value >= DUAL_COLUMN_WIDTH);
 
@@ -168,9 +114,6 @@ function cancelScheduledRefresh(): void {
 }
 
 function syncPanelWidth(): void {
-  if (trendBarsRef.value && trendBarsRef.value.clientWidth > 0) {
-    chartViewportWidth.value = trendBarsRef.value.clientWidth;
-  }
   if (props.initialWidth !== undefined && (!rootRef.value || rootRef.value.clientWidth === 0)) {
     panelWidth.value = props.initialWidth;
     return;
@@ -207,14 +150,87 @@ function isExternalInteractiveFocus(el: Element | null, root: HTMLElement): bool
   );
 }
 
+function handleWindowPointerDown(ev: PointerEvent): void {
+  const target = ev.target instanceof Element ? ev.target : null;
+  const root = rootRef.value;
+  panelHasRecentInteraction.value = Boolean(root && target && root.contains(target));
+  if (!tocPopoverOpen.value) return;
+  if (target?.closest('.toc-popover-wrap')) return;
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+}
+
+function shouldHandlePanelFind(ev: KeyboardEvent): boolean {
+  if (!(isFindKeyEvent(ev, true) || isFindKeyEvent(ev, false))) return false;
+  if (dialogState.value !== null) return false;
+  const root = rootRef.value;
+  if (!root || !root.isConnected || root.closest('[inert], [hidden], [aria-hidden="true"]')) {
+    return false;
+  }
+  if (
+    document.querySelector(
+      '.ui-dialog:not([inert]), [role="dialog"]:not([inert]), [role="listbox"]',
+    )
+  ) {
+    return false;
+  }
+  const eventEl = ev.target instanceof Element ? ev.target : null;
+  const activeEl = document.activeElement;
+  if ((eventEl && root.contains(eventEl)) || (activeEl && root.contains(activeEl))) {
+    return true;
+  }
+  if (
+    panelHasRecentInteraction.value &&
+    !isEditableTarget(activeEl) &&
+    !isExternalInteractiveFocus(activeEl, root)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function focusActivePanelSearch(): void {
+  const root = rootRef.value;
+  if (!root) return;
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+
+  let input: HTMLInputElement | null = null;
+  if (isDualColumn.value) {
+    const activeEl = document.activeElement;
+    const inRight = Boolean(activeEl && root.querySelector('.dual-right')?.contains(activeEl));
+    input = root.querySelector<HTMLInputElement>(
+      inRight ? '.dual-right .ctx-search-input' : '.dual-left .ctx-search-input',
+    );
+  } else {
+    input = root.querySelector<HTMLInputElement>('.single-workbench .ctx-search-input');
+  }
+  if (!input) {
+    input = root.querySelector<HTMLInputElement>('.ctx-search-input');
+  }
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  input.select();
+}
+
+function handleWindowCaptureKeyDown(ev: KeyboardEvent): void {
+  if (ev.defaultPrevented || ev.isComposing) return;
+  if (shouldHandlePanelFind(ev)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    focusActivePanelSearch();
+  }
+}
+
 onMounted(() => {
   syncPanelWidth();
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => syncPanelWidth());
     if (rootRef.value) resizeObserver.observe(rootRef.value);
-    if (trendBarsRef.value) resizeObserver.observe(trendBarsRef.value);
   }
+  window.addEventListener('keydown', handleWindowCaptureKeyDown, true);
   window.addEventListener('keydown', handleWindowKeyDown);
+  window.addEventListener('pointerdown', handleWindowPointerDown);
   const active = document.activeElement;
   const isKeyboardTabFocus =
     active instanceof HTMLElement &&
@@ -228,19 +244,14 @@ onMounted(() => {
     )
   ) {
     rootRef.value?.focus({ preventScroll: true });
-  }
-});
-
-watch(trendBarsRef, (el, prevEl) => {
-  if (prevEl && resizeObserver) resizeObserver.unobserve(prevEl);
-  if (el) {
-    resizeObserver?.observe(el);
-    syncPanelWidth();
+    panelHasRecentInteraction.value = true;
   }
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowCaptureKeyDown, true);
   window.removeEventListener('keydown', handleWindowKeyDown);
+  window.removeEventListener('pointerdown', handleWindowPointerDown);
   cancelScheduledRefresh();
   resizeObserver?.disconnect();
   resizeObserver = null;
@@ -302,6 +313,11 @@ const currentSummary = computed<SessionContextExchangeSummary | null>(() => {
   }
   return exchanges.value[selectedIndex.value] ?? null;
 });
+
+function resolveModelName(rawModel: string | undefined): string | undefined {
+  if (!rawModel) return undefined;
+  return modelDisplayName(rawModel, client.models?.value) ?? rawModel;
+}
 
 function isNotFoundOrUnsupported(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -396,16 +412,21 @@ async function fetchProfiler(mode: 'reset' | 'refresh', options?: ReadRequestOpt
       return;
     }
 
+    const defaultId = pickDefaultExchangeId(res);
     const targetId =
       pinnedExchangeId.value && res.exchanges.some((e) => e.id === pinnedExchangeId.value)
         ? pinnedExchangeId.value
-        : pickDefaultExchangeId(res);
+        : defaultId;
     const targetSummary = res.exchanges.find((e) => e.id === targetId);
     const det = await resolveExchangeDetail(sid, targetId, targetSummary, options);
     if (seq !== listReqSeq || props.sessionId !== sid) return;
     exchangesRes.value = res;
     if (det && activeDetail.value !== det) {
       activeDetail.value = det;
+    }
+    if (targetId !== defaultId) {
+      const liveSummary = res.exchanges.find((e) => e.id === defaultId);
+      void resolveExchangeDetail(sid, defaultId, liveSummary, options);
     }
   } catch (err) {
     if (seq !== listReqSeq || props.sessionId !== sid) return;
@@ -511,44 +532,9 @@ const activeDialogEntity = computed<InspectableEntity | null>(() => {
   return cur.entities[cur.index] ?? null;
 });
 
-function resetCompareBase(): void {
-  compareReqSeq += 1;
-  customCompareBaseId.value = null;
-  compareBaseDetail.value = null;
-  compareLoading.value = false;
-}
-
-async function loadCompareBaseDetail(sid: string, baseId: string): Promise<void> {
-  const seq = ++compareReqSeq;
-  compareLoading.value = true;
-  try {
-    const summaryItem = exchanges.value.find((e) => e.id === baseId);
-    const det = await resolveExchangeDetail(sid, baseId, summaryItem, sessionObservationOptions(sid));
-    if (seq !== compareReqSeq || props.sessionId !== sid) return;
-    compareBaseDetail.value = det;
-  } catch (err) {
-    if (seq !== compareReqSeq || props.sessionId !== sid) return;
-    if (err instanceof Error && err.name === 'AbortError') return;
-    compareBaseDetail.value = null;
-  } finally {
-    if (seq === compareReqSeq) compareLoading.value = false;
-  }
-}
-
-function openDeltaView(): void {
-  if (isDualColumn.value) {
-    rightPaneTab.value = 'delta';
-  } else {
-    activeView.value = 'delta';
-  }
-}
-
-function selectExchange(exchangeId: string, options?: { preserveCompareBase?: boolean }): void {
+function selectExchange(exchangeId: string): void {
   if (!props.sessionId) return;
   hoveredExchangeId.value = null;
-  if (!options?.preserveCompareBase) {
-    resetCompareBase();
-  }
   const hadDeferredRefresh = refreshDeferredForDialog;
   dialogState.value = null;
   refreshDeferredForDialog = false;
@@ -560,38 +546,13 @@ function selectExchange(exchangeId: string, options?: { preserveCompareBase?: bo
   void fetchDetail(props.sessionId, exchangeId);
 }
 
-function handleSelectComparePair(baseId: string | null, targetId: string): void {
-  if (!props.sessionId) return;
-  if (!baseId) {
-    selectExchange(targetId);
-    openDeltaView();
-    return;
-  }
-  customCompareBaseId.value = baseId;
-  void loadCompareBaseDetail(props.sessionId, baseId);
-  if (targetId !== selectedExchangeId.value) {
-    selectExchange(targetId, { preserveCompareBase: true });
-  }
-  openDeltaView();
-}
-
-function handleBarClick(ev: MouseEvent, ex: SessionContextExchangeSummary): void {
-  if (ev.shiftKey && exchanges.value.length > 1) {
-    const clickedIdx = exchanges.value.findIndex((item) => item.id === ex.id);
-    const currIdx = selectedIndex.value;
-    if (clickedIdx >= 0 && currIdx >= 0 && clickedIdx !== currIdx) {
-      const earlier = clickedIdx < currIdx ? ex : exchanges.value[currIdx]!;
-      const later = clickedIdx < currIdx ? exchanges.value[currIdx]! : ex;
-      handleSelectComparePair(earlier.id, later.id);
-      return;
-    }
-  }
+function handleRequestChipClick(ex: SessionContextExchangeSummary): void {
   if (
     ex.id === selectedExchangeId.value &&
     pinnedExchangeId.value !== null &&
     ex.id !== defaultLiveExchangeId.value
   ) {
-    jumpToLive({ preserveScroll: true });
+    jumpToLive();
     return;
   }
   selectExchange(ex.id);
@@ -606,6 +567,12 @@ function stepExchange(dir: -1 | 1): void {
 
 function handleWindowKeyDown(ev: KeyboardEvent): void {
   if (ev.defaultPrevented || ev.isComposing) return;
+  if (ev.key === 'Escape' && tocPopoverOpen.value) {
+    ev.preventDefault();
+    tocPopoverOpen.value = false;
+    hoveredExchangeId.value = null;
+    return;
+  }
   if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
   if (
@@ -623,7 +590,7 @@ function handleWindowKeyDown(ev: KeyboardEvent): void {
   }
   if (
     document.querySelector(
-      '.ui-dialog:not([inert]), [role="dialog"]:not([inert]), [role="menu"], [role="listbox"]',
+      '.ui-dialog:not([inert]), [role="dialog"]:not([inert]), [role="listbox"]',
     )
   ) {
     return;
@@ -640,63 +607,40 @@ function handleWindowKeyDown(ev: KeyboardEvent): void {
   if (isExternalInteractiveFocus(focusContextEl, root)) return;
 
   ev.preventDefault();
-  const wasFocusedOnBar = Boolean(focusContextEl?.closest('.bar-slot'));
   stepExchange(ev.key === 'ArrowLeft' ? -1 : 1);
-  if (wasFocusedOnBar) {
-    void nextTick(() => {
-      trendBarsRef.value?.querySelector<HTMLButtonElement>('.bar-slot.is-selected')?.focus();
-    });
-  }
 }
 
-function handleSearchInputKeyDown(ev: KeyboardEvent): void {
+function handleSearchInputKeyDown(ev: KeyboardEvent, target: 'browser' | 'wire' | 'single'): void {
   if (ev.isComposing || ev.key !== 'Escape') return;
+  ev.preventDefault();
   ev.stopPropagation();
+  if (target === 'wire') {
+    if (wireSearchQuery.value) {
+      wireSearchQuery.value = '';
+      return;
+    }
+  } else if (target === 'browser') {
+    if (searchQuery.value) {
+      searchQuery.value = '';
+      return;
+    }
+  } else if (activeSearchQuery.value) {
+    activeSearchQuery.value = '';
+    return;
+  }
   (ev.currentTarget as HTMLElement | null)?.blur();
   rootRef.value?.focus({ preventScroll: true });
 }
 
-function normalizeWheelPixels(delta: number, deltaMode: number): number {
-  if (deltaMode === 1) return delta * 36;
-  if (deltaMode === 2) return delta * 120;
-  return delta;
+function focusSearchLabel(ev: MouseEvent): void {
+  const target = ev.target instanceof Element ? ev.target : null;
+  if (target?.closest('.ctx-search-clear')) return;
+  const label = ev.currentTarget instanceof HTMLElement ? ev.currentTarget : null;
+  label?.querySelector<HTMLInputElement>('.ctx-search-input')?.focus();
 }
 
-function handleTrendBarsWheel(ev: WheelEvent): void {
-  const container = trendBarsRef.value;
-  if (!container || container.scrollWidth <= container.clientWidth + 1) return;
-  if (Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
-  if (ev.deltaY === 0) return;
-  ev.preventDefault();
-  container.scrollLeft += normalizeWheelPixels(ev.deltaY, ev.deltaMode);
-}
-
-function scrollSelectedBarIntoView(): void {
-  if (dialogState.value !== null) return;
-  const container = trendBarsRef.value;
-  if (!container || container.scrollWidth <= container.clientWidth + 2) return;
-  const activeEl = container.querySelector<HTMLElement>('.bar-slot.is-selected');
-  activeEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-}
-
-watch(
-  [selectedExchangeId, () => exchanges.value.length],
-  () => {
-    if (skipNextBarAutoScroll) {
-      skipNextBarAutoScroll = false;
-      return;
-    }
-    void nextTick(scrollSelectedBarIntoView);
-  },
-  { flush: 'post', immediate: true },
-);
-
-function jumpToLive(options?: { preserveScroll?: boolean }): void {
+function jumpToLive(): void {
   hoveredExchangeId.value = null;
-  resetCompareBase();
-  if (options?.preserveScroll) {
-    skipNextBarAutoScroll = true;
-  }
   pinnedExchangeId.value = null;
   if (props.sessionId) {
     void fetchDetail(props.sessionId, defaultLiveExchangeId.value);
@@ -707,17 +651,20 @@ watch(
   () => props.sessionId,
   () => {
     cancelScheduledRefresh();
-    resetCompareBase();
-    skipNextBarAutoScroll = false;
     refreshQueued = false;
     refreshDeferredForDialog = false;
     lastRefreshCompletedAt = 0;
     unsupportedLedgerEndpoint.value = false;
     pinnedExchangeId.value = null;
+    hoveredExchangeId.value = null;
     hoveredLegendRole.value = null;
+    focusedTocAnchor.value = null;
+    scrollSpyChapterId.value = null;
+    tocPopoverOpen.value = false;
+    collapsedChapterIds.value = new Set();
+    focusedWireTurnId.value = null;
     selectedRoles.value = [];
     searchQuery.value = '';
-    deltaSearchQuery.value = '';
     wireSearchQuery.value = '';
     dialogState.value = null;
     exchangesRes.value = null;
@@ -727,34 +674,6 @@ watch(
   },
   { immediate: true },
 );
-
-const isCustomComparisonActive = computed(() =>
-  Boolean(
-    customCompareBaseId.value &&
-      activeDetail.value &&
-      customCompareBaseId.value !== activeDetail.value.exchange.id,
-  ),
-);
-
-const isDeltaViewVisible = computed(() =>
-  isDualColumn.value ? rightPaneTab.value === 'delta' : activeView.value === 'delta',
-);
-
-const effectiveDiagnosticsDetail = computed<SessionContextExchangeDetail | null>(() => {
-  const curr = activeDetail.value;
-  if (!curr) return null;
-  if (
-    customCompareBaseId.value &&
-    compareBaseDetail.value &&
-    compareBaseDetail.value.exchange.id !== curr.exchange.id
-  ) {
-    return {
-      ...curr,
-      delta: computeArbitraryExchangeDelta(compareBaseDetail.value, curr),
-    };
-  }
-  return curr;
-});
 
 watch(
   [
@@ -807,6 +726,12 @@ function formatExchangeLabel(ex: SessionContextExchangeSummary): string {
   return base;
 }
 
+function formatExchangeShortTag(ex: SessionContextExchangeSummary): string {
+  if (ex.kind === 'next') return t('inspector.profiler.nextPreviewShort');
+  const seq = ex.seq ?? 1;
+  return isCompactedExchange(ex) ? `✂ #${seq}` : `#${seq}`;
+}
+
 interface BarHoverCardData {
   title: string;
   tokens: string;
@@ -821,6 +746,10 @@ interface BarHoverCardData {
 function buildExchangeHoverMetrics(ex: SessionContextExchangeSummary): string | undefined {
   if (ex.kind === 'next') return undefined;
   const parts: string[] = [];
+  const modelLabel = resolveModelName(ex.model);
+  if (modelLabel) {
+    parts.push(modelLabel);
+  }
   const pct = cacheHitPercent(ex);
   if (pct !== null) {
     parts.push(`${t('inspector.profiler.chartCache')} ${pct}%`);
@@ -860,7 +789,7 @@ const hoveredBarCard = computed<BarHoverCardData | null>(() => {
   const metricsText = buildExchangeHoverMetrics(ex);
   const digest = exchangeDigests.value.get(ex.id);
   const cacheBreakText = ex.cache_break
-    ? `${t('inspector.profiler.cacheBreakBadge')} · ${t(`inspector.profiler.cacheBreakReason.${ex.cache_break.reason}`)}`
+    ? t(`inspector.profiler.cacheBreakReason.${ex.cache_break.reason}`)
     : undefined;
   const baseCard = {
     title,
@@ -972,13 +901,13 @@ const hoveredBarCard = computed<BarHoverCardData | null>(() => {
 
 function positionBarHoverCard(): void {
   const id = hoveredExchangeId.value;
-  const track = trendBarsRef.value;
+  const root = rootRef.value;
   const card = barHoverRef.value;
-  if (!id || !track || !card) {
+  if (!id || !root || !card) {
     barHoverPositioned.value = false;
     return;
   }
-  const slotEl = [...track.querySelectorAll<HTMLElement>('.bar-slot')].find(
+  const slotEl = [...root.querySelectorAll<HTMLElement>('.toc-req-chip')].find(
     (el) => el.dataset.exchangeId === id,
   );
   if (!slotEl) {
@@ -986,28 +915,45 @@ function positionBarHoverCard(): void {
     return;
   }
   const barRect = slotEl.getBoundingClientRect();
-  const trackRect = track.getBoundingClientRect();
-  const cw = card.offsetWidth || 280;
+  const cw = card.offsetWidth || 260;
   const ch = card.offsetHeight || 72;
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
   const margin = 8;
-  const gap = 6;
+  const gap = 8;
 
-  let top = trackRect.bottom + gap;
-  if (top + ch > vh - margin && trackRect.top - gap - ch >= margin) {
-    top = trackRect.top - gap - ch;
+  const popEl = slotEl.closest<HTMLElement>('.toc-popover-card');
+  if (popEl) {
+    const popRect = popEl.getBoundingClientRect();
+    const leftCandidate = popRect.left - cw - gap;
+    if (leftCandidate >= margin) {
+      const top = Math.min(Math.max(barRect.top - 4, margin), Math.max(margin, vh - margin - ch));
+      barHoverStyle.value = {
+        top: `${Math.round(top)}px`,
+        left: `${Math.round(leftCandidate)}px`,
+      };
+      barHoverPositioned.value = true;
+      return;
+    }
+    let top = popRect.bottom + gap;
+    if (top + ch > vh - margin && popRect.top - gap - ch >= margin) {
+      top = popRect.top - gap - ch;
+    }
+    const minLeft = Math.max(margin, root.getBoundingClientRect().left + 6);
+    const maxLeft = Math.max(minLeft, vw - margin - cw);
+    const left = Math.min(Math.max(popRect.right - cw, minLeft), maxLeft);
+    barHoverStyle.value = {
+      top: `${Math.round(top)}px`,
+      left: `${Math.round(left)}px`,
+    };
+    barHoverPositioned.value = true;
+    return;
   }
 
-  const minLeft = rootRef.value
-    ? Math.max(margin, rootRef.value.getBoundingClientRect().left + 6)
-    : margin;
+  const top = Math.min(Math.max(barRect.bottom + gap, margin), Math.max(margin, vh - margin - ch));
+  const minLeft = Math.max(margin, root.getBoundingClientRect().left + 6);
   const maxLeft = Math.max(minLeft, vw - margin - cw);
-  const rawAnchorOffset = Number(slotEl.dataset.anchorX);
-  const anchorClientX =
-    barRect.left + (Number.isFinite(rawAnchorOffset) ? rawAnchorOffset : barRect.width / 2);
-  const left = Math.min(Math.max(anchorClientX - cw / 2, minLeft), maxLeft);
-
+  const left = Math.min(Math.max(barRect.left + barRect.width / 2 - cw / 2, minLeft), maxLeft);
   barHoverStyle.value = {
     top: `${Math.round(top)}px`,
     left: `${Math.round(left)}px`,
@@ -1043,10 +989,6 @@ const windowCapacityRatio = computed(() => {
   if (!ex || windowMax.value <= 0) return 0;
   return Math.max(0, Math.min(1, ex.tokens.input / windowMax.value));
 });
-
-const windowCapacityFillPct = computed(() =>
-  Math.round(windowCapacityRatio.value * 1000) / 10,
-);
 
 const windowCapacityTone = computed<'' | 'is-warn' | 'is-danger'>(() => {
   const r = windowCapacityRatio.value;
@@ -1148,15 +1090,7 @@ const perfCapsuleCells = computed<PerfCapsuleCell[]>(() => {
   const single = !isMulti ? recordedExchanges.value[0] : undefined;
   const focusEx = isMulti ? focusedPerfExchange.value : null;
 
-  if (single?.cache_break && agg.cacheHitPct === null) {
-    cells.push({
-      key: 'cache',
-      kind: 'ring',
-      valueText: t('inspector.profiler.cacheBreakBadge'),
-      tooltip: t(`inspector.profiler.cacheBreakReason.${single.cache_break.reason}`),
-      warn: true,
-    });
-  } else if (agg.cacheHitPct !== null) {
+  if (agg.cacheHitPct !== null) {
     const pct = agg.cacheHitPct;
     const arcLen = (Math.max(0, Math.min(100, pct)) / 100) * PERF_RING_CIRCUMFERENCE;
     const tipParts: string[] = [
@@ -1283,10 +1217,6 @@ const perfCapsuleCells = computed<PerfCapsuleCell[]>(() => {
   return cells;
 });
 
-const maxChartInput = computed(() =>
-  Math.max(1, ...exchanges.value.map((ex) => ex.tokens.input)),
-);
-
 function isCompactedExchange(ex: SessionContextExchangeSummary): boolean {
   if (ex.kind === 'compaction') return true;
   if (compactedExchangeIds.value.has(ex.id)) return true;
@@ -1296,349 +1226,6 @@ function isCompactedExchange(ex: SessionContextExchangeSummary): boolean {
     ex.groups.some((g) => g.role === 'compaction')
   );
 }
-
-function diamondPointsAttr(cx: number, cy: number, r = 3.6): string {
-  return `${cx.toFixed(2)},${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)},${cy.toFixed(2)} ${cx.toFixed(2)},${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)},${cy.toFixed(2)}`;
-}
-
-function trianglePointsAttr(cx: number, cy: number, r = 3.8): string {
-  return `${cx.toFixed(2)},${(cy - r).toFixed(2)} ${(cx + r * 0.92).toFixed(2)},${(cy + r * 0.78).toFixed(2)} ${(cx - r * 0.92).toFixed(2)},${(cy + r * 0.78).toFixed(2)}`;
-}
-
-function computeYAxisScale(rawPeakTokens: number): { scaleMax: number; ticks: YAxisTick[] } {
-  const usableH = PLOT_BOTTOM_Y - PLOT_TOP_PAD;
-  const peak = Math.max(1, rawPeakTokens);
-  let stepTokens: number;
-
-  if (peak < 1024) {
-    const subSteps = [50, 100, 200, 250, 500, 1024];
-    stepTokens = subSteps.find((s) => Math.ceil(peak / s) <= 5) ?? 500;
-  } else if (peak < 1024 * 1024) {
-    const peakK = peak / 1024;
-    const kSteps = [0.5, 1, 2, 5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 250, 500];
-    const stepK = kSteps.find((s) => Math.ceil(peakK / s) <= 5) ?? 500;
-    stepTokens = Math.round(stepK * 1024);
-  } else {
-    const peakM = peak / (1024 * 1024);
-    const mSteps = [0.25, 0.5, 1, 2, 5, 10];
-    const stepM = mSteps.find((s) => Math.ceil(peakM / s) <= 5) ?? Math.ceil(peakM / 4);
-    stepTokens = Math.round(stepM * 1024 * 1024);
-  }
-
-  const intervals = Math.max(2, Math.ceil(peak / stepTokens));
-  const scaleMax = intervals * stepTokens;
-  const ticks: YAxisTick[] = [];
-  for (let k = intervals; k >= 0; k -= 1) {
-    const val = k * stepTokens;
-    const y = PLOT_BOTTOM_Y - (k / intervals) * usableH;
-    ticks.push({
-      value: val,
-      y,
-      label: val === 0 ? '0' : formatTokens(val),
-      isZero: k === 0,
-    });
-  }
-  return { scaleMax, ticks };
-}
-
-function orderedExchangeRoleShares(
-  ex: SessionContextExchangeSummary,
-): { role: string; share: number }[] {
-  const byRole = new Map<string, number>();
-  for (const g of ex.groups) {
-    if (g.tokens > 0) {
-      byRole.set(g.role, (byRole.get(g.role) ?? 0) + g.tokens);
-    }
-  }
-  const orderedRoles = [
-    ...CONTEXT_ROLE_ORDER.filter((r) => byRole.has(r)),
-    ...[...byRole.keys()].filter((r) => !CONTEXT_ROLE_ORDER.includes(r)),
-  ];
-  const total = orderedRoles.reduce((sum, r) => sum + (byRole.get(r) ?? 0), 0);
-  if (total <= 0) {
-    return [{ role: 'user', share: 1 }];
-  }
-  return orderedRoles.map((role) => ({
-    role,
-    share: (byRole.get(role) ?? 0) / total,
-  }));
-}
-
-const barDensityClass = computed<'is-sparse' | 'is-medium' | 'is-dense'>(() => {
-  const count = exchanges.value.length;
-  if (count <= 8) return 'is-sparse';
-  if (count <= 28) return 'is-medium';
-  return 'is-dense';
-});
-
-const areaChartGeometry = computed(() => {
-  const list = exchanges.value;
-  const count = list.length;
-  const fallbackViewport = Math.max(
-    200,
-    (panelWidth.value > 0 ? panelWidth.value : 440) - 26 - Y_AXIS_GUTTER_PX,
-  );
-  const viewportW = chartViewportWidth.value > 0 ? chartViewportWidth.value : fallbackViewport;
-  const usableH = PLOT_BOTTOM_Y - PLOT_TOP_PAD;
-  const { scaleMax, ticks: yTicks } = computeYAxisScale(maxChartInput.value);
-
-  if (count === 0) {
-    return {
-      svgWidth: viewportW,
-      stepX: viewportW,
-      yTicks,
-      points: [] as WaterfallChartPoint[],
-      turnDividers: [] as ChartTurnDivider[],
-    };
-  }
-
-  if (count === 1) {
-    const ex = list[0]!;
-    const colLeft = PLOT_PAD_X;
-    const colRight = Math.max(colLeft + 4, viewportW - PLOT_PAD_X);
-    const cx = (colLeft + colRight) / 2;
-    const totalInput = Math.max(0, ex.tokens.input);
-    const ratio = scaleMax > 0 ? Math.min(1, totalInput / scaleMax) : 0;
-    const totalHeightPx = totalInput > 0 ? Math.max(3, ratio * usableH) : 0;
-    const pt: WaterfallChartPoint = {
-      id: ex.id,
-      index: 0,
-      ex,
-      x: cx,
-      y: PLOT_BOTTOM_Y - totalHeightPx,
-      colLeft,
-      colRight,
-      slotWidthPx: viewportW,
-      anchorOffsetPx: cx,
-      isCompacted: isCompactedExchange(ex),
-      isCacheBreak: Boolean(ex.cache_break),
-    };
-    return {
-      svgWidth: viewportW,
-      stepX: viewportW,
-      yTicks,
-      points: [pt],
-      turnDividers: [] as ChartTurnDivider[],
-    };
-  }
-
-  const minRequiredWidth = PLOT_PAD_X * 2 + count * WATERFALL_MIN_STEP_PX;
-  const svgWidth = Math.max(viewportW, Math.ceil(minRequiredWidth));
-  const innerW = Math.max(count, svgWidth - PLOT_PAD_X * 2);
-  const stepX = innerW / count;
-
-  const points: WaterfallChartPoint[] = list.map((ex, idx) => {
-    const colLeft = PLOT_PAD_X + idx * stepX;
-    const colRight = PLOT_PAD_X + (idx + 1) * stepX;
-    const x = (colLeft + colRight) / 2;
-    const totalInput = Math.max(0, ex.tokens.input);
-    const ratio = scaleMax > 0 ? Math.min(1, totalInput / scaleMax) : 0;
-    const totalHeightPx = totalInput > 0 ? Math.max(3, ratio * usableH) : 0;
-    const y = PLOT_BOTTOM_Y - totalHeightPx;
-    const hitLeft = idx === 0 ? 0 : colLeft;
-    const hitRight = idx === count - 1 ? svgWidth : colRight;
-
-    return {
-      id: ex.id,
-      index: idx,
-      ex,
-      x,
-      y,
-      colLeft,
-      colRight,
-      slotWidthPx: hitRight - hitLeft,
-      anchorOffsetPx: x - hitLeft,
-      isCompacted: isCompactedExchange(ex),
-      isCacheBreak: Boolean(ex.cache_break),
-    };
-  });
-
-  const turnDividers: ChartTurnDivider[] = [];
-  let prevTurnId: number | undefined;
-  let lastTurnDividerX = -Infinity;
-  for (const pt of points) {
-    if (pt.ex.kind === 'next') continue;
-    const tid = pt.ex.turn_id;
-    if (tid === undefined) continue;
-    if (prevTurnId !== undefined && tid !== prevTurnId && pt.colLeft - lastTurnDividerX >= 8) {
-      turnDividers.push({
-        x: pt.colLeft,
-        turnId: tid,
-        exchangeId: pt.id,
-      });
-      lastTurnDividerX = pt.colLeft;
-    }
-    prevTurnId = tid;
-  }
-
-  return {
-    svgWidth,
-    stepX,
-    yTicks,
-    points,
-    turnDividers,
-  };
-});
-
-const selectedAreaPoint = computed<WaterfallChartPoint | null>(
-  () => areaChartGeometry.value.points[selectedIndex.value] ?? null,
-);
-
-const hoveredAreaPoint = computed<WaterfallChartPoint | null>(() => {
-  const hId = hoveredExchangeId.value;
-  if (!hId || hId === selectedExchangeId.value) return null;
-  return areaChartGeometry.value.points.find((p) => p.id === hId) ?? null;
-});
-
-const compareBaseAreaPoint = computed<WaterfallChartPoint | null>(() => {
-  if (!isDeltaViewVisible.value || !isCustomComparisonActive.value || !customCompareBaseId.value) {
-    return null;
-  }
-  return areaChartGeometry.value.points.find((p) => p.id === customCompareBaseId.value) ?? null;
-});
-
-const compareSpanBand = computed<{ x: number; w: number; leftX: number; rightX: number } | null>(
-  () => {
-    const basePt = compareBaseAreaPoint.value;
-    const targetPt = selectedAreaPoint.value;
-    if (!basePt || !targetPt || basePt.index === targetPt.index) return null;
-    const loPt = basePt.index < targetPt.index ? basePt : targetPt;
-    const hiPt = basePt.index < targetPt.index ? targetPt : basePt;
-    return {
-      x: loPt.colLeft,
-      w: Math.max(4, hiPt.colRight - loPt.colLeft),
-      leftX: loPt.x,
-      rightX: hiPt.x,
-    };
-  },
-);
-
-const waterfallColumns = computed<WaterfallColumn[]>(() => {
-  const pts = areaChartGeometry.value.points;
-  const stepX = areaChartGeometry.value.stepX;
-  const w = Math.min(20, Math.max(5.6, stepX * 0.64));
-  return pts.map((pt, idx) => {
-    const x = pt.x - w / 2;
-    const totalH = Math.max(0, PLOT_BOTTOM_Y - pt.y);
-    const shares = orderedExchangeRoleShares(pt.ex);
-    let cursorBottom = PLOT_BOTTOM_Y;
-    const roleSegs: WaterfallRoleSeg[] =
-      totalH > 0
-        ? shares.map((s, sIdx) => {
-            const segH =
-              sIdx === shares.length - 1 ? Math.max(0, cursorBottom - pt.y) : s.share * totalH;
-            const segY = cursorBottom - segH;
-            cursorBottom = segY;
-            return { role: s.role, y: segY, h: Math.max(0.5, segH) };
-          })
-        : [];
-
-    if (idx === 0) {
-      const deltaH = Math.max(3, PLOT_BOTTOM_Y - pt.y);
-      const deltaY = PLOT_BOTTOM_Y - deltaH;
-      return {
-        pt,
-        x,
-        w,
-        baseY: PLOT_BOTTOM_Y,
-        baseH: 0,
-        deltaY,
-        deltaH,
-        kind: 'init',
-        markerY: Math.max(4.4, deltaY - 4.5),
-        bridge: null,
-        roleSegs,
-      };
-    }
-
-    const prev = pts[idx - 1]!;
-    const tokenDiff = pt.ex.tokens.input - prev.ex.tokens.input;
-    if (tokenDiff < 0 && pt.isCompacted) {
-      const baseY = pt.y;
-      const baseH = Math.max(0, PLOT_BOTTOM_Y - baseY);
-      const deltaH = Math.max(3, pt.y - prev.y);
-      const deltaY = Math.min(prev.y, PLOT_BOTTOM_Y - deltaH);
-      return {
-        pt,
-        x,
-        w,
-        baseY,
-        baseH,
-        deltaY,
-        deltaH,
-        kind: 'drop',
-        markerY: Math.max(4.4, deltaY - 4.5),
-        bridge: {
-          x1: prev.x + w / 2,
-          x2: x,
-          y: prev.y,
-        },
-        roleSegs,
-      };
-    }
-
-    if (tokenDiff <= 0) {
-      const deltaH = 2;
-      const deltaY = Math.min(pt.y, PLOT_BOTTOM_Y - deltaH);
-      const baseY = deltaY + deltaH;
-      const baseH = Math.max(0, PLOT_BOTTOM_Y - baseY);
-      return {
-        pt,
-        x,
-        w,
-        baseY,
-        baseH,
-        deltaY,
-        deltaH,
-        kind: 'steady',
-        markerY: Math.max(4.4, deltaY - 4.5),
-        bridge: {
-          x1: prev.x + w / 2,
-          x2: x,
-          y: prev.y,
-        },
-        roleSegs,
-      };
-    }
-
-    const rawGrowH = Math.max(0, prev.y - pt.y);
-    const deltaH = Math.max(2.6, rawGrowH);
-    const deltaY = Math.max(PLOT_TOP_PAD, Math.min(pt.y, prev.y - deltaH));
-    const baseY = deltaY + deltaH;
-    const baseH = Math.max(0, PLOT_BOTTOM_Y - baseY);
-    return {
-      pt,
-      x,
-      w,
-      baseY,
-      baseH,
-      deltaY,
-      deltaH,
-      kind: 'grow',
-      markerY: Math.max(4.4, deltaY - 4.5),
-      bridge: {
-        x1: prev.x + w / 2,
-        x2: x,
-        y: prev.y,
-      },
-      roleSegs,
-    };
-  });
-});
-
-const hasAnyCompactedPoint = computed(() =>
-  areaChartGeometry.value.points.some((p) => p.isCompacted),
-);
-
-const hasAnyCacheBreakPoint = computed(() =>
-  areaChartGeometry.value.points.some((p) => p.isCacheBreak && !p.isCompacted),
-);
-
-const isRoleFocusActive = computed(
-  () =>
-    hoveredLegendRole.value !== null ||
-    ((isDualColumn.value || activeView.value === 'visual') && selectedRoles.value.length > 0),
-);
 
 function isAreaBandDimmed(role: string): boolean {
   if (hoveredLegendRole.value) {
@@ -1659,131 +1246,49 @@ watch(orderedRoleSegments, (segs) => {
   }
 });
 
-const visibleTickIndices = computed<Set<number>>(() => {
-  const list = exchanges.value;
-  const count = list.length;
-  const visible = new Set<number>();
-  if (count === 0) return visible;
-
-  const slotPx = Math.max(1, areaChartGeometry.value.stepX);
-
-  if (slotPx >= 30) {
-    for (let i = 0; i < count; i += 1) visible.add(i);
-    return visible;
-  }
-
-  const minGapPx = count >= 80 ? 54 : 40;
-  const rawStride = Math.ceil(minGapPx / slotPx);
-  const stride =
-    rawStride <= 2 && count <= 20
-      ? 2
-      : rawStride <= 5
-        ? 5
-        : rawStride <= 10
-          ? 10
-          : rawStride <= 20
-            ? 20
-            : rawStride <= 50
-              ? 50
-              : 100;
-  const clearanceSlots = Math.max(1, Math.ceil(28 / slotPx));
-
-  const pinned: number[] = [];
-  if (selectedIndex.value >= 0) {
-    visible.add(selectedIndex.value);
-    pinned.push(selectedIndex.value);
-  }
-  if (hoveredExchangeId.value) {
-    const hIdx = list.findIndex((ex) => ex.id === hoveredExchangeId.value);
-    if (hIdx >= 0 && !visible.has(hIdx)) {
-      visible.add(hIdx);
-      pinned.push(hIdx);
-    }
-  }
-
-  const anchors = [...pinned];
-  const nextIdx = list.findIndex((ex) => ex.kind === 'next');
-  if (nextIdx >= 0 && !visible.has(nextIdx)) {
-    const blockedByPinned = pinned.some((p) => Math.abs(p - nextIdx) <= clearanceSlots);
-    if (!blockedByPinned) {
-      visible.add(nextIdx);
-      anchors.push(nextIdx);
-    }
-  }
-
-  if (!visible.has(0) && !anchors.some((a) => Math.abs(a - 0) <= clearanceSlots)) {
-    visible.add(0);
-    anchors.push(0);
-  }
-
-  for (let i = 0; i < count; i += 1) {
-    if (visible.has(i)) continue;
-    const ex = list[i]!;
-    if (ex.kind === 'next') continue;
-    if (ex.seq === undefined || ex.seq % stride !== 0) continue;
-    if (anchors.some((a) => Math.abs(a - i) <= clearanceSlots)) continue;
-    visible.add(i);
-    anchors.push(i);
-  }
-
-  return visible;
-});
-
 const viewTabOptions = computed(() => [
   { value: 'visual' as const, label: t('inspector.profiler.tabVisual') },
-  { value: 'delta' as const, label: t('inspector.profiler.tabDelta') },
-  { value: 'wire' as const, label: t('inspector.profiler.tabWire') },
-]);
-
-const rightPaneOptions = computed(() => [
-  { value: 'delta' as const, label: t('inspector.profiler.tabDelta') },
   { value: 'wire' as const, label: t('inspector.profiler.tabWire') },
 ]);
 
 const activeSearchQuery = computed({
-  get: () => {
-    if (activeView.value === 'wire') return wireSearchQuery.value;
-    if (activeView.value === 'delta') return deltaSearchQuery.value;
-    return searchQuery.value;
-  },
+  get: () => (activeView.value === 'wire' ? wireSearchQuery.value : searchQuery.value),
   set: (val: string) => {
     if (activeView.value === 'wire') {
       wireSearchQuery.value = val;
-    } else if (activeView.value === 'delta') {
-      deltaSearchQuery.value = val;
     } else {
       searchQuery.value = val;
     }
   },
 });
 
-const rightSearchQuery = computed({
-  get: () => {
-    if (rightPaneTab.value === 'wire') return wireSearchQuery.value;
-    return deltaSearchQuery.value;
-  },
-  set: (val: string) => {
-    if (rightPaneTab.value === 'wire') {
-      wireSearchQuery.value = val;
-    } else {
-      deltaSearchQuery.value = val;
-    }
-  },
-});
-
 function selectView(val: string): void {
-  if (val === 'visual' || val === 'delta' || val === 'wire') {
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+  if (val === 'visual' || val === 'wire') {
     activeView.value = val;
-    if (val === 'delta' || val === 'wire') {
-      rightPaneTab.value = val;
-    }
   }
 }
 
-function selectRightPane(val: string): void {
-  if (val === 'delta' || val === 'wire') {
-    rightPaneTab.value = val;
+function handleInspectChapterSteps(chapter: ContextTimelineChapter): void {
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+  focusedWireTurnId.value = chapter.turnId ?? null;
+  const firstStepId = chapter.exchangeIds[0];
+  if (firstStepId && !chapter.exchangeIds.includes(selectedExchangeId.value)) {
+    selectExchange(firstStepId);
   }
+  if (!isDualColumn.value) {
+    activeView.value = 'wire';
+  }
+}
+
+function handleWireStepSelect(exchangeId: string): void {
+  if (exchangeId === defaultLiveExchangeId.value) {
+    jumpToLive();
+    return;
+  }
+  selectExchange(exchangeId);
 }
 
 function isRoleSelected(role: string): boolean {
@@ -1810,6 +1315,359 @@ function toggleRoleFilter(role: string): void {
   }
   selectedRoles.value = next;
 }
+
+function buildChaptersForDetail(det: SessionContextExchangeDetail | null): ContextTimelineChapter[] {
+  if (!det) return [];
+  const sysItems = det.items.filter((it) => it.role === 'system');
+  const defGroup = det.exchange.groups.find((g) => g.role === 'definition');
+  const toolsTokens =
+    defGroup?.tokens ??
+    (det.tools_audit.total_tokens || det.tools.reduce((s, tl) => s + tl.tokens, 0));
+  const toolsCount = defGroup?.count ?? (det.tools_audit.total_count || det.tools.length);
+  const streamItems = det.items.filter(
+    (it) => it.role !== 'system' && (det.tools.length > 0 || it.role !== 'definition'),
+  );
+
+  return buildContextTimelineChapters({
+    systemItems: sysItems,
+    toolsTokens,
+    toolsCount,
+    streamItems,
+    exchanges: exchanges.value,
+    totalInputTokens: det.exchange.tokens.input,
+    prefixLabel: t('inspector.profiler.tocPrefixTitle'),
+    ...(toolsCount > 0
+      ? { prefixSubLabel: t('inspector.profiler.tocPrefixSub', { n: toolsCount }) }
+      : {}),
+    compactionLabel: t('inspector.profiler.tocCompactionTitle'),
+    compactionShortLabel: t('inspector.profiler.tocCompactionShort'),
+    nextShortLabel: t('inspector.profiler.nextPreviewShort'),
+    turnLabel: (turn) => t('inspector.profiler.requestTurnOnly', { turn }),
+    turnShortLabel: (turn) => t('inspector.profiler.tocTurnShort', { turn }),
+  });
+}
+
+const browserChapters = computed<ContextTimelineChapter[]>(() =>
+  buildChaptersForDetail(activeDetail.value),
+);
+
+const showFoldAllButton = computed(
+  () =>
+    (isDualColumn.value || activeView.value === 'visual') &&
+    selectedRoles.value.length === 0 &&
+    !searchQuery.value.trim() &&
+    browserChapters.value.length > 0,
+);
+
+const allChaptersCollapsed = computed(
+  () =>
+    browserChapters.value.length > 0 &&
+    browserChapters.value.every((ch) => collapsedChapterIds.value.has(ch.id)),
+);
+
+function toggleFoldAllChapters(): void {
+  if (allChaptersCollapsed.value) {
+    collapsedChapterIds.value = new Set();
+  } else {
+    collapsedChapterIds.value = new Set(browserChapters.value.map((ch) => ch.id));
+  }
+}
+
+const liveOutlineDetail = computed<SessionContextExchangeDetail | null>(() => {
+  const defId = defaultLiveExchangeId.value;
+  if (activeDetail.value?.exchange.id === defId) return activeDetail.value;
+  const cached = detailCache.get(`${props.sessionId}:${defId}`);
+  return cached ?? activeDetail.value;
+});
+
+const tocChapters = computed<ContextTimelineChapter[]>(() =>
+  buildChaptersForDetail(liveOutlineDetail.value),
+);
+
+const deltaPulses = computed(() =>
+  buildExchangeDeltaPulses(exchanges.value, compactedExchangeIds.value),
+);
+
+interface TocStepEntry {
+  ex: SessionContextExchangeSummary;
+  shortTag: string;
+  deltaTokens: number;
+  hasCacheBreak: boolean;
+}
+
+interface TocChapterMenuEntry {
+  chapter: ContextTimelineChapter;
+  steps: TocStepEntry[];
+}
+
+const tocMenuData = computed<{
+  leadingSteps: TocStepEntry[];
+  entries: TocChapterMenuEntry[];
+  trailingSteps: TocStepEntry[];
+}>(() => {
+  const pulseMap = new Map(deltaPulses.value.map((p) => [p.id, p]));
+  const claimedIds = new Set<string>();
+  const exIndexById = new Map(exchanges.value.map((ex, idx) => [ex.id, idx]));
+
+  const toStepEntry = (ex: SessionContextExchangeSummary): TocStepEntry => {
+    const pulse = pulseMap.get(ex.id);
+    const reliableDelta =
+      ex.kind === 'next' || ex.tokens.measured || isCompactedExchange(ex)
+        ? (pulse?.deltaTokens ?? 0)
+        : 0;
+    return {
+      ex,
+      shortTag: formatExchangeShortTag(ex),
+      deltaTokens: reliableDelta,
+      hasCacheBreak: Boolean(ex.cache_break),
+    };
+  };
+
+  const turnClaimableIds = new Set<string>();
+  for (const ch of tocChapters.value) {
+    if (ch.kind === 'turn') {
+      for (const id of ch.exchangeIds) turnClaimableIds.add(id);
+    }
+  }
+
+  const entries: TocChapterMenuEntry[] = tocChapters.value.map((chapter) => {
+    if (chapter.kind === 'prefix') {
+      return { chapter, steps: [] };
+    }
+    const steps: TocStepEntry[] = [];
+    for (const id of chapter.exchangeIds) {
+      if (claimedIds.has(id)) continue;
+      const ex = exchanges.value.find((e) => e.id === id);
+      if (!ex) continue;
+      if (chapter.kind === 'compaction' && turnClaimableIds.has(id)) {
+        continue;
+      }
+      claimedIds.add(ex.id);
+      steps.push(toStepEntry(ex));
+    }
+    return { chapter, steps };
+  });
+
+  let minClaimedIdx = Infinity;
+  for (const id of claimedIds) {
+    const idx = exIndexById.get(id);
+    if (idx !== undefined && idx < minClaimedIdx) minClaimedIdx = idx;
+  }
+
+  const leadingSteps: TocStepEntry[] = [];
+  const trailingSteps: TocStepEntry[] = [];
+  exchanges.value.forEach((ex, idx) => {
+    if (claimedIds.has(ex.id)) return;
+    if (idx < minClaimedIdx && ex.kind !== 'next') {
+      leadingSteps.push(toStepEntry(ex));
+    } else {
+      trailingSteps.push(toStepEntry(ex));
+    }
+  });
+
+  return { leadingSteps, entries, trailingSteps };
+});
+
+const showTocPopover = computed(
+  () => tocChapters.value.length > 1 || exchanges.value.length > 1,
+);
+
+const preCompactionEpoch = computed<{
+  startSeq: number;
+  endSeq: number;
+  targetId: string;
+} | null>(() => {
+  const list = exchanges.value;
+  let lastCompactIdx = -1;
+  for (let i = 1; i < list.length; i += 1) {
+    if (isCompactedExchange(list[i]!)) {
+      lastCompactIdx = i;
+    }
+  }
+  if (lastCompactIdx <= 0) return null;
+  const preList = list.slice(0, lastCompactIdx);
+  const firstSeq = preList[0]?.seq ?? 1;
+  const lastPre = preList.at(-1)!;
+  const endSeq = lastPre.seq ?? preList.length;
+  return {
+    startSeq: firstSeq,
+    endSeq,
+    targetId: lastPre.id,
+  };
+});
+
+const activeTocSummaryLabel = computed(() => {
+  if (
+    currentSummary.value &&
+    (pinnedExchangeId.value !== null || (!isDualColumn.value && activeView.value !== 'visual'))
+  ) {
+    return formatExchangeShortTag(currentSummary.value);
+  }
+  const anchor = focusedTocAnchor.value;
+  if (anchor?.kind === 'chapter') {
+    const ch = browserChapters.value.find((c) => c.id === anchor.chapterId);
+    if (ch) return ch.shortLabel;
+  }
+  if (anchor?.kind === 'seq') {
+    return `#${anchor.seq}`;
+  }
+  if (scrollSpyChapterId.value) {
+    const spied = browserChapters.value.find((c) => c.id === scrollSpyChapterId.value);
+    if (spied) return spied.shortLabel;
+  }
+  const lastTurn = browserChapters.value.toReversed().find((c) => c.kind === 'turn');
+  if (lastTurn) return lastTurn.shortLabel;
+  return browserChapters.value.at(-1)?.shortLabel ?? `${exchanges.value.length}`;
+});
+
+function handleBrowserScroll(ev: Event): void {
+  if (Date.now() < programmaticTocScrollUntil) return;
+  const viewport = ev.target instanceof HTMLElement ? ev.target : null;
+  if (!viewport || !viewport.querySelector('.browser-root')) return;
+  const sections = [...viewport.querySelectorAll<HTMLElement>('.chapter-section[data-chapter-id]')];
+  if (sections.length === 0) return;
+
+  if (viewport.scrollTop <= 6) {
+    const topId = sections[0]!.dataset.chapterId ?? null;
+    scrollSpyChapterId.value = topId;
+    focusedTocAnchor.value = null;
+    return;
+  }
+  if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 8) {
+    const bottomId = sections.at(-1)!.dataset.chapterId ?? null;
+    scrollSpyChapterId.value = bottomId;
+    focusedTocAnchor.value = null;
+    return;
+  }
+
+  const threshold = viewport.getBoundingClientRect().top + 44;
+  let activeId = sections[0]!.dataset.chapterId ?? null;
+  for (const sec of sections) {
+    if (sec.getBoundingClientRect().top <= threshold) {
+      activeId = sec.dataset.chapterId ?? activeId;
+    } else {
+      break;
+    }
+  }
+  scrollSpyChapterId.value = activeId;
+  focusedTocAnchor.value = null;
+}
+
+function scrollTocTargetIntoView(anchor: ContextTocAnchor): void {
+  const root = rootRef.value;
+  if (!root) return;
+  let targetEl: HTMLElement | null = null;
+  if (anchor.kind === 'chapter') {
+    targetEl = root.querySelector<HTMLElement>(
+      `.browser-root [data-chapter-id="${anchor.chapterId}"]`,
+    );
+  } else if (anchor.kind === 'seq') {
+    const matchingChap = browserChapters.value.find(
+      (ch) =>
+        ch.seqStart !== undefined &&
+        ch.seqEnd !== undefined &&
+        anchor.seq >= ch.seqStart &&
+        anchor.seq <= ch.seqEnd,
+    );
+    const scopeRoot = matchingChap
+      ? (root.querySelector<HTMLElement>(
+          `.browser-root [data-chapter-id="${matchingChap.id}"]`,
+        )?.closest<HTMLElement>('.chapter-section') ?? root)
+      : root;
+    targetEl =
+      scopeRoot.querySelector<HTMLElement>(`[data-entered-seq="${anchor.seq}"]`) ??
+      root.querySelector<HTMLElement>(`.browser-root [data-entered-seq="${anchor.seq}"]`) ??
+      root.querySelector<HTMLElement>(
+        `.browser-root [data-entered-exchange="${anchor.exchangeId}"]`,
+      );
+  } else {
+    targetEl = root.querySelector<HTMLElement>(
+      `.browser-root [data-entered-exchange="${anchor.exchangeId}"]`,
+    );
+  }
+  if (!targetEl && anchor.kind !== 'chapter') {
+    const fallbackChap = browserChapters.value.find((ch) =>
+      anchor.kind === 'seq'
+        ? ch.seqStart !== undefined &&
+          ch.seqEnd !== undefined &&
+          anchor.seq >= ch.seqStart &&
+          anchor.seq <= ch.seqEnd
+        : ch.exchangeIds.includes(anchor.exchangeId),
+    );
+    if (fallbackChap) {
+      targetEl = root.querySelector<HTMLElement>(
+        `.browser-root [data-chapter-id="${fallbackChap.id}"]`,
+      );
+    }
+  }
+  programmaticTocScrollUntil = Date.now() + 450;
+  targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+
+function handleTocChapterClick(chapter: ContextTimelineChapter): void {
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+  if (!isDualColumn.value && activeView.value !== 'visual') {
+    if (chapter.targetExchangeId) {
+      selectExchange(chapter.targetExchangeId);
+    }
+    return;
+  }
+  if (selectedRoles.value.length > 0) {
+    selectedRoles.value = [];
+  }
+  const anchor: ContextTocAnchor = { kind: 'chapter', chapterId: chapter.id };
+  focusedTocAnchor.value = anchor;
+  scrollSpyChapterId.value = chapter.id;
+  if (pinnedExchangeId.value !== null && selectedExchangeId.value !== defaultLiveExchangeId.value) {
+    jumpToLive();
+    void nextTick(() => {
+      void nextTick(() => scrollTocTargetIntoView(anchor));
+    });
+    return;
+  }
+  void nextTick(() => scrollTocTargetIntoView(anchor));
+}
+
+function handleTocExchangeClick(ex: SessionContextExchangeSummary): void {
+  tocPopoverOpen.value = false;
+  hoveredExchangeId.value = null;
+  handleRequestChipClick(ex);
+  if (isDualColumn.value || activeView.value === 'visual') {
+    const anchor: ContextTocAnchor =
+      ex.seq !== undefined
+        ? { kind: 'seq', seq: ex.seq, exchangeId: ex.id }
+        : { kind: 'exchange', exchangeId: ex.id };
+    focusedTocAnchor.value = anchor;
+    void nextTick(() => {
+      void nextTick(() => scrollTocTargetIntoView(anchor));
+    });
+  }
+}
+
+function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
+  if (pinnedExchangeId.value !== null || (!isDualColumn.value && activeView.value !== 'visual')) {
+    return chapter.exchangeIds.includes(selectedExchangeId.value);
+  }
+  const anchor = focusedTocAnchor.value;
+  if (anchor) {
+    if (anchor.kind === 'chapter') return anchor.chapterId === chapter.id;
+    if (anchor.kind === 'seq') {
+      return (
+        chapter.seqStart !== undefined &&
+        chapter.seqEnd !== undefined &&
+        anchor.seq >= chapter.seqStart &&
+        anchor.seq <= chapter.seqEnd
+      );
+    }
+    return chapter.exchangeIds.includes(anchor.exchangeId);
+  }
+  if (scrollSpyChapterId.value) {
+    return scrollSpyChapterId.value === chapter.id;
+  }
+  const lastTurn = tocChapters.value.toReversed().find((c) => c.kind === 'turn');
+  return lastTurn ? lastTurn.id === chapter.id : false;
+}
 </script>
 
 <template>
@@ -1819,6 +1677,8 @@ function toggleRoleFilter(role: string): void {
     class="context-profiler"
     :class="{ 'is-dual': isDualColumn }"
     :aria-label="t('inspector.title')"
+    @focusin="panelHasRecentInteraction = true"
+    @scroll.capture.passive="handleBrowserScroll"
   >
     <EmptyState v-if="!sessionId" :title="t('inspector.selectSession')" />
 
@@ -1831,8 +1691,7 @@ function toggleRoleFilter(role: string): void {
         <Skeleton width="42%" height="14px" />
         <Skeleton width="26%" height="8px" />
       </div>
-      <Skeleton width="100%" height="96px" />
-      <Skeleton width="100%" height="8px" />
+      <Skeleton width="100%" height="10px" />
       <div class="profiler-skeleton-rows">
         <div v-for="w in ['54%', '40%', '48%', '36%', '44%']" :key="w" class="profiler-skeleton-row">
           <Skeleton width="8px" height="8px" />
@@ -1869,24 +1728,13 @@ function toggleRoleFilter(role: string): void {
       <div class="context-detail-host">
         <div class="context-overview-head headline-block">
           <div class="zoom-header headline-numbers">
-            <div class="primary-usage">
-              <span class="usage-title">{{ t('inspector.profiler.usageTitle') }}</span>
+            <div
+              class="primary-usage"
+              role="group"
+              :aria-label="t('inspector.profiler.usageTitle')"
+            >
               <span class="usage-used">{{ formatTokens(currentSummary.tokens.input) }}</span>
               <span v-if="windowMax > 0" class="usage-max">/ {{ formatTokens(windowMax) }}</span>
-              <span
-                v-if="windowMax > 0"
-                class="usage-meter"
-                :class="windowCapacityTone"
-                data-testid="usage-capacity-meter"
-                aria-hidden="true"
-              >
-                <span
-                  class="usage-meter-fill"
-                  :class="{ 'is-nonzero': currentSummary.tokens.input > 0 }"
-                  :style="{ width: `${windowCapacityFillPct}%` }"
-                />
-                <span class="usage-meter-threshold" />
-              </span>
               <span v-if="windowShareLabel" class="usage-pct" :class="windowCapacityTone">
                 {{ windowShareLabel }}
               </span>
@@ -1900,18 +1748,6 @@ function toggleRoleFilter(role: string): void {
               >
                 {{ t('inspector.profiler.failedBadge') }}
               </Badge>
-
-              <template v-if="exchanges.length > 1">
-                <span v-if="hasAnyCompactedPoint" class="area-legend-marker is-compaction">
-                  <span class="area-legend-glyph" aria-hidden="true">◆</span>
-                  <span>{{ t('inspector.profiler.briefCompaction') }}</span>
-                </span>
-
-                <span v-if="hasAnyCacheBreakPoint" class="area-legend-marker is-cache-break">
-                  <span class="area-legend-glyph" aria-hidden="true">▲</span>
-                  <span>{{ t('inspector.profiler.cacheBreakBadge') }}</span>
-                </span>
-              </template>
 
               <div
                 v-if="perfCapsuleCells.length > 0"
@@ -1970,7 +1806,10 @@ function toggleRoleFilter(role: string): void {
                       </svg>
 
                       <span v-if="cell.prefixLabel" class="perf-label">{{ cell.prefixLabel }}</span>
-                      <span class="perf-val" :class="{ 'is-warn': cell.warn }">
+                      <span
+                        class="perf-val"
+                        :class="{ 'is-warn': cell.warn, 'is-hoverable': Boolean(cell.tooltip) }"
+                      >
                         {{ cell.valueText }}
                       </span>
                       <span v-if="cell.unitLabel" class="perf-unit">{{ cell.unitLabel }}</span>
@@ -1982,271 +1821,34 @@ function toggleRoleFilter(role: string): void {
           </div>
 
           <div
-            v-if="exchanges.length > 1 || orderedRoleSegments.length > 0"
+            v-if="orderedRoleSegments.length > 0"
             class="overview-visuals"
           >
-            <div v-if="exchanges.length > 1" class="timeline-card trend-box">
-            <div class="chart-y-axis" aria-hidden="true">
-              <span
-                v-for="tick in areaChartGeometry.yTicks"
-                :key="tick.value"
-                class="y-axis-tick"
-                :class="{ 'is-zero': tick.isZero }"
-                :style="{ top: `${tick.y}px` }"
-              >
-                {{ tick.label }}
-              </span>
-            </div>
-
             <div
-              ref="trendBarsRef"
-              class="trend-bars"
-              :class="barDensityClass"
-              role="list"
-              @wheel="handleTrendBarsWheel"
-              @scroll.passive="hoveredExchangeId = null"
-              @mouseleave="hoveredExchangeId = null"
+              class="composition-bar window-bar"
+              :aria-label="t('inspector.composition')"
+              @mouseleave="hoveredLegendRole = null"
             >
-              <div
-                class="area-track"
-                :style="{ width: `${areaChartGeometry.svgWidth}px` }"
-              >
-                <svg
-                  class="area-plot-svg"
-                  :width="areaChartGeometry.svgWidth"
-                  :height="PLOT_HEIGHT"
-                  :viewBox="`0 0 ${areaChartGeometry.svgWidth} ${PLOT_HEIGHT}`"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient :id="areaCompareGradId" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="area-diff-stop-top" />
-                      <stop offset="100%" class="area-diff-stop-bottom" />
-                    </linearGradient>
-                  </defs>
-
-                  <line
-                    v-for="tick in areaChartGeometry.yTicks"
-                    :key="`grid-${tick.value}`"
-                    x1="0"
-                    :y1="tick.y"
-                    :x2="areaChartGeometry.svgWidth"
-                    :y2="tick.y"
-                    :class="tick.isZero ? 'area-baseline' : 'area-grid-line'"
-                  />
-
-                  <template v-for="pt in areaChartGeometry.points" :key="`xtick-${pt.id}`">
-                    <line
-                      v-if="visibleTickIndices.has(pt.index)"
-                      :x1="pt.x"
-                      :y1="PLOT_BOTTOM_Y"
-                      :x2="pt.x"
-                      :y2="PLOT_BOTTOM_Y + 3"
-                      class="area-x-tick"
-                    />
-                  </template>
-
-                  <line
-                    v-for="div in areaChartGeometry.turnDividers"
-                    :key="`turn-${div.exchangeId}`"
-                    :x1="div.x"
-                    :y1="PLOT_TOP_PAD - 2"
-                    :x2="div.x"
-                    :y2="PLOT_BOTTOM_Y"
-                    :data-turn-id="div.turnId"
-                    class="area-turn-divider"
-                  />
-
-                  <rect
-                    v-if="hoveredAreaPoint"
-                    :x="hoveredAreaPoint.colLeft"
-                    y="2"
-                    :width="Math.max(2, hoveredAreaPoint.colRight - hoveredAreaPoint.colLeft)"
-                    :height="PLOT_BOTTOM_Y - 2"
-                    rx="3"
-                    class="area-slice-band is-hovered"
-                  />
-                  <rect
-                    v-if="compareBaseAreaPoint"
-                    :x="compareBaseAreaPoint.colLeft"
-                    y="2"
-                    :width="Math.max(2, compareBaseAreaPoint.colRight - compareBaseAreaPoint.colLeft)"
-                    :height="PLOT_BOTTOM_Y - 2"
-                    rx="3"
-                    class="area-slice-band is-compare-base"
-                  />
-                  <rect
-                    v-if="selectedAreaPoint"
-                    :x="selectedAreaPoint.colLeft"
-                    y="2"
-                    :width="Math.max(2, selectedAreaPoint.colRight - selectedAreaPoint.colLeft)"
-                    :height="PLOT_BOTTOM_Y - 2"
-                    rx="3"
-                    class="area-slice-band is-selected"
-                  />
-
-                  <rect
-                    v-if="compareSpanBand"
-                    :x="compareSpanBand.x"
-                    y="2"
-                    :width="compareSpanBand.w"
-                    :height="PLOT_BOTTOM_Y - 2"
-                    :fill="`url(#${areaCompareGradId})`"
-                    class="area-compare-band"
-                  />
-
-                  <g
-                    v-for="col in waterfallColumns"
-                    :key="`wf-${col.pt.id}`"
-                    class="waterfall-col"
-                  >
-                    <line
-                      v-if="col.bridge"
-                      :x1="col.bridge.x1"
-                      :y1="col.bridge.y"
-                      :x2="col.bridge.x2"
-                      :y2="col.bridge.y"
-                      class="wf-bridge"
-                    />
-                    <rect
-                      v-if="col.baseH > 0.5"
-                      :x="col.x"
-                      :y="col.baseY"
-                      :width="col.w"
-                      :height="col.baseH"
-                      rx="1.5"
-                      class="wf-base"
-                      :class="{
-                        'is-selected': col.pt.id === selectedExchangeId,
-                        'is-role-focus-bg': isRoleFocusActive,
-                      }"
-                    />
-                    <rect
-                      :x="col.x"
-                      :y="col.deltaY"
-                      :width="col.w"
-                      :height="col.deltaH"
-                      rx="1.8"
-                      class="wf-delta"
-                      :class="[
-                        `is-${col.kind}`,
-                        {
-                          'is-preview': col.pt.ex.kind === 'next',
-                          'is-cache-break': col.pt.isCacheBreak && !col.pt.isCompacted,
-                          'is-selected': col.pt.id === selectedExchangeId,
-                          'is-compare-base':
-                            compareBaseAreaPoint !== null && col.pt.id === compareBaseAreaPoint.id,
-                          'is-role-focus-bg': isRoleFocusActive,
-                        },
-                      ]"
-                    />
-                    <rect
-                      v-for="seg in col.roleSegs"
-                      :key="seg.role"
-                      :x="col.x"
-                      :y="seg.y"
-                      :width="col.w"
-                      :height="seg.h"
-                      rx="1.2"
-                      :data-context-role="seg.role"
-                      class="wf-role-seg"
-                      :class="{
-                        'is-visible': isRoleFocusActive && !isAreaBandDimmed(seg.role),
-                        'is-dim': isAreaBandDimmed(seg.role),
-                        'is-highlighted': hoveredLegendRole === seg.role,
-                      }"
-                    />
-                    <polygon
-                      v-if="col.pt.isCompacted"
-                      :points="diamondPointsAttr(col.pt.x, col.markerY, 3.2)"
-                      :data-exchange-id="col.pt.id"
-                      class="compaction-mark"
-                    />
-                    <polygon
-                      v-else-if="col.pt.isCacheBreak"
-                      :points="trianglePointsAttr(col.pt.x, col.markerY, 3.3)"
-                      :data-exchange-id="col.pt.id"
-                      class="cache-break-mark"
-                    />
-                  </g>
-                </svg>
-
-                <div class="area-hit-grid">
-                  <button
-                    v-for="pt in areaChartGeometry.points"
-                    :key="pt.id"
-                    type="button"
-                    class="bar-slot"
-                    :data-exchange-id="pt.id"
-                    :data-anchor-x="pt.anchorOffsetPx.toFixed(2)"
-                    :aria-pressed="pt.id === selectedExchangeId"
-                    :style="{ width: `${pt.slotWidthPx}px` }"
-                    :class="{
-                      'is-selected': pt.id === selectedExchangeId,
-                      'is-compare-base':
-                        isDeltaViewVisible &&
-                        isCustomComparisonActive &&
-                        pt.id === customCompareBaseId,
-                      'is-hovered': pt.id === hoveredExchangeId && pt.id !== selectedExchangeId,
-                      'is-preview': pt.ex.kind === 'next',
-                      'is-compaction': pt.isCompacted,
-                      'is-cache-break': pt.isCacheBreak,
-                      'is-last': pt.index === areaChartGeometry.points.length - 1,
-                    }"
-                    :aria-label="formatExchangeLabel(pt.ex)"
-                    @mouseenter="hoveredExchangeId = pt.id"
-                    @mouseleave="hoveredExchangeId === pt.id && (hoveredExchangeId = null)"
-                    @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = pt.id)"
-                    @blur="hoveredExchangeId === pt.id && (hoveredExchangeId = null)"
-                    @click="handleBarClick($event, pt.ex)"
-                  >
-                    <span
-                      class="bar-tick"
-                      :style="{ left: `${pt.anchorOffsetPx}px` }"
-                      :class="{
-                        'is-tick-hidden':
-                          !visibleTickIndices.has(pt.index) &&
-                          !(
-                            isDeltaViewVisible &&
-                            isCustomComparisonActive &&
-                            pt.id === customCompareBaseId
-                          ),
-                      }"
-                    >
-                      {{ pt.ex.kind === 'next' ? t('inspector.profiler.nextPreviewShort') : `#${pt.ex.seq ?? ''}` }}
-                    </span>
-                  </button>
-                </div>
-              </div>
+              <Tooltip v-for="seg in orderedRoleSegments" :key="seg.role" :text="seg.label">
+                <button
+                  type="button"
+                  class="comp-seg window-seg"
+                  :class="{
+                    'is-dim': isAreaBandDimmed(seg.role),
+                    'is-highlighted': hoveredLegendRole === seg.role,
+                  }"
+                  :data-context-role="seg.role"
+                  :style="{ width: seg.width }"
+                  :aria-label="seg.label"
+                  :aria-pressed="(isDualColumn || activeView === 'visual') && isRoleSelected(seg.role)"
+                  @mouseenter="hoveredLegendRole = seg.role"
+                  @mouseleave="hoveredLegendRole === seg.role && (hoveredLegendRole = null)"
+                  @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredLegendRole = seg.role)"
+                  @blur="hoveredLegendRole === seg.role && (hoveredLegendRole = null)"
+                  @click="toggleRoleFilter(seg.role)"
+                />
+              </Tooltip>
             </div>
-          </div>
-
-          <div
-            v-if="orderedRoleSegments.length > 0"
-            class="composition-bar window-bar"
-            :aria-label="t('inspector.composition')"
-            @mouseleave="hoveredLegendRole = null"
-          >
-            <Tooltip v-for="seg in orderedRoleSegments" :key="seg.role" :text="seg.label">
-              <button
-                type="button"
-                class="comp-seg window-seg"
-                :class="{
-                  'is-dim': isAreaBandDimmed(seg.role),
-                  'is-highlighted': hoveredLegendRole === seg.role,
-                }"
-                :data-context-role="seg.role"
-                :style="{ width: seg.width }"
-                :aria-label="seg.label"
-                :aria-pressed="(isDualColumn || activeView === 'visual') && isRoleSelected(seg.role)"
-                @mouseenter="hoveredLegendRole = seg.role"
-                @mouseleave="hoveredLegendRole === seg.role && (hoveredLegendRole = null)"
-                @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredLegendRole = seg.role)"
-                @blur="hoveredLegendRole === seg.role && (hoveredLegendRole = null)"
-                @click="toggleRoleFilter(seg.role)"
-              />
-            </Tooltip>
-          </div>
           </div>
 
           <div
@@ -2256,18 +1858,6 @@ function toggleRoleFilter(role: string): void {
             :aria-label="t('inspector.composition')"
             @mouseleave="hoveredLegendRole = null"
           >
-            <button
-              type="button"
-              class="role-chip"
-              data-role-chip="all"
-              :aria-pressed="(isDualColumn || activeView === 'visual') && selectedRoles.length === 0"
-              @mouseenter="hoveredLegendRole = null"
-              @click="clearRoleFilters"
-            >
-              <span class="chip-name">{{ t('inspector.all') }}</span>
-              <span class="chip-tok">{{ formatTokens(currentSummary.tokens.input) }}</span>
-            </button>
-
             <button
               v-for="seg in orderedRoleSegments"
               :key="seg.role"
@@ -2289,6 +1879,19 @@ function toggleRoleFilter(role: string): void {
               <span class="chip-name">{{ seg.roleName }}</span>
               <span class="chip-tok">{{ formatTokens(seg.tokens) }}</span>
             </button>
+
+            <button
+              v-if="(isDualColumn || activeView === 'visual') && selectedRoles.length > 0"
+              type="button"
+              class="role-chip is-reset-chip"
+              data-role-chip="all"
+              :aria-pressed="false"
+              @mouseenter="hoveredLegendRole = null"
+              @click="clearRoleFilters"
+            >
+              <span class="chip-reset-mark" aria-hidden="true">×</span>
+              <span class="chip-name">{{ t('inspector.all') }}</span>
+            </button>
           </div>
         </div>
 
@@ -2307,42 +1910,296 @@ function toggleRoleFilter(role: string): void {
           <div v-if="isDualColumn" class="dual-workbench">
             <div class="dual-col dual-left">
               <div class="dual-col-head">
-                <span class="dual-col-label">{{ t('inspector.profiler.tabVisual') }}</span>
-                <label class="ctx-search">
-                  <Icon name="search" size="sm" class="ctx-search-icon" />
-                  <input
-                    v-model="searchQuery"
-                    type="text"
-                    class="ctx-search-input"
-                    :placeholder="t('inspector.profiler.searchUnifiedPlaceholder')"
-                    @keydown="handleSearchInputKeyDown"
-                  />
+                <div class="dual-head-main">
+                  <span class="underline-tab is-static is-active dual-col-label">
+                    {{ t('inspector.profiler.tabVisual') }}
+                  </span>
+                  <div class="workbench-req-capsule">
+                    <button
+                      v-if="exchanges.length > 1"
+                      type="button"
+                      class="req-step-btn"
+                      :disabled="selectedIndex <= 0"
+                      :aria-label="t('inspector.profiler.prevRequest')"
+                      @click="stepExchange(-1)"
+                    >
+                      <Icon name="chevron-left" size="sm" />
+                    </button>
+                    <span
+                      class="req-active-label"
+                      :class="{
+                        'is-preview': currentSummary.kind === 'next',
+                        'is-compaction': isCompactedExchange(currentSummary),
+                      }"
+                    >
+                      {{ formatExchangeLabel(currentSummary) }}
+                    </span>
+                    <button
+                      v-if="exchanges.length > 1"
+                      type="button"
+                      class="req-step-btn"
+                      :disabled="selectedIndex < 0 || selectedIndex >= exchanges.length - 1"
+                      :aria-label="t('inspector.profiler.nextRequest')"
+                      @click="stepExchange(1)"
+                    >
+                      <Icon name="chevron-right" size="sm" />
+                    </button>
+                  </div>
                   <button
-                    v-if="searchQuery"
+                    v-if="pinnedExchangeId !== null && selectedExchangeId !== defaultLiveExchangeId"
                     type="button"
-                    class="ctx-search-clear"
-                    :aria-label="t('inspector.clearSearch')"
-                    @click.prevent="searchQuery = ''"
+                    class="workbench-reset-live"
+                    @click="jumpToLive()"
                   >
-                    <Icon name="close" size="sm" />
+                    {{ t('inspector.profiler.jumpLive') }}
                   </button>
-                </label>
+                </div>
+
+                <div class="switch-bar-right">
+                  <div v-if="showTocPopover" class="toc-popover-wrap">
+                    <button
+                      type="button"
+                      class="toc-popover-trigger"
+                      :class="{ 'is-open': tocPopoverOpen }"
+                      :aria-expanded="tocPopoverOpen"
+                      data-testid="toc-popover-trigger"
+                      @click="tocPopoverOpen = !tocPopoverOpen"
+                    >
+                      <span class="toc-trigger-copy">
+                        <span class="toc-trigger-label">{{ t('inspector.profiler.tocOutlineLabel') }}</span>
+                        <span class="toc-trigger-val">{{ activeTocSummaryLabel }}</span>
+                      </span>
+                      <Icon class="toc-trigger-caret" name="chevron-down" size="sm" />
+                    </button>
+
+                    <div
+                      v-if="tocPopoverOpen"
+                      class="toc-popover-card"
+                      role="menu"
+                      @mouseleave="hoveredExchangeId = null"
+                    >
+                      <button
+                        v-if="pinnedExchangeId !== null && selectedExchangeId !== defaultLiveExchangeId"
+                        type="button"
+                        role="menuitem"
+                        class="toc-epoch-banner is-live-return"
+                        @click="tocPopoverOpen = false; jumpToLive()"
+                      >
+                        {{ t('inspector.profiler.jumpLive') }}
+                      </button>
+                      <button
+                        v-else-if="preCompactionEpoch"
+                        type="button"
+                        role="menuitem"
+                        class="toc-epoch-banner"
+                        @click="tocPopoverOpen = false; selectExchange(preCompactionEpoch.targetId)"
+                      >
+                        {{
+                          t('inspector.profiler.tocPreCompactionEpoch', {
+                            start: preCompactionEpoch.startSeq,
+                            end: preCompactionEpoch.endSeq,
+                          })
+                        }}
+                      </button>
+
+                      <div v-if="tocMenuData.leadingSteps.length > 0" class="toc-pop-steps is-leading">
+                        <button
+                          v-for="step in tocMenuData.leadingSteps"
+                          :key="`dual-lead-${step.ex.id}`"
+                          type="button"
+                          class="toc-req-chip"
+                          :class="{
+                            'is-selected': step.ex.id === selectedExchangeId,
+                            'is-warn': step.hasCacheBreak,
+                          }"
+                          :data-exchange-id="step.ex.id"
+                          :aria-pressed="step.ex.id === selectedExchangeId"
+                          :aria-label="formatExchangeLabel(step.ex)"
+                          @mouseenter="hoveredExchangeId = step.ex.id"
+                          @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                          @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @click="handleTocExchangeClick(step.ex)"
+                        >
+                          <span>{{ step.shortTag }}</span>
+                        </button>
+                      </div>
+
+                      <div
+                        v-for="entry in tocMenuData.entries"
+                        :key="`dual-pop-${entry.chapter.id}`"
+                        class="toc-pop-item"
+                      >
+                        <div
+                          class="toc-pop-head"
+                          :class="{ 'is-active': isChapterNodeActive(entry.chapter) }"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class="toc-pop-row"
+                            :class="{ 'is-active': isChapterNodeActive(entry.chapter) }"
+                            @click="handleTocChapterClick(entry.chapter)"
+                          >
+                            <span class="toc-pop-title">{{ entry.chapter.label }}</span>
+                            <span v-if="entry.chapter.hasCacheBreak" class="toc-pop-warn-dot" aria-hidden="true" />
+                            <span v-if="entry.chapter.promptSnippet" class="toc-pop-sub">
+                              {{ entry.chapter.promptSnippet }}
+                            </span>
+                          </button>
+
+                          <button
+                            v-if="entry.steps.length === 1"
+                            type="button"
+                            class="toc-req-chip"
+                            :class="{
+                              'is-selected': entry.steps[0]!.ex.id === selectedExchangeId,
+                              'is-warn': entry.steps[0]!.hasCacheBreak,
+                            }"
+                            :data-exchange-id="entry.steps[0]!.ex.id"
+                            :aria-pressed="entry.steps[0]!.ex.id === selectedExchangeId"
+                            :aria-label="formatExchangeLabel(entry.steps[0]!.ex)"
+                            @mouseenter="hoveredExchangeId = entry.steps[0]!.ex.id"
+                            @mouseleave="hoveredExchangeId === entry.steps[0]!.ex.id && (hoveredExchangeId = null)"
+                            @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = entry.steps[0]!.ex.id)"
+                            @blur="hoveredExchangeId === entry.steps[0]!.ex.id && (hoveredExchangeId = null)"
+                            @click="handleTocExchangeClick(entry.steps[0]!.ex)"
+                          >
+                            {{ entry.steps[0]!.shortTag }}
+                          </button>
+                          <span v-else-if="entry.chapter.seqRangeLabel" class="toc-pop-seq">
+                            {{ entry.chapter.seqRangeLabel }}
+                          </span>
+
+                          <span class="toc-pop-tok" @click="handleTocChapterClick(entry.chapter)">
+                            {{
+                              entry.chapter.kind === 'prefix'
+                                ? formatTokens(entry.chapter.tokens)
+                                : `+${formatTokens(entry.chapter.tokens)}`
+                            }}
+                          </span>
+                        </div>
+
+                        <div v-if="entry.steps.length > 1" class="toc-pop-steps">
+                          <button
+                            v-for="step in entry.steps"
+                            :key="`dual-step-${step.ex.id}`"
+                            type="button"
+                            class="toc-req-chip"
+                            :class="{
+                              'is-selected': step.ex.id === selectedExchangeId,
+                              'is-warn': step.hasCacheBreak,
+                            }"
+                            :data-exchange-id="step.ex.id"
+                            :aria-pressed="step.ex.id === selectedExchangeId"
+                            :aria-label="formatExchangeLabel(step.ex)"
+                            @mouseenter="hoveredExchangeId = step.ex.id"
+                            @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                            @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                            @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                            @click="handleTocExchangeClick(step.ex)"
+                          >
+                            <span>{{ step.shortTag }}</span>
+                            <span v-if="step.deltaTokens !== 0" class="toc-req-delta">
+                              {{ formatSignedTokens(step.deltaTokens) }}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div v-if="tocMenuData.trailingSteps.length > 0" class="toc-pop-steps is-trailing">
+                        <button
+                          v-for="step in tocMenuData.trailingSteps"
+                          :key="`dual-orphan-${step.ex.id}`"
+                          type="button"
+                          class="toc-req-chip"
+                          :class="{
+                            'is-selected': step.ex.id === selectedExchangeId,
+                            'is-warn': step.hasCacheBreak,
+                          }"
+                          :data-exchange-id="step.ex.id"
+                          :aria-pressed="step.ex.id === selectedExchangeId"
+                          :aria-label="formatExchangeLabel(step.ex)"
+                          @mouseenter="hoveredExchangeId = step.ex.id"
+                          @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                          @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @click="handleTocExchangeClick(step.ex)"
+                        >
+                          <span>{{ step.shortTag }}</span>
+                          <span v-if="step.deltaTokens !== 0" class="toc-req-delta">
+                            {{ formatSignedTokens(step.deltaTokens) }}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    v-if="showTocPopover"
+                    class="switch-bar-divider"
+                    aria-hidden="true"
+                  />
+
+                  <IconButton
+                    v-if="showFoldAllButton"
+                    size="xs"
+                    class="chapter-fold-btn"
+                    data-testid="toggle-all-chapters"
+                    :label="allChaptersCollapsed ? t('inspector.profiler.expandAll') : t('inspector.profiler.collapseAll')"
+                    :tooltip="allChaptersCollapsed ? t('inspector.profiler.expandAll') : t('inspector.profiler.collapseAll')"
+                    @click="toggleFoldAllChapters"
+                  >
+                    <Icon :name="allChaptersCollapsed ? 'expand' : 'collapse'" size="sm" />
+                  </IconButton>
+
+                  <label
+                    class="ctx-search is-dual-search"
+                    :class="{ 'is-active': Boolean(searchQuery) }"
+                    @click="focusSearchLabel"
+                  >
+                    <Icon name="search" size="sm" class="ctx-search-icon" />
+                    <input
+                      v-model="searchQuery"
+                      type="text"
+                      class="ctx-search-input"
+                      :placeholder="t('inspector.profiler.searchUnifiedPlaceholder')"
+                      @keydown="handleSearchInputKeyDown($event, 'browser')"
+                    />
+                    <button
+                      v-if="searchQuery"
+                      type="button"
+                      class="ctx-search-clear"
+                      :aria-label="t('inspector.clearSearch')"
+                      @click.prevent="searchQuery = ''"
+                    >
+                      <Icon name="close" size="sm" />
+                    </button>
+                  </label>
+                </div>
               </div>
               <ScrollArea class="dual-scroll">
                 <ContextCategoryBrowser
                   v-model:selected-roles="selectedRoles"
                   v-model:search-query="searchQuery"
+                  v-model:collapsed-chapter-ids="collapsedChapterIds"
                   :items="activeDetail.items"
+                  :exchanges="exchanges"
                   :role-summaries="activeDetail.exchange.groups"
                   :tools-audit="activeDetail.tools_audit"
                   :tools="activeDetail.tools"
                   :delta="activeDetail.delta"
-                  :cache-break="activeDetail.exchange.cache_break"
+                  :active-model="activeDetail.exchange.model"
                   :models="client.models?.value"
                   :show-call-counts="recordedExchanges.length > 0"
                   :total-input-tokens="activeDetail.exchange.tokens.input"
                   :window-max="windowMax"
                   :is-compacted="isCompactedExchange(activeDetail.exchange)"
+                  :in-dual-column="true"
+                  :enable-chapters="true"
+                  :chapters="browserChapters"
+                  :focused-anchor="focusedTocAnchor"
+                  @inspect-chapter-steps="handleInspectChapterSteps"
                   @inspect="handleInspect"
                 />
               </ScrollArea>
@@ -2350,50 +2207,47 @@ function toggleRoleFilter(role: string): void {
 
             <div class="dual-col dual-right">
               <div class="dual-col-head">
-                <SegmentedControl
-                  :model-value="rightPaneTab"
-                  size="xs"
-                  class="right-pane-switch"
-                  :options="rightPaneOptions"
-                  @update:model-value="selectRightPane"
-                />
-                <label class="ctx-search">
-                  <Icon name="search" size="sm" class="ctx-search-icon" />
-                  <input
-                    v-model="rightSearchQuery"
-                    type="text"
-                    class="ctx-search-input"
-                    :placeholder="
-                      rightPaneTab === 'wire'
-                        ? t('inspector.profiler.searchWirePlaceholder')
-                        : t('inspector.profiler.searchDeltaPlaceholder')
-                    "
-                    @keydown="handleSearchInputKeyDown"
-                  />
-                  <button
-                    v-if="rightSearchQuery"
-                    type="button"
-                    class="ctx-search-clear"
-                    :aria-label="t('inspector.clearSearch')"
-                    @click.prevent="rightSearchQuery = ''"
+                <div class="dual-head-main">
+                  <span class="underline-tab is-static is-active dual-col-label">
+                    {{ t('inspector.profiler.tabWire') }}
+                  </span>
+                </div>
+
+                <div class="switch-bar-right">
+                  <label
+                    class="ctx-search is-dual-search"
+                    :class="{ 'is-active': Boolean(wireSearchQuery) }"
+                    @click="focusSearchLabel"
                   >
-                    <Icon name="close" size="sm" />
-                  </button>
-                </label>
+                    <Icon name="search" size="sm" class="ctx-search-icon" />
+                    <input
+                      v-model="wireSearchQuery"
+                      type="text"
+                      class="ctx-search-input"
+                      :placeholder="t('inspector.profiler.searchWirePlaceholder')"
+                      @keydown="handleSearchInputKeyDown($event, 'wire')"
+                    />
+                    <button
+                      v-if="wireSearchQuery"
+                      type="button"
+                      class="ctx-search-clear"
+                      :aria-label="t('inspector.clearSearch')"
+                      @click.prevent="wireSearchQuery = ''"
+                    >
+                      <Icon name="close" size="sm" />
+                    </button>
+                  </label>
+                </div>
               </div>
               <ScrollArea class="dual-scroll">
                 <ContextDiagnosticsTabs
-                  v-model:search-query="rightSearchQuery"
-                  :tab="rightPaneTab"
-                  :detail="effectiveDiagnosticsDetail ?? activeDetail"
+                  v-model:search-query="wireSearchQuery"
+                  v-model:focused-turn-id="focusedWireTurnId"
+                  :detail="activeDetail"
                   :exchanges="exchanges"
-                  :compare-base-id="isCustomComparisonActive ? customCompareBaseId : null"
-                  :is-custom-compare="isCustomComparisonActive"
-                  :compare-loading="compareLoading"
-                  @inspect="handleInspect"
-                  @jump-exchange="selectExchange"
-                  @select-compare-pair="handleSelectComparePair"
-                  @reset-compare-base="resetCompareBase"
+                  :selected-exchange-id="selectedExchangeId"
+                  :in-dual-column="true"
+                  @select-exchange="handleWireStepSelect"
                 />
               </ScrollArea>
             </div>
@@ -2401,39 +2255,247 @@ function toggleRoleFilter(role: string): void {
 
           <div v-else class="single-workbench">
             <div class="detail-switch-bar">
-              <label class="ctx-search">
-                <Icon name="search" size="sm" class="ctx-search-icon" />
-                <input
-                  v-model="activeSearchQuery"
-                  type="text"
-                  class="ctx-search-input"
-                  :placeholder="
-                    activeView === 'wire'
-                      ? t('inspector.profiler.searchWirePlaceholder')
-                      : activeView === 'delta'
-                        ? t('inspector.profiler.searchDeltaPlaceholder')
-                        : t('inspector.profiler.searchUnifiedPlaceholder')
-                  "
-                  @keydown="handleSearchInputKeyDown"
-                />
+              <div role="tablist" class="underline-tabs profiler-tabs view-mode-switch">
                 <button
-                  v-if="activeSearchQuery"
+                  v-for="opt in viewTabOptions"
+                  :key="opt.value"
                   type="button"
-                  class="ctx-search-clear"
-                  :aria-label="t('inspector.clearSearch')"
-                  @click.prevent="activeSearchQuery = ''"
+                  role="tab"
+                  class="underline-tab"
+                  :class="{ 'is-active': activeView === opt.value }"
+                  :aria-selected="activeView === opt.value"
+                  @click="selectView(opt.value)"
                 >
-                  <Icon name="close" size="sm" />
+                  {{ opt.label }}
                 </button>
-              </label>
+              </div>
 
-              <SegmentedControl
-                :model-value="activeView"
-                size="xs"
-                class="profiler-tabs view-mode-switch"
-                :options="viewTabOptions"
-                @update:model-value="selectView"
-              />
+              <div class="switch-bar-right">
+                <div v-if="activeView === 'visual' && showTocPopover" class="toc-popover-wrap">
+                  <button
+                    type="button"
+                    class="toc-popover-trigger"
+                    :class="{ 'is-open': tocPopoverOpen }"
+                    :aria-expanded="tocPopoverOpen"
+                    data-testid="toc-popover-trigger"
+                    @click="tocPopoverOpen = !tocPopoverOpen"
+                  >
+                    <span class="toc-trigger-copy">
+                      <span class="toc-trigger-label">{{ t('inspector.profiler.tocOutlineLabel') }}</span>
+                      <span class="toc-trigger-val">{{ activeTocSummaryLabel }}</span>
+                    </span>
+                    <Icon class="toc-trigger-caret" name="chevron-down" size="sm" />
+                  </button>
+
+                  <div
+                    v-if="tocPopoverOpen"
+                    class="toc-popover-card"
+                    role="menu"
+                    @mouseleave="hoveredExchangeId = null"
+                  >
+                    <button
+                      v-if="pinnedExchangeId !== null && selectedExchangeId !== defaultLiveExchangeId"
+                      type="button"
+                      role="menuitem"
+                      class="toc-epoch-banner is-live-return"
+                      @click="tocPopoverOpen = false; jumpToLive()"
+                    >
+                      {{ t('inspector.profiler.jumpLive') }}
+                    </button>
+                    <button
+                      v-else-if="preCompactionEpoch"
+                      type="button"
+                      role="menuitem"
+                      class="toc-epoch-banner"
+                      @click="tocPopoverOpen = false; selectExchange(preCompactionEpoch.targetId)"
+                    >
+                      {{
+                        t('inspector.profiler.tocPreCompactionEpoch', {
+                          start: preCompactionEpoch.startSeq,
+                          end: preCompactionEpoch.endSeq,
+                        })
+                      }}
+                    </button>
+
+                    <div v-if="tocMenuData.leadingSteps.length > 0" class="toc-pop-steps is-leading">
+                      <button
+                        v-for="step in tocMenuData.leadingSteps"
+                        :key="`lead-${step.ex.id}`"
+                        type="button"
+                        class="toc-req-chip"
+                        :class="{
+                          'is-selected': step.ex.id === selectedExchangeId,
+                          'is-warn': step.hasCacheBreak,
+                        }"
+                        :data-exchange-id="step.ex.id"
+                        :aria-pressed="step.ex.id === selectedExchangeId"
+                        :aria-label="formatExchangeLabel(step.ex)"
+                        @mouseenter="hoveredExchangeId = step.ex.id"
+                        @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                        @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                        @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                        @click="handleTocExchangeClick(step.ex)"
+                      >
+                        <span>{{ step.shortTag }}</span>
+                      </button>
+                    </div>
+
+                    <div
+                      v-for="entry in tocMenuData.entries"
+                      :key="`pop-${entry.chapter.id}`"
+                      class="toc-pop-item"
+                    >
+                      <div
+                        class="toc-pop-head"
+                        :class="{ 'is-active': isChapterNodeActive(entry.chapter) }"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="toc-pop-row"
+                          :class="{ 'is-active': isChapterNodeActive(entry.chapter) }"
+                          @click="handleTocChapterClick(entry.chapter)"
+                        >
+                          <span class="toc-pop-title">{{ entry.chapter.label }}</span>
+                          <span v-if="entry.chapter.hasCacheBreak" class="toc-pop-warn-dot" aria-hidden="true" />
+                          <span v-if="entry.chapter.promptSnippet" class="toc-pop-sub">
+                            {{ entry.chapter.promptSnippet }}
+                          </span>
+                        </button>
+
+                        <button
+                          v-if="entry.steps.length === 1"
+                          type="button"
+                          class="toc-req-chip"
+                          :class="{
+                            'is-selected': entry.steps[0]!.ex.id === selectedExchangeId,
+                            'is-warn': entry.steps[0]!.hasCacheBreak,
+                          }"
+                          :data-exchange-id="entry.steps[0]!.ex.id"
+                          :aria-pressed="entry.steps[0]!.ex.id === selectedExchangeId"
+                          :aria-label="formatExchangeLabel(entry.steps[0]!.ex)"
+                          @mouseenter="hoveredExchangeId = entry.steps[0]!.ex.id"
+                          @mouseleave="hoveredExchangeId === entry.steps[0]!.ex.id && (hoveredExchangeId = null)"
+                          @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = entry.steps[0]!.ex.id)"
+                          @blur="hoveredExchangeId === entry.steps[0]!.ex.id && (hoveredExchangeId = null)"
+                          @click="handleTocExchangeClick(entry.steps[0]!.ex)"
+                        >
+                          {{ entry.steps[0]!.shortTag }}
+                        </button>
+                        <span v-else-if="entry.chapter.seqRangeLabel" class="toc-pop-seq">
+                          {{ entry.chapter.seqRangeLabel }}
+                        </span>
+
+                        <span class="toc-pop-tok" @click="handleTocChapterClick(entry.chapter)">
+                          {{
+                            entry.chapter.kind === 'prefix'
+                              ? formatTokens(entry.chapter.tokens)
+                              : `+${formatTokens(entry.chapter.tokens)}`
+                          }}
+                        </span>
+                      </div>
+
+                      <div v-if="entry.steps.length > 1" class="toc-pop-steps">
+                        <button
+                          v-for="step in entry.steps"
+                          :key="`step-${step.ex.id}`"
+                          type="button"
+                          class="toc-req-chip"
+                          :class="{
+                            'is-selected': step.ex.id === selectedExchangeId,
+                            'is-warn': step.hasCacheBreak,
+                          }"
+                          :data-exchange-id="step.ex.id"
+                          :aria-pressed="step.ex.id === selectedExchangeId"
+                          :aria-label="formatExchangeLabel(step.ex)"
+                          @mouseenter="hoveredExchangeId = step.ex.id"
+                          @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                          @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                          @click="handleTocExchangeClick(step.ex)"
+                        >
+                          <span>{{ step.shortTag }}</span>
+                          <span v-if="step.deltaTokens !== 0" class="toc-req-delta">
+                            {{ formatSignedTokens(step.deltaTokens) }}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div v-if="tocMenuData.trailingSteps.length > 0" class="toc-pop-steps is-trailing">
+                      <button
+                        v-for="step in tocMenuData.trailingSteps"
+                        :key="`orphan-${step.ex.id}`"
+                        type="button"
+                        class="toc-req-chip"
+                        :class="{
+                          'is-selected': step.ex.id === selectedExchangeId,
+                          'is-warn': step.hasCacheBreak,
+                        }"
+                        :data-exchange-id="step.ex.id"
+                        :aria-pressed="step.ex.id === selectedExchangeId"
+                        :aria-label="formatExchangeLabel(step.ex)"
+                        @mouseenter="hoveredExchangeId = step.ex.id"
+                        @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                        @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
+                        @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
+                        @click="handleTocExchangeClick(step.ex)"
+                      >
+                        <span>{{ step.shortTag }}</span>
+                        <span v-if="step.deltaTokens !== 0" class="toc-req-delta">
+                          {{ formatSignedTokens(step.deltaTokens) }}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  v-if="activeView === 'visual' && showTocPopover"
+                  class="switch-bar-divider"
+                  aria-hidden="true"
+                />
+
+                <IconButton
+                  v-if="showFoldAllButton"
+                  size="xs"
+                  class="chapter-fold-btn"
+                  data-testid="toggle-all-chapters"
+                  :label="allChaptersCollapsed ? t('inspector.profiler.expandAll') : t('inspector.profiler.collapseAll')"
+                  :tooltip="allChaptersCollapsed ? t('inspector.profiler.expandAll') : t('inspector.profiler.collapseAll')"
+                  @click="toggleFoldAllChapters"
+                >
+                  <Icon :name="allChaptersCollapsed ? 'expand' : 'collapse'" size="sm" />
+                </IconButton>
+
+                <label
+                  class="ctx-search"
+                  :class="{ 'is-active': Boolean(activeSearchQuery) }"
+                  @click="focusSearchLabel"
+                >
+                  <Icon name="search" size="sm" class="ctx-search-icon" />
+                  <input
+                    v-model="activeSearchQuery"
+                    type="text"
+                    class="ctx-search-input"
+                    :placeholder="
+                      activeView === 'wire'
+                        ? t('inspector.profiler.searchWirePlaceholder')
+                        : t('inspector.profiler.searchUnifiedPlaceholder')
+                    "
+                    @keydown="handleSearchInputKeyDown($event, 'single')"
+                  />
+                  <button
+                    v-if="activeSearchQuery"
+                    type="button"
+                    class="ctx-search-clear"
+                    :aria-label="t('inspector.clearSearch')"
+                    @click.prevent="activeSearchQuery = ''"
+                  >
+                    <Icon name="close" size="sm" />
+                  </button>
+                </label>
+              </div>
             </div>
 
             <ScrollArea class="single-scroll">
@@ -2441,32 +2503,33 @@ function toggleRoleFilter(role: string): void {
                 v-if="activeView === 'visual'"
                 v-model:selected-roles="selectedRoles"
                 v-model:search-query="searchQuery"
+                v-model:collapsed-chapter-ids="collapsedChapterIds"
                 :items="activeDetail.items"
+                :exchanges="exchanges"
                 :role-summaries="activeDetail.exchange.groups"
                 :tools-audit="activeDetail.tools_audit"
                 :tools="activeDetail.tools"
                 :delta="activeDetail.delta"
-                :cache-break="activeDetail.exchange.cache_break"
+                :active-model="activeDetail.exchange.model"
                 :models="client.models?.value"
                 :show-call-counts="recordedExchanges.length > 0"
                 :total-input-tokens="activeDetail.exchange.tokens.input"
                 :window-max="windowMax"
                 :is-compacted="isCompactedExchange(activeDetail.exchange)"
+                :enable-chapters="true"
+                :chapters="browserChapters"
+                :focused-anchor="focusedTocAnchor"
+                @inspect-chapter-steps="handleInspectChapterSteps"
                 @inspect="handleInspect"
               />
               <ContextDiagnosticsTabs
                 v-else
-                v-model:search-query="activeSearchQuery"
-                :tab="activeView"
-                :detail="effectiveDiagnosticsDetail ?? activeDetail"
+                v-model:search-query="wireSearchQuery"
+                v-model:focused-turn-id="focusedWireTurnId"
+                :detail="activeDetail"
                 :exchanges="exchanges"
-                :compare-base-id="isCustomComparisonActive ? customCompareBaseId : null"
-                :is-custom-compare="isCustomComparisonActive"
-                :compare-loading="compareLoading"
-                @inspect="handleInspect"
-                @jump-exchange="selectExchange"
-                @select-compare-pair="handleSelectComparePair"
-                @reset-compare-base="resetCompareBase"
+                :selected-exchange-id="selectedExchangeId"
+                @select-exchange="handleWireStepSelect"
               />
             </ScrollArea>
           </div>
@@ -2516,7 +2579,7 @@ function toggleRoleFilter(role: string): void {
             </div>
 
             <div v-if="hoveredBarCard.cacheBreakText" class="bar-tip-warn">
-              ⚠ {{ hoveredBarCard.cacheBreakText }}
+              {{ hoveredBarCard.cacheBreakText }}
             </div>
           </div>
         </div>
@@ -2528,6 +2591,8 @@ function toggleRoleFilter(role: string): void {
         :index="dialogState.index"
         :total="dialogState.entities.length"
         :models="client.models?.value"
+        :total-input-tokens="activeDetail?.exchange.tokens.input"
+        :delta="activeDetail?.delta"
         @close="closeDialog"
         @navigate="navigateDialog"
         @jump-exchange="selectExchange"
@@ -2571,20 +2636,20 @@ function toggleRoleFilter(role: string): void {
 }
 
 .role-chip:focus-visible,
-.comp-seg:focus-visible {
+.comp-seg:focus-visible,
+.toc-popover-trigger:focus-visible,
+.chapter-fold-btn:focus-visible,
+.toc-pop-row:focus-visible,
+.toc-req-chip:focus-visible {
   box-shadow: var(--p-focus-ring);
-}
-
-.bar-slot:focus-visible .bar-tick {
-  box-shadow: var(--p-focus-ring-strong);
 }
 
 .context-profiler :deep([data-context-role]),
 .context-profiler [data-context-role] {
   --role-ink: var(--context-color, var(--color-text-muted));
   --role-swatch: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 86%, var(--color-bg));
-  --role-fill-strong: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 18%, var(--color-bg));
-  --role-fill-soft: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 6%, var(--color-bg));
+  --role-fill-strong: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 16%, var(--color-bg));
+  --role-fill-soft: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 7%, var(--color-bg));
   --role-bd: color-mix(in srgb, var(--context-color, var(--color-text-muted)) 26%, transparent);
 }
 
@@ -2592,8 +2657,8 @@ function toggleRoleFilter(role: string): void {
 .context-profiler [data-context-role="system"] {
   --role-ink: var(--color-text-muted);
   --role-swatch: color-mix(in srgb, var(--color-text-muted) 76%, var(--color-bg));
-  --role-fill-strong: color-mix(in srgb, var(--color-text-muted) 15%, var(--color-bg));
-  --role-fill-soft: color-mix(in srgb, var(--color-text-muted) 5%, var(--color-bg));
+  --role-fill-strong: color-mix(in srgb, var(--color-text-muted) 14%, var(--color-bg));
+  --role-fill-soft: color-mix(in srgb, var(--color-text-muted) 6%, var(--color-bg));
   --role-bd: color-mix(in srgb, var(--color-text-muted) 22%, transparent);
 }
 
@@ -2658,12 +2723,13 @@ function toggleRoleFilter(role: string): void {
 }
 
 .context-overview-head {
+  container-type: inline-size;
   flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  padding-bottom: var(--space-1-5);
 }
 
 .overview-visuals {
@@ -2674,120 +2740,79 @@ function toggleRoleFilter(role: string): void {
 
 .zoom-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-1-5) var(--space-3);
-  min-height: 24px;
+  gap: var(--space-1) var(--space-2);
+  min-height: 22px;
   min-width: 0;
 }
 
 .zoom-header-meta {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: var(--space-1-5) var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   margin-left: auto;
 }
 
 .primary-usage {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: baseline;
-  gap: var(--space-1-5);
-}
-
-.usage-title {
-  font-size: var(--text-base);
-  line-height: var(--leading-tight);
-  font-weight: var(--weight-section-label);
-  color: var(--color-text);
-  white-space: nowrap;
+  gap: 5px;
 }
 
 .usage-used {
-  font-size: var(--text-base);
-  line-height: var(--leading-tight);
+  font-size: var(--text-lg);
+  line-height: var(--leading-solid);
+  letter-spacing: -0.015em;
   font-weight: var(--weight-section-label);
   color: var(--color-text);
 }
 
 .usage-max {
-  margin-left: -2px;
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.usage-meter {
-  position: relative;
-  align-self: center;
-  flex: none;
-  width: 42px;
-  height: 5.5px;
-  margin-left: 2px;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-text) 11%, transparent);
-  overflow: hidden;
-}
-
-.usage-meter-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  transition:
-    width var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out);
-}
-
-.usage-meter-fill.is-nonzero {
-  min-width: 3px;
-}
-
-.usage-meter.is-warn .usage-meter-fill {
-  background: var(--color-warning);
-}
-
-.usage-meter.is-danger .usage-meter-fill {
-  background: var(--color-danger);
-}
-
-.usage-meter-threshold {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 85%;
-  width: 1px;
-  background: color-mix(in srgb, var(--color-bg) 70%, var(--color-text));
-  opacity: 0.45;
-  pointer-events: none;
+  line-height: var(--leading-solid);
+  color: var(--color-text-faint);
 }
 
 .usage-pct {
   flex: none;
-  margin-left: -1px;
-  font-size: var(--text-xs);
+  display: inline-flex;
+  align-items: baseline;
+  padding: 2.5px 6px;
+  margin-left: 2px;
+  border-radius: var(--radius-full);
+  border: var(--p-hairline) solid transparent;
+  background: var(--color-fill-2);
+  font-size: 11px;
+  line-height: var(--leading-solid);
+  font-weight: var(--weight-medium);
   color: var(--color-text-muted);
   cursor: default;
 }
 
 .usage-pct.is-warn {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-bd);
   color: var(--color-warning);
-  font-weight: var(--weight-medium);
 }
 
 .usage-pct.is-danger {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-bd);
   color: var(--color-danger);
-  font-weight: var(--weight-medium);
 }
 
 .bar-hover-card {
   position: fixed;
   z-index: var(--z-tooltip);
   width: max-content;
-  max-width: 310px;
+  max-width: 320px;
   min-width: 190px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
@@ -2833,7 +2858,6 @@ function toggleRoleFilter(role: string): void {
   font-size: 11px;
   line-height: 1.35;
   color: var(--color-text-muted);
-  white-space: nowrap;
 }
 
 .bar-tip-body {
@@ -2903,8 +2927,7 @@ function toggleRoleFilter(role: string): void {
 
 .perf-capsule {
   display: inline-flex;
-  align-items: center;
-  height: 22px;
+  align-items: baseline;
   padding: 0;
   border: none;
   background: transparent;
@@ -2913,18 +2936,18 @@ function toggleRoleFilter(role: string): void {
 
 .perf-divider {
   flex: none;
+  align-self: center;
   width: 1px;
   height: 10px;
-  margin: 0 8px;
+  margin: 0 6px;
   background: color-mix(in srgb, var(--color-text) 12%, transparent);
 }
 
 .perf-cell {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 3px;
+  align-items: baseline;
+  gap: 3.5px;
+  padding: 2px 3px;
   margin: 0 -3px;
   border-radius: var(--radius-xs);
   white-space: nowrap;
@@ -2940,6 +2963,13 @@ function toggleRoleFilter(role: string): void {
 .perf-spark-svg {
   flex: none;
   display: block;
+  align-self: center;
+}
+
+@container (max-width: 430px) {
+  .perf-spark-svg {
+    display: none;
+  }
 }
 
 .perf-ring-track {
@@ -2988,6 +3018,18 @@ function toggleRoleFilter(role: string): void {
   color: var(--color-text);
 }
 
+.perf-val.is-hoverable {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 2.5px;
+  text-decoration-thickness: 1px;
+}
+
+.perf-cell:hover .perf-val.is-hoverable {
+  text-decoration-color: currentColor;
+}
+
 .perf-val.is-warn {
   color: var(--color-warning);
 }
@@ -3001,8 +3043,8 @@ function toggleRoleFilter(role: string): void {
 .composition-bar {
   display: flex;
   gap: 1.5px;
-  height: 10px;
-  border-radius: 5px;
+  height: 8px;
+  border-radius: 4px;
   background: var(--color-fill-1);
   overflow: hidden;
 }
@@ -3028,398 +3070,83 @@ function toggleRoleFilter(role: string): void {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 2px 8px;
+  margin: 0 -4px;
 }
 
 .role-chip {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-bg);
+  align-items: baseline;
+  gap: 4px;
+  height: 20px;
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: 11px;
   white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
     opacity var(--duration-fast) var(--ease-out);
 }
 
 .role-chip.is-dim {
-  opacity: 0.45;
+  opacity: 0.38;
 }
 
 .role-chip:hover {
-  background: var(--color-fill-1);
+  background: var(--color-hover);
+}
+
+.role-chip:hover .chip-name {
+  color: var(--color-text);
 }
 
 .role-chip[aria-pressed="true"] {
-  border-color: var(--role-ink, var(--color-line-strong));
-  background: var(--role-fill-soft, var(--color-fill-2));
-  font-weight: var(--weight-medium);
+  background: var(--role-fill-strong, var(--color-fill-2));
 }
 
-.role-chip[data-role-chip="all"][aria-pressed="true"] {
-  border-color: var(--color-line-strong);
-  background: var(--color-fill-2);
+.role-chip[aria-pressed="true"] .chip-name,
+.role-chip[aria-pressed="true"] .chip-tok {
+  color: var(--role-ink, var(--color-text));
 }
 
 .chip-swatch {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
   background: var(--role-swatch, var(--context-color));
 }
 
 .chip-name {
-  color: var(--color-text);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--color-text-muted);
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
 .chip-tok {
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.timeline-card {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  height: 98px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  overflow: hidden;
-}
-
-.chart-y-axis {
-  position: relative;
-  flex: none;
-  width: 36px;
-  height: 98px;
-  border: none;
-  background: transparent;
-  user-select: none;
-  pointer-events: none;
-}
-
-.y-axis-tick {
-  position: absolute;
-  right: 6px;
-  transform: translateY(-50%);
-  font-family: var(--font-ui);
-  font-variant-numeric: proportional-nums;
-  font-size: 9.5px;
+  font-size: 11.5px;
   line-height: 1;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-}
-
-.y-axis-tick.is-zero {
-  opacity: 0.72;
-}
-
-.trend-bars {
-  position: relative;
-  display: block;
-  flex: 1;
-  min-width: 0;
-  height: 98px;
-  padding: 0;
-  background: transparent;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--color-text) 18%, transparent) transparent;
-  user-select: none;
-  touch-action: pan-x;
-}
-
-.trend-bars::-webkit-scrollbar {
-  height: 4px;
-}
-
-.trend-bars::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.trend-bars::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-text) 18%, transparent);
-}
-
-.area-track {
-  position: relative;
-  height: 100%;
-  min-width: 100%;
-}
-
-.area-plot-svg {
-  position: absolute;
-  left: 0;
-  top: 0;
-  display: block;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.area-diff-stop-top {
-  stop-color: var(--color-warning);
-  stop-opacity: 0.28;
-}
-
-.area-diff-stop-bottom {
-  stop-color: var(--color-warning);
-  stop-opacity: 0.05;
-}
-
-.area-grid-line {
-  stroke: color-mix(in srgb, var(--color-text) 6.5%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 3.5;
-}
-
-.area-baseline {
-  stroke: color-mix(in srgb, var(--color-text) 16%, transparent);
-  stroke-width: 1;
-}
-
-.area-x-tick {
-  stroke: color-mix(in srgb, var(--color-text) 16%, transparent);
-  stroke-width: 1;
-}
-
-.area-slice-band {
-  pointer-events: none;
-}
-
-.area-slice-band.is-hovered {
-  fill: color-mix(in srgb, var(--color-text) 4.5%, transparent);
-}
-
-.area-slice-band.is-compare-base {
-  fill: color-mix(in srgb, var(--color-warning) 12%, transparent);
-}
-
-.area-slice-band.is-selected {
-  fill: color-mix(in srgb, var(--color-text) 6%, transparent);
-}
-
-.area-turn-divider {
-  stroke: color-mix(in srgb, var(--color-text) 14%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 3;
-  shape-rendering: crispEdges;
-}
-
-.compaction-mark {
-  fill: var(--insp-milestone);
-  stroke: var(--color-bg);
-  stroke-width: 1.25;
-}
-
-.cache-break-mark {
-  fill: var(--color-warning);
-  stroke: var(--color-bg);
-  stroke-width: 1.25;
-}
-
-.wf-bridge {
-  stroke: color-mix(in srgb, var(--color-text) 24%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 1.5 2;
-}
-
-.wf-base {
-  fill: color-mix(in srgb, var(--color-text) 11%, var(--color-bg));
-  transition:
-    fill var(--duration-fast) var(--ease-out),
-    opacity var(--duration-fast) var(--ease-out);
-}
-
-.wf-base.is-selected {
-  fill: color-mix(in srgb, var(--color-text) 18%, var(--color-bg));
-}
-
-.wf-base.is-role-focus-bg {
-  opacity: 0.4;
-}
-
-.wf-delta {
-  transition:
-    fill var(--duration-fast) var(--ease-out),
-    opacity var(--duration-fast) var(--ease-out);
-}
-
-.wf-delta.is-role-focus-bg {
-  opacity: 0.18;
-}
-
-.wf-delta.is-init {
-  fill: color-mix(in srgb, var(--color-text) 46%, var(--color-bg));
-}
-
-.wf-delta.is-grow {
-  fill: color-mix(in srgb, var(--color-text) 52%, var(--color-bg));
-}
-
-.wf-delta.is-steady {
-  fill: color-mix(in srgb, var(--color-text) 36%, var(--color-bg));
-}
-
-.wf-delta.is-init.is-selected,
-.wf-delta.is-grow.is-selected,
-.wf-delta.is-steady.is-selected {
-  fill: color-mix(in srgb, var(--color-text) 82%, var(--color-bg));
-}
-
-.wf-delta.is-grow.is-cache-break,
-.wf-delta.is-steady.is-cache-break {
-  fill: var(--color-warning);
-}
-
-.wf-delta.is-drop {
-  fill: color-mix(in srgb, var(--insp-milestone) 14%, var(--color-bg));
-  stroke: var(--insp-milestone);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-}
-
-.wf-delta.is-preview {
-  fill: color-mix(in srgb, var(--color-text) 16%, var(--color-bg));
-  stroke: color-mix(in srgb, var(--color-text) 46%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 1.5;
-}
-
-.wf-delta.is-drop.is-preview {
-  fill: color-mix(in srgb, var(--insp-milestone) 20%, var(--color-bg));
-  stroke: var(--insp-milestone);
-}
-
-.wf-delta.is-compare-base {
-  stroke: var(--color-warning);
-  stroke-width: 1.35;
-}
-
-.wf-role-seg {
-  fill: var(--role-swatch, var(--context-color));
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-
-.wf-role-seg.is-visible {
-  opacity: 0.9;
-}
-
-.wf-role-seg.is-visible.is-highlighted {
-  opacity: 1;
-}
-
-.wf-role-seg.is-dim {
-  opacity: 0;
-}
-
-.area-hit-grid {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: stretch;
-  width: 100%;
-  height: 100%;
-  gap: 0;
-}
-
-.bar-slot {
-  position: relative;
-  flex: none;
-  height: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  overflow: visible;
-}
-
-.bar-tick {
-  position: absolute;
-  top: 79px;
-  transform: translateX(-50%);
-  z-index: 3;
-  height: 15px;
-  padding: 0 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-full);
-  font-family: var(--font-ui);
-  font-size: 9.5px;
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  color: var(--color-text-faint);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.bar-tick.is-tick-hidden {
-  visibility: hidden;
-}
-
-.bar-slot.is-hovered .bar-tick {
-  z-index: 5;
-  background: var(--color-fill-2);
+  font-weight: var(--weight-section-label);
   color: var(--color-text);
-  font-weight: var(--weight-section-label);
 }
 
-.bar-slot.is-selected .bar-tick {
-  z-index: 6;
-  background: var(--color-text);
-  color: var(--color-bg);
-  font-weight: var(--weight-section-label);
+.role-chip.is-reset-chip {
+  color: var(--color-accent);
 }
 
-.bar-slot.is-compare-base .bar-tick {
-  z-index: 6;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border: var(--p-hairline) solid var(--color-warning-bd);
-  font-weight: var(--weight-section-label);
-}
-
-.area-legend-marker {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
+.role-chip.is-reset-chip .chip-name,
+.chip-reset-mark {
+  font-size: 10.5px;
   line-height: 1;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.area-legend-glyph {
-  font-size: 9px;
-  line-height: 1;
-}
-
-.area-legend-marker.is-compaction .area-legend-glyph {
-  color: var(--insp-milestone);
-}
-
-.area-legend-marker.is-cache-break .area-legend-glyph {
-  color: var(--color-warning);
-}
-
-.right-pane-switch {
-  flex: none;
+  font-weight: var(--weight-medium);
+  color: var(--color-accent);
 }
 
 .single-workbench {
@@ -3433,48 +3160,129 @@ function toggleRoleFilter(role: string): void {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 30px;
+  margin: 0 var(--space-3);
+  padding: 0;
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line);
+}
+
+.underline-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: var(--space-4);
+  align-self: stretch;
+  min-width: 0;
 }
 
 .view-mode-switch {
-  margin-left: auto;
   flex: none;
 }
 
-.ctx-search {
-  flex: 1 1 130px;
-  min-width: 0;
-  display: flex;
+.underline-tab {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  height: 24px;
-  padding: 0 var(--space-2);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  color: var(--color-text-faint);
-  transition:
-    background var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out);
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.ctx-search:hover {
-  background: var(--color-fill-2);
+.underline-tab.is-static {
+  cursor: default;
+}
+
+.underline-tab:hover:not(.is-active):not(.is-static) {
+  color: var(--color-text);
+}
+
+.underline-tab.is-active {
+  color: var(--color-text);
+  font-weight: var(--weight-section-label);
+}
+
+.underline-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--p-hairline));
+  height: 1.5px;
+  border-radius: var(--radius-full);
+  background: var(--color-text);
+}
+
+.underline-tab:focus-visible {
+  border-radius: var(--radius-xs);
+  box-shadow: var(--p-focus-ring);
+}
+
+.ctx-search {
+  position: relative;
+  margin-left: auto;
+  flex: 0 0 24px;
+  width: 24px;
+  min-width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  height: 24px;
+  padding: 0;
+  border: var(--p-hairline) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    flex-basis var(--duration-base) var(--ease-out),
+    width var(--duration-base) var(--ease-out),
+    padding var(--duration-base) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.ctx-search:hover:not(:focus-within):not(.is-active) {
+  background: var(--color-hover);
+  color: var(--color-text-muted);
+}
+
+.ctx-search:focus-within,
+.ctx-search.is-active {
+  flex: 0 1 196px;
+  width: 196px;
+  min-width: 96px;
+  justify-content: flex-start;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-2);
+  background: var(--color-bg);
+  border-color: var(--insp-card-bd);
+  cursor: text;
 }
 
 .ctx-search:focus-within {
-  background: var(--color-bg);
   border-color: var(--color-line-strong);
 }
 
 .ctx-search-icon {
   flex: none;
-  color: var(--color-text-faint);
+  display: block;
+  color: currentColor;
 }
 
-.ctx-search:focus-within .ctx-search-icon {
+.ctx-search:focus-within .ctx-search-icon,
+.ctx-search.is-active .ctx-search-icon {
   color: var(--color-text-muted);
 }
 
@@ -3489,6 +3297,14 @@ function toggleRoleFilter(role: string): void {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   color: var(--color-text);
+}
+
+.ctx-search:not(:focus-within):not(.is-active) .ctx-search-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .ctx-search-input:focus,
@@ -3529,11 +3345,13 @@ function toggleRoleFilter(role: string): void {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(340px, 50%) minmax(340px, 50%);
+  grid-template-columns: minmax(380px, 1.08fr) minmax(350px, 0.92fr);
+  border-top: var(--p-hairline) solid var(--insp-grid-line);
 }
 
 .dual-col {
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -3542,26 +3360,408 @@ function toggleRoleFilter(role: string): void {
   flex: none;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  min-height: 36px;
-  padding: var(--space-1) var(--space-3);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line);
+}
+
+.dual-head-main {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .dual-col-label {
   flex: none;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-section-label);
+}
+
+.workbench-req-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 20px;
+  padding: 0 2px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-text) 4.5%, var(--color-bg));
+  min-width: 0;
+}
+
+.req-step-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.req-step-btn:hover:not(:disabled) {
   color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.req-step-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.req-step-btn:focus-visible,
+.workbench-reset-live:focus-visible {
+  box-shadow: var(--p-focus-ring);
+}
+
+.req-active-label {
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.req-active-label.is-compaction {
+  color: var(--insp-ruby);
+}
+
+.req-active-label.is-preview {
+  color: var(--color-accent);
+}
+
+.workbench-reset-live {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-accent);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
   white-space: nowrap;
 }
 
+.workbench-reset-live:hover {
+  text-decoration: underline;
+}
+
+.ctx-search.is-dual-search:focus-within,
+.ctx-search.is-dual-search.is-active {
+  flex: 0 1 220px;
+  width: 220px;
+}
+
+.context-profiler.is-dual .context-overview-head {
+  padding-inline: var(--space-4);
+}
+
 .dual-left {
-  border-right: var(--p-hairline) solid var(--insp-card-bd);
+  border-right: var(--p-hairline) solid var(--insp-grid-line);
 }
 
 .dual-scroll {
   flex: 1;
   min-height: 0;
+}
+
+.switch-bar-right {
+  margin-left: auto;
+  margin-right: -4px;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-bar-right .ctx-search {
+  margin-left: 0;
+}
+
+.switch-bar-right .ctx-search:focus-within,
+.switch-bar-right .ctx-search.is-active {
+  margin-right: 4px;
+}
+
+.switch-bar-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+
+.switch-bar-right .chapter-fold-btn {
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-faint);
+}
+
+.switch-bar-right .chapter-fold-btn:hover:not(:disabled) {
+  color: var(--color-text-muted);
+}
+
+.toc-popover-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+}
+
+.toc-popover-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.toc-popover-trigger:hover,
+.toc-popover-trigger.is-open {
+  background: var(--color-hover);
+}
+
+.toc-trigger-copy {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.toc-trigger-label {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-regular);
+}
+
+.toc-trigger-val {
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+}
+
+.toc-trigger-caret {
+  flex: none;
+  display: block;
+  color: var(--color-text-faint);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.toc-popover-trigger.is-open .toc-trigger-caret {
+  transform: rotate(180deg);
+  color: var(--color-text-muted);
+}
+
+.toc-popover-card {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: var(--z-tooltip);
+  width: 280px;
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.toc-epoch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 24px;
+  margin-bottom: 2px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: var(--p-hairline) solid var(--insp-ruby-bd);
+  background: var(--insp-ruby-soft);
+  color: var(--insp-ruby);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.toc-epoch-banner.is-live-return {
+  border-color: var(--color-accent-bd);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.toc-pop-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.toc-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 5px 0 0;
+  border-radius: var(--radius-xs);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.toc-pop-head:hover {
+  background: var(--color-hover);
+}
+
+.toc-pop-head.is-active {
+  background: var(--color-accent-soft);
+}
+
+.toc-pop-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 27px;
+  padding: 3px 4px 3px 7px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toc-pop-title {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+}
+
+.toc-pop-row.is-active .toc-pop-title {
+  color: var(--color-accent);
+}
+
+.toc-pop-warn-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-warning);
+}
+
+.toc-pop-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: 10.5px;
+}
+
+.toc-pop-seq {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+  white-space: nowrap;
+}
+
+.toc-pop-tok {
+  flex: none;
+  min-width: 38px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: var(--weight-section-label);
+  color: var(--color-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toc-pop-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 1px 6px 4px 14px;
+}
+
+.toc-pop-steps.is-leading {
+  margin-bottom: 2px;
+  padding: 2px 6px 4px;
+  border-bottom: var(--p-hairline) solid var(--insp-grid-line);
+}
+
+.toc-pop-steps.is-trailing {
+  margin-top: 2px;
+  padding: 4px 6px 2px;
+  border-top: var(--p-hairline) solid var(--insp-grid-line);
+}
+
+.toc-req-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
+  color: var(--color-text-faint);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  line-height: 1;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.toc-req-chip:hover {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
+
+.toc-req-chip.is-warn {
+  color: var(--color-warning);
+}
+
+.toc-req-chip.is-selected {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+  font-weight: var(--weight-section-label);
+}
+
+.toc-req-delta {
+  font-size: 10px;
+  color: var(--color-text-muted);
 }
 </style>
