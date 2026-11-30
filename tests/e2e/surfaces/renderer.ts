@@ -23,6 +23,7 @@ import {
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type ModelMenuLayoutExpectation,
   type PermissionMode,
   type PlanModeState,
   type ToolExpectation,
@@ -521,6 +522,91 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async expectModelMenuLayout(expectation: ModelMenuLayoutExpectation = {}): Promise<void> {
+    const verb = 'expectModelMenuLayout()';
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${await this.describe()}`);
+    }
+    const minWidth = expectation.minWidth ?? 240;
+    const maxWidth = expectation.maxWidth ?? 360;
+    const pill = this.modelPill();
+    await this.press(verb, 'the model button', pill);
+    const menuPage = await this.menus();
+    const menu = menuPage.locator('.browser-overlay-menu.is-presented, .model-dropdown').first();
+    let failure: Error | undefined;
+    try {
+      await this.wait('the model menu to open', async () => ((await menu.isVisible()) ? true : undefined));
+      if (expectation.search !== undefined) {
+        const search = menu.locator('.mqm-search__input');
+        await this.press(verb, 'the model search box', search);
+        await search.pressSequentially(expectation.search, { timeout: TIMEOUTS.wait });
+        await this.wait(`the model search results for ${JSON.stringify(expectation.search)}`, async () => ((await menu.locator('.mqm-results-scroll .mqm-row').first().isVisible()) ? true : undefined));
+      }
+      const samePage = menuPage === this.page;
+      const providerRows = menu.locator('.mqm-scroll .mqm-row:has(.mqm-provider)');
+      let previous = '';
+      let stablePolls = 0;
+      const { problem } = await this.wait(`the model menu geometry to settle within ${minWidth}–${maxWidth}px`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+        if (!(await menu.isVisible())) return undefined;
+        const pillBox = await pill.boundingBox();
+        const menuBox = await menu.boundingBox();
+        if (pillBox === null || menuBox === null) return undefined;
+        const pairs: Array<{ readonly name: { x: number; width: number }; readonly provider: { x: number; width: number } }> = [];
+        const count = await providerRows.count();
+        for (let index = 0; index < count; index += 1) {
+          const row = providerRows.nth(index);
+          if (!(await row.isVisible())) continue;
+          const nameBox = await row.locator('.mqm-name').boundingBox();
+          const providerBox = await row.locator('.mqm-provider').boundingBox();
+          if (nameBox === null || providerBox === null) return undefined;
+          pairs.push({ name: { x: nameBox.x, width: nameBox.width }, provider: { x: providerBox.x, width: providerBox.width } });
+        }
+        const reading = JSON.stringify({ menuBox, pillBox, pairs });
+        stablePolls = reading === previous ? stablePolls + 1 : 1;
+        previous = reading;
+        if (stablePolls < 4) return undefined;
+        if (menuBox.width < minWidth - 0.5 || menuBox.width > maxWidth + 0.5) {
+          return { problem: `${verb} expected the model menu width in [${minWidth}px, ${maxWidth}px], got ${menuBox.width}px (${reading}).` };
+        }
+        if (samePage && Math.abs(menuBox.x + menuBox.width - (pillBox.x + pillBox.width)) >= 1.5) {
+          return { problem: `${verb} expected the model menu right edge to align with the model button, got diff=${menuBox.x + menuBox.width - (pillBox.x + pillBox.width)}px (${reading}).` };
+        }
+        const viewportWidth = (samePage ? this.page.viewportSize()?.width : menuPage.viewportSize()?.width) ?? Number.POSITIVE_INFINITY;
+        if (menuBox.x < 0 || menuBox.x + menuBox.width > viewportWidth) {
+          return { problem: `${verb} expected the model menu to stay inside the ${viewportWidth}px viewport, got x=${menuBox.x}, right=${menuBox.x + menuBox.width}.` };
+        }
+        if (pairs.length === 0) {
+          return { problem: `${verb} expected at least one visible model row with a provider label (${reading}).` };
+        }
+        for (const { name, provider } of pairs) {
+          if (provider.width < 24) {
+            return { problem: `${verb} expected the provider label to keep a readable width >= 24px, got ${provider.width}px (${reading}).` };
+          }
+          if (name.x + name.width > provider.x + 1) {
+            return { problem: `${verb} expected the model name and provider label not to overlap (${reading}).` };
+          }
+          if (name.x < menuBox.x - 1 || provider.x + provider.width > menuBox.x + menuBox.width + 1) {
+            return { problem: `${verb} expected the model name and provider label to stay inside the menu (${reading}).` };
+          }
+        }
+        return { problem: null };
+      });
+      if (problem !== null) failure = new Error(problem);
+    } catch (cause) {
+      failure = cause instanceof Error ? cause : new Error(String(cause));
+    }
+    if (await menu.isVisible().catch(() => false)) {
+      if (failure === undefined) {
+        await this.press(verb, 'the model button to close the menu', pill);
+        await this.wait('the model menu to close', async () => (!(await menu.isVisible()) ? true : undefined));
+      } else {
+        await pill.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+        await this.wait('the model menu to close', async () => (!(await menu.isVisible()) ? true : undefined)).catch(() => undefined);
+      }
+    }
+    if (failure !== undefined) throw failure;
   }
 
   async setThinkingEffort(effort: string): Promise<void> {

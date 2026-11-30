@@ -76,6 +76,8 @@ import {
   closeBrowserOverlayDialog,
   closeBrowserOverlayMenu,
   destroyBrowserOverlay,
+  MODEL_OVERLAY_MENU_MAX_WIDTH,
+  MODEL_OVERLAY_MENU_WIDTH,
   isBrowserOverlaySender,
   markBrowserOverlayHidden,
   markBrowserOverlayReady,
@@ -1239,40 +1241,53 @@ describe('browser overlay model menu', () => {
     expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, recentModels: [model, model, model, model, model, model] } })).toBeNull();
   });
 
-  it('reserves horizontal flyout space around the 240px menu and clamps height to min(480, anchor.y - 16)', () => {
+  it('reserves horizontal flyout space around the model menu and clamps height to min(480, anchor.y - 16)', () => {
     const host = createHost(1440, 900);
     attachBrowserOverlayWindow(host as never);
     const view = mocks.FakeWebContentsView.instances[0]!;
     markBrowserOverlayReady(view.webContents as never);
 
-    openBrowserOverlayMenu({ ...request, width: 240, maxHeight: 480, anchor: { x: 700, y: 840, width: 140, height: 32 }, items: [], modelMenu });
+    const menuX = 700 + 140 - MODEL_OVERLAY_MENU_WIDTH;
+    openBrowserOverlayMenu({ ...request, width: MODEL_OVERLAY_MENU_WIDTH, maxHeight: 480, anchor: { x: 700, y: 840, width: 140, height: 32 }, items: [], modelMenu });
     expect(view.webContents.send).toHaveBeenCalledWith(
       IPC.browserOverlayConfig,
-      expect.objectContaining({ width: 240, maxHeight: 480, autoWidth: false }),
+      expect.objectContaining({ width: MODEL_OVERLAY_MENU_WIDTH, maxHeight: 480, autoWidth: false }),
     );
 
-    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 474 });
-    expect(view.bounds.x + 256).toBe(600);
-    expect(view.bounds.width).toBeGreaterThanOrEqual(240 + 244);
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: MODEL_OVERLAY_MENU_WIDTH, height: 474 });
+    expect(view.bounds.x + 256).toBe(menuX);
+    expect(view.bounds.width).toBeGreaterThanOrEqual(MODEL_OVERLAY_MENU_WIDTH + 244);
     expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayShown, {
       requestId: 1,
       placement: 'top-end',
       menuOffset: { x: 256, y: 278 },
       menuBottom: 68,
-      menuFrame: { x: 600, y: 358, viewportWidth: 1440, viewportHeight: 900 },
+      menuFrame: { x: menuX, y: 358, viewportWidth: 1440, viewportHeight: 900 },
     });
 
-    openBrowserOverlayMenu({ ...request, menuId: 'short', width: 240, anchor: { x: 700, y: 300, width: 140, height: 32 }, items: [], modelMenu });
+    openBrowserOverlayMenu({ ...request, menuId: 'short', width: MODEL_OVERLAY_MENU_WIDTH, anchor: { x: 700, y: 300, width: 140, height: 32 }, items: [], modelMenu });
     expect(view.webContents.send).toHaveBeenLastCalledWith(
       IPC.browserOverlayConfig,
       expect.objectContaining({ maxHeight: 284 }),
     );
   });
 
+  it('expands the native overlay to the measured model menu width and caps it at 360px inside narrow windows', () => {
+    const anchor = { x: 580, y: 560, width: 251, height: 32 };
+    const mid = browserModelOverlayLayout({ contentWidth: 1120, contentHeight: 800, anchor, menuWidth: 320, menuHeight: 271 });
+    expect(mid.menuFrame.x + 320).toBe(831);
+    expect(mid.bounds.x + mid.bounds.width).toBeGreaterThanOrEqual(831 + 244);
+
+    const capped = browserModelOverlayLayout({ contentWidth: 900, contentHeight: 640, anchor, menuWidth: 900, menuHeight: 271 });
+    expect(capped.menuFrame.x + MODEL_OVERLAY_MENU_MAX_WIDTH).toBe(831);
+    expect(capped.bounds.x).toBeGreaterThanOrEqual(0);
+    expect(capped.bounds.x + capped.bounds.width).toBeLessThanOrEqual(900);
+  });
+
   it('keeps the model menu bottom inset constant when menu height changes, unless clamped at the top', () => {
     const anchor = { x: 700, y: 840, width: 140, height: 32 };
-    const tall = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuHeight: 474 });
-    const short = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuHeight: 282 });
+    const tall = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuWidth: MODEL_OVERLAY_MENU_WIDTH, menuHeight: 474 });
+    const short = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuWidth: MODEL_OVERLAY_MENU_WIDTH, menuHeight: 282 });
 
     expect(tall.menuBottom).toBe(68);
     expect(short.bounds).toEqual(tall.bounds);
@@ -1286,6 +1301,7 @@ describe('browser overlay model menu', () => {
       contentWidth: 800,
       contentHeight: 160,
       anchor: { x: 400, y: 100, width: 120, height: 28 },
+      menuWidth: MODEL_OVERLAY_MENU_WIDTH,
       menuHeight: 200,
     });
     expect(cramped.menuFrame.y).toBe(8);
@@ -1313,6 +1329,49 @@ describe('browser overlay model menu', () => {
     expect(view.webContents.focus).not.toHaveBeenCalled();
     expect(view.webContents.send).toHaveBeenCalledTimes(1);
     expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayConfig, expect.objectContaining({ requestId: 1 }));
+  });
+
+  it('re-announces the model menu offset without moving or refocusing the view when width changes inside left-clamped bounds', () => {
+    const host = createHost(800, 900);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    const anchor = { x: 240, y: 560, width: 160, height: 32 };
+    openBrowserOverlayMenu({ ...request, width: 240, maxHeight: 480, anchor, items: [], modelMenu });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 282 });
+    expect(view.bounds.x).toBe(0);
+    expect(view.bounds.width).toBe(656);
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayShown,
+      expect.objectContaining({ requestId: 1, menuOffset: expect.objectContaining({ x: 160 }), menuFrame: expect.objectContaining({ x: 160 }) }),
+    );
+
+    const initialBounds = { ...view.bounds };
+    const setBoundsSpy = vi.spyOn(view, 'setBounds');
+    view.webContents.send.mockClear();
+    view.webContents.focus.mockClear();
+
+    openBrowserOverlayMenu({ ...request, refresh: true, width: 240, maxHeight: 480, anchor, items: [], modelMenu });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 360, height: 282 });
+
+    expect(setBoundsSpy).not.toHaveBeenCalled();
+    expect(view.bounds).toEqual(initialBounds);
+    expect(view.webContents.focus).not.toHaveBeenCalled();
+    expect(view.webContents.send).toHaveBeenCalledTimes(2);
+    expect(view.webContents.send).toHaveBeenLastCalledWith(
+      IPC.browserOverlayShown,
+      expect.objectContaining({
+        requestId: 1,
+        placement: 'top-end',
+        menuOffset: expect.objectContaining({ x: 40 }),
+        menuFrame: expect.objectContaining({ x: 40, viewportWidth: 800, viewportHeight: 900 }),
+      }),
+    );
+
+    view.webContents.send.mockClear();
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 360, height: 282 });
+    expect(setBoundsSpy).not.toHaveBeenCalled();
+    expect(view.webContents.send).not.toHaveBeenCalled();
   });
 
   it('forwards structured model actions and keeps the overlay open', () => {

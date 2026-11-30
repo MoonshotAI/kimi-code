@@ -38,6 +38,7 @@ import { rendererDevBase } from '../app/protocol';
 const PROVISIONAL_HEIGHT = 720;
 const VIEWPORT_MARGIN = 8;
 export const MODEL_OVERLAY_MENU_WIDTH = 240;
+export const MODEL_OVERLAY_MENU_MAX_WIDTH = 360;
 export const MODEL_OVERLAY_MAX_HEIGHT = 480;
 export const MODEL_OVERLAY_ANCHOR_OFFSET = 8;
 export const MODEL_OVERLAY_FLYOUT_RESERVE_X = 244;
@@ -55,6 +56,7 @@ interface BrowserOverlayEntry {
   current: BrowserOverlayConfig | null;
   closingRequestId: number | null;
   restoreFocusOnHide: boolean;
+  modelLayout: BrowserModelOverlayLayout | null;
   initialUrl: string;
 }
 
@@ -123,6 +125,7 @@ function finishHideEntry(entry: BrowserOverlayEntry, requestId: number): void {
   entry.closingRequestId = null;
   entry.restoreFocusOnHide = false;
   entry.visible = false;
+  entry.modelLayout = null;
   entry.view.setVisible(false);
   if (restoreFocus && !entry.host.isDestroyed() && !entry.host.webContents.isDestroyed()) entry.host.webContents.focus();
 }
@@ -165,6 +168,7 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   entry.current = null;
   entry.closingRequestId = null;
   entry.visible = false;
+  entry.modelLayout = null;
   entry.view.setVisible(false);
   if (!entry.host.isDestroyed()) entry.host.contentView.removeChildView(entry.view);
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
@@ -244,6 +248,7 @@ function ensureEntry(): BrowserOverlayEntry {
     current: null,
     closingRequestId: null,
     restoreFocusOnHide: false,
+    modelLayout: null,
     initialUrl,
   };
   overlayEntry = entry;
@@ -453,6 +458,7 @@ export interface BrowserModelOverlayLayoutInput {
   contentWidth: number;
   contentHeight: number;
   anchor: Rectangle;
+  menuWidth: number;
   menuHeight: number;
 }
 
@@ -465,7 +471,11 @@ export interface BrowserModelOverlayLayout {
 
 export function browserModelOverlayLayout(input: BrowserModelOverlayLayoutInput): BrowserModelOverlayLayout {
   const { contentWidth, contentHeight, anchor } = input;
-  const menuWidth = MODEL_OVERLAY_MENU_WIDTH;
+  const menuWidth = Math.min(
+    Math.max(MODEL_OVERLAY_MENU_WIDTH, Math.ceil(input.menuWidth)),
+    MODEL_OVERLAY_MENU_MAX_WIDTH,
+    Math.max(1, contentWidth - VIEWPORT_MARGIN * 2),
+  );
   const maxHeight = modelOverlayMaxHeight(anchor.y, contentHeight);
   const menuHeight = Math.max(1, Math.min(input.menuHeight, maxHeight));
   const maxMenuX = Math.max(VIEWPORT_MARGIN, contentWidth - VIEWPORT_MARGIN - menuWidth);
@@ -533,6 +543,7 @@ export function showBrowserOverlayRendered(
       contentWidth: (contentSize[0] ?? 0) / zoom,
       contentHeight: (contentSize[1] ?? 0) / zoom,
       anchor: current.anchor,
+      menuWidth: rendered.width,
       menuHeight: rendered.height,
     });
     const { x, y, width, height } = modelLayout.bounds;
@@ -548,15 +559,22 @@ export function showBrowserOverlayRendered(
       previousBounds.y !== nextBounds.y ||
       previousBounds.width !== nextBounds.width ||
       previousBounds.height !== nextBounds.height;
-    if (wasVisible && !boundsChanged) return;
+    const previousLayout = entry.modelLayout;
+    const layoutChanged =
+      previousLayout === null ||
+      previousLayout.menuOffset.x !== modelLayout.menuOffset.x ||
+      previousLayout.menuBottom !== modelLayout.menuBottom ||
+      (modelLayout.menuBottom === undefined && previousLayout.menuOffset.y !== modelLayout.menuOffset.y);
+    if (wasVisible && !boundsChanged && !layoutChanged) return;
     if (!wasVisible) {
       entry.host.contentView.removeChildView(entry.view);
       entry.host.contentView.addChildView(entry.view);
     }
-    entry.view.setBounds(nextBounds);
+    if (!wasVisible || boundsChanged) entry.view.setBounds(nextBounds);
     entry.visible = true;
     entry.view.setVisible(true);
     if (!wasVisible && current.preserveFocus !== true) entry.view.webContents.focus();
+    entry.modelLayout = modelLayout;
     entry.view.webContents.send(IPC.browserOverlayShown, {
       requestId: current.requestId,
       placement: 'top-end',

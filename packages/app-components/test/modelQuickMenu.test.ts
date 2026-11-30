@@ -77,6 +77,10 @@ function rows(selector = '.mqm .mqm-scroll .mqm-row, .mqm > .mqm-actions .mqm-ro
 beforeEach(() => {
   vi.useFakeTimers();
   HTMLElement.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
   actions = [];
   dismissed = 0;
   host = document.createElement('div');
@@ -88,6 +92,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
