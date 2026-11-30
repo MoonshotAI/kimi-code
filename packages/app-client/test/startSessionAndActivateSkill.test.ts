@@ -304,7 +304,9 @@ describe('startSessionAndActivateSkill', () => {
 
     expect(started).toEqual({ sessionId: 'session-1', promptRejected: false });
     expect(api.addWorkspace).not.toHaveBeenCalled();
-    expect(api.createSession.mock.calls[0]?.[0]).toEqual({ workspaceId: id, cwd: '/repo/legacy' });
+    // An id that is not a listed workspace root goes out without a cwd; the
+    // daemon answers WORKSPACE_NOT_FOUND and the retry carries ws.root.
+    expect(api.createSession.mock.calls[0]?.[0]).toEqual({ workspaceId: id, cwd: undefined, model: undefined });
   });
 
   it('passes an immutable composer snapshot through new-session skill activation', async () => {

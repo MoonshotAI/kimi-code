@@ -221,7 +221,9 @@ describe('Markdown code block word-wrap cascade', () => {
     const lineStyles = computeShadowStyles(shadow, '[data-line]');
     expect(lineStyles).toHaveLength(3);
     expect(lineStyles[1]!.whiteSpace).toBe('pre-wrap');
-    expect(lineStyles[1]!.minHeight).toBe('1lh');
+    // Browsers report the specified `1lh`; jsdom resolves the unit to pixels.
+    expect(lineStyles[1]!.minHeight).toMatch(/^(1lh|[\d.]+px)$/);
+    expect(lineStyles[1]!.minHeight).not.toBe('0px');
   });
 
   it('wraps conflict-marker code blocks when word wrap is enabled', async () => {

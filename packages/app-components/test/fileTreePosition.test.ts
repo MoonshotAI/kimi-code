@@ -41,6 +41,13 @@ function mount(component: Component, props?: Record<string, unknown>): HTMLEleme
 
 beforeEach(() => {
   insertPathMention = undefined;
+  // FileTree observes the workspace, and that watcher can fire after the test
+  // body; without client deps the queued call throws between tests. A
+  // permissive stub keeps it harmless, and the tests that care install their
+  // own api.
+  setKimiClientDeps({
+    api: () => new Proxy({}, { get: () => async () => ({}) }) as unknown as KimiWebApi,
+  });
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},

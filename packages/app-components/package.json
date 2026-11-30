@@ -56,7 +56,8 @@
       "test/browserActivityRun.test.ts",
       "test/numberInput.test.ts",
       "test/sessionRatingRow.test.ts",
-      "test/transcriptList.test.ts"
+      "test/transcriptList.test.ts",
+      "test/tableSelectionContextMenu.test.ts"
     ]
   }
 }
