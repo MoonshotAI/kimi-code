@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 
 import { Disposable, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
@@ -127,6 +127,8 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       log,
       sessionsScope: bootstrap.scope('sessions'),
       primaryByWorkspace: () => this.primaryByWorkspace(),
+      isSafeBucket: (workspaceId) => this.isSafeBucketId(workspaceId),
+      isSafeEntry: (workspaceId, sessionId) => this.isSafeSessionEntry(workspaceId, sessionId),
     });
     const subscribe = (): void => {
       this.workspacePersistenceSubscription.value = this.workspaceStore.current?.onDidChange(() => {
@@ -427,8 +429,14 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       (generation) => this.getFromReadModel(generation, id),
       () => this.getLegacy(id),
     );
-    if (summary !== undefined && !this.isSafeBucketId(summary.workspaceId)) {
-      return undefined;
+    if (summary !== undefined) {
+      const realRoot = this.resolveRealSessionsRoot();
+      if (
+        !this.isSafeBucketId(summary.workspaceId, realRoot) ||
+        !this.isSafeSessionEntry(summary.workspaceId, summary.id, realRoot)
+      ) {
+        return undefined;
+      }
     }
     return summary;
   }
@@ -436,7 +444,8 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   async listRecent(query: SessionListQuery): Promise<Page<SessionSummary>> {
     let effectiveQuery = query;
     if (query.workspaceIds !== undefined) {
-      const safeWorkspaceIds = query.workspaceIds.filter((id) => this.isSafeBucketId(id));
+      const realRoot = this.resolveRealSessionsRoot();
+      const safeWorkspaceIds = query.workspaceIds.filter((id) => this.isSafeBucketId(id, realRoot));
       if (safeWorkspaceIds.length === 0) return { items: [] };
       effectiveQuery = { ...query, workspaceIds: safeWorkspaceIds };
     }
@@ -462,7 +471,8 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   async count(query: SessionCountQuery): Promise<number> {
     let effectiveQuery = query;
     if (query.workspaceIds !== undefined) {
-      const safeWorkspaceIds = query.workspaceIds.filter((id) => this.isSafeBucketId(id));
+      const realRoot = this.resolveRealSessionsRoot();
+      const safeWorkspaceIds = query.workspaceIds.filter((id) => this.isSafeBucketId(id, realRoot));
       if (safeWorkspaceIds.length === 0) return 0;
       effectiveQuery = { ...query, workspaceIds: safeWorkspaceIds };
     }
@@ -831,9 +841,14 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   private async getLegacy(id: string): Promise<SessionSummary | undefined> {
     if (!isContainmentSafeSessionId(id)) return undefined;
+    const realRoot = this.resolveRealSessionsRoot();
     const primaryByWorkspace = await this.primaryByWorkspace();
     const hinted = await this.workspaceHintFor(id);
-    if (hinted !== undefined && this.isSafeBucketId(hinted)) {
+    if (
+      hinted !== undefined &&
+      this.isSafeBucketId(hinted, realRoot) &&
+      this.isSafeSessionEntry(hinted, id, realRoot)
+    ) {
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
@@ -844,7 +859,13 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       if (summary !== undefined) return summary;
     }
     for (const workspaceId of await listProjectIds(this.storage, this.sessionsScope)) {
-      if (workspaceId === hinted || !this.isSafeBucketId(workspaceId)) continue;
+      if (
+        workspaceId === hinted ||
+        !this.isSafeBucketId(workspaceId, realRoot) ||
+        !this.isSafeSessionEntry(workspaceId, id, realRoot)
+      ) {
+        continue;
+      }
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
@@ -909,8 +930,18 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   private async collectAuthoritative(
     workspaceIds: readonly string[] | undefined,
   ): Promise<SessionSummary[]> {
+    const realRoot = this.resolveRealSessionsRoot();
+    const bucketCache = new Map<string, boolean>();
+    const isBucketSafe = (id: string): boolean => {
+      let cached = bucketCache.get(id);
+      if (cached === undefined) {
+        cached = this.isSafeBucketId(id, realRoot);
+        bucketCache.set(id, cached);
+      }
+      return cached;
+    };
     const safeWorkspaceIds =
-      workspaceIds === undefined ? undefined : workspaceIds.filter((id) => this.isSafeBucketId(id));
+      workspaceIds === undefined ? undefined : workspaceIds.filter((id) => isBucketSafe(id));
     if (workspaceIds !== undefined && safeWorkspaceIds!.length === 0) {
       return [];
     }
@@ -918,15 +949,14 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     let collected: SessionSummary[];
     if (this.readModelEnabled()) {
       const { summaries } = await this.projector.sharedScanForRead();
-      collected =
+      collected = (
         safeWorkspaceIds === undefined
-          ? summaries.filter((summary) => this.isSafeBucketId(summary.workspaceId))
-          : summaries.filter((summary) => safeWorkspaceIds.includes(summary.workspaceId));
+          ? summaries.filter((summary) => isBucketSafe(summary.workspaceId))
+          : summaries.filter((summary) => safeWorkspaceIds.includes(summary.workspaceId))
+      ).filter((summary) => this.isSafeSessionEntry(summary.workspaceId, summary.id, realRoot));
     } else {
       const knownIds = new Set(
-        (await listProjectIds(this.storage, this.sessionsScope)).filter((id) =>
-          this.isSafeBucketId(id),
-        ),
+        (await listProjectIds(this.storage, this.sessionsScope)).filter((id) => isBucketSafe(id)),
       );
       const ids =
         safeWorkspaceIds === undefined
@@ -935,6 +965,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       collected = [];
       for (const workspaceId of ids) {
         for (const sessionId of await listSessionIds(this.storage, this.sessionsScope, workspaceId)) {
+          if (!this.isSafeSessionEntry(workspaceId, sessionId, realRoot)) continue;
           const summary = await readSessionSummary(
             this.docs,
             this.sessionsScope,
@@ -956,7 +987,17 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     return [...byId.values()];
   }
 
-  private isSafeBucketId(id: string): boolean {
+  private resolveRealSessionsRoot(): string | undefined {
+    const root = this.storage.pathFor(this.sessionsScope, '');
+    if (root === undefined) return undefined;
+    try {
+      return realpathSync(root);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private isSafeBucketId(id: string, realRoot?: string): boolean {
     if (!id || id === '.' || id === '..' || id.includes('/') || id.includes('\\') || id.includes('\0')) {
       return false;
     }
@@ -966,14 +1007,43 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       if (target === undefined) return false;
       const rel = relative(root, target);
       if (rel.startsWith('..') || isAbsolute(rel) || rel !== id) return false;
-      try {
-        const realRoot = realpathSync(root);
-        const realTarget = realpathSync(target);
-        const realRel = relative(realRoot, realTarget);
-        if (realRel.startsWith('..') || isAbsolute(realRel) || realRel !== id) return false;
-      } catch {
-        return true;
+      const canonicalRoot = realRoot ?? this.resolveRealSessionsRoot();
+      if (canonicalRoot !== undefined) {
+        try {
+          const realTarget = realpathSync(target);
+          const realRel = relative(canonicalRoot, realTarget);
+          if (realRel.startsWith('..') || isAbsolute(realRel) || realRel !== id) return false;
+        } catch {
+          return true;
+        }
       }
+    }
+    return true;
+  }
+
+  private isSafeSessionEntry(workspaceId: string, sessionId: string, realRoot?: string): boolean {
+    if (!isContainmentSafeSessionId(sessionId)) return false;
+    const root = this.storage.pathFor(this.sessionsScope, '');
+    if (root === undefined) return true;
+    const target = this.storage.pathFor(this.sessionsScope, `${workspaceId}/${sessionId}`);
+    if (target === undefined) return false;
+    const lexicalRel = relative(root, target);
+    if (!lexicalRel || lexicalRel.startsWith('..') || isAbsolute(lexicalRel)) return false;
+    const canonicalRoot = realRoot ?? this.resolveRealSessionsRoot();
+    if (canonicalRoot === undefined) return true;
+    try {
+      const realTarget = realpathSync(target);
+      const realRel = relative(canonicalRoot, realTarget);
+      if (!realRel || realRel.startsWith('..') || isAbsolute(realRel)) return false;
+    } catch {
+      return true;
+    }
+    try {
+      const realState = realpathSync(join(target, 'session-meta', 'state.json'));
+      const stateRel = relative(canonicalRoot, realState);
+      if (!stateRel || stateRel.startsWith('..') || isAbsolute(stateRel)) return false;
+    } catch {
+      return true;
     }
     return true;
   }

@@ -85,8 +85,16 @@ export function isSafeSessionId(id: string): boolean {
 }
 
 export function isContainmentSafeSessionId(id: string): boolean {
-  if (!id || id.includes('\0') || id.includes('\\') || id.startsWith('/') || id.endsWith('/')) {
+  if (
+    !id ||
+    id.includes('\0') ||
+    id.startsWith('/') ||
+    id.endsWith('/') ||
+    id.startsWith('\\') ||
+    id.endsWith('\\') ||
+    /^[A-Za-z]:/.test(id)
+  ) {
     return false;
   }
-  return id.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+  return id.split(/[\\/]/).every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
 }

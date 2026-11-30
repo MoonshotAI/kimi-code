@@ -1031,17 +1031,22 @@ describe('FileSessionIndex (read model)', () => {
 
     expect(isContainmentSafeSessionId('session-123')).toBe(true);
     expect(isContainmentSafeSessionId('team/run')).toBe(true);
+    expect(isContainmentSafeSessionId('team\\run')).toBe(true);
     expect(isContainmentSafeSessionId('')).toBe(false);
     expect(isContainmentSafeSessionId('/abs')).toBe(false);
+    expect(isContainmentSafeSessionId('\\unc')).toBe(false);
+    expect(isContainmentSafeSessionId('C:\\evil')).toBe(false);
     expect(isContainmentSafeSessionId('a/')).toBe(false);
+    expect(isContainmentSafeSessionId('a\\')).toBe(false);
     expect(isContainmentSafeSessionId('a/../b')).toBe(false);
+    expect(isContainmentSafeSessionId('a\\..\\b')).toBe(false);
     expect(isContainmentSafeSessionId('..')).toBe(false);
-    expect(isContainmentSafeSessionId('a\\b')).toBe(false);
     expect(isContainmentSafeSessionId('a\0b')).toBe(false);
   });
 
-  it('keeps containment-safe legacy nested session ids readable and rejects symlink buckets', async () => {
+  it('keeps containment-safe legacy slash/backslash session ids readable and rejects symlink buckets and entries', async () => {
     await seedSession('team/run', { createdAt: 1, updatedAt: 2 });
+    await seedSession('team\\run', { createdAt: 1, updatedAt: 3 });
     const outsideDir = join(homeDir, 'outside-bucket');
     const outsideSessionMeta = join(outsideDir, 'escaped', 'session-meta');
     await fsp.mkdir(outsideSessionMeta, { recursive: true });
@@ -1051,14 +1056,29 @@ describe('FileSessionIndex (read model)', () => {
     );
     await fsp.symlink(outsideDir, join(homeDir, 'sessions', 'symlink-escape'));
 
+    const outsideChild = join(homeDir, 'outside-child');
+    await fsp.mkdir(join(outsideChild, 'session-meta'), { recursive: true });
+    await fsp.writeFile(
+      join(outsideChild, 'session-meta', 'state.json'),
+      JSON.stringify({ workDir: '/tmp', createdAt: 1, updatedAt: 4 }),
+    );
+    const wsDir = join(homeDir, 'sessions', 'ws-child-symlink');
+    await fsp.mkdir(wsDir, { recursive: true });
+    await fsp.symlink(outsideChild, join(wsDir, 'evil-child'));
+
     const store = build();
     await store.prepare();
 
     const nested = await store.get('team/run');
     expect(nested?.id).toBe('team/run');
+    const nestedBackslash = await store.get('team\\run');
+    expect(nestedBackslash?.id).toBe('team\\run');
 
     const escapedPage = await store.listRecent({ workspaceIds: ['symlink-escape'] });
     expect(escapedPage.items).toEqual([]);
+
+    const childEscapedPage = await store.listRecent({ workspaceIds: ['ws-child-symlink'] });
+    expect(childEscapedPage.items).toEqual([]);
   });
 
   it('rejects path traversal in cursor id and session id queries', async () => {

@@ -12,7 +12,6 @@ import { Error2, ErrorCodes, isError2, SessionErrors, unwrapErrorCause } from '#
 import {
   ISessionIndex,
   isContainmentSafeSessionId,
-  isSafeSessionId,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
 import { IAgentCronService } from '#/features/cron/cronService';
@@ -89,7 +88,7 @@ export class SessionManager implements ISessionManager {
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
-    if (options.sessionId !== undefined && !isSafeSessionId(options.sessionId)) {
+    if (options.sessionId !== undefined && !isContainmentSafeSessionId(options.sessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sessionId}"`);
     }
     const opened = await this.openCreation(options);
@@ -102,7 +101,7 @@ export class SessionManager implements ISessionManager {
   }
 
   async create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle> {
-    if (options.sessionId !== undefined && !isSafeSessionId(options.sessionId)) {
+    if (options.sessionId !== undefined && !isContainmentSafeSessionId(options.sessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sessionId}"`);
     }
     const opened = await this.openCreation(options);
@@ -419,7 +418,7 @@ export class SessionManager implements ISessionManager {
     if (!isContainmentSafeSessionId(options.sourceSessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sourceSessionId}"`);
     }
-    if (options.newSessionId !== undefined && !isSafeSessionId(options.newSessionId)) {
+    if (options.newSessionId !== undefined && !isContainmentSafeSessionId(options.newSessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.newSessionId}"`);
     }
     return this.serializeLifecycleForKeys(
@@ -441,7 +440,7 @@ export class SessionManager implements ISessionManager {
     if (!isContainmentSafeSessionId(options.sourceSessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.sourceSessionId}"`);
     }
-    if (options.newSessionId !== undefined && !isSafeSessionId(options.newSessionId)) {
+    if (options.newSessionId !== undefined && !isContainmentSafeSessionId(options.newSessionId)) {
       throw new Error2(ErrorCodes.SESSION_ID_INVALID, `Invalid session id "${options.newSessionId}"`);
     }
     return this.serializeLifecycleForKeys(
