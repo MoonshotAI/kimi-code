@@ -1,7 +1,7 @@
 import { effectScope, shallowRef } from 'vue';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dismissToastByKey, onToast, type ToastEvent } from '@moonshot-ai/app-client/client';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { FEEDBACK_FORM_STALE_MS, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { i18n } from '../../src/renderer/i18n';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
@@ -61,6 +61,14 @@ function setup(localId: string | null = 'user', initialSignedIn = true) {
 
 const target = (sessionId: string): TurnFeedbackTarget => ({ sessionId, turnId: 'turn', replyId: 'reply' });
 const details = { reasons: ['incorrect'], content: '', includeSession: true };
+
+function trackedEvents(name: string): Array<Record<string, unknown>> {
+  return track.mock.calls.filter(([event]) => event === name).map(([, properties]) => {
+    const parsed = rendererTrackEventSchema.safeParse({ event: name, properties });
+    expect(parsed.success, JSON.stringify(properties)).toBe(true);
+    return properties as Record<string, unknown>;
+  });
+}
 
 describe('feedback account ownership', () => {
   it('clears an SSH account on sign-out while other hosts keep their ratings and uploads', async () => {
@@ -218,14 +226,6 @@ describe('feedback account ownership', () => {
 });
 
 describe('feedback submission and upload telemetry', () => {
-  function trackedEvents(name: string) {
-    return track.mock.calls.filter(([event]) => event === name).map(([, properties]) => {
-      const parsed = rendererTrackEventSchema.safeParse({ event: name, properties });
-      expect(parsed.success, JSON.stringify(properties)).toBe(true);
-      return properties;
-    });
-  }
-
   it('tracks successful global submission and session upload with joinable feedback and session ids', async () => {
     const { feedback } = setup();
     api.uploadFeedbackSession.mockResolvedValueOnce({ upload_id: 9 });
@@ -365,6 +365,93 @@ describe('feedback submission and upload telemetry', () => {
       emitter: 'client', attachment_kind: 'session', stage: 'authorize', outcome: 'aborted',
       attempt: 'retry', feedback_id: 1, session_id: 'first', host_kind: 'ssh', error_class: 'aborted',
     });
+  });
+});
+
+describe('reply_feedback_action telemetry', () => {
+  it('tracks thumbs-up, thumbs-down, and cancellation with joinable ids and host kinds', async () => {
+    const { feedback } = setup();
+    const local = target('local');
+    await feedback.chooseRating(local, 'up');
+    await feedback.chooseRating(local, 'up');
+
+    const remote = target('first');
+    const pending = feedback.chooseRating(remote, 'down');
+    expect(feedback.isPopoverOpen(remote)).toBe(true);
+    await pending;
+    expect(feedback.isPopoverOpen(remote)).toBe(true);
+    feedback.closePopover(remote);
+    expect(feedback.consumePopoverClose(remote)).toEqual({ reason: 'dismissed', feedbackId: 2 });
+
+    expect(trackedEvents('reply_feedback_action')).toEqual([
+      expect.objectContaining({ action: 'up', outcome: 'succeeded', feedback_id: 1, session_id: 'local', turn_id: 'turn', reply_id: 'reply', host_kind: 'local', duration_ms: expect.any(Number) }),
+      expect.objectContaining({ action: 'cancel', outcome: 'succeeded', feedback_id: 1, session_id: 'local', host_kind: 'local' }),
+      expect.objectContaining({ action: 'down', outcome: 'succeeded', feedback_id: 2, session_id: 'first', host_kind: 'ssh' }),
+    ]);
+  });
+
+  it('tracks rating and undo failures with sanitized error classes and HTTP status', async () => {
+    const { feedback } = setup();
+    const reply = target('local');
+    api.createFeedback.mockRejectedValueOnce(new DaemonNetworkError({
+      message: 'POST /feedback failed for /Users/alice with Bearer sk-secret',
+      cause: new TypeError('fetch failed'),
+      method: 'POST',
+      path: '/feedback',
+      url: 'http://127.0.0.1:1234/api/v1/feedback',
+      requestId: 'req',
+      phase: 'fetch',
+      timeoutMs: 1000,
+      status: 429,
+    }));
+    await feedback.chooseRating(reply, 'down');
+    expect(feedback.isPopoverOpen(reply)).toBe(false);
+    expect(feedback.consumePopoverClose(reply)).toEqual({ reason: 'error' });
+
+    await feedback.chooseRating(reply, 'up');
+    api.updateFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 50001, msg: 'Private /Users/alice detail', requestId: 'req' }));
+    await feedback.chooseRating(reply, 'up');
+    expect(feedback.state(reply)).toMatchObject({ kind: 'recorded', record: { feedbackId: 1, rating: 'up' } });
+
+    expect(trackedEvents('reply_feedback_action')).toEqual([
+      expect.objectContaining({ action: 'down', outcome: 'failed', error_class: 'network', http_status: 429 }),
+      expect.objectContaining({ action: 'up', outcome: 'succeeded', feedback_id: 1 }),
+      expect.objectContaining({ action: 'cancel', outcome: 'failed', feedback_id: 1, error_class: 'api', error_code: '50001' }),
+    ]);
+    const serialized = JSON.stringify(track.mock.calls);
+    expect(serialized).not.toContain('/Users/alice');
+    expect(serialized).not.toContain('sk-secret');
+  });
+
+  it('tracks blocked ratings when signed out without calling the API or opening the popover', async () => {
+    const { feedback } = setup(null, false);
+    const reply = target('local');
+    await feedback.chooseRating(reply, 'down');
+    await feedback.chooseRating(reply, 'up');
+    expect(api.createFeedback).not.toHaveBeenCalled();
+    expect(api.updateFeedback).not.toHaveBeenCalled();
+    expect(feedback.isPopoverOpen(reply)).toBe(false);
+    expect(trackedEvents('reply_feedback_action')).toEqual([
+      expect.objectContaining({ action: 'down', outcome: 'blocked', session_id: 'local', host_kind: 'local' }),
+      expect.objectContaining({ action: 'up', outcome: 'blocked', session_id: 'local', host_kind: 'local' }),
+    ]);
+  });
+
+  it('tracks an aborted rating when the SSH host signs out while the request is in flight', async () => {
+    const { feedback, hosts } = setup();
+    let finish!: (value: { feedback_id: number }) => void;
+    api.createFeedback.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const reply = target('first');
+    const pending = feedback.chooseRating(reply, 'down');
+    expect(feedback.isPopoverOpen(reply)).toBe(true);
+    hosts.value = { first: { status: 'signedOut' } };
+    expect(feedback.isPopoverOpen(reply)).toBe(false);
+    expect(feedback.consumePopoverClose(reply)).toEqual({ reason: 'account_switched' });
+    finish({ feedback_id: 9 });
+    await pending;
+    expect(trackedEvents('reply_feedback_action')).toEqual([
+      expect.objectContaining({ action: 'down', outcome: 'aborted', feedback_id: 9, error_class: 'aborted', host_kind: 'ssh' }),
+    ]);
   });
 });
 

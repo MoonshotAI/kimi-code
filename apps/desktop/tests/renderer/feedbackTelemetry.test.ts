@@ -61,4 +61,63 @@ describe('feedback client telemetry classification', () => {
     }
     expect(track.mock.calls.map(([, properties]) => properties.error_class)).toEqual(['file_too_large', 'invalid_type']);
   });
+
+  it('accepts every global feedback dialog stage and entry source while rejecting unknown enum values', () => {
+    for (const source of ['user_menu', 'sidebar', 'command', 'menu'] as const) {
+      expect(rendererTrackEventSchema.safeParse({
+        event: 'global_feedback_dialog',
+        properties: { action: 'blocked', source, host_kind: 'none' },
+      }).success).toBe(true);
+      expect(rendererTrackEventSchema.safeParse({
+        event: 'global_feedback_dialog',
+        properties: { action: 'opened', source, restored_draft: true, host_kind: 'local', session_id: 's-1' },
+      }).success).toBe(true);
+      expect(rendererTrackEventSchema.safeParse({
+        event: 'global_feedback_dialog',
+        properties: {
+          action: 'closed', source, outcome: 'submitted', category: 'bug', has_text: true, over_limit: false,
+          media_count: 2, upload_session: true, upload_logs: false, feedback_id: 12, session_id: 's-1', host_kind: 'ssh',
+        },
+      }).success).toBe(true);
+    }
+    expect(rendererTrackEventSchema.safeParse({
+      event: 'global_feedback_dialog',
+      properties: { action: 'opened', source: 'sidebar_user_menu', restored_draft: false, host_kind: 'none' },
+    }).success).toBe(false);
+  });
+
+  it('validates reply feedback action and popover close enums and drops malformed optional fields', () => {
+    const action = rendererTrackEventSchema.safeParse({
+      event: 'reply_feedback_action',
+      properties: {
+        action: 'cancel', outcome: 'failed', duration_ms: 42, feedback_id: 5,
+        session_id: 's-1', turn_id: 't_1', reply_id: 't_1#0', host_kind: 'local',
+        error_class: 'network', http_status: 503, message: 'Bearer sk-secret /Users/alice',
+      },
+    });
+    expect(action.success).toBe(true);
+    expect(JSON.stringify(action)).not.toContain('sk-secret');
+
+    for (const close_reason of ['submitted', 'cancelled_rating', 'switched_session', 'left_chat', 'opened_dialog', 'dismissed', 'error', 'account_switched', 'unmounted'] as const) {
+      for (const form_source of ['remote', 'builtin', 'loading'] as const) {
+        const parsed = rendererTrackEventSchema.safeParse({
+          event: 'reply_feedback_popover_closed',
+          properties: {
+            outcome: close_reason === 'submitted' ? 'submitted' : 'abandoned',
+            close_reason, has_draft: true, reason_count: 3, has_text: true, over_limit: true,
+            form_source, feedback_id: 9, session_id: 's-1', turn_id: 't_1', reply_id: 't_1#0', host_kind: 'ssh',
+          },
+        });
+        expect(parsed.success, `${close_reason}/${form_source}`).toBe(true);
+      }
+    }
+    expect(rendererTrackEventSchema.safeParse({
+      event: 'reply_feedback_popover_closed',
+      properties: {
+        outcome: 'abandoned', close_reason: 'closedPopover', has_draft: false, reason_count: 0,
+        has_text: false, over_limit: false, form_source: 'remote',
+        session_id: 's-1', turn_id: 't_1', reply_id: 't_1#0', host_kind: 'local',
+      },
+    }).success).toBe(false);
+  });
 });

@@ -569,7 +569,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     initialTools?: readonly Tool[],
   ): Promise<void> {
     if (this.initialized) return;
-    let lease = this.runGate.tryAcquire();
+    const lease = this.runGate.tryAcquire();
     try {
       await this.wire.drainPersisted().catch(() => undefined);
       const snapshot = this.journal.snapshot();
@@ -600,6 +600,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
       const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskHistoryService));
       await taskHistory.reconcile();
+      if (lease === undefined) {
+        this.createLoopFromSnapshot(snapshot, tools, [], seededMessages);
+        if (initialTools !== undefined) this.journal.settleTools(tools);
+        await this.taskReconciliation;
+        return;
+      }
       const completions = await restoreTaskCompletions({
         wire: this.wire,
         agentId: this.scopeContext.agentId,
@@ -611,8 +617,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         ],
         isLive: (taskId) => this.toolExecutor.handler(taskId)?.snapshot().status === 'running',
       });
-      const pendingWork = (snapshot.input.inbox?.normal?.length ?? 0) + (snapshot.input.inbox?.notify?.length ?? 0);
-      if (lease === undefined && (completions.length > 0 || pendingWork > 0)) lease = this.runGate.acquire();
       this.createLoopFromSnapshot(snapshot, tools, completions, seededMessages);
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;

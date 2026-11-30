@@ -219,6 +219,18 @@ default_model = "alternate"
     });
   });
 
+  it('records user_menu as a distinct global feedback source', async () => {
+    const result = await request('POST', '/feedback', {
+      kind: 'global', source: 'user_menu', category: 'bug', content: 'Feedback from account menu',
+    });
+    expect(result.code).toBe(0);
+    expect(created().at(-1)).toMatchObject({
+      session_id: 'global',
+      content: 'Feedback from account menu',
+      info: { kind: 'global', source: 'user_menu', category: 'bug', client: 'desktop' },
+    });
+  });
+
   it('attaches a chosen file and finalizes it using the same upload id', async () => {
     const { data } = await request<{ feedback_id: number }>('POST', '/feedback', {
       kind: 'global', source: 'command', category: 'suggestion', content: 'Improve contrast',

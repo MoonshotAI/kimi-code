@@ -11,6 +11,7 @@ import {
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
+import type { WireRecord } from '#/wire/record';
 import { stubAgentWire } from '../../wire/stubs';
 import {
   agentService,
@@ -147,6 +148,7 @@ describe('AgentTaskService Wire history', () => {
     const wire = {
       ...stubAgentWire(),
       readRestoreChains: async () => ({ restorable: [], journal }),
+      readTaskRestore: async () => ({ restorable: [], journal }),
     };
     const subject = createTestAgent(
       taskServices(),
@@ -283,6 +285,50 @@ describe('AgentTaskService Wire history', () => {
     expect(origins.some((candidate) => candidate?.kind === 'task' && candidate.taskId === waitCompleted.taskId)).toBe(false);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.waitDelivered')).toHaveLength(1);
+  });
+
+  it('restores task history and completions with a single full chain read', async () => {
+    const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
+    const waitCompleted = processInfo({
+      taskId: 'bash-00000002',
+      parentToolCallId: 'tool-call-2',
+      status: 'completed',
+      endedAt: 201,
+      exitCode: 0,
+    });
+    const records: WireRecord[] = [
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: {
+          role: 'tool',
+          toolCallId: 'tool-call-0',
+          content: [{ type: 'text', text: 'z'.repeat(256 * 1024) }],
+        },
+      },
+      ...taskHistoryRecords([completed, waitCompleted]),
+      {
+        type: 'task.waitDelivered',
+        agentId: 'main',
+        keys: [`${waitCompleted.taskId}\0completed\0task:${waitCompleted.taskId}:completed`],
+      },
+    ];
+    const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
+    const loop = ctx.get(IAgentLoopService);
+    const quiescence = loop.tryAcquireQuiescence();
+
+    await ctx.restore(records);
+    quiescence?.dispose();
+    await loop.settled();
+
+    expect(fullRead).toHaveBeenCalledTimes(1);
+    expect(ctx.get(IAgentTaskService).list(false).map((info) => info.taskId)).toEqual([
+      completed.taskId,
+      waitCompleted.taskId,
+    ]);
+    const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
+    expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
+    expect(origins.some((origin) => origin?.kind === 'task' && origin.taskId === waitCompleted.taskId)).toBe(false);
   });
 
   it('reads restored output exclusively from output.log', async () => {
