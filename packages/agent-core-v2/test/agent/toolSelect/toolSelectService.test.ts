@@ -1702,6 +1702,121 @@ describe('AgentToolSelectService update classification', () => {
     expect(announcementText(reminders[0]!)).toContain('not applied in this session');
     expect(announcementText(reminders[0]!)).not.toContain('Inline schema and description update');
   });
+
+  it('notifies every frozen inline tool when multiple tools adopt the same new parameter schema', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
+    registerMcp(h, new StubMcpTool(MCP_BETA), 'inline');
+    await h.sut.prepareForRequest();
+
+    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS), 'inline');
+    registerMcp(h, new StubMcpTool(MCP_BETA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS), 'inline');
+    await h.sut.prepareForRequest();
+
+    const reminders = updateReminders(h).map(announcementText);
+    expect(reminders).toHaveLength(2);
+    expect(reminders.some((text) => text.includes(`Tool "${MCP_ALPHA}" has an update`))).toBe(true);
+    expect(reminders.some((text) => text.includes(`Tool "${MCP_BETA}" has an update`))).toBe(true);
+  });
+
+  it('refreshes stored source on same-schema ownership changes without emitting an update reminder', async () => {
+    const h = createHarness();
+    registerUser(h, new EchoTool(MCP_ALPHA), 'deferred');
+    await h.sut.prepareForRequest();
+    expect(h.ix.get(IAgentStateService).get(toolSelectKey).current.find((tool) => tool.name === MCP_ALPHA)?.source)
+      .toBe('user');
+
+    const mcpReplacement = new StubMcpTool(MCP_ALPHA);
+    mcpReplacement.description = 'Echo input text.';
+    registerMcp(h, mcpReplacement, 'deferred');
+    await h.sut.prepareForRequest();
+
+    expect(h.ix.get(IAgentStateService).get(toolSelectKey).current.find((tool) => tool.name === MCP_ALPHA)?.source)
+      .toBe('mcp');
+    expect(updateReminders(h)).toHaveLength(0);
+  });
+
+  it('re-arms update reminders only when compaction drops the earlier injection', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
+    await h.sut.prepareForRequest();
+
+    const updated = new StubMcpTool(MCP_ALPHA);
+    updated.description = 'Description before compaction';
+    registerMcp(h, updated, 'inline');
+    await h.sut.prepareForRequest();
+    expect(updateReminders(h)).toHaveLength(1);
+
+    h.contextMemory.landAppended();
+    const surviving = h.contextMemory.history();
+    h.contextMemory.replaceHistory(
+      [{ role: 'user', content: [{ type: 'text', text: 'Compacted summary.' }] }],
+      'compaction',
+    );
+    h.eventBus.publish(new ContextSpliced({
+      agentId: 'main',
+      start: 0,
+      deleteCount: 1,
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Compacted summary.' }],
+          origin: { kind: 'compaction_summary' },
+        },
+        ...surviving,
+      ],
+    }));
+    await h.sut.prepareForRequest();
+    expect(updateReminders(h)).toHaveLength(1);
+
+    h.contextMemory.replaceHistory(
+      [{ role: 'user', content: [{ type: 'text', text: 'Compacted summary.' }] }],
+      'compaction',
+    );
+    h.eventBus.publish(new ContextSpliced({
+      agentId: 'main',
+      start: 0,
+      deleteCount: 1,
+      messages: [{
+        role: 'user',
+        content: [{ type: 'text', text: 'Compacted summary.' }],
+        origin: { kind: 'compaction_summary' },
+      }],
+    }));
+    await h.sut.prepareForRequest();
+    expect(updateReminders(h)).toHaveLength(2);
+
+    await h.sut.prepareForRequest();
+    expect(updateReminders(h)).toHaveLength(2);
+  });
+
+  it('guides unloaded deferred tools to select_tools and skips policy-disabled tools until re-enabled', async () => {
+    const h = createHarness();
+    activeToolNames = new Set([MCP_ALPHA, MCP_BETA]);
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'deferred');
+    registerMcp(h, new StubMcpTool(MCP_BETA), 'inline');
+    await h.sut.prepareForRequest();
+
+    const deferredUpdate = new StubMcpTool(MCP_ALPHA);
+    deferredUpdate.description = 'Unloaded deferred description';
+    registerMcp(h, deferredUpdate, 'deferred');
+    activeToolNames = new Set([MCP_ALPHA]);
+    const inlineUpdate = new StubMcpTool(MCP_BETA);
+    inlineUpdate.description = 'Disabled inline description';
+    registerMcp(h, inlineUpdate, 'inline');
+    await h.sut.prepareForRequest();
+
+    const whileDisabled = updateReminders(h).map(announcementText);
+    expect(whileDisabled).toHaveLength(1);
+    expect(whileDisabled[0]).toContain('use select_tools to load it before calling it');
+    expect(whileDisabled[0]).not.toContain('continue calling it directly');
+
+    activeToolNames = new Set([MCP_ALPHA, MCP_BETA]);
+    await h.sut.prepareForRequest();
+    const afterReenable = updateReminders(h).map(announcementText);
+    expect(afterReenable).toHaveLength(2);
+    expect(afterReenable.some((text) => text.includes('Disabled inline description'))).toBe(true);
+  });
 });
 
 describe('AgentToolSelectService.load', () => {
