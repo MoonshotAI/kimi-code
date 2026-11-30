@@ -41,7 +41,7 @@ function parseAgentInput(arg: string): AgentInput {
 const input = computed(() => parseAgentInput(props.tool.arg));
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
-const task = computed(() => input.value.description || input.value.subagentType || toolLabel(props.tool.name));
+const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
 const agentType = computed(() => (input.value.description ? input.value.subagentType : ''));
 
 const resolveAgentTaskId = inject(ResolveAgentTaskIdKey);

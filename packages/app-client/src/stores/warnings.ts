@@ -113,7 +113,7 @@ export function operationFailureNotice(
         ? t('warnings.daemonTimeoutMessage')
         : t('warnings.daemonNetworkMessage')
       : api
-        ? (sessionConflictErrorMessage(err) ?? err.message)
+        ? (sessionConflictErrorMessage(t, err) ?? err.message)
         : t('warnings.operationFailedMessage'));
   return {
     severity: 'error',
