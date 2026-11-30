@@ -79,6 +79,7 @@ import {
   effectiveThinkingLevel,
   effortLabel,
   isThinkingOn,
+  levelDeclaredBy,
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
@@ -2391,6 +2392,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
+  if (opening) void client.refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeCtxCard();
@@ -3013,6 +3015,7 @@ const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
+let menuAnchorModelId: string | undefined;
 let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
@@ -3040,6 +3043,13 @@ const menuProviders = computed(() =>
   orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t) })),
 );
 
+function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: string | undefined): void {
+  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], anchorModelId);
+  providerModelsSnapshot.value = menuProvider.value
+    ? providerModelsForMenu(catalog, menuProvider.value, anchorModelId)
+    : [];
+}
+
 function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
   menuOpenedSessionId = sessionId.value;
@@ -3052,14 +3062,40 @@ function prepareModelMenu(targetSid?: string): void {
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
     : status.value?.modelId;
   const initialModel = catalog.find((model) => model.id === initialModelId);
+  menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
-  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], initialModelId);
-  providerModelsSnapshot.value = menuProvider.value
-    ? providerModelsForMenu(catalog, menuProvider.value, initialModelId)
-    : [];
+  syncModelMenuSnapshots(catalog, initialModelId);
 }
+
+watch(models, (catalog) => {
+  if (!dropdownOpen.value) return;
+  const nextCatalog = catalog ?? [];
+  if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
+    menuProvider.value =
+      nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
+      currentProvider.value ||
+      orderedModelProviders(nextCatalog)[0] ||
+      '';
+  }
+  const draftModel =
+    menuDraftModelId.value === undefined
+      ? undefined
+      : nextCatalog.find((model) => model.id === menuDraftModelId.value);
+  if (menuDraftModelId.value !== undefined && draftModel === undefined) {
+    menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
+      ? menuAnchorModelId
+      : undefined;
+    menuDraftEffortSegment.value = undefined;
+  } else if (
+    menuDraftEffortSegment.value !== undefined &&
+    !levelDeclaredBy(draftModel, menuDraftEffortSegment.value)
+  ) {
+    menuDraftEffortSegment.value = undefined;
+  }
+  syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
+});
 
 const menuEffortDescriptions = computed<Record<string, string>>(() => {
   if (menuModel.value?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return {};
@@ -3087,24 +3123,28 @@ const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
 }));
 
 function onQuickModelAction(action: QuickModelMenuAction): void {
+  const catalog = models.value ?? [];
   if (action.type === 'select-provider') {
+    if (!catalog.some((model) => model.provider === action.providerId)) return;
     menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], action.providerId, menuDraftModelId.value);
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
     return;
   }
   if (action.type === 'select-effort') {
+    if (!levelDeclaredBy(menuModel.value, action.effort)) return;
     menuDraftEffortSegment.value = action.effort;
     return;
   }
-  if (action.modelId !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
-  menuDraftModelId.value = action.modelId;
-  if (action.effort !== undefined) menuDraftEffortSegment.value = action.effort;
+  const selected = catalog.find((model) => model.id === action.modelId);
+  if (selected === undefined) return;
+  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
+  menuDraftModelId.value = selected.id;
+  if (action.effort !== undefined) {
+    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
+  }
   if (action.fromSearch === true) {
-    const selected = models.value?.find((model) => model.id === action.modelId);
-    if (selected !== undefined) {
-      menuProvider.value = selected.provider;
-      providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], selected.provider, selected.id);
-    }
+    menuProvider.value = selected.provider;
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
   }
 }
 
