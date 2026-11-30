@@ -41,7 +41,7 @@ const config = withMermaid(defineConfig({
       themeConfig: {
         nav: [
           { text: '指南', link: '/zh/guides/getting-started', activeMatch: '/zh/guides/' },
-          { text: '定制化', link: '/zh/customization/mcp', activeMatch: '/zh/customization/' },
+          { text: '定制化与集成', link: '/zh/customization/mcp', activeMatch: '/zh/customization/' },
           { text: '配置', link: '/zh/configuration/config-files', activeMatch: '/zh/configuration/' },
           { text: '参考手册', link: '/zh/reference/kimi-command', activeMatch: '/zh/reference/' },
           { text: '发布说明', link: '/zh/release-notes/changelog', activeMatch: '/zh/release-notes/' },
@@ -58,27 +58,23 @@ const config = withMermaid(defineConfig({
                 { text: '会话与上下文', link: '/zh/guides/sessions' },
                 { text: 'Git worktree', link: '/zh/guides/worktrees' },
                 { text: 'Tower 多 Agent 协作', link: '/zh/guides/tower' },
-                { text: '远程环境', link: '/zh/guides/remote-environment' },
-              ],
-            },
-            {
-              text: '多端与外部接入',
-              items: [
                 { text: '在网页中使用', link: '/zh/guides/web' },
-                { text: '在 IDE 中使用', link: '/zh/guides/ides' },
-                { text: '在其他 Agent 中使用（Agent to Agent）', link: '/zh/guides/other-agents' },
+                { text: '远程控制', link: '/zh/guides/remote-control' },
+                { text: '远程环境', link: '/zh/guides/remote-environment' },
               ],
             },
           ],
           '/zh/customization/': [
             {
-              text: '定制化',
+              text: '定制化与集成',
               items: [
                 { text: 'Model Context Protocol', link: '/zh/customization/mcp' },
                 { text: 'Agent Skills', link: '/zh/customization/skills' },
                 { text: 'Plugins', link: '/zh/customization/plugins' },
                 { text: 'Agent 与 subagent', link: '/zh/customization/agents' },
                 { text: 'Hooks', link: '/zh/customization/hooks' },
+                { text: '在 IDE 中使用', link: '/zh/customization/ides' },
+                { text: '与其他 Agent 协作', link: '/zh/customization/other-agents' },
                 { text: '自定义主题', link: '/zh/customization/themes' },
               ],
             },
@@ -127,7 +123,7 @@ const config = withMermaid(defineConfig({
       themeConfig: {
         nav: [
           { text: 'Guides', link: '/en/guides/getting-started', activeMatch: '/en/guides/' },
-          { text: 'Customization', link: '/en/customization/mcp', activeMatch: '/en/customization/' },
+          { text: 'Customization and Integrations', link: '/en/customization/mcp', activeMatch: '/en/customization/' },
           { text: 'Configuration', link: '/en/configuration/config-files', activeMatch: '/en/configuration/' },
           { text: 'Reference', link: '/en/reference/kimi-command', activeMatch: '/en/reference/' },
           { text: 'Release Notes', link: '/en/release-notes/changelog', activeMatch: '/en/release-notes/' },
@@ -144,27 +140,23 @@ const config = withMermaid(defineConfig({
                 { text: 'Sessions and Context', link: '/en/guides/sessions' },
                 { text: 'Git worktrees', link: '/en/guides/worktrees' },
                 { text: 'Tower multi-agent collaboration', link: '/en/guides/tower' },
-                { text: 'Remote environments', link: '/en/guides/remote-environment' },
-              ],
-            },
-            {
-              text: 'Interfaces & Integrations',
-              items: [
                 { text: 'Using in the Browser', link: '/en/guides/web' },
-                { text: 'Using in IDEs', link: '/en/guides/ides' },
-                { text: 'Using in Other Agents (Agent to Agent)', link: '/en/guides/other-agents' },
+                { text: 'Remote Control', link: '/en/guides/remote-control' },
+                { text: 'Remote environments', link: '/en/guides/remote-environment' },
               ],
             },
           ],
           '/en/customization/': [
             {
-              text: 'Customization',
+              text: 'Customization and Integrations',
               items: [
                 { text: 'Model Context Protocol', link: '/en/customization/mcp' },
                 { text: 'Agent Skills', link: '/en/customization/skills' },
                 { text: 'Plugins', link: '/en/customization/plugins' },
                 { text: 'Agents and Subagents', link: '/en/customization/agents' },
                 { text: 'Hooks', link: '/en/customization/hooks' },
+                { text: 'Using in IDEs', link: '/en/customization/ides' },
+                { text: 'Working with Other Agents', link: '/en/customization/other-agents' },
                 { text: 'Custom Themes', link: '/en/customization/themes' },
               ],
             },
@@ -237,7 +229,7 @@ const config = withMermaid(defineConfig({
       'server-api-files',
     ]
     for (const locale of ['en', 'zh'] as const) {
-      const guideTarget = `${base}${locale}/guides/other-agents.html`
+      const guideTarget = `${base}${locale}/customization/other-agents.html`
       const refDir = resolve(outDir, locale, 'reference')
       mkdirSync(refDir, { recursive: true })
       for (const slug of legacyPages) {
@@ -246,12 +238,17 @@ const config = withMermaid(defineConfig({
       }
       const guidesDir = resolve(outDir, locale, 'guides')
       mkdirSync(guidesDir, { recursive: true })
-      const rcTarget = `${base}${locale}/guides/web.html#${locale === 'zh' ? '远程控制' : 'remote-control'}`
-      writeFileSync(
-        resolve(guidesDir, 'remote-control.html'),
-        `<!DOCTYPE html><html lang="${locale}"><head><meta charset="utf-8"><title>Redirecting…</title><link rel="canonical" href="${rcTarget}"><meta http-equiv="refresh" content="0; url=${rcTarget}"><script>location.replace(${JSON.stringify(rcTarget)});</script></head><body><p>Redirecting to <a href="${rcTarget}">${rcTarget}</a>…</p></body></html>\n`,
-        'utf8',
-      )
+      const movedGuides: Record<string, string> = {
+        'ides.html': `${base}${locale}/customization/ides.html`,
+        'other-agents.html': `${base}${locale}/customization/other-agents.html`,
+      }
+      for (const [slug, target] of Object.entries(movedGuides)) {
+        writeFileSync(
+          resolve(guidesDir, slug),
+          `<!DOCTYPE html><html lang="${locale}"><head><meta charset="utf-8"><title>Redirecting…</title><link rel="canonical" href="${target}"><meta http-equiv="refresh" content="0; url=${target}"><script>location.replace(${JSON.stringify(target)});</script></head><body><p>Redirecting to <a href="${target}">${target}</a>…</p></body></html>\n`,
+          'utf8',
+        )
+      }
     }
   },
 

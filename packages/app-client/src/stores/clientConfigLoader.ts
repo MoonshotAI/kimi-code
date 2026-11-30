@@ -1,6 +1,6 @@
+import { getClientApi } from '../client/api';
 import { shallowRef } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
 
 export function createClientConfigLoader<T>(
   name: string,
@@ -32,7 +32,7 @@ export function createClientConfigLoader<T>(
     latestRequest = requestId;
     const request = (async () => {
       try {
-        const raw = await getKimiWebApi().getClientConfig(name, options);
+        const raw = await getClientApi().getClientConfig(name, options);
         if (latestRequest === requestId) value.value = raw === null ? undefined : parse(raw);
       } catch {
         if (latestRequest === requestId) value.value = undefined;

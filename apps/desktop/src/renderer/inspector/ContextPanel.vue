@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, Icon, IconButton, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { getKimiWebApi, sessionObservationOptions, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { ContextComposition } from '@moonshot-ai/app-components/support';
 import { formatTokenEstimate } from '@moonshot-ai/app-core/lib';
 import type {
@@ -50,7 +50,7 @@ async function requestItems(
   const starts: number[] = [];
   for (let start = offset; start < offset + count; start += MAX_REQUEST_LIMIT) starts.push(start);
   const pages = await Promise.all(starts.map((start) =>
-    getKimiWebApi().getSessionContextItems(sid, {
+    getClientApi().getSessionContextItems(sid, {
       roles,
       offset: start,
       limit: Math.min(MAX_REQUEST_LIMIT, offset + count - start),

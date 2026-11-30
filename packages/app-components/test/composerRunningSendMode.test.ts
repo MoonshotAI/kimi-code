@@ -112,6 +112,8 @@ afterEach(() => {
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
+  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  initClientApi({} as never);
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),

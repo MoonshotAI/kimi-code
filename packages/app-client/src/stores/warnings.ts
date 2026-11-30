@@ -1,3 +1,4 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppNotice, AppWarning, ReadRequestOptions } from '@moonshot-ai/app-core/api';
@@ -11,7 +12,7 @@ import {
   formatTimestamp,
 } from '@moonshot-ai/app-core/client';
 import { logError } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t, traceKeyEvent } from '../client/deps';
+import { t, traceKeyEvent } from '../client/deps';
 import { sessionConflictErrorMessage } from '../lib/sessionConflictErrors';
 import { clientPinia } from './pinia';
 import { connectionStore } from './connection';
@@ -127,7 +128,7 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
 
   function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
     if (options?.signal?.aborted) return;
-    const api = getKimiWebApi();
+    const api = getClientApi();
     void (options === undefined
       ? api.getSessionWarnings(sessionId)
       : api.getSessionWarnings(sessionId, options))

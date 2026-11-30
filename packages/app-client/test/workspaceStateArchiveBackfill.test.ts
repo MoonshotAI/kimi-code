@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { workspacesStore } from '../src/stores/workspaces';
 
-const getKimiWebApiMock = vi.fn();
 
 function resetStores(): void {
   const store = workspacesStore();
@@ -70,10 +70,10 @@ interface SetupOptions {
 function createState({ loaded, cursor, hasMore, listSessions }: SetupOptions) {
   const archiveSessionMock = vi.fn().mockResolvedValue({ archived: true });
   const pushOperationFailureMock = vi.fn();
-  getKimiWebApiMock.mockReturnValue({
+  initClientApi({
     archiveSession: archiveSessionMock,
     listSessions,
-  });
+  } as never);
   sessionsStore().setSessions([...loaded] as never);
   const rawState = {
     get sessions() {
@@ -144,11 +144,11 @@ function ids(sessions: { id: string }[]): string[] {
 
 describe('archiveSession — backfill and cursor re-anchoring', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -377,11 +377,11 @@ describe('archiveSession — backfill and cursor re-anchoring', () => {
 
 describe('applyRemoteSessionArchived — event.session.archived reconciliation', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -573,11 +573,11 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
-    });
+    } as never);
 
     await ws.applyRemoteSessionArchived('s2', WS);
     await flush();
@@ -613,12 +613,12 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: false }),
-    });
+    } as never);
 
     await ws.archiveSession('s2');
     await flush();
@@ -644,12 +644,12 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: true }),
-    });
+    } as never);
 
     await ws.archiveSession('s2');
     await flush();
@@ -693,12 +693,12 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
       getSession: vi.fn().mockResolvedValue({ ...restored, archived: false }),
-    });
+    } as never);
 
     await ws.archiveSession('s2');
     await flush();
@@ -737,10 +737,10 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
-    });
+    } as never);
 
     const pending = ws.ensureDoneSessions();
     await ws.applyRemoteSessionArchived('s2', WS);
@@ -780,11 +780,11 @@ describe('applyRemoteSessionArchived — event.session.archived reconciliation',
       hasMore: true,
       listSessions,
     });
-    getKimiWebApiMock.mockReturnValue({
+    initClientApi({
       archiveSession: archiveSessionMock,
       listSessions,
       restoreSession: vi.fn().mockResolvedValue(restored),
-    });
+    } as never);
 
     await ws.applyRemoteSessionArchived('s2', WS);
     await flush();

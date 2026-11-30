@@ -493,6 +493,48 @@ describe('host HTTP session', () => {
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
   });
 
+  it.skipIf(process.platform === 'win32')('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>
+    withFakeSsh(
+      `#!/usr/bin/env node
+console.log('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: '1.2.3' })}');
+process.stdin.once('data', () => process.exit(1));
+`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: '192.0.2.1' }, { sshProgram: ssh });
+        try {
+          const session = await bridge.connect();
+          const body = Buffer.alloc(256 * 1024, 'x');
+          await Promise.all(
+            Array.from({ length: 4 }, () =>
+              expect(session.request({ method: 'POST', path: '/upload', headers: {}, body }))
+                .rejects.toMatchObject({ name: 'HostRequestError', failure: 'unavailable' }),
+            ),
+          );
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('closes cleanly when an in-flight write fails after the session closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const session = new StdioHostSession(stream);
+    const pending = session.request({ method: 'GET', path: '/held', headers: {} });
+    const closed = once(stream, 'close');
+    session.close();
+    await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
   it('cancels a timed out request and ignores its late response', () =>
     withFakeSsh(
       (dir) => `#!/bin/sh
@@ -583,6 +625,45 @@ describe('host WebSocket backpressure', () => {
     for (let frame = 0; frame < 3; frame += 1) rpc.write({ type: 'http.res', body });
     expect(stream.destroyed).toBe(true);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ name: 'RpcBackpressureError' })));
+  });
+});
+
+describe('jsonl rpc stream', () => {
+  it('reports a transport error through onClose without an unhandled readline error', async () => {
+    const stream = new PassThrough();
+    const onClose = vi.fn();
+    new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    const failure = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    stream.destroy(failure);
+    await closed;
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledWith(failure);
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  it('guards against late in-flight write errors after dispose until the stream closes', async () => {
+    let settleWrite!: (error?: Error | null) => void;
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        settleWrite = callback;
+      },
+    });
+    const onClose = vi.fn();
+    const rpc = new JsonlRpcStream(stream, () => {}, () => {}, onClose);
+    rpc.write({ type: 'http.req' });
+    rpc.dispose();
+    expect(stream.listenerCount('error')).toBeGreaterThan(0);
+    const closed = new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+    });
+    settleWrite(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(onClose).not.toHaveBeenCalled();
+    expect(stream.listenerCount('error')).toBe(0);
   });
 });
 

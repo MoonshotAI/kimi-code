@@ -9,8 +9,8 @@ import {
   shouldNotifyCompletion,
 } from '../src/composables/useNotification';
 import { notificationsStore } from '../src/stores/notifications';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
@@ -202,13 +202,15 @@ describe('notification tags', () => {
   beforeEach(() => {
     FakeNotification.fired = [];
     (globalThis as Record<string, unknown>).Notification = FakeNotification;
-    setKimiClientDeps({ api: () => ({}) as unknown as KimiWebApi, t });
+    initClientApi({} as never);
+    setKimiClientDeps({ t });
     store.notifyEnabled = true;
     store.notifySound = true;
   });
 
   afterEach(() => {
     delete (globalThis as Record<string, unknown>).Notification;
+    resetClientApi();
     resetKimiClientDeps();
     store.notifyEnabled = true;
     store.notifySound = true;
