@@ -79,6 +79,7 @@ import {
   effectiveThinkingLevel,
   effortLabel,
   isThinkingOn,
+  levelDeclaredBy,
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
@@ -3078,10 +3079,19 @@ watch(models, (catalog) => {
       orderedModelProviders(nextCatalog)[0] ||
       '';
   }
-  if (menuDraftModelId.value !== undefined && !nextCatalog.some((model) => model.id === menuDraftModelId.value)) {
+  const draftModel =
+    menuDraftModelId.value === undefined
+      ? undefined
+      : nextCatalog.find((model) => model.id === menuDraftModelId.value);
+  if (menuDraftModelId.value !== undefined && draftModel === undefined) {
     menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
       ? menuAnchorModelId
       : undefined;
+    menuDraftEffortSegment.value = undefined;
+  } else if (
+    menuDraftEffortSegment.value !== undefined &&
+    !levelDeclaredBy(draftModel, menuDraftEffortSegment.value)
+  ) {
     menuDraftEffortSegment.value = undefined;
   }
   syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
@@ -3113,24 +3123,28 @@ const quickModelMenuPayload = computed<QuickModelMenuPayload>(() => ({
 }));
 
 function onQuickModelAction(action: QuickModelMenuAction): void {
+  const catalog = models.value ?? [];
   if (action.type === 'select-provider') {
+    if (!catalog.some((model) => model.provider === action.providerId)) return;
     menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], action.providerId, menuDraftModelId.value);
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
     return;
   }
   if (action.type === 'select-effort') {
+    if (!levelDeclaredBy(menuModel.value, action.effort)) return;
     menuDraftEffortSegment.value = action.effort;
     return;
   }
-  if (action.modelId !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
-  menuDraftModelId.value = action.modelId;
-  if (action.effort !== undefined) menuDraftEffortSegment.value = action.effort;
+  const selected = catalog.find((model) => model.id === action.modelId);
+  if (selected === undefined) return;
+  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
+  menuDraftModelId.value = selected.id;
+  if (action.effort !== undefined) {
+    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
+  }
   if (action.fromSearch === true) {
-    const selected = models.value?.find((model) => model.id === action.modelId);
-    if (selected !== undefined) {
-      menuProvider.value = selected.provider;
-      providerModelsSnapshot.value = providerModelsForMenu(models.value ?? [], selected.provider, selected.id);
-    }
+    menuProvider.value = selected.provider;
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
   }
 }
 

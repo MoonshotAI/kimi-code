@@ -1249,4 +1249,43 @@ describe('useModelProviderState provider refresh failures', () => {
     expect(deviceApi).not.toHaveBeenCalled();
     expect(apiMock.refreshAllProviders).not.toHaveBeenCalled();
   });
+
+  it('deduplicates refresh failures per host without suppressing or clearing other hosts', async () => {
+    const failure = refreshResult([{ provider: 'managed:kimi-code', reason: 'HTTP 401' }]);
+    const makeHostApi = () => ({
+      refreshAllProviders: vi.fn(async () => failure),
+      listModels: vi.fn(async () => []),
+      getConfig: vi.fn(async () => ({})),
+      getAuth: vi.fn(async () => ({
+        modelsReady: true,
+        providersCount: 1,
+        managedProvider: { status: 'authenticated' },
+      })),
+    });
+    const hostA = makeHostApi();
+    const hostB = makeHostApi();
+    const deviceApi = vi.fn((id: string) => (id === 'host-a' ? hostA : hostB));
+    setKimiClientDeps({ api: () => ({ deviceApi }) as never, t: (key) => key });
+    hostsStore().applySnapshot([
+      { id: 'host-a', host: 'a.example.test', status: 'ready' },
+      { id: 'host-b', host: 'b.example.test', status: 'ready' },
+    ]);
+    apiMock.refreshAllProviders.mockResolvedValue(failure);
+    const { provider, pushOperationFailure } = createRefreshHarness();
+
+    await provider.refreshAllProviders();
+    modelsStore().setActiveHost('host-a');
+    await provider.refreshAllProviders();
+    await provider.refreshAllProviders();
+    modelsStore().setActiveHost('host-b');
+    await provider.refreshAllProviders();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(3);
+
+    hostA.refreshAllProviders.mockResolvedValue(refreshResult([], ['managed:kimi-code']));
+    modelsStore().setActiveHost('host-a');
+    await provider.refreshAllProviders();
+    modelsStore().setActiveHost('host-b');
+    await provider.refreshAllProviders();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(3);
+  });
 });

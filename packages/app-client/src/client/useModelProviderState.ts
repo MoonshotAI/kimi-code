@@ -418,16 +418,19 @@ export function useModelProviderState(
     operation: 'refreshProvider' | 'refreshAllProviders',
     result: ProviderRefreshResult,
     coveredProviderIds: readonly string[],
+    hostId?: string,
   ): void {
+    const keyFor = (providerId: string): string => `${hostId ?? ''}:${providerId}`;
     const failedByProvider = new Map(
       result.failed.map((failure) => [failure.provider, failure.reason]),
     );
     for (const id of coveredProviderIds) {
-      if (!failedByProvider.has(id)) refreshFailureSignatures.delete(id);
+      if (!failedByProvider.has(id)) refreshFailureSignatures.delete(keyFor(id));
     }
     for (const [provider, reason] of failedByProvider) {
-      if (refreshFailureSignatures.get(provider) === reason) continue;
-      refreshFailureSignatures.set(provider, reason);
+      const key = keyFor(provider);
+      if (refreshFailureSignatures.get(key) === reason) continue;
+      refreshFailureSignatures.set(key, reason);
       pushOperationFailure(operation, reason, {
         title: t('warnings.providerRefreshFailedTitle'),
         message: t('warnings.providerRefreshFailedMessage', {
@@ -459,7 +462,7 @@ export function useModelProviderState(
           ...result.changed.map((change) => change.providerId),
           ...result.unchanged,
           ...result.failed.map((failure) => failure.provider),
-        ]);
+        ], hostId);
         await Promise.all([store.loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
       } catch (err) {
         pushOperationFailure('refreshAllProviders', err);
