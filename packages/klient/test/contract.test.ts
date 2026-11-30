@@ -108,24 +108,24 @@ describe('prompt contract validation', () => {
   });
 });
 
-describe('surface field contract validation', () => {
-  it('preserves origin and visibility on session metadata reads', () => {
+describe('clientKind and visibility contract validation', () => {
+  it('preserves clientKind and visibility on session metadata reads', () => {
     const parsed = sessionMetaSchema.safeParse({
       id: 's1',
       createdAt: 1,
       updatedAt: 2,
       archived: false,
-      origin: 'acp',
+      clientKind: 'acp',
       visibility: ['cli', 'vscode', 'acp'],
     });
     expect(parsed.success).toBe(true);
-    expect(parsed.data).toMatchObject({ origin: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+    expect(parsed.data).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
   });
 
-  it('strips origin and visibility from external metadata patches', () => {
+  it('strips clientKind and visibility from external metadata patches', () => {
     const parsed = sessionMetaPatchSchema.safeParse({
       title: 'renamed',
-      origin: 'desktop',
+      clientKind: 'desktop',
       visibility: ['desktop'],
     });
     expect(parsed.success).toBe(true);

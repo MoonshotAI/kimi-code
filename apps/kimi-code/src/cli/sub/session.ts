@@ -98,7 +98,7 @@ function createDefaultSessionListDeps(
     harness ??= createKimiHarness({
       homeDir: createCliTelemetryBootstrap().homeDir,
       identity,
-      originSurface: 'cli',
+      clientKind: 'cli',
       telemetry: telemetryClient,
     });
     return harness;

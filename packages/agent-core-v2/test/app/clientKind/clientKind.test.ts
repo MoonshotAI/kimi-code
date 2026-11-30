@@ -7,13 +7,13 @@ import { bootstrapSeed, IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { BootstrapService } from '#/app/bootstrap/bootstrapService';
 import {
   initialVisibility,
-  parseSurface,
+  parseClientKind,
   parseVisibility,
-  type Surface,
-} from '#/app/surface/surface';
+  type ClientKind,
+} from '#/app/clientKind/clientKind';
 
 describe('initialVisibility', () => {
-  it('leaves visibility unrestricted when no surface is declared', () => {
+  it('leaves visibility unrestricted when no client kind is declared', () => {
     expect(initialVisibility(undefined)).toBeUndefined();
   });
 
@@ -21,18 +21,18 @@ describe('initialVisibility', () => {
     expect(initialVisibility('desktop')).toBeUndefined();
   });
 
-  it.each(['cli', 'vscode', 'acp'] as const)('restricts %s to non-desktop surfaces', (surface) => {
-    expect(initialVisibility(surface)).toEqual(['cli', 'vscode', 'acp']);
+  it.each(['cli', 'vscode', 'acp'] as const)('restricts %s to non-desktop clients', (clientKind) => {
+    expect(initialVisibility(clientKind)).toEqual(['cli', 'vscode', 'acp']);
   });
 });
 
-describe('parseSurface / parseVisibility', () => {
-  it('accepts only known surfaces', () => {
-    expect(parseSurface('cli')).toBe('cli');
-    expect(parseSurface('acp')).toBe('acp');
-    expect(parseSurface('web')).toBeUndefined();
-    expect(parseSurface(1)).toBeUndefined();
-    expect(parseSurface(undefined)).toBeUndefined();
+describe('parseClientKind / parseVisibility', () => {
+  it('accepts only known client kinds', () => {
+    expect(parseClientKind('cli')).toBe('cli');
+    expect(parseClientKind('acp')).toBe('acp');
+    expect(parseClientKind('web')).toBeUndefined();
+    expect(parseClientKind(1)).toBeUndefined();
+    expect(parseClientKind(undefined)).toBeUndefined();
   });
 
   it('filters and dedupes visibility entries', () => {
@@ -47,7 +47,7 @@ describe('parseSurface / parseVisibility', () => {
   });
 });
 
-describe('bootstrap surface declaration', () => {
+describe('bootstrap clientKind declaration', () => {
   beforeEach(() => {
     _clearScopedRegistryForTests();
     registerScopedService(
@@ -59,29 +59,29 @@ describe('bootstrap surface declaration', () => {
     );
   });
 
-  function surfaceOf(platform: string, surface?: Surface): Surface | undefined {
+  function declaredClientKind(platform: string, clientKind?: ClientKind): ClientKind | undefined {
     const host = createScopedTestHost(
       bootstrapSeed({
         homeDir: '/tmp/kimi-home',
         clientIdentity: { productName: 'test', version: '0.0.0', platform },
-        args: surface === undefined ? {} : { originSurface: surface },
+        args: clientKind === undefined ? {} : { clientKind },
       }),
     );
     try {
-      return host.app.accessor.get(IBootstrapService).originSurface;
+      return host.app.accessor.get(IBootstrapService).clientKind;
     } finally {
       host.dispose();
     }
   }
 
-  it('does not infer surface from clientIdentity.platform', () => {
+  it('does not infer clientKind from clientIdentity.platform', () => {
     for (const platform of ['kimi_code_cli', 'kimi_code_vscode', 'kimi_code_desktop']) {
-      expect(surfaceOf(platform)).toBeUndefined();
+      expect(declaredClientKind(platform)).toBeUndefined();
     }
   });
 
-  it('exposes an explicitly declared surface', () => {
-    expect(surfaceOf('kimi_code_cli', 'acp')).toBe('acp');
-    expect(surfaceOf('kimi_code_cli', 'cli')).toBe('cli');
+  it('exposes an explicitly declared clientKind', () => {
+    expect(declaredClientKind('kimi_code_cli', 'acp')).toBe('acp');
+    expect(declaredClientKind('kimi_code_cli', 'cli')).toBe('cli');
   });
 });

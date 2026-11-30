@@ -120,12 +120,12 @@ describe('memory dispatcher specifics', () => {
     }
   });
 
-  it('round-trips origin and visibility across workspaces, sessions, and session metadata', async () => {
+  it('round-trips clientKind and visibility across workspaces, sessions, and session metadata', async () => {
     const { homeDir, app } = await makeEngine('klient-test-surface-', 'vscode');
     const klient = createKlient({ scope: app });
     try {
       const created = await klient.global.sessions.create({ workDir: homeDir });
-      const expected = { origin: 'vscode', visibility: ['cli', 'vscode', 'acp'] };
+      const expected = { clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] };
       expect(created).toMatchObject(expected);
 
       const summary = await klient.global.sessions.get(created.id);
@@ -139,7 +139,7 @@ describe('memory dispatcher specifics', () => {
 
       await app.accessor.get(IProjectService).widenVisibility(workspace!.id, ['desktop']);
       expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
-        origin: 'vscode',
+        clientKind: 'vscode',
         visibility: ['cli', 'vscode', 'acp', 'desktop'],
       });
     } finally {

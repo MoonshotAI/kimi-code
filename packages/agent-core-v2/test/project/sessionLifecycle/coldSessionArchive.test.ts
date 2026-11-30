@@ -157,7 +157,7 @@ describe('setSessionArchivedBatch', () => {
     expect(typeof recorded[0]?.archivedAt).toBe('number');
   });
 
-  it('preserves origin and visibility when archiving a cold session', async () => {
+  it('preserves clientKind and visibility when archiving a cold session', async () => {
     const recorded: SessionSummary[] = [];
     const written: SessionMeta[] = [];
     const outcomes = await setSessionArchivedBatch(
@@ -167,7 +167,7 @@ describe('setSessionArchivedBatch', () => {
           createdAt: 1,
           updatedAt: 9,
           archived: false,
-          origin: 'cli',
+          clientKind: 'cli',
           visibility: ['cli', 'vscode', 'acp'],
         }),
         onMirrorRecord: (r) => recorded.push(r),
@@ -179,12 +179,12 @@ describe('setSessionArchivedBatch', () => {
     expect(outcomes).toEqual([{ id: 's1', ok: true }]);
     expect(recorded[0]).toMatchObject({
       archived: true,
-      origin: 'cli',
+      clientKind: 'cli',
       visibility: ['cli', 'vscode', 'acp'],
     });
     expect(written[0]).toMatchObject({
       archived: true,
-      origin: 'cli',
+      clientKind: 'cli',
       visibility: ['cli', 'vscode', 'acp'],
     });
   });

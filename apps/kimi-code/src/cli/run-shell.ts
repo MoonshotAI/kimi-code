@@ -76,7 +76,7 @@ export async function runShell(
     identity: createKimiCodeHostIdentity(version),
     skillDirs: launchPaths.skillDirs,
     uiCapabilities: TUI_HOST_UI_CAPABILITIES,
-    originSurface: 'cli',
+    clientKind: 'cli',
     telemetry: telemetryClient,
     onOAuthRefresh: (outcome) => {
       if (outcome.success) {

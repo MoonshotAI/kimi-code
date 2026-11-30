@@ -148,7 +148,7 @@ function createDefaultExportDeps(overrides: Partial<ExportDeps> = {}): ExportDep
     harness ??= createKimiHarness({
       homeDir: currentTelemetryBootstrap.homeDir,
       identity,
-      originSurface: 'cli',
+      clientKind: 'cli',
       telemetry: telemetryClient,
     });
     return harness;

@@ -124,7 +124,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
-    originSurface: 'cli',
+    clientKind: 'cli',
     telemetry: telemetryClient,
   });
   let exitCode = 1;

@@ -8,7 +8,7 @@ import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { initialVisibility, parseSurface, parseVisibility } from '#/app/surface/surface';
+import { initialVisibility, parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -262,7 +262,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           archivedAt: this.data.archivedAt,
           custom: this.data.custom,
           lastTurnReason: this.data.lastTurnReason,
-          origin: this.data.origin,
+          clientKind: this.data.clientKind,
           visibility: this.data.visibility,
         }),
       );
@@ -295,8 +295,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
-    const origin = this.bootstrap.originSurface;
-    const visibility = initialVisibility(origin);
+    const clientKind = this.bootstrap.clientKind;
+    const visibility = initialVisibility(clientKind);
     this.data = {
       id: this.ctx.sessionId,
       version: SESSION_META_VERSION,
@@ -306,7 +306,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
-      ...(origin !== undefined ? { origin } : {}),
+      ...(clientKind !== undefined ? { clientKind } : {}),
       ...(visibility !== undefined ? { visibility } : {}),
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
@@ -363,7 +363,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
-    origin: parseSurface(clean.origin),
+    clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
   };
 }

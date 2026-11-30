@@ -169,7 +169,7 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
-    'session/new tags the project and session as acp-origin while keeping the CLI platform header',
+    'session/new records acp clientKind on the project and session while keeping the CLI platform header',
     async () => {
       const c = await boot();
       const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
@@ -181,11 +181,11 @@ describe('acp-server session lifecycle', () => {
       const handle = core.get(ISessionManager).get(created.sessionId);
       expect(handle).toBeDefined();
       const meta = await handle!.accessor.get(ISessionMetadata).read();
-      expect(meta).toMatchObject({ origin: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
 
       const workspaceId = handle!.accessor.get(ISessionContext).workspaceId;
       const project = await core.get(IProjectService).get(workspaceId);
-      expect(project).toMatchObject({ origin: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
     },
     30_000,
   );

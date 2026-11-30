@@ -140,21 +140,21 @@ describe('SessionMetadata', () => {
     expect(order).toEqual(['written', 'drained']);
   });
 
-  it('writes surface origin and visibility on initial creation and mirrors them', async () => {
-    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { originSurface: 'vscode' }));
+  it('writes clientKind and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'vscode' }));
     const meta = ix.get(ISessionMetadata);
     expect(await meta.read()).toMatchObject({
-      origin: 'vscode',
+      clientKind: 'vscode',
       visibility: ['cli', 'vscode', 'acp'],
     });
     expect(mirror.recorded.at(-1)).toMatchObject({
-      origin: 'vscode',
+      clientKind: 'vscode',
       visibility: ['cli', 'vscode', 'acp'],
     });
   });
 
-  it('does not backfill origin or visibility when reading or updating a legacy document', async () => {
-    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { originSurface: 'cli' }));
+  it('does not backfill clientKind or visibility when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {
       id: 's1',
@@ -168,9 +168,9 @@ describe('SessionMetadata', () => {
     const meta = ix.get(ISessionMetadata);
     await meta.update({ title: 'legacy' });
     const read = await meta.read();
-    expect(read.origin).toBeUndefined();
+    expect(read.clientKind).toBeUndefined();
     expect(read.visibility).toBeUndefined();
-    expect(mirror.recorded.at(-1)?.origin).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
     expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
   });
 

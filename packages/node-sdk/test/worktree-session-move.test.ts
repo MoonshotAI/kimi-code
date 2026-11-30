@@ -127,7 +127,7 @@ describe('worktree session move & KV prefix cache', () => {
     return { harness, homeDir, repo };
   }
 
-  it('preserves origin and visibility in session_index.jsonl across worktree session moves', async () => {
+  it('preserves clientKind and visibility in session_index.jsonl across worktree session moves', async () => {
     const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-home-')));
     const repoDir = await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-repo-'));
     tempDirs.push(homeDir, repoDir);
@@ -139,7 +139,7 @@ describe('worktree session move & KV prefix cache', () => {
     await git(repoDir, 'add', '.');
     await git(repoDir, 'commit', '-q', '-m', 'init');
     const repo = await realpath(repoDir);
-    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, originSurface: 'cli' });
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
     try {
       const session = await harness.createSession({ workDir: repo });
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-tags' });
@@ -150,7 +150,7 @@ describe('worktree session move & KV prefix cache', () => {
       expect(lines.at(-1)).toMatchObject({
         sessionId: session.id,
         workDir: created.cwd,
-        origin: 'cli',
+        clientKind: 'cli',
         visibility: ['cli', 'vscode', 'acp'],
       });
     } finally {

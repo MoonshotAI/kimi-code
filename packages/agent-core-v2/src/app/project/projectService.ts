@@ -15,7 +15,7 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import { initialVisibility, type Surface } from '#/app/surface/surface';
+import { initialVisibility, type ClientKind } from '#/app/clientKind/clientKind';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -109,8 +109,8 @@ export class ProjectService implements IProjectService {
                 decision.id,
                 decision.root,
                 now,
-                this.bootstrap.originSurface,
-                initialVisibility(this.bootstrap.originSurface),
+                this.bootstrap.clientKind,
+                initialVisibility(this.bootstrap.clientKind),
               );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
@@ -162,7 +162,7 @@ export class ProjectService implements IProjectService {
           );
         }
         const now = Date.now();
-        revived = implicitEntry(id, root, now, bucket?.origin, bucket?.visibility);
+        revived = implicitEntry(id, root, now, bucket?.clientKind, bucket?.visibility);
         created = true;
         return {
           workspaces: [...catalog.workspaces, revived],
@@ -191,8 +191,8 @@ export class ProjectService implements IProjectService {
         input.additionalDirs ?? [],
       );
       await this.ensureMerged();
-      const origin = this.bootstrap.originSurface;
-      const visibility = initialVisibility(origin);
+      const clientKind = this.bootstrap.clientKind;
+      const visibility = initialVisibility(clientKind);
       let ws!: Project;
       let reused = false;
       await this.store.update((catalog) => {
@@ -217,7 +217,7 @@ export class ProjectService implements IProjectService {
           additionalDirs,
           createdAt: now,
           lastOpenedAt: now,
-          ...(origin !== undefined ? { origin } : {}),
+          ...(clientKind !== undefined ? { clientKind } : {}),
           ...(visibility !== undefined ? { visibility } : {}),
         };
         const idempotencyKeys = { ...catalog.idempotencyKeys };
@@ -355,7 +355,7 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  widenVisibility(id: string, surfaces: readonly Surface[]): Promise<Project | undefined> {
+  widenVisibility(id: string, surfaces: readonly ClientKind[]): Promise<Project | undefined> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
       let updated: Project | undefined;
@@ -488,7 +488,7 @@ export class ProjectService implements IProjectService {
     const now = Date.now();
     for (const [id, bucket] of await this.bucketRoots()) {
       if (byId.has(id) || deletedIds.has(id)) continue;
-      byId.set(id, implicitEntry(id, bucket.root, now, bucket.origin, bucket.visibility));
+      byId.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
       changed = true;
     }
     return changed;
@@ -502,28 +502,28 @@ export class ProjectService implements IProjectService {
       const rootKey = workspaceRootKey(bucket.root);
       if (seenRootKeys.has(rootKey)) continue;
       seenRootKeys.add(rootKey);
-      result.set(id, implicitEntry(id, bucket.root, now, bucket.origin, bucket.visibility));
+      result.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
     }
     return result;
   }
 
   private async bucketRoots(): Promise<
-    Map<string, { readonly root: string; readonly origin?: Surface; readonly visibility?: readonly Surface[] }>
+    Map<string, { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly ClientKind[] }>
   > {
     const roots = new Map<
       string,
-      { readonly root: string; readonly origin?: Surface; readonly visibility?: readonly Surface[] }
+      { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly ClientKind[] }
     >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
-      if (roots.get(bucket)?.origin !== undefined) continue;
+      if (roots.get(bucket)?.clientKind !== undefined) continue;
       const root = [entry.projectRoot, entry.workDir].find(
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
       if (root === undefined) continue;
-      if (!roots.has(bucket) || entry.origin !== undefined) {
-        roots.set(bucket, { root, origin: entry.origin, visibility: entry.visibility });
+      if (!roots.has(bucket) || entry.clientKind !== undefined) {
+        roots.set(bucket, { root, clientKind: entry.clientKind, visibility: entry.visibility });
       }
     }
     return roots;
@@ -644,8 +644,8 @@ function implicitEntry(
   id: string,
   root: string,
   now: number,
-  origin?: Surface,
-  visibility?: readonly Surface[],
+  clientKind?: ClientKind,
+  visibility?: readonly ClientKind[],
 ): Project {
   return {
     id,
@@ -655,7 +655,7 @@ function implicitEntry(
     additionalDirs: [],
     createdAt: now,
     lastOpenedAt: now,
-    ...(origin !== undefined ? { origin } : {}),
+    ...(clientKind !== undefined ? { clientKind } : {}),
     ...(visibility !== undefined ? { visibility } : {}),
   };
 }

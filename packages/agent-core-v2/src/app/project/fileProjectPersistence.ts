@@ -18,7 +18,7 @@ import {
   StorageErrors,
 } from '#/persistence/interface/storage';
 import { watch } from '#human/utils/watch';
-import { parseSurface, parseVisibility } from '#/app/surface/surface';
+import { parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
 
 import type { Project } from './project';
 import {
@@ -112,10 +112,10 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
         merged['kind'] = ws.kind;
         merged['created_at'] = new Date(ws.createdAt).toISOString();
         merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
-        if (ws.origin !== undefined) {
-          merged['origin'] = ws.origin;
+        if (ws.clientKind !== undefined) {
+          merged['client_kind'] = ws.clientKind;
         } else {
-          delete merged['origin'];
+          delete merged['client_kind'];
         }
         if (ws.visibility !== undefined) {
           merged['visibility'] = [...ws.visibility];
@@ -275,7 +275,7 @@ function parseProjectsDocument(value: unknown): {
       additionalDirs: entry.additional_dirs ?? [],
       createdAt: parseTime(entry.created_at, now),
       lastOpenedAt: parseTime(entry.last_opened_at, now),
-      origin: parseSurface((rawEntry as Record<string, unknown>)['origin']),
+      clientKind: parseClientKind((rawEntry as Record<string, unknown>)['client_kind']),
       visibility: parseVisibility((rawEntry as Record<string, unknown>)['visibility']),
     });
   }

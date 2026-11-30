@@ -7,7 +7,7 @@ export const CHILD_SESSION_KIND_KEY = 'child_session_kind';
 
 export const CHILD_SESSION_KIND = 'child';
 
-import type { Surface } from '#/app/surface/surface';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 export interface SessionSummary {
   readonly id: string;
@@ -23,8 +23,8 @@ export interface SessionSummary {
   readonly archivedAt?: number;
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
-  readonly origin?: Surface;
-  readonly visibility?: readonly Surface[];
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly ClientKind[];
 }
 
 export interface SessionListQuery {

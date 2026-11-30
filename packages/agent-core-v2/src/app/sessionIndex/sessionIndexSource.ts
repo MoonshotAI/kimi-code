@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
-import { parseSurface, parseVisibility, type Surface } from '#/app/surface/surface';
+import { parseClientKind, parseVisibility, type ClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -168,8 +168,8 @@ export function buildSessionSummary(fields: {
   archivedAt?: number;
   custom?: Record<string, unknown>;
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
-  origin?: Surface;
-  visibility?: readonly Surface[];
+  clientKind?: ClientKind;
+  visibility?: readonly ClientKind[];
 }): SessionSummary {
   return {
     id: fields.id,
@@ -185,7 +185,7 @@ export function buildSessionSummary(fields: {
     archivedAt: fields.archivedAt,
     custom: fields.custom,
     lastTurnReason: fields.lastTurnReason,
-    origin: fields.origin,
+    clientKind: fields.clientKind,
     visibility: fields.visibility,
   };
 }
@@ -216,13 +216,13 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.archived === b.archived &&
     a.archivedAt === b.archivedAt &&
     a.lastTurnReason === b.lastTurnReason &&
-    a.origin === b.origin &&
+    a.clientKind === b.clientKind &&
     visibilityEquals(a.visibility, b.visibility) &&
     JSON.stringify(a.custom) === JSON.stringify(b.custom)
   );
 }
 
-function visibilityEquals(a: readonly Surface[] | undefined, b: readonly Surface[] | undefined): boolean {
+function visibilityEquals(a: readonly ClientKind[] | undefined, b: readonly ClientKind[] | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined || a.length !== b.length) return false;
   return a.every((surface, index) => surface === b[index]);
@@ -286,7 +286,7 @@ export async function readSessionSummary(
     archivedAt: meta['archivedAt'] === undefined ? undefined : parseTime(meta['archivedAt']),
     custom,
     lastTurnReason: parseTurnOutcome(meta['lastTurnReason']),
-    origin: parseSurface(meta['origin']),
+    clientKind: parseClientKind(meta['clientKind']),
     visibility: parseVisibility(meta['visibility']),
   });
 }

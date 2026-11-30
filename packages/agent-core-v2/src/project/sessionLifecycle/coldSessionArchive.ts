@@ -60,7 +60,7 @@ export async function setColdSessionArchived(
         archivedAt,
         custom: nextMeta.custom,
         lastTurnReason: nextMeta.lastTurnReason,
-        origin: nextMeta.origin,
+        clientKind: nextMeta.clientKind,
         visibility: nextMeta.visibility,
       }),
     );

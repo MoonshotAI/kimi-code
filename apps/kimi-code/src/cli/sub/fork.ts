@@ -122,7 +122,7 @@ function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): ForkDeps & {
     harness ??= createKimiHarness({
       homeDir: currentTelemetryBootstrap.homeDir,
       identity,
-      originSurface: 'cli',
+      clientKind: 'cli',
       telemetry: telemetryClient,
     });
     return harness;

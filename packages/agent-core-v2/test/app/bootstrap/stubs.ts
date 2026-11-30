@@ -38,7 +38,7 @@ export function stubBootstrap(
     configKey: 'config.toml',
     clientIdentity: stubClientIdentity,
     args: resolveHostArgs(args),
-    originSurface: args.originSurface,
+    clientKind: args.clientKind,
     sessionsDir: `${homeDir}/sessions`,
     blobsDir: `${homeDir}/blobs`,
     storeDir: `${homeDir}/store`,

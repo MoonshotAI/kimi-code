@@ -32,7 +32,7 @@ import {
   type ConfigDiagnostic,
   type Scope,
   type ScopeSeed,
-  type Surface,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDefaultHeaders,
@@ -135,7 +135,7 @@ export interface ServerStartOptions {
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
   readonly hostIdentity: ServerHostIdentity;
-  readonly originSurface?: Surface;
+  readonly clientKind?: ClientKind;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
   readonly serverVersion?: string;
@@ -244,7 +244,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
         experimentalProfile,
-        originSurface: opts.originSurface,
+        clientKind: opts.clientKind,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],

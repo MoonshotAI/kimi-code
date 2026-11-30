@@ -487,7 +487,7 @@ function resolveDeps(overrides: Partial<ProviderDeps> = {}): ResolvedProviderDep
     getHarness:
       overrides.getHarness ??
       (() => {
-        harness ??= createKimiHarness({ identity, originSurface: 'cli' });
+        harness ??= createKimiHarness({ identity, clientKind: 'cli' });
         return harness;
       }),
     stdout: overrides.stdout ?? process.stdout,

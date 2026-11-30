@@ -19,7 +19,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
   const harness = createKimiHarness({
     identity,
     uiMode: 'cli',
-    originSurface: 'cli',
+    clientKind: 'cli',
   });
   const controller = new AbortController();
   process.once('SIGINT', () => {

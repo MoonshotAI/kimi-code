@@ -19,4 +19,4 @@ export const stringDeltaSchema = z.object({
   changed: z.array(z.string()),
 });
 
-export const surfaceSchema = z.enum(['cli', 'vscode', 'acp', 'desktop']);
+export const clientKindSchema = z.enum(['cli', 'vscode', 'acp', 'desktop']);

@@ -1,4 +1,4 @@
-import type { HostUiCapability, ContentPart, Surface } from '@moonshot-ai/agent-core-v2';
+import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/agent-core-v2';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
@@ -33,7 +33,7 @@ export interface AgentEnvironmentBinding {
 }
 
 export type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
-export type { Surface } from '@moonshot-ai/agent-core-v2';
+export type { ClientKind } from '@moonshot-ai/agent-core-v2';
 
 export type SessionEnvironmentType = 'local' | 'ssh' | 'docker' | 'command';
 
@@ -337,7 +337,7 @@ export interface KimiHarnessOptions {
    * offer the dependent tool.
    */
   readonly uiCapabilities?: readonly HostUiCapability[];
-  readonly originSurface?: Surface;
+  readonly clientKind?: ClientKind;
   readonly telemetry?: TelemetryClient | undefined;
   readonly onOAuthRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   /**

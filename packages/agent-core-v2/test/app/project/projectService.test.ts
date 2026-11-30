@@ -40,7 +40,7 @@ import {
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
-import type { Surface } from '#/app/surface/surface';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
 import { stubHostEnvironment } from '../../stubs';
@@ -57,8 +57,8 @@ interface SessionIndexLine {
   readonly sessionDir: string;
   readonly workDir: string;
   readonly projectRoot?: string;
-  readonly origin?: Surface;
-  readonly visibility?: readonly Surface[];
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly ClientKind[];
 }
 
 class WriteFailingStorage extends FileStorageService {
@@ -134,7 +134,7 @@ describe('WorkspaceService (file-backed)', () => {
     hostFs: IHostFileSystem = new HostFileSystem(),
     storage?: IFileSystemStorageService,
     hostHome: string = osHome,
-    surface?: Surface,
+    surface?: ClientKind,
   ): IProjectService {
     const fileStorage = storage ?? new FileStorageService(homeDir);
     appendLogs = new AppendLogStore(fileStorage, noopLog);
@@ -143,7 +143,7 @@ describe('WorkspaceService (file-backed)', () => {
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IAppendLogStore, appendLogs),
       stubPair(ILogService, noopLog),
-      stubPair(IBootstrapService, stubBootstrap(homeDir, {}, surface === undefined ? {} : { originSurface: surface })),
+      stubPair(IBootstrapService, stubBootstrap(homeDir, {}, surface === undefined ? {} : { clientKind: surface })),
       stubPair(IHostFileSystem, hostFs),
       stubPair(
         IProjectLocalConfigService,
@@ -1573,7 +1573,7 @@ describe('implicit project resolution', () => {
     expect(await registry.acceptsWorkDir({ root: real(main) }, worktree)).toBe(true);
   });
 
-  it('writes and persists origin and visibility for newly created projects by surface', async () => {
+  it('writes and persists clientKind and visibility for newly created projects by client kind', async () => {
     const cliDir = join(homeDir, 'cli-proj');
     const cliImplicitDir = join(homeDir, 'cli-implicit');
     const desktopDir = join(homeDir, 'desktop-proj');
@@ -1583,32 +1583,32 @@ describe('implicit project resolution', () => {
     const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
     const managed = await cli.create({ root: cliDir });
     const implicit = await cli.resolveImplicit(cliImplicitDir);
-    expect(managed).toMatchObject({ kind: 'managed', origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(implicit).toMatchObject({ kind: 'implicit', origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
 
     currentHost?.dispose();
     const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
     const desktopProject = await desktopService.create({ root: desktopDir });
-    expect(desktopProject.origin).toBe('desktop');
+    expect(desktopProject.clientKind).toBe('desktop');
     expect(desktopProject.visibility).toBeUndefined();
 
     currentHost?.dispose();
     const unknownService = build();
     const unknownProject = await unknownService.create({ root: unknownDir });
-    expect(unknownProject.origin).toBeUndefined();
+    expect(unknownProject.clientKind).toBeUndefined();
     expect(unknownProject.visibility).toBeUndefined();
 
     const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
     expect(onDisk.schema_version).toBe(2);
-    expect(onDisk.projects[managed.id]).toMatchObject({ origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(onDisk.projects[implicit.id]).toMatchObject({ origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(onDisk.projects[desktopProject.id]).toMatchObject({ origin: 'desktop' });
+    expect(onDisk.projects[managed.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(onDisk.projects[implicit.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(onDisk.projects[desktopProject.id]).toMatchObject({ client_kind: 'desktop' });
     expect(onDisk.projects[desktopProject.id]).not.toHaveProperty('visibility');
-    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('origin');
+    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('client_kind');
     expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('visibility');
   });
 
-  it('does not overwrite or narrow tags when resolveImplicit reuses an existing project', async () => {
+  it('does not overwrite or narrow clientKind and visibility when resolveImplicit reuses an existing project', async () => {
     const legacyDir = join(homeDir, 'legacy');
     const cliDir = join(homeDir, 'cli-reuse');
     mkdirSync(legacyDir);
@@ -1620,19 +1620,19 @@ describe('implicit project resolution', () => {
     currentHost?.dispose();
     const cliService = build(new HostFileSystem(), undefined, osHome, 'cli');
     const reusedLegacy = await cliService.resolveImplicit(legacyDir);
-    expect(reusedLegacy.origin).toBeUndefined();
+    expect(reusedLegacy.clientKind).toBeUndefined();
     expect(reusedLegacy.visibility).toBeUndefined();
     const cliProject = await cliService.resolveImplicit(cliDir);
 
     currentHost?.dispose();
     const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
     const reusedCli = await desktopService.resolveImplicit(cliDir);
-    expect(reusedCli).toMatchObject({ origin: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
     expect(legacy.id).toBe(reusedLegacy.id);
     expect(cliProject.id).toBe(reusedCli.id);
   });
 
-  it('preserves origin and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
+  it('preserves clientKind and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
     const taggedDir = join(homeDir, 'tagged');
     const legacyDir = join(homeDir, 'legacy-index');
     const taggedId = encodeWorkDirKey(taggedDir);
@@ -1642,7 +1642,7 @@ describe('implicit project resolution', () => {
         sessionId: 's1',
         sessionDir: join(homeDir, 'sessions', taggedId, 's1'),
         workDir: taggedDir,
-        origin: 'vscode',
+        clientKind: 'vscode',
         visibility: ['cli', 'vscode', 'acp'],
       },
       {
@@ -1655,16 +1655,16 @@ describe('implicit project resolution', () => {
     const service = build();
     const list = await service.list();
     expect(list.find((ws) => ws.id === taggedId)).toMatchObject({
-      origin: 'vscode',
+      clientKind: 'vscode',
       visibility: ['cli', 'vscode', 'acp'],
     });
     const legacy = list.find((ws) => ws.id === legacyId);
-    expect(legacy?.origin).toBeUndefined();
+    expect(legacy?.clientKind).toBeUndefined();
     expect(legacy?.visibility).toBeUndefined();
 
     await service.delete(taggedId);
     const revived = await service.reviveImplicit(taggedId, taggedDir);
-    expect(revived).toMatchObject({ origin: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
+    expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
   });
 
   it('widenVisibility only adds surfaces and leaves unrestricted projects untouched', async () => {
