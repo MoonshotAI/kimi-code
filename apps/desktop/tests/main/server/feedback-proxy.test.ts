@@ -81,7 +81,7 @@ describe('createDesktopFeedbackProxyResolver', () => {
       kind: 'pac-dispatcher',
       chain: ['http://127.0.0.1:7890', 'http://127.0.0.1:7891', undefined],
     });
-    await expect(resolver('https://api.example.test/feedback/upload_url')).resolves.toBe(apiDispatcher);
+    await expect(resolver('https://api.example.test/feedback/attachments')).resolves.toBe(apiDispatcher);
 
     const storageDispatcher = await resolver('https://storage.example.test/part');
     expect(storageDispatcher).toEqual({

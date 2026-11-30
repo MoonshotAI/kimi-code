@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
+import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import { fetchSubmitFeedback, FileTokenStorage, OAuthUnauthorizedError, resolveKimiCodeOAuthRef, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-oauth';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
@@ -55,7 +58,7 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
   network.assertNoViolations();
 });
 
-it('wires feedbackProxy and export lock counters through upload telemetry and classifies presign timeouts', async ({ onTestFinished }) => {
+it('wires feedbackProxy and export lock counters through upload telemetry, keeps loopback bypass unproxied, and classifies presign timeouts', async ({ onTestFinished }) => {
   const kimi = await startKimiServices({ accessToken: token });
   onTestFinished(() => kimi.close());
   const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-proxy-'));
@@ -147,7 +150,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry and cl
   for (const dispatcher of seenDispatchers) expect(dispatcher).toBeDefined();
   expect(events.at(-1)).toMatchObject({
     emitter: 'server', attachment_kind: 'session', stage: 'complete', outcome: 'succeeded',
-    proxy_used: true, part_retries: 1, skipped_files: 2, lock_retries: 3,
+    proxy_used: false, part_retries: 1, skipped_files: 2, lock_retries: 3,
   });
 
   seenDispatchers.length = 0;
@@ -165,7 +168,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry and cl
   expect(seenDispatchers[0]).toBeDefined();
   expect(events.at(-1)).toMatchObject({
     emitter: 'server', attachment_kind: 'session', stage: 'presign', outcome: 'failed',
-    proxy_used: true, error_class: 'timeout', error_code: String(ErrorCode.INTERNAL_ERROR),
+    proxy_used: false, error_class: 'timeout', error_code: String(ErrorCode.INTERNAL_ERROR),
   });
   expect(JSON.stringify(events)).not.toContain('3128');
   kimi.verify();
@@ -515,7 +518,7 @@ default_model = "alternate"
     await feedback.upload(submitted.feedbackId, file);
     await feedback.upload(submitted.feedbackId, file);
 
-    expect(feedback.proxyUsed).toBe(true);
+    expect(feedback.proxyUsed).toBe(false);
     const storageDispatchers = seen.filter((entry) => entry.url.includes('/storage/')).map((entry) => entry.dispatcher);
     expect(storageDispatchers).toHaveLength(2);
     expect(storageDispatchers[0]).toBeDefined();
@@ -549,11 +552,95 @@ default_model = "alternate"
 
     await feedback.upload(submitted.feedbackId, file);
 
-    expect(feedback.proxyUsed).toBe(true);
+    expect(feedback.proxyUsed).toBe(false);
     expect(seenDispatchers.length).toBeGreaterThanOrEqual(3);
     for (const dispatcher of seenDispatchers) {
       expect(dispatcher).toBe(pacDispatcher);
     }
+    backend.verify();
+  });
+
+  it('reports proxy_used only when a proxy hop is actually selected over HTTP or the global env dispatcher', async ({ onTestFinished }) => {
+    const path = join(home, 'proxy-usage-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    onTestFinished(async () => { await backend.close(); });
+
+    const sockets = new Set<Socket>();
+    const track = (socket: Socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    };
+    onTestFinished(() => {
+      for (const socket of sockets) socket.destroy();
+    });
+    const authorities: string[] = [];
+    const proxy = createServer();
+    proxy.on('connection', track);
+    proxy.on('connect', (req, clientSocket, head) => {
+      const authority = req.url ?? '';
+      authorities.push(authority);
+      const split = authority.lastIndexOf(':');
+      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
+        track(upstream);
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head.length > 0) upstream.write(head);
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => upstream.destroy());
+    });
+    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
+    onTestFinished(async () => { await new Promise<void>((resolve) => { proxy.close(() => resolve()); }); });
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+
+    const deadServer = createNetServer();
+    await new Promise<void>((resolve) => { deadServer.listen(0, '127.0.0.1', () => resolve()); });
+    const deadPort = (deadServer.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => { deadServer.close(() => resolve()); });
+
+    const backendPort = Number(new URL(backend.baseUrl).port);
+    const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
+    const submitBody = { content: 'proxy usage', version: '1.0.0', os: 'darwin', model: null };
+
+    const directFallback = createPacProxyDispatcher([`http://127.0.0.1:${deadPort}`, undefined], { noProxy: '' });
+    onTestFinished(async () => { await directFallback?.close(); });
+    const directGateway = new FeedbackGateway(feedbackEndpoint, token, async () => directFallback);
+    const directCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(directCreated.kind === 'ok');
+    await directGateway.update(directCreated.feedbackId, { kind: 'cancel' });
+    expect(directGateway.proxyUsed).toBe(false);
+    expect(authorities).toEqual([]);
+
+    const loopbackBypass = createPacProxyDispatcher([proxyUrl]);
+    onTestFinished(async () => { await loopbackBypass?.close(); });
+    const bypassGateway = new FeedbackGateway(feedbackEndpoint, token, async () => loopbackBypass);
+    const bypassCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(bypassCreated.kind === 'ok');
+    await bypassGateway.update(bypassCreated.feedbackId, { kind: 'cancel' });
+    expect(bypassGateway.proxyUsed).toBe(false);
+    expect(authorities).toEqual([]);
+
+    const envGateway = new FeedbackGateway(feedbackEndpoint, token, undefined, true);
+    const envCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(envCreated.kind === 'ok');
+    await envGateway.update(envCreated.feedbackId, { kind: 'cancel' });
+    expect(envGateway.proxyUsed).toBe(false);
+    expect(authorities).toEqual([]);
+
+    const proxied = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
+    onTestFinished(async () => { await proxied?.close(); });
+    const proxiedGateway = new FeedbackGateway(feedbackEndpoint, token, async () => proxied);
+    expect(proxiedGateway.proxyUsed).toBe(false);
+
+    const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
+    assert(submitted.kind === 'ok');
+    await expect(proxiedGateway.upload(submitted.feedbackId, file)).resolves.toBe(1);
+    expect(proxiedGateway.proxyUsed).toBe(true);
+    expect(authorities.length).toBeGreaterThanOrEqual(1);
+    expect(authorities.every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
     backend.verify();
   });
 

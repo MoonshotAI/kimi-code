@@ -16,6 +16,8 @@ import {
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 import {
   createProxyDispatcher,
+  hasDispatcherUsedProxy,
+  hasGlobalProxyBeenUsed,
   isProxyConfigured,
 } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
@@ -167,19 +169,24 @@ export async function openFeedbackGateway(core: Scope, resolveProxy?: FeedbackPr
 
 export class FeedbackGateway {
   private readonly dispatchers = new Map<string, ReturnType<typeof createProxyDispatcher>>();
-  private proxyUsedValue: boolean;
+  private readonly resolvedDispatchers = new Set<FeedbackProxyDispatcher>();
+  private proxyUsedValue = false;
   private partRetriesValue = 0;
 
   constructor(
     private readonly url: URL,
     private readonly token: string,
     private readonly resolveProxy?: FeedbackProxyResolver,
-    envProxy = false,
-  ) {
-    this.proxyUsedValue = envProxy;
-  }
+    private readonly envProxy = false,
+  ) {}
 
   get proxyUsed(): boolean {
+    if (!this.proxyUsedValue) {
+      const usedResolvedProxy = [...this.resolvedDispatchers].some((dispatcher) => hasDispatcherUsedProxy(dispatcher));
+      if (usedResolvedProxy || (this.envProxy && hasGlobalProxyBeenUsed())) {
+        this.proxyUsedValue = true;
+      }
+    }
     return this.proxyUsedValue;
   }
 
@@ -192,14 +199,14 @@ export class FeedbackGateway {
     const proxy = await this.resolveProxy(target);
     if (proxy === undefined) return undefined;
     if (typeof proxy !== 'string') {
-      this.proxyUsedValue = true;
+      this.resolvedDispatchers.add(proxy);
       return proxy;
     }
     if (!this.dispatchers.has(proxy)) {
       this.dispatchers.set(proxy, createProxyDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy }));
     }
     const dispatcher = this.dispatchers.get(proxy);
-    if (dispatcher !== undefined) this.proxyUsedValue = true;
+    if (dispatcher !== undefined) this.resolvedDispatchers.add(dispatcher);
     return dispatcher;
   }
 

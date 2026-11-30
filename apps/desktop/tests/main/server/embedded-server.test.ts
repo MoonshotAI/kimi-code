@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { createServer } from 'node:http';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const {
@@ -165,7 +167,46 @@ describe('startDesktopServer', () => {
   });
 
   it('uses the Electron system proxy resolver for feedback only when no env proxy is installed', async () => {
+    const sockets = new Set<Socket>();
+    const track = (socket: Socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    };
+    onTestFinished(() => {
+      for (const socket of sockets) socket.destroy();
+    });
+    const target = createServer((req, res) => {
+      res.setHeader('connection', 'close');
+      res.end(`proxied:${req.url ?? ''}`);
+    });
+    target.on('connection', track);
+    await new Promise<void>((resolve) => { target.listen(0, '127.0.0.1', () => resolve()); });
+    onTestFinished(async () => { await new Promise<void>((resolve) => { target.close(() => resolve()); }); });
+    const targetPort = (target.address() as AddressInfo).port;
+
+    const authorities: string[] = [];
+    const proxy = createServer();
+    proxy.on('connection', track);
+    proxy.on('connect', (req, clientSocket, head) => {
+      const authority = req.url ?? '';
+      authorities.push(authority);
+      const split = authority.lastIndexOf(':');
+      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
+        track(upstream);
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head.length > 0) upstream.write(head);
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => upstream.destroy());
+    });
+    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
+    onTestFinished(async () => { await new Promise<void>((resolve) => { proxy.close(() => resolve()); }); });
+    const proxyPort = (proxy.address() as AddressInfo).port;
+
     installProxyMock.mockReturnValue(false);
+    resolveProxyMock.mockResolvedValue(`PROXY 127.0.0.1:${proxyPort}; DIRECT`);
     startServerMock.mockResolvedValue({
       host: '127.0.0.1',
       port: 54321,
@@ -177,8 +218,15 @@ describe('startDesktopServer', () => {
 
     const feedbackProxy = startServerMock.mock.calls[0]![0].feedbackProxy;
     expect(typeof feedbackProxy).toBe('function');
-    await expect(feedbackProxy('https://api.example.test/feedback')).resolves.toBe('http://127.0.0.1:7890');
+    const dispatcher = await feedbackProxy('https://api.example.test/feedback');
     expect(resolveProxyMock).toHaveBeenCalledWith('https://api.example.test/feedback');
+    expect(dispatcher).toBeDefined();
+    expect(typeof dispatcher?.dispatch).toBe('function');
+    onTestFinished(async () => { await dispatcher?.close(); });
+
+    const res = await fetch(`http://api.example.test:${targetPort}/feedback`, { dispatcher } as RequestInit);
+    await expect(res.text()).resolves.toBe('proxied:/feedback');
+    expect(authorities).toEqual([`api.example.test:${targetPort}`]);
   });
 
   it('does not pass a feedback proxy resolver when an env proxy dispatcher is installed', async () => {

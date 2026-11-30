@@ -1,11 +1,14 @@
 import { createServer, type Server } from 'node:http';
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 
+import { getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createPacProxyDispatcher,
   createProxyDispatcher,
+  hasDispatcherUsedProxy,
+  hasGlobalProxyBeenUsed,
   installGlobalProxyDispatcher,
   isProxyConfigured,
   makeNoProxyMatcher,
@@ -171,11 +174,11 @@ describe('createPacProxyDispatcher', () => {
     return server;
   }
 
-  async function listen(server: Server): Promise<number> {
+  async function listen(server: Server, port = 0): Promise<number> {
     track(server);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => resolve());
+      server.listen(port, '127.0.0.1', () => resolve());
     });
     return (server.address() as AddressInfo).port;
   }
@@ -201,6 +204,7 @@ describe('createPacProxyDispatcher', () => {
 
   async function startConnectProxy(
     statusLine = 'HTTP/1.1 200 Connection Established\r\n\r\n',
+    options: { port?: number; forwardHost?: string } = {},
   ): Promise<{ port: number; authorities: string[] }> {
     const authorities: string[] = [];
     const server = createServer();
@@ -212,7 +216,7 @@ describe('createPacProxyDispatcher', () => {
         return;
       }
       const split = authority.lastIndexOf(':');
-      const target = connect(Number(authority.slice(split + 1)), authority.slice(0, split), () => {
+      const target = connect(Number(authority.slice(split + 1)), options.forwardHost ?? authority.slice(0, split), () => {
         clientSocket.write(statusLine);
         if (head.length > 0) target.write(head);
         clientSocket.pipe(target);
@@ -221,7 +225,7 @@ describe('createPacProxyDispatcher', () => {
       target.on('error', () => clientSocket.destroy());
       clientSocket.on('error', () => target.destroy());
     });
-    return { port: await listen(server), authorities };
+    return { port: await listen(server, options.port), authorities };
   }
 
   async function startSilentProxy(): Promise<{ port: number; connections: () => number }> {
@@ -365,5 +369,84 @@ describe('createPacProxyDispatcher', () => {
     await expect(fetchText(`http://127.0.0.1:${target.port}/socks`, dispatcher)).resolves.toBe('pac-ok');
     expect(socks.destinations).toEqual([target.port]);
     expect(target.paths).toEqual(['/socks']);
+  });
+
+  it('retries a recovered primary proxy after falling back to DIRECT', async () => {
+    const target = await startTarget();
+    const primaryPort = await closedPort();
+    const dispatcher = createPacProxyDispatcher(
+      [`http://127.0.0.1:${primaryPort}`, undefined],
+      { noProxy: '' },
+    );
+    closers.push(async () => { await dispatcher?.close(); });
+
+    await expect(fetchText(`http://127.0.0.1:${target.port}/direct-first`, dispatcher)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(dispatcher)).toBe(false);
+
+    const recovered = await startConnectProxy(undefined, { port: primaryPort });
+    await expect(fetchText(`http://127.0.0.1:${target.port}/proxied-second`, dispatcher)).resolves.toBe('pac-ok');
+    expect(recovered.authorities).toEqual([`127.0.0.1:${target.port}`]);
+    expect(target.paths).toEqual(['/direct-first', '/proxied-second']);
+    expect(hasDispatcherUsedProxy(dispatcher)).toBe(true);
+  });
+
+  it('records proxy usage only for proxied hops, not DIRECT fallbacks or NO_PROXY bypasses', async () => {
+    const target = await startTarget();
+    const deadPort = await closedPort();
+    const proxy = await startConnectProxy(undefined, { forwardHost: '127.0.0.1' });
+    const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+
+    const pacDirect = createPacProxyDispatcher([`http://127.0.0.1:${deadPort}`, undefined], { noProxy: '' });
+    closers.push(async () => { await pacDirect?.close(); });
+    await expect(fetchText(`http://127.0.0.1:${target.port}/pac-direct`, pacDirect)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(pacDirect)).toBe(false);
+
+    const pacBypass = createPacProxyDispatcher([proxyUrl]);
+    closers.push(async () => { await pacBypass?.close(); });
+    await expect(fetchText(`http://127.0.0.1:${target.port}/pac-bypass`, pacBypass)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(pacBypass)).toBe(false);
+
+    const envBypass = createProxyDispatcher({ HTTP_PROXY: proxyUrl, NO_PROXY: '*' });
+    closers.push(async () => { await envBypass?.close(); });
+    await expect(fetchText(`http://127.0.0.1:${target.port}/env-wildcard`, envBypass)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(envBypass)).toBe(false);
+
+    const envLoopback = createProxyDispatcher({ HTTP_PROXY: proxyUrl });
+    closers.push(async () => { await envLoopback?.close(); });
+    await expect(fetchText(`http://127.0.0.1:${target.port}/env-loopback`, envLoopback)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(envLoopback)).toBe(false);
+    expect(proxy.authorities).toEqual([]);
+
+    const envProxied = createProxyDispatcher({ HTTP_PROXY: proxyUrl });
+    closers.push(async () => { await envProxied?.close(); });
+    await expect(fetchText(`http://env-proxy.invalid:${target.port}/env-proxied`, envProxied)).resolves.toBe('pac-ok');
+    expect(hasDispatcherUsedProxy(envProxied)).toBe(true);
+    expect(proxy.authorities).toEqual([`env-proxy.invalid:${target.port}`]);
+  });
+
+  it('tracks global env proxy usage only when NO_PROXY does not bypass the proxy', async () => {
+    const target = await startTarget();
+    const proxy = await startConnectProxy(undefined, { forwardHost: '127.0.0.1' });
+    const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+    const previous = getGlobalDispatcher();
+
+    try {
+      expect(installGlobalProxyDispatcher({ HTTP_PROXY: proxyUrl, NO_PROXY: '*' })).toBe(true);
+      expect(hasGlobalProxyBeenUsed()).toBe(false);
+      const bypassed = await fetch(`http://127.0.0.1:${target.port}/global-bypass`);
+      expect(await bypassed.text()).toBe('pac-ok');
+      expect(hasGlobalProxyBeenUsed()).toBe(false);
+      expect(proxy.authorities).toEqual([]);
+      await getGlobalDispatcher().close();
+
+      expect(installGlobalProxyDispatcher({ HTTP_PROXY: proxyUrl })).toBe(true);
+      const proxied = await fetch(`http://global-proxy.invalid:${target.port}/global-proxied`);
+      expect(await proxied.text()).toBe('pac-ok');
+      expect(hasGlobalProxyBeenUsed()).toBe(true);
+      expect(proxy.authorities).toEqual([`global-proxy.invalid:${target.port}`]);
+      await getGlobalDispatcher().close();
+    } finally {
+      setGlobalDispatcher(previous);
+    }
   });
 });

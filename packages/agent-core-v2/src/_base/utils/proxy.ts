@@ -5,6 +5,7 @@ import {
   Client,
   type Dispatcher,
   EnvHttpProxyAgent,
+  getGlobalDispatcher,
   setGlobalDispatcher as undiciSetGlobalDispatcher,
 } from 'undici';
 import { SocksClient } from 'socks';
@@ -147,8 +148,41 @@ export interface ProxyAgentFactories {
   readonly makeSocksAgent: (options: { proxy: SocksProxyConfig; noProxy: string }) => Dispatcher;
 }
 
-const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy, httpsProxy, noProxy }) =>
-  new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+const proxyUsedDispatchers = new WeakSet<Dispatcher>();
+
+function markProxyUsed(dispatcher: Dispatcher): void {
+  proxyUsedDispatchers.add(dispatcher);
+}
+
+export function hasDispatcherUsedProxy(dispatcher: Dispatcher | undefined): boolean {
+  return dispatcher !== undefined && proxyUsedDispatchers.has(dispatcher);
+}
+
+export function hasGlobalProxyBeenUsed(): boolean {
+  return hasDispatcherUsedProxy(getGlobalDispatcher());
+}
+
+function bypassOrigin(
+  bypass: (host: string, port?: number | string) => boolean,
+  origin: string | URL,
+): boolean {
+  const url = new URL(origin);
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  return bypass(url.hostname, port);
+}
+
+const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy, httpsProxy, noProxy }) => {
+  const agent = new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+  const bypass = makeNoProxyMatcher(noProxy);
+  const dispatch = agent.dispatch.bind(agent);
+  agent.dispatch = (options, handler) => {
+    if (options.origin !== undefined && !bypassOrigin(bypass, options.origin)) {
+      markProxyUsed(agent);
+    }
+    return dispatch(options, handler);
+  };
+  return agent;
+};
 
 const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, noProxy }) => {
   const directConnect = buildConnector({});
@@ -167,6 +201,7 @@ const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, n
           command: 'connect',
           destination: { host: options.hostname, port },
         });
+        markProxyUsed(agent);
         if (isTls) {
           directConnect({ ...options, httpSocket: socket } as Parameters<typeof directConnect>[0], callback);
         } else {
@@ -178,7 +213,8 @@ const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, n
       }
     })();
   };
-  return new Agent({ connect });
+  const agent = new Agent({ connect });
+  return agent;
 };
 
 export function createProxyDispatcher(
@@ -259,8 +295,15 @@ export function createPacProxyDispatcher(
           continue;
         }
         const finish = (error: Error | null, socket: Socket | null): void => {
-          if (error === null && socket !== null) preferredIndex = index;
-          callback(error, socket);
+          if (error !== null || socket === null) {
+            callback(error ?? new Error('PAC proxy connection failed'), null);
+            return;
+          }
+          if (candidates[index] !== undefined) {
+            preferredIndex = index;
+            markProxyUsed(agent);
+          }
+          callback(null, socket);
         };
         if (connectOptions.protocol !== 'https:') {
           transport.setNoDelay(true);
@@ -281,7 +324,8 @@ export function createPacProxyDispatcher(
     })();
   };
 
-  return new Agent({ connect });
+  const agent = new Agent({ connect });
+  return agent;
 }
 
 function openDirectTransport(directConnect: buildConnector.connector): ProxyTransportOpener {
@@ -308,7 +352,6 @@ function openProxyTransport(proxy: string, timeout: number): ProxyTransportOpene
     };
   }
   const proxyUrl = new URL(proxy);
-  const proxyHostname = proxyUrl.hostname.replaceAll(/^\[|\]$/g, '');
   const proxyConnect = buildConnector({ timeout });
   return async (options, targetPort) => {
     const host = options.hostname.includes(':') ? `[${options.hostname}]` : options.hostname;
@@ -320,10 +363,9 @@ function openProxyTransport(proxy: string, timeout: number): ProxyTransportOpene
     });
     try {
       const { socket, statusCode } = await client.connect({
-        port: targetPort,
         path: authority,
         headers: { host: authority, 'proxy-connection': 'keep-alive' },
-        servername: proxyHostname,
+        signal: AbortSignal.timeout(timeout),
       });
       if (statusCode !== 200) {
         socket.on('error', () => {}).destroy();
