@@ -28,6 +28,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'notify-user': ['on', 'off'],
   'prompt-prediction': ['on', 'off'],
   tower: ['on', 'off'],
+  'wait-for': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -53,6 +54,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'notify-user': ['enabled', false],
   'prompt-prediction': ['true', 0],
   tower: ['yes', 1],
+  'wait-for': ['yes', true],
   'browser-tab-title': ['custom', ''],
 };
 
