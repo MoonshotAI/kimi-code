@@ -180,7 +180,7 @@ describe('toolResultToAcpContent', () => {
       toolCallId: 'c2',
       output: [
         { type: 'text', text: 'Screenshot captured' },
-        { type: 'image_url', imageUrl: { url: `data:IMAGE/PNG;base64,${pngBase64}` } },
+        { type: 'image_url', imageUrl: { url: `data:IMAGE/PNG;charset=utf-8;base64,${pngBase64}` } },
         { type: 'image_url', imageUrl: { url: 'https://example.com/pic.png' } },
         { type: 'audio_url', audioUrl: { url: 'data:audio/wav;base64,AA==' } },
         { type: 'text', text: '' },
@@ -217,5 +217,16 @@ describe('toolResultToAcpContent', () => {
         isError: false,
       }),
     ).toEqual([{ type: 'content', content: { type: 'text', text: '[1,2,3]' } }]);
+
+    expect(
+      toolResultToAcpContent({
+        type: 'tool.result',
+        origin: 'loop',
+        turnId: 1,
+        toolCallId: 'c5',
+        output: [{ type: 'result', value: 'ok' }],
+        isError: false,
+      }),
+    ).toEqual([{ type: 'content', content: { type: 'text', text: '[{"type":"result","value":"ok"}]' } }]);
   });
 });
