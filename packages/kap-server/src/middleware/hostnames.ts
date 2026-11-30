@@ -72,7 +72,11 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (h.endsWith('.localhost')) {
     return true;
   }
-  if (net.isIP(h) !== 0) {
+  if (h.startsWith('[') && h.endsWith(']')) {
+    if (net.isIPv6(h.slice(1, -1))) {
+      return true;
+    }
+  } else if (net.isIP(h) !== 0) {
     return true;
   }
   if (opts.boundHost !== undefined && h === stripPort(opts.boundHost)) {
