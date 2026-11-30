@@ -571,6 +571,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     const fontScale = expectation.fontScale ?? 'normal';
     const maxWidth = expectation.maxWidth ?? FONT_SCALE_LABELS[fontScale].cap;
+    const originalMode = expectation.includeChinese ? await this.checkedPermissionModeIndex(verb) : undefined;
     let locale: 'en' | 'zh' = 'en';
     try {
       if (fontScale !== 'normal') await this.setUiFontScale(verb, fontScale, locale);
@@ -586,22 +587,57 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.setUiLanguage(verb, 'zh');
       locale = 'zh';
       try {
-        for (let index = 0; index < 3; index += 1) {
-          await this.checkPermissionMenuGeometry(verb, maxWidth, { singleLineHeight, selectIndex: index, ...(fontScale === 'normal' ? {} : { minWidth: 417 }) });
+        for (let selectedIndex = 0; selectedIndex < 3; selectedIndex += 1) {
+          await this.selectPermissionMenuOption(verb, selectedIndex);
+          await this.checkPermissionMenuGeometry(verb, maxWidth, {
+            singleLineHeight,
+            selectedIndex,
+            ...(fontScale === 'normal' ? {} : { minWidth: 417 }),
+          });
         }
       } finally {
         await this.setUiLanguage(verb, 'en');
         locale = 'en';
       }
     } finally {
+      if (originalMode !== undefined && !this.page.isClosed()) {
+        await this.selectPermissionMenuOption(verb, originalMode).catch(() => undefined);
+      }
       if (fontScale !== 'normal') await this.setUiFontScale(verb, 'normal', locale);
     }
+  }
+
+  private async checkedPermissionModeIndex(verb: string): Promise<number> {
+    const pill = this.page.locator('.perm-pill').first();
+    await this.press(verb, 'the permission mode button', pill);
+    const menuPage = await this.menus();
+    const menu = menuPage.locator('.browser-overlay-menu.is-presented, .perm-dropdown').first();
+    await this.wait('the permission menu to open', async () => ((await menu.isVisible()) ? true : undefined));
+    const rows = menu.locator('.overlay-menu-row, .pd-row');
+    const count = await rows.count();
+    let checked = -1;
+    for (let index = 0; index < count; index += 1) {
+      if ((await rows.nth(index).getAttribute('aria-checked')) === 'true') checked = index;
+    }
+    await this.press(verb, 'the permission mode button to close the menu', pill);
+    await this.wait('the permission menu to close', async () => (!(await menu.isVisible()) ? true : undefined));
+    return checked >= 0 ? checked : 0;
+  }
+
+  private async selectPermissionMenuOption(verb: string, selectIndex: number): Promise<void> {
+    const pill = this.page.locator('.perm-pill').first();
+    await this.press(verb, 'the permission mode button', pill);
+    const menuPage = await this.menus();
+    const menu = menuPage.locator('.browser-overlay-menu.is-presented, .perm-dropdown').first();
+    await this.wait('the permission menu to open', async () => ((await menu.isVisible()) ? true : undefined));
+    await this.press(verb, `permission option ${selectIndex + 1}`, menu.locator('.overlay-menu-row, .pd-row').nth(selectIndex));
+    await this.wait('the permission menu to close after choosing an option', async () => (!(await menu.isVisible()) ? true : undefined));
   }
 
   private async checkPermissionMenuGeometry(
     verb: string,
     maxWidth: number,
-    options: { readonly minWidth?: number; readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectIndex?: number } = {},
+    options: { readonly minWidth?: number; readonly requireWrapping?: boolean; readonly singleLineHeight?: number; readonly selectedIndex?: number } = {},
   ): Promise<number> {
     const pill = this.page.locator('.perm-pill').first();
     await this.press(verb, 'the permission mode button', pill);
@@ -628,6 +664,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       stablePolls = reading === previous ? stablePolls + 1 : 1;
       previous = reading;
       if (stablePolls < 4) return undefined;
+      if (options.selectedIndex !== undefined) {
+        const selectedRow = menu.locator('.overlay-menu-row, .pd-row').nth(options.selectedIndex);
+        if ((await selectedRow.getAttribute('aria-checked')) !== 'true') {
+          return { problem: `${verb} expected permission option ${options.selectedIndex + 1} to be selected before measuring (${reading}).` };
+        }
+      }
       const viewportWidth = (samePage ? this.page.viewportSize()?.width : menuPage.viewportSize()?.width) ?? Number.POSITIVE_INFINITY;
       if (menuBox.width > maxWidth) {
         return { problem: `${verb} expected the permission menu width <= ${maxWidth}px, got ${menuBox.width}px (${reading}).` };
@@ -661,12 +703,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (problem !== null || firstHeight === undefined) {
       await pill.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       throw new Error(problem ?? `${verb} found no description height.`);
-    }
-    if (options.selectIndex !== undefined) {
-      const rows = menu.locator('.overlay-menu-row, .pd-row');
-      await this.press(verb, `permission option ${options.selectIndex + 1}`, rows.nth(options.selectIndex));
-      await this.wait('the permission menu to close after choosing an option', async () => (!(await menu.isVisible()) ? true : undefined));
-      return firstHeight;
     }
     await this.press(verb, 'the permission mode button to close the menu', pill);
     await this.wait('the permission menu to close', async () => (!(await menu.isVisible()) ? true : undefined));

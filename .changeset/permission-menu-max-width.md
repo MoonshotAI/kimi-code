@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Wrap long permission mode descriptions within a 416px menu width while keeping Chinese descriptions on a single line.
+Cap the composer permission mode menu at 416px at the default text size, scaling with larger UI font sizes, so long descriptions wrap cleanly and Chinese descriptions stay on a single line.
