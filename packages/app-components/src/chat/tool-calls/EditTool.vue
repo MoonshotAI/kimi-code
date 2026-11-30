@@ -16,7 +16,7 @@ import { useToolCard, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-const { panelApi, status, kind } = useToolCard(props);
+const { panelApi, status, kind } = useToolCard(props, t);
 const isWrite = computed(() => kind.value === 'write');
 
 const path = computed(() => argFilePath(parseArgRecord(props.tool.arg)) ?? '');
