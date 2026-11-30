@@ -191,9 +191,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const bodyText = document.body.textContent ?? '';
     expect(bodyText).toContain('Beta 功能');
-    expect(bodyText).toContain('即将推出的新功能，可能不稳定，建议了解后按需开启');
+    expect(bodyText).toContain('即将推出的新功能，可能不稳定');
     expect(bodyText).toContain('实验性功能');
-    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定，建议了解后按需开启');
+    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
     expect(bodyText).not.toContain('抢先体验');
     expect(bodyText).not.toContain('先锋探索');
     expect(bodyText).toContain('重启 Kimi Code 后生效');
@@ -577,11 +577,9 @@ describe('SettingsDialog Lab Beta master switch', () => {
   it('renders English risk hints and confirmation copy', async () => {
     const { masterSwitch } = await mountBetaLab({ locale: 'en' });
 
+    expect(document.body.textContent).toContain('Upcoming features that may be unstable');
     expect(document.body.textContent).toContain(
-      'Upcoming features that may be unstable — review and enable as needed',
-    );
-    expect(document.body.textContent).toContain(
-      'Agent explorations — still evolving and may be unstable, review and enable as needed',
+      'Agent explorations — still evolving and may be unstable',
     );
 
     masterSwitch().click();

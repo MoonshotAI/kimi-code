@@ -79,9 +79,9 @@ export default {
   },
   lab: {
     betaGroup: 'Beta',
-    betaGroupHint: 'Upcoming features that may be unstable — review and enable as needed',
+    betaGroupHint: 'Upcoming features that may be unstable',
     experimentalGroup: 'Experimental',
-    experimentalGroupHint: 'Agent explorations — still evolving and may be unstable, review and enable as needed',
+    experimentalGroupHint: 'Agent explorations — still evolving and may be unstable',
     enableAll: 'All',
     enableAllBeta: 'Enable all Beta features',
     enableAllBetaConfirmTitle: 'Enable all Beta features',
