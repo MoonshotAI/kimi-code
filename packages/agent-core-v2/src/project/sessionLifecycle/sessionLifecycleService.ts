@@ -979,8 +979,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           sessionId,
           sessionDir,
           workDir,
-          ...(clientKind !== undefined ? { clientKind } : {}),
-          ...(visibility !== undefined ? { visibility } : {}),
+          clientKind,
+          visibility,
         },
         this.projectContext.meta.root,
       ),
@@ -1370,8 +1370,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
         lastTurnReason: turnSlice === undefined ? sourceMeta?.lastTurnReason : turnSlice.lastTurnReason,
-        ...(clientKind !== undefined ? { clientKind } : {}),
-        ...(visibility !== undefined ? { visibility } : {}),
+        clientKind,
+        visibility,
       };
       await this.docs.set(
         sessionScopeOf(this.handlerScope, targetId),

@@ -306,8 +306,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
-      ...(clientKind !== undefined ? { clientKind } : {}),
-      ...(visibility !== undefined ? { visibility } : {}),
+      clientKind,
+      visibility,
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));

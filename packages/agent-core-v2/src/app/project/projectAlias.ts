@@ -246,8 +246,8 @@ export function parseSessionIndexLine(line: string): SessionIndexLine | undefine
       sessionDir: entry.sessionDir,
       workDir: entry.workDir,
       ...(typeof entry.projectRoot === 'string' ? { projectRoot: entry.projectRoot } : {}),
-      ...(clientKind !== undefined ? { clientKind } : {}),
-      ...(visibility !== undefined ? { visibility } : {}),
+      clientKind,
+      visibility,
     };
   } catch {
     return undefined;

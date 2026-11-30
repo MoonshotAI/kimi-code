@@ -217,8 +217,8 @@ export class ProjectService implements IProjectService {
           additionalDirs,
           createdAt: now,
           lastOpenedAt: now,
-          ...(clientKind !== undefined ? { clientKind } : {}),
-          ...(visibility !== undefined ? { visibility } : {}),
+          clientKind,
+          visibility,
         };
         const idempotencyKeys = { ...catalog.idempotencyKeys };
         if (input.idempotencyKey !== undefined) idempotencyKeys[input.idempotencyKey] = ws.id;
@@ -655,8 +655,8 @@ function implicitEntry(
     additionalDirs: [],
     createdAt: now,
     lastOpenedAt: now,
-    ...(clientKind !== undefined ? { clientKind } : {}),
-    ...(visibility !== undefined ? { visibility } : {}),
+    clientKind,
+    visibility,
   };
 }
 
