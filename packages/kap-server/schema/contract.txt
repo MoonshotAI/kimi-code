@@ -1053,6 +1053,7 @@ GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.ex
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break.prev_cache_read: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break.reason: enum "history_rewritten"|"model_changed"|"system_changed"|"tools_changed"|"ttl_or_provider"
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].cache_break: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].epoch: integer maximum=9007199254740991 exclusiveMinimum=true
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].error: shape 5419c789 optional
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].finish_reason: string nullable optional
 GET /api/v1/sessions/{session_id}/context/exchanges response 200<code=0>.data.exchanges[].finished_at: integer minimum=0 maximum=9007199254740991 optional
@@ -1115,7 +1116,7 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[].turn_id: integer minimum=0 maximum=9007199254740991 optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.commands[]: object closed
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.added_items: array
-GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.added_items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.added_items[]: shape acccb10b
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.current_input_tokens: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.net_delta_tokens: integer minimum=-9007199254740991 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.prefix_intact: boolean
@@ -1124,7 +1125,7 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_output_tokens: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.previous_seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.removed_items: array
-GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.removed_items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.removed_items[]: shape acccb10b
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed.after_tokens: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed.before_tokens: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.delta.system_changed: object nullable closed
@@ -1148,6 +1149,7 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break.prev_cache_read: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break.reason: enum "history_rewritten"|"model_changed"|"system_changed"|"tools_changed"|"ttl_or_provider"
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.cache_break: object closed optional
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.epoch: integer maximum=9007199254740991 exclusiveMinimum=true
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.error: shape 5419c789 optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.finish_reason: string nullable optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.exchange.finished_at: integer minimum=0 maximum=9007199254740991 optional
@@ -1202,7 +1204,7 @@ GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<c
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http.url: string optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.http: object closed optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items: array
-GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items[]: shape 4f24848e
+GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.items[]: shape acccb10b
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.assistant_message: any optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.error: shape 5419c789 optional
 GET /api/v1/sessions/{session_id}/context/exchanges/{exchange_id} response 200<code=0>.data.response_meta.finish_reason: string nullable optional
@@ -4957,26 +4959,6 @@ shape 4c937256.data: enum null nullable
 shape 4c937256.details: any optional
 shape 4c937256.msg: string
 shape 4c937256.request_id: string
-shape 4f24848e.entered_exchange_id: string optional
-shape 4f24848e.entered_seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
-shape 4f24848e.entered_step: integer minimum=0 maximum=9007199254740991 optional
-shape 4f24848e.entered_turn_id: integer minimum=0 maximum=9007199254740991 optional
-shape 4f24848e.has_media: boolean
-shape 4f24848e.hash: string minLength=1
-shape 4f24848e.id: string minLength=1
-shape 4f24848e.is_error: boolean optional
-shape 4f24848e.line_count: integer minimum=0 maximum=9007199254740991 optional
-shape 4f24848e.model: string optional
-shape 4f24848e.name: string optional
-shape 4f24848e.parts: array
-shape 4f24848e.parts[]: shape 1a16c7da
-shape 4f24848e.preview: string
-shape 4f24848e.role: string minLength=1
-shape 4f24848e.segment: enum "reply"|"thinking"|"tool_call" optional
-shape 4f24848e.subtitle: string optional
-shape 4f24848e.title: string
-shape 4f24848e.tokens: integer minimum=0 maximum=9007199254740991
-shape 4f24848e.tool_meta: shape 40d39d32 optional
 shape 5419c789.kind: string optional
 shape 5419c789.message: string
 shape 5419c789.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
@@ -5196,6 +5178,26 @@ shape aca164b0.executor: enum "kaos"|"local" optional
 shape aca164b0.startup_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape aca164b0.tool_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape aca164b0.transport: enum "stdio"
+shape acccb10b.carried: boolean optional
+shape acccb10b.entered_exchange_id: string optional
+shape acccb10b.entered_seq: integer maximum=9007199254740991 exclusiveMinimum=true optional
+shape acccb10b.has_media: boolean
+shape acccb10b.hash: string minLength=1
+shape acccb10b.id: string minLength=1
+shape acccb10b.is_error: boolean optional
+shape acccb10b.line_count: integer minimum=0 maximum=9007199254740991 optional
+shape acccb10b.model: string optional
+shape acccb10b.name: string optional
+shape acccb10b.origin_exchange_id: string optional
+shape acccb10b.parts: array
+shape acccb10b.parts[]: shape 1a16c7da
+shape acccb10b.preview: string
+shape acccb10b.role: string minLength=1
+shape acccb10b.segment: enum "reply"|"thinking"|"tool_call" optional
+shape acccb10b.subtitle: string optional
+shape acccb10b.title: string
+shape acccb10b.tokens: integer minimum=0 maximum=9007199254740991
+shape acccb10b.tool_meta: shape 40d39d32 optional
 shape b0617deb.auth: enum "oauth" optional
 shape b0617deb.bearer_token_env_var: string minLength=1 optional
 shape b0617deb.deferred: boolean optional

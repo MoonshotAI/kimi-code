@@ -18,10 +18,13 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import {
   cacheHitPercent,
+  exchangeModelId,
   exchangeTps,
   formatDurationMs,
+  formatExchangeScope,
   formatSignedTokens,
   formatTps,
+  multiStepTurnIds,
   presentProfilerItem,
   splitHighlightSegments,
   type ContextTimelineChapter,
@@ -29,6 +32,7 @@ import {
   type HighlightSegment,
   type InspectableEntity,
   type PresentedProfilerItem,
+  type TranslateFn,
 } from './contextProfilerHelpers';
 
 const props = defineProps<{
@@ -38,7 +42,6 @@ const props = defineProps<{
   toolsAudit: SessionContextToolsAuditSummary;
   tools: SessionContextToolAuditItem[];
   delta?: SessionContextExchangeDetail['delta'];
-  isCompacted?: boolean;
   activeModel?: string;
   models?: readonly AppModel[];
   showCallCounts?: boolean;
@@ -62,7 +65,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const showRemovedInline = ref(false);
+const translate: TranslateFn = (key, params) =>
+  typeof params === 'string' ? t(key, params) : t(key, params ?? {});
 
 const toolSort = ref<'size' | 'calls' | 'name'>('size');
 const toolSource = ref<'all' | 'mcp' | 'builtin' | 'user'>('all');
@@ -239,32 +243,6 @@ const assistantFilterOptions = computed(() => {
   return opts;
 });
 
-const hasCompactionFold = computed(() =>
-  Boolean(
-    props.isCompacted &&
-      props.delta &&
-      props.delta.removed_items.length > 0 &&
-      !isOnlySystem.value &&
-      !isOnlyDefinition.value &&
-      !isOnlyAssistant.value,
-  ),
-);
-
-const compactionAnchorItemId = computed<string | null>(() => {
-  if (!hasCompactionFold.value) return null;
-  return (
-    visibleStreamItems.value.find((it) => it.role === 'compaction')?.id ??
-    visibleStreamItems.value[0]?.id ??
-    null
-  );
-});
-
-const deltaRemovedItems = computed(() => {
-  const base = props.delta?.removed_items ?? [];
-  const q = normalizedQuery.value;
-  return base.filter((it) => includesRole(it.role) && matchesItem(it, q));
-});
-
 const hasActiveFilters = computed(
   () => props.selectedRoles.length > 0 || Boolean(normalizedQuery.value),
 );
@@ -431,13 +409,7 @@ function sourceLabel(source: SessionContextToolAuditItem['source']): string {
 }
 
 function rowPresentation(item: SessionContextProfilerItem): PresentedProfilerItem {
-  return presentProfilerItem(item, (key, params) =>
-    typeof params === 'string' ? t(key, params) : t(key, params ?? {}),
-  );
-}
-
-function itemKey(prefix: string, item: SessionContextProfilerItem, idx: number): string {
-  return `${prefix}-${item.id}-${idx}`;
+  return presentProfilerItem(item, translate);
 }
 
 const localCollapsedChapterIds = ref<Set<string>>(new Set());
@@ -562,103 +534,21 @@ type HoverTarget =
   | { kind: 'chapter'; chapterId: string }
   | { kind: 'item'; item: SessionContextProfilerItem };
 
-const exchangeLookup = computed(() => {
-  const list = props.exchanges ?? [];
-  const indexById = new Map<string, number>();
-  const indexBySeq = new Map<number, number>();
-  const turnCounts = new Map<number, number>();
-  const rawTurnIds: number[] = [];
+const exchangeById = computed(
+  () => new Map((props.exchanges ?? []).map((ex) => [ex.id, ex])),
+);
 
-  list.forEach((ex, idx) => {
-    indexById.set(ex.id, idx);
-    if (ex.seq !== undefined && !indexBySeq.has(ex.seq)) {
-      indexBySeq.set(ex.seq, idx);
-    }
-    if (ex.kind !== 'next' && ex.kind !== 'compaction' && ex.turn_id !== undefined) {
-      rawTurnIds.push(ex.turn_id);
-      turnCounts.set(ex.turn_id, (turnCounts.get(ex.turn_id) ?? 0) + 1);
-    }
-  });
+const multiStepTurns = computed(() => multiStepTurnIds(props.exchanges ?? []));
 
-  const turnDisplayOffset =
-    rawTurnIds.length > 0 && Math.min(...rawTurnIds) === 0 ? 1 : 0;
-  const stepIndexById = new Map<string, { displayTurn: number; stepIndex: number; totalInTurn: number }>();
-  const turnSeen = new Map<number, number>();
-
-  for (const ex of list) {
-    if (ex.kind === 'next' || ex.kind === 'compaction' || ex.turn_id === undefined) continue;
-    const stepIndex = (turnSeen.get(ex.turn_id) ?? 0) + 1;
-    turnSeen.set(ex.turn_id, stepIndex);
-    stepIndexById.set(ex.id, {
-      displayTurn: ex.turn_id + turnDisplayOffset,
-      stepIndex,
-      totalInTurn: turnCounts.get(ex.turn_id) ?? 1,
-    });
-  }
-
-  return { list, indexById, indexBySeq, stepIndexById };
-});
-
-function formatExchangeStepTag(ex: SessionContextExchangeSummary): string {
-  const seqPart = ex.seq !== undefined ? `#${ex.seq}` : undefined;
-  if (ex.kind === 'compaction') {
-    return seqPart ? `✂ ${seqPart}` : `✂ ${t('inspector.profiler.briefCompaction')}`;
-  }
-  const meta = exchangeLookup.value.stepIndexById.get(ex.id);
-  if (meta) {
-    const scope =
-      meta.totalInTurn > 1
-        ? t('inspector.profiler.requestTurnStep', { turn: meta.displayTurn, step: meta.stepIndex })
-        : t('inspector.profiler.requestTurnOnly', { turn: meta.displayTurn });
-    return seqPart ? `${seqPart} · ${scope}` : scope;
-  }
-  return seqPart ?? ex.id;
+function exchangeScopeTag(ex: SessionContextExchangeSummary): string {
+  const scope = formatExchangeScope(ex, multiStepTurns.value, translate);
+  if (ex.seq === undefined) return scope;
+  return scope ? `#${ex.seq} · ${scope}` : `#${ex.seq}`;
 }
 
-function findEnteredExchangeIndex(item: SessionContextProfilerItem): number {
-  const { indexById, indexBySeq } = exchangeLookup.value;
-  if (item.entered_exchange_id !== undefined) {
-    const byId = indexById.get(item.entered_exchange_id);
-    if (byId !== undefined) return byId;
-  }
-  if (item.entered_seq !== undefined) {
-    const bySeq = indexBySeq.get(item.entered_seq);
-    if (bySeq !== undefined) return bySeq;
-  }
-  return -1;
-}
-
-function resolveProducerExchange(
-  item: SessionContextProfilerItem,
-): SessionContextExchangeSummary | undefined {
-  const { list } = exchangeLookup.value;
-  if (list.length === 0) return undefined;
-  const enteredIdx = findEnteredExchangeIndex(item);
-  if (enteredIdx < 0) return undefined;
-  const targetKind = item.role === 'compaction' ? 'compaction' : 'turn';
-
-  for (let i = enteredIdx - 1; i >= 0; i--) {
-    const cand = list[i]!;
-    if (cand.status === 'completed' && cand.kind === targetKind) {
-      return cand;
-    }
-  }
-
-  const self = list[enteredIdx];
-  if (self && self.kind !== 'next' && self.status === 'completed') {
-    return self;
-  }
-  return undefined;
-}
-
-function resolveEnteredExchange(
-  item: SessionContextProfilerItem,
-): SessionContextExchangeSummary | undefined {
-  const { list } = exchangeLookup.value;
-  const enteredIdx = findEnteredExchangeIndex(item);
-  if (enteredIdx < 0) return undefined;
-  const ex = list[enteredIdx];
-  return ex && ex.kind !== 'next' ? ex : undefined;
+function recordedExchangeOf(exchangeId: string | undefined): SessionContextExchangeSummary | undefined {
+  const ex = exchangeId === undefined ? undefined : exchangeById.value.get(exchangeId);
+  return ex?.kind === 'next' ? undefined : ex;
 }
 
 const browserRootRef = ref<HTMLElement | null>(null);
@@ -765,13 +655,13 @@ function buildChapterHoverCard(chapterId: string): HoverCardData | null {
 
 function buildItemHoverCard(item: SessionContextProfilerItem): HoverCardData | null {
   if (item.role === 'assistant' || item.role === 'compaction') {
-    const producerEx = resolveProducerExchange(item);
+    const producerEx = recordedExchangeOf(item.origin_exchange_id);
     if (!producerEx) return null;
 
     const rows: HoverCardRow[] = [];
     let hasStepTelemetry = false;
 
-    const model = resolveModelLabel(item.model ?? producerEx.model);
+    const model = resolveModelLabel(item.model ?? exchangeModelId(producerEx));
     if (model) {
       rows.push({
         label: t('inspector.profiler.tipLabelModel'),
@@ -840,7 +730,7 @@ function buildItemHoverCard(item: SessionContextProfilerItem): HoverCardData | n
 
     return {
       title: sequenceKindLabel(item),
-      subTitle: formatExchangeStepTag(producerEx),
+      subTitle: exchangeScopeTag(producerEx),
       tokensText: formatTokens(item.tokens),
       rows,
       ...(footerNote ? { footerNote, footerTone: 'warn' } : {}),
@@ -849,7 +739,7 @@ function buildItemHoverCard(item: SessionContextProfilerItem): HoverCardData | n
 
   if (item.role === 'tool') {
     const durationMs = item.tool_meta?.duration_ms;
-    const enteredEx = resolveEnteredExchange(item);
+    const enteredEx = recordedExchangeOf(item.entered_exchange_id);
     const hasLines = item.line_count !== undefined && item.line_count > 1;
     if (durationMs === undefined && !hasLines && !enteredEx) return null;
 
@@ -873,7 +763,7 @@ function buildItemHoverCard(item: SessionContextProfilerItem): HoverCardData | n
     if (enteredEx) {
       rows.push({
         label: t('inspector.profiler.tipLabelSentIn'),
-        value: formatExchangeStepTag(enteredEx),
+        value: exchangeScopeTag(enteredEx),
       });
     }
 
@@ -1212,8 +1102,7 @@ watch(
         v-if="
           visibleSystemItems.length === 0 &&
           !sequenceToolsSummary &&
-          visibleStreamItems.length === 0 &&
-          !hasCompactionFold
+          visibleStreamItems.length === 0
         "
         class="browser-empty"
       >
@@ -1390,62 +1279,6 @@ watch(
               </button>
 
               <template v-for="rowEntry in entry.streamRows" :key="rowEntry.item.id">
-                <template v-if="hasCompactionFold && delta && compactionAnchorItemId === rowEntry.item.id">
-                  <div class="seq-fold-bar">
-                    <span class="anomaly-mark" aria-hidden="true">✂</span>
-                    <span>
-                      {{ t('inspector.profiler.compactedBanner', { n: delta.removed_items.length }) }}
-                    </span>
-                    <button
-                      type="button"
-                      class="anomaly-link-btn"
-                      @click="showRemovedInline = !showRemovedInline"
-                    >
-                      {{
-                        showRemovedInline
-                          ? t('inspector.profiler.hideRemovedItems')
-                          : t('inspector.profiler.showRemovedItems', { n: delta.removed_items.length })
-                      }}
-                    </button>
-                  </div>
-                  <div v-if="showRemovedInline && deltaRemovedItems.length > 0" class="seq-fold-removed">
-                    <button
-                      v-for="(remItem, rIdx) in deltaRemovedItems"
-                      :key="itemKey('chap-rem', remItem, rIdx)"
-                      type="button"
-                      class="seq-row item-row is-removed-row"
-                      :data-context-role="remItem.role"
-                      @click="openItemFromList(deltaRemovedItems, rIdx)"
-                    >
-                      <span class="seq-removed-mark" aria-hidden="true">−</span>
-                      <span class="seq-kind">{{ sequenceKindLabel(remItem) }}</span>
-                      <template v-for="pres in [rowPresentation(remItem)]" :key="remItem.id">
-                        <code v-if="pres.codeLabel" class="item-code">
-                          <template v-for="(seg, sIdx) in hl(pres.codeLabel)" :key="sIdx">
-                            <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                            <template v-else>{{ seg.text }}</template>
-                          </template>
-                        </code>
-                        <span v-if="pres.primaryText" class="item-primary">
-                          <template v-for="(seg, sIdx) in hl(pres.primaryText)" :key="sIdx">
-                            <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                            <template v-else>{{ seg.text }}</template>
-                          </template>
-                        </span>
-                        <span v-if="pres.secondaryText" class="item-sub">
-                          <template v-for="(seg, sIdx) in hl(pres.secondaryText)" :key="sIdx">
-                            <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                            <template v-else>{{ seg.text }}</template>
-                          </template>
-                        </span>
-                      </template>
-                      <span class="item-right">
-                        <span class="delta-row-tok is-removed">−{{ formatTokens(remItem.tokens) }}</span>
-                      </span>
-                    </button>
-                  </div>
-                </template>
-
                 <button
                   type="button"
                   class="seq-row item-row"
@@ -1581,62 +1414,6 @@ watch(
         </button>
 
         <template v-for="(item, idx) in visibleStreamItems" :key="item.id">
-          <template v-if="hasCompactionFold && delta && compactionAnchorItemId === item.id">
-            <div class="seq-fold-bar">
-              <span class="anomaly-mark" aria-hidden="true">✂</span>
-              <span>
-                {{ t('inspector.profiler.compactedBanner', { n: delta.removed_items.length }) }}
-              </span>
-              <button
-                type="button"
-                class="anomaly-link-btn"
-                @click="showRemovedInline = !showRemovedInline"
-              >
-                {{
-                  showRemovedInline
-                    ? t('inspector.profiler.hideRemovedItems')
-                    : t('inspector.profiler.showRemovedItems', { n: delta.removed_items.length })
-                }}
-              </button>
-            </div>
-            <div v-if="showRemovedInline && deltaRemovedItems.length > 0" class="seq-fold-removed">
-              <button
-                v-for="(remItem, rIdx) in deltaRemovedItems"
-                :key="itemKey('inline-rem', remItem, rIdx)"
-                type="button"
-                class="seq-row item-row is-removed-row"
-                :data-context-role="remItem.role"
-                @click="openItemFromList(deltaRemovedItems, rIdx)"
-              >
-                <span class="seq-removed-mark" aria-hidden="true">−</span>
-                <span class="seq-kind">{{ sequenceKindLabel(remItem) }}</span>
-                <template v-for="pres in [rowPresentation(remItem)]" :key="remItem.id">
-                  <code v-if="pres.codeLabel" class="item-code">
-                    <template v-for="(seg, sIdx) in hl(pres.codeLabel)" :key="sIdx">
-                      <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                      <template v-else>{{ seg.text }}</template>
-                    </template>
-                  </code>
-                  <span v-if="pres.primaryText" class="item-primary">
-                    <template v-for="(seg, sIdx) in hl(pres.primaryText)" :key="sIdx">
-                      <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                      <template v-else>{{ seg.text }}</template>
-                    </template>
-                  </span>
-                  <span v-if="pres.secondaryText" class="item-sub">
-                    <template v-for="(seg, sIdx) in hl(pres.secondaryText)" :key="sIdx">
-                      <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                      <template v-else>{{ seg.text }}</template>
-                    </template>
-                  </span>
-                </template>
-                <span class="item-right">
-                  <span class="delta-row-tok is-removed">−{{ formatTokens(remItem.tokens) }}</span>
-                </span>
-              </button>
-            </div>
-          </template>
-
           <button
             type="button"
             class="seq-row item-row"
@@ -1695,63 +1472,10 @@ watch(
           </button>
         </template>
 
-        <template v-if="hasCompactionFold && delta && compactionAnchorItemId === null">
-          <div class="seq-fold-bar">
-            <span class="anomaly-mark" aria-hidden="true">✂</span>
-            <span>
-              {{ t('inspector.profiler.compactedBanner', { n: delta.removed_items.length }) }}
-            </span>
-            <button
-              type="button"
-              class="anomaly-link-btn"
-              @click="showRemovedInline = !showRemovedInline"
-            >
-              {{
-                showRemovedInline
-                  ? t('inspector.profiler.hideRemovedItems')
-                  : t('inspector.profiler.showRemovedItems', { n: delta.removed_items.length })
-              }}
-            </button>
-          </div>
-          <div v-if="showRemovedInline && deltaRemovedItems.length > 0" class="seq-fold-removed">
-            <button
-              v-for="(remItem, rIdx) in deltaRemovedItems"
-              :key="itemKey('inline-rem', remItem, rIdx)"
-              type="button"
-              class="seq-row item-row is-removed-row"
-              :data-context-role="remItem.role"
-              @click="openItemFromList(deltaRemovedItems, rIdx)"
-            >
-              <span class="seq-removed-mark" aria-hidden="true">−</span>
-              <span class="seq-kind">{{ sequenceKindLabel(remItem) }}</span>
-              <template v-for="pres in [rowPresentation(remItem)]" :key="remItem.id">
-                <code v-if="pres.codeLabel" class="item-code">
-                  <template v-for="(seg, sIdx) in hl(pres.codeLabel)" :key="sIdx">
-                    <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                    <template v-else>{{ seg.text }}</template>
-                  </template>
-                </code>
-                <span v-if="pres.primaryText" class="item-primary">
-                  <template v-for="(seg, sIdx) in hl(pres.primaryText)" :key="sIdx">
-                    <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                    <template v-else>{{ seg.text }}</template>
-                  </template>
-                </span>
-                <span v-if="pres.secondaryText" class="item-sub">
-                  <template v-for="(seg, sIdx) in hl(pres.secondaryText)" :key="sIdx">
-                    <mark v-if="seg.match" class="ctx-hl">{{ seg.text }}</mark>
-                    <template v-else>{{ seg.text }}</template>
-                  </template>
-                </span>
-              </template>
-              <span class="item-right">
-                <span class="delta-row-tok is-removed">−{{ formatTokens(remItem.tokens) }}</span>
-              </span>
-            </button>
-          </div>
-        </template>
       </div>
     </template>
+
+    <slot name="footer" />
 
     <Teleport to="body">
       <div
@@ -1829,27 +1553,6 @@ watch(
   padding: 0 1px;
 }
 
-.anomaly-mark {
-  color: var(--insp-ruby, var(--color-done));
-  font-weight: var(--weight-medium);
-}
-
-.anomaly-link-btn {
-  margin-left: auto;
-  border: none;
-  background: transparent;
-  padding: 0 var(--space-1);
-  color: var(--color-accent);
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.anomaly-link-btn:hover {
-  text-decoration: underline;
-}
-
 .diff-chip {
   flex: none;
   padding: 0 var(--space-1-5);
@@ -1868,20 +1571,6 @@ watch(
 .diff-chip.is-removed {
   background: var(--color-danger-soft);
   color: var(--color-danger);
-}
-
-.delta-row-tok {
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.delta-row-tok.is-removed {
-  color: var(--color-danger);
-}
-
-.is-removed-row {
-  opacity: 0.84;
-  background: color-mix(in srgb, var(--color-danger) 3%, transparent);
 }
 
 .browser-empty {
@@ -2254,13 +1943,6 @@ watch(
   color: var(--color-danger);
 }
 
-.seq-removed-mark {
-  flex: none;
-  font-size: 11px;
-  font-weight: var(--weight-section-label);
-  color: var(--color-danger);
-}
-
 .seq-kind {
   flex: none;
   display: inline-flex;
@@ -2275,30 +1957,6 @@ watch(
   font-weight: var(--weight-medium);
   color: var(--role-ink, var(--color-text-muted));
   white-space: nowrap;
-}
-
-.seq-fold-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin: 2px 0;
-  padding: var(--space-1-5) var(--space-2);
-  border-radius: var(--radius-xs);
-  border: var(--p-hairline) solid var(--insp-ruby-bd, var(--color-done-bd));
-  background: var(--insp-ruby-soft, var(--color-done-soft));
-  font-size: 11px;
-  color: var(--color-text);
-}
-
-.chapter-seq-card .seq-fold-bar {
-  margin-left: 16px;
-}
-
-.seq-fold-removed {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
 }
 
 .category-card {
@@ -2352,14 +2010,12 @@ watch(
   min-width: 0;
 }
 
-.seq-card > .item-row,
-.seq-fold-removed > .item-row {
+.seq-card > .item-row {
   padding: 4px 6px;
   gap: var(--space-2);
 }
 
-.chapter-seq-card > .item-row,
-.chapter-seq-card .seq-fold-removed > .item-row {
+.chapter-seq-card > .item-row {
   padding-left: 22px;
 }
 

@@ -31,23 +31,28 @@ import ContextDiagnosticsTabs from './ContextDiagnosticsTabs.vue';
 import ContextItemDialog from './ContextItemDialog.vue';
 import {
   CONTEXT_ROLE_ORDER,
+  buildContextPages,
   buildContextTimelineChapters,
   buildExchangeBriefDigests,
-  buildExchangeDeltaPulses,
   buildMetricSparkline,
   cacheHitPercent,
   useContextExchangeClient,
   computeSessionTelemetrySummary,
+  exchangeModelId,
   exchangeTps,
   formatDurationMs,
+  formatExchangeScope,
   formatSignedTokens,
   formatTps,
+  multiStepTurnIds,
   truncateBriefSnippet,
+  type ContextPage,
   type ContextTimelineChapter,
   type ContextTocAnchor,
   type InspectableEntity,
   type MetricSparklineGeometry,
   type MetricSparklineSample,
+  type TranslateFn,
 } from './contextProfilerHelpers';
 
 type ViewMode = 'visual' | 'wire';
@@ -61,6 +66,8 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const translate: TranslateFn = (key, params) =>
+  typeof params === 'string' ? t(key, params) : t(key, params ?? {});
 const client = useKimiWebClient();
 const exchangeClient = useContextExchangeClient();
 const infoStore = sessionInfoStore();
@@ -86,7 +93,7 @@ const focusedTocAnchor = shallowRef<ContextTocAnchor | null>(null);
 const scrollSpyChapterId = ref<string | null>(null);
 const tocPopoverOpen = ref(false);
 const collapsedChapterIds = ref<Set<string>>(new Set());
-const focusedWireTurnId = ref<number | null>(null);
+const wireStepFilter = ref<{ label: string; exchangeIds: string[] } | null>(null);
 const selectedRoles = ref<string[]>([]);
 const searchQuery = ref('');
 const wireSearchQuery = ref('');
@@ -267,28 +274,12 @@ const isUnrecordedSession = computed(
   () => unsupportedLedgerEndpoint.value || Boolean(exchangesRes.value?.legacy_history),
 );
 
-const compactedExchangeIds = computed<ReadonlySet<string>>(() => {
-  const ids = new Set<string>();
-  for (const ev of exchangesRes.value?.events ?? []) {
-    if (ev.kind === 'compaction' && ev.exchange_id) {
-      ids.add(ev.exchange_id);
-    }
-  }
-  return ids;
-});
-
 function pickDefaultExchangeId(list: SessionContextExchangesResponse | null): string {
   const listExchanges = list?.exchanges ?? [];
-  const nextEx = listExchanges.find((ex) => ex.kind === 'next');
-  if (
-    nextEx &&
-    (list?.events ?? []).some((ev) => ev.kind === 'compaction' && ev.exchange_id === nextEx.id)
-  ) {
-    return nextEx.id;
-  }
-  const recorded = listExchanges.filter((ex) => ex.kind !== 'next');
-  if (recorded.length > 0) return recorded[recorded.length - 1]!.id;
-  return listExchanges[0]?.id ?? 'next';
+  const latest = listExchanges.at(-1);
+  if (!latest) return 'next';
+  const lastTurn = listExchanges.findLast((ex) => ex.kind === 'turn' && ex.epoch === latest.epoch);
+  return lastTurn?.id ?? latest.id;
 }
 
 const defaultLiveExchangeId = computed<string>(() =>
@@ -662,7 +653,7 @@ watch(
     scrollSpyChapterId.value = null;
     tocPopoverOpen.value = false;
     collapsedChapterIds.value = new Set();
-    focusedWireTurnId.value = null;
+    wireStepFilter.value = null;
     selectedRoles.value = [];
     searchQuery.value = '';
     wireSearchQuery.value = '';
@@ -710,26 +701,21 @@ watch(
 );
 
 const exchangeDigests = computed(() => buildExchangeBriefDigests(exchanges.value));
+const multiStepTurns = computed(() => multiStepTurnIds(exchanges.value));
 
 function formatExchangeLabel(ex: SessionContextExchangeSummary): string {
   if (ex.kind === 'next') return t('inspector.profiler.nextPreviewLabel');
   const seq = ex.seq ?? 1;
   if (ex.kind === 'compaction') return `✂ ${t('inspector.profiler.compactionRequest', { seq })}`;
   const base = t('inspector.profiler.requestLabel', { seq });
-  if (ex.turn_id !== undefined) {
-    const digest = exchangeDigests.value.get(ex.id);
-    if ((digest?.turnTotalSteps ?? 1) <= 1 || ex.step === undefined) {
-      return `${base} · ${t('inspector.profiler.requestTurnOnly', { turn: ex.turn_id })}`;
-    }
-    return `${base} · ${t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: ex.step })}`;
-  }
-  return base;
+  const scope = formatExchangeScope(ex, multiStepTurns.value, translate);
+  return scope ? `${base} · ${scope}` : base;
 }
 
 function formatExchangeShortTag(ex: SessionContextExchangeSummary): string {
   if (ex.kind === 'next') return t('inspector.profiler.nextPreviewShort');
   const seq = ex.seq ?? 1;
-  return isCompactedExchange(ex) ? `✂ #${seq}` : `#${seq}`;
+  return ex.kind === 'compaction' ? `✂ #${seq}` : `#${seq}`;
 }
 
 interface BarHoverCardData {
@@ -746,7 +732,7 @@ interface BarHoverCardData {
 function buildExchangeHoverMetrics(ex: SessionContextExchangeSummary): string | undefined {
   if (ex.kind === 'next') return undefined;
   const parts: string[] = [];
-  const modelLabel = resolveModelName(ex.model);
+  const modelLabel = resolveModelName(exchangeModelId(ex));
   if (modelLabel) {
     parts.push(modelLabel);
   }
@@ -799,7 +785,7 @@ const hoveredBarCard = computed<BarHoverCardData | null>(() => {
   };
 
   if (ex.kind === 'compaction') {
-    const compactionText = digest?.outputText ?? digest?.stepEntered;
+    const compactionText = digest?.outputText ?? digest?.entered;
     return {
       ...baseCard,
       replyRole: 'compaction',
@@ -812,7 +798,7 @@ const hoveredBarCard = computed<BarHoverCardData | null>(() => {
     };
   }
 
-  const userText = digest?.turnPrompt;
+  const userText = digest?.prompt;
 
   if (ex.kind === 'next') {
     if (ex.status === 'in_flight' || client.activity.value === 'running') {
@@ -825,16 +811,11 @@ const hoveredBarCard = computed<BarHoverCardData | null>(() => {
         replyText: t('inspector.profiler.briefRunningDetail'),
       };
     }
-    const lastMain = recordedExchanges.value.at(-1);
-    const lastDigest = lastMain ? exchangeDigests.value.get(lastMain.id) : undefined;
-    const sameTurn =
-      lastMain &&
-      (digest?.turnNumber === undefined || lastMain.turn_id === digest.turnNumber);
-    const cachedPrevReply =
-      sameTurn && lastMain ? extractCachedAssistantReplyText(lastMain.id) : undefined;
-    const prevReply = cachedPrevReply ?? (sameTurn ? lastDigest?.outputText : undefined);
-    const prevIsTool =
-      Boolean(sameTurn && !cachedPrevReply && lastDigest?.outputKind === 'tool_call');
+    const lastTurn = recordedExchanges.value.findLast((entry) => entry.kind === 'turn');
+    const lastDigest = lastTurn ? exchangeDigests.value.get(lastTurn.id) : undefined;
+    const cachedPrevReply = lastTurn ? extractCachedAssistantReplyText(lastTurn.id) : undefined;
+    const prevReply = cachedPrevReply ?? lastDigest?.outputText;
+    const prevIsTool = !cachedPrevReply && lastDigest?.outputKind === 'tool_call';
     return {
       title,
       tokens,
@@ -1217,16 +1198,6 @@ const perfCapsuleCells = computed<PerfCapsuleCell[]>(() => {
   return cells;
 });
 
-function isCompactedExchange(ex: SessionContextExchangeSummary): boolean {
-  if (ex.kind === 'compaction') return true;
-  if (compactedExchangeIds.value.has(ex.id)) return true;
-  if (ex.kind === 'next' || !ex.tokens.measured) return false;
-  return (
-    (ex.tokens.delta_input ?? 0) < -1000 &&
-    ex.groups.some((g) => g.role === 'compaction')
-  );
-}
-
 function isAreaBandDimmed(role: string): boolean {
   if (hoveredLegendRole.value) {
     return hoveredLegendRole.value !== role;
@@ -1273,7 +1244,7 @@ function selectView(val: string): void {
 function handleInspectChapterSteps(chapter: ContextTimelineChapter): void {
   tocPopoverOpen.value = false;
   hoveredExchangeId.value = null;
-  focusedWireTurnId.value = chapter.turnId ?? null;
+  wireStepFilter.value = { label: chapter.label, exchangeIds: [...chapter.exchangeIds] };
   const firstStepId = chapter.exchangeIds[0];
   if (firstStepId && !chapter.exchangeIds.includes(selectedExchangeId.value)) {
     selectExchange(firstStepId);
@@ -1334,21 +1305,100 @@ function buildChaptersForDetail(det: SessionContextExchangeDetail | null): Conte
     toolsCount,
     streamItems,
     exchanges: exchanges.value,
+    epoch: det.exchange.epoch,
     totalInputTokens: det.exchange.tokens.input,
-    prefixLabel: t('inspector.profiler.tocPrefixTitle'),
-    ...(toolsCount > 0
-      ? { prefixSubLabel: t('inspector.profiler.tocPrefixSub', { n: toolsCount }) }
-      : {}),
-    compactionLabel: t('inspector.profiler.tocCompactionTitle'),
-    compactionShortLabel: t('inspector.profiler.tocCompactionShort'),
-    nextShortLabel: t('inspector.profiler.nextPreviewShort'),
-    turnLabel: (turn) => t('inspector.profiler.requestTurnOnly', { turn }),
-    turnShortLabel: (turn) => t('inspector.profiler.tocTurnShort', { turn }),
+    labels: {
+      prefix: t('inspector.profiler.tocPrefixTitle'),
+      ...(toolsCount > 0 ? { prefixSub: t('inspector.profiler.tocPrefixSub', { n: toolsCount }) } : {}),
+      handoff: t('inspector.profiler.tocHandoffTitle'),
+      handoffSub: (n) => t('inspector.profiler.tocHandoffSub', { n }),
+      compaction: t('inspector.profiler.tocCompactionRequest'),
+      next: t('inspector.profiler.tocNextTitle'),
+      nextShort: t('inspector.profiler.nextPreviewShort'),
+      turn: (turn) => t('inspector.profiler.requestTurnOnly', { turn }),
+      turnContinued: (turn) => t('inspector.profiler.turnContinued', { turn }),
+      turnShort: (turn) => t('inspector.profiler.tocTurnShort', { turn }),
+    },
   });
 }
 
 const browserChapters = computed<ContextTimelineChapter[]>(() =>
   buildChaptersForDetail(activeDetail.value),
+);
+
+const contextPages = computed<ContextPage[]>(() => buildContextPages(exchanges.value));
+
+const currentPageIndex = computed(() => {
+  const epoch = currentSummary.value?.epoch;
+  const idx = contextPages.value.findIndex((page) => page.epoch === epoch);
+  return idx === -1 ? contextPages.value.length - 1 : idx;
+});
+
+const currentPage = computed<ContextPage | undefined>(() => contextPages.value[currentPageIndex.value]);
+
+const isLatestPage = computed(() => currentPageIndex.value >= contextPages.value.length - 1);
+
+const currentPageRangeLabel = computed(() => {
+  const pageExchanges = currentPage.value?.exchanges ?? [];
+  const firstSeq = pageExchanges.find((ex) => ex.seq !== undefined)?.seq;
+  const last = pageExchanges.at(-1);
+  if (firstSeq === undefined || !last) return '';
+  const start = `#${firstSeq}`;
+  const end = last.kind === 'next' ? t('inspector.profiler.nextPreviewShort') : `#${last.seq ?? firstSeq}`;
+  return start === end ? start : `${start} – ${end}`;
+});
+
+const currentPageTooltip = computed(() =>
+  isLatestPage.value
+    ? currentPageRangeLabel.value
+    : `${currentPageRangeLabel.value} · ${t('inspector.profiler.pageCompacted')}`,
+);
+
+const currentPageGroupLabel = computed(
+  () =>
+    `${t('inspector.profiler.pageLabel', { n: currentPageIndex.value + 1, total: contextPages.value.length })} · ${currentPageTooltip.value}`,
+);
+
+const pendingChapterFocus = ref<string | null>(null);
+
+function selectPage(index: number): void {
+  const page = contextPages.value[index];
+  if (!page || index === currentPageIndex.value) return;
+  if (index === contextPages.value.length - 1) {
+    jumpToLive();
+    return;
+  }
+  const closing = page.exchanges.at(-1);
+  if (closing) selectExchange(closing.id);
+}
+
+function openNextPageHandoff(): void {
+  pendingChapterFocus.value = 'handoff';
+  selectPage(currentPageIndex.value + 1);
+}
+
+watch(
+  () => currentPage.value?.epoch,
+  (epoch, prevEpoch) => {
+    if (prevEpoch === undefined || epoch === prevEpoch) return;
+    collapsedChapterIds.value = new Set();
+    focusedTocAnchor.value = null;
+    scrollSpyChapterId.value = null;
+  },
+);
+
+watch(
+  browserChapters,
+  (chapters) => {
+    const chapterId = pendingChapterFocus.value;
+    if (chapterId === null || !chapters.some((chapter) => chapter.id === chapterId)) return;
+    pendingChapterFocus.value = null;
+    const anchor: ContextTocAnchor = { kind: 'chapter', chapterId };
+    focusedTocAnchor.value = anchor;
+    scrollSpyChapterId.value = chapterId;
+    void nextTick(() => scrollTocTargetIntoView(anchor));
+  },
+  { flush: 'post' },
 );
 
 const showFoldAllButton = computed(
@@ -1373,21 +1423,6 @@ function toggleFoldAllChapters(): void {
   }
 }
 
-const liveOutlineDetail = computed<SessionContextExchangeDetail | null>(() => {
-  const defId = defaultLiveExchangeId.value;
-  if (activeDetail.value?.exchange.id === defId) return activeDetail.value;
-  const cached = detailCache.get(`${props.sessionId}:${defId}`);
-  return cached ?? activeDetail.value;
-});
-
-const tocChapters = computed<ContextTimelineChapter[]>(() =>
-  buildChaptersForDetail(liveOutlineDetail.value),
-);
-
-const deltaPulses = computed(() =>
-  buildExchangeDeltaPulses(exchanges.value, compactedExchangeIds.value),
-);
-
 interface TocStepEntry {
   ex: SessionContextExchangeSummary;
   shortTag: string;
@@ -1401,100 +1436,41 @@ interface TocChapterMenuEntry {
 }
 
 const tocMenuData = computed<{
-  leadingSteps: TocStepEntry[];
   entries: TocChapterMenuEntry[];
   trailingSteps: TocStepEntry[];
 }>(() => {
-  const pulseMap = new Map(deltaPulses.value.map((p) => [p.id, p]));
+  const pageExchanges = currentPage.value?.exchanges ?? exchanges.value;
+  const pageExchangeById = new Map(pageExchanges.map((ex) => [ex.id, ex]));
   const claimedIds = new Set<string>();
-  const exIndexById = new Map(exchanges.value.map((ex, idx) => [ex.id, idx]));
+  const toStepEntry = (ex: SessionContextExchangeSummary): TocStepEntry => ({
+    ex,
+    shortTag: formatExchangeShortTag(ex),
+    deltaTokens: ex.kind === 'next' || ex.tokens.measured ? (ex.tokens.delta_input ?? 0) : 0,
+    hasCacheBreak: Boolean(ex.cache_break),
+  });
 
-  const toStepEntry = (ex: SessionContextExchangeSummary): TocStepEntry => {
-    const pulse = pulseMap.get(ex.id);
-    const reliableDelta =
-      ex.kind === 'next' || ex.tokens.measured || isCompactedExchange(ex)
-        ? (pulse?.deltaTokens ?? 0)
-        : 0;
-    return {
-      ex,
-      shortTag: formatExchangeShortTag(ex),
-      deltaTokens: reliableDelta,
-      hasCacheBreak: Boolean(ex.cache_break),
-    };
-  };
-
-  const turnClaimableIds = new Set<string>();
-  for (const ch of tocChapters.value) {
-    if (ch.kind === 'turn') {
-      for (const id of ch.exchangeIds) turnClaimableIds.add(id);
-    }
-  }
-
-  const entries: TocChapterMenuEntry[] = tocChapters.value.map((chapter) => {
-    if (chapter.kind === 'prefix') {
-      return { chapter, steps: [] };
-    }
-    const steps: TocStepEntry[] = [];
-    for (const id of chapter.exchangeIds) {
-      if (claimedIds.has(id)) continue;
-      const ex = exchanges.value.find((e) => e.id === id);
-      if (!ex) continue;
-      if (chapter.kind === 'compaction' && turnClaimableIds.has(id)) {
-        continue;
+  const entries = browserChapters.value
+    .filter((chapter) => chapter.kind !== 'compaction')
+    .map((chapter): TocChapterMenuEntry => {
+      const steps: TocStepEntry[] = [];
+      for (const id of chapter.exchangeIds) {
+        const ex = pageExchangeById.get(id);
+        if (!ex || claimedIds.has(id)) continue;
+        claimedIds.add(id);
+        steps.push(toStepEntry(ex));
       }
-      claimedIds.add(ex.id);
-      steps.push(toStepEntry(ex));
-    }
-    return { chapter, steps };
-  });
+      return { chapter, steps };
+    });
 
-  let minClaimedIdx = Infinity;
-  for (const id of claimedIds) {
-    const idx = exIndexById.get(id);
-    if (idx !== undefined && idx < minClaimedIdx) minClaimedIdx = idx;
-  }
-
-  const leadingSteps: TocStepEntry[] = [];
-  const trailingSteps: TocStepEntry[] = [];
-  exchanges.value.forEach((ex, idx) => {
-    if (claimedIds.has(ex.id)) return;
-    if (idx < minClaimedIdx && ex.kind !== 'next') {
-      leadingSteps.push(toStepEntry(ex));
-    } else {
-      trailingSteps.push(toStepEntry(ex));
-    }
-  });
-
-  return { leadingSteps, entries, trailingSteps };
+  const trailingSteps = pageExchanges
+    .filter((ex) => ex.kind !== 'compaction' && !claimedIds.has(ex.id))
+    .map(toStepEntry);
+  return { entries, trailingSteps };
 });
 
 const showTocPopover = computed(
-  () => tocChapters.value.length > 1 || exchanges.value.length > 1,
+  () => browserChapters.value.length > 1 || (currentPage.value?.exchanges.length ?? 0) > 1,
 );
-
-const preCompactionEpoch = computed<{
-  startSeq: number;
-  endSeq: number;
-  targetId: string;
-} | null>(() => {
-  const list = exchanges.value;
-  let lastCompactIdx = -1;
-  for (let i = 1; i < list.length; i += 1) {
-    if (isCompactedExchange(list[i]!)) {
-      lastCompactIdx = i;
-    }
-  }
-  if (lastCompactIdx <= 0) return null;
-  const preList = list.slice(0, lastCompactIdx);
-  const firstSeq = preList[0]?.seq ?? 1;
-  const lastPre = preList.at(-1)!;
-  const endSeq = lastPre.seq ?? preList.length;
-  return {
-    startSeq: firstSeq,
-    endSeq,
-    targetId: lastPre.id,
-  };
-});
 
 const activeTocSummaryLabel = computed(() => {
   if (
@@ -1665,7 +1641,7 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
   if (scrollSpyChapterId.value) {
     return scrollSpyChapterId.value === chapter.id;
   }
-  const lastTurn = tocChapters.value.toReversed().find((c) => c.kind === 'turn');
+  const lastTurn = browserChapters.value.toReversed().find((c) => c.kind === 'turn');
   return lastTurn ? lastTurn.id === chapter.id : false;
 }
 </script>
@@ -1929,7 +1905,7 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                       class="req-active-label"
                       :class="{
                         'is-preview': currentSummary.kind === 'next',
-                        'is-compaction': isCompactedExchange(currentSummary),
+                        'is-compaction': currentSummary.kind === 'compaction',
                       }"
                     >
                       {{ formatExchangeLabel(currentSummary) }}
@@ -1956,6 +1932,37 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                 </div>
 
                 <div class="switch-bar-right">
+                  <div
+                    v-if="contextPages.length > 1"
+                    class="page-pill"
+                    role="group"
+                    :aria-label="currentPageGroupLabel"
+                    data-testid="context-page-pill"
+                  >
+                    <button
+                      type="button"
+                      class="req-step-btn"
+                      :disabled="currentPageIndex <= 0"
+                      :aria-label="t('inspector.profiler.prevPage')"
+                      @click="selectPage(currentPageIndex - 1)"
+                    >
+                      <Icon name="chevron-left" size="sm" />
+                    </button>
+                    <Tooltip :text="currentPageTooltip" placement="bottom">
+                      <span class="page-pill-label">
+                        {{ t('inspector.profiler.pagePill', { n: currentPageIndex + 1, total: contextPages.length }) }}
+                      </span>
+                    </Tooltip>
+                    <button
+                      type="button"
+                      class="req-step-btn"
+                      :disabled="isLatestPage"
+                      :aria-label="t('inspector.profiler.nextPage')"
+                      @click="selectPage(currentPageIndex + 1)"
+                    >
+                      <Icon name="chevron-right" size="sm" />
+                    </button>
+                  </div>
                   <div v-if="showTocPopover" class="toc-popover-wrap">
                     <button
                       type="button"
@@ -1987,43 +1994,6 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                       >
                         {{ t('inspector.profiler.jumpLive') }}
                       </button>
-                      <button
-                        v-else-if="preCompactionEpoch"
-                        type="button"
-                        role="menuitem"
-                        class="toc-epoch-banner"
-                        @click="tocPopoverOpen = false; selectExchange(preCompactionEpoch.targetId)"
-                      >
-                        {{
-                          t('inspector.profiler.tocPreCompactionEpoch', {
-                            start: preCompactionEpoch.startSeq,
-                            end: preCompactionEpoch.endSeq,
-                          })
-                        }}
-                      </button>
-
-                      <div v-if="tocMenuData.leadingSteps.length > 0" class="toc-pop-steps is-leading">
-                        <button
-                          v-for="step in tocMenuData.leadingSteps"
-                          :key="`dual-lead-${step.ex.id}`"
-                          type="button"
-                          class="toc-req-chip"
-                          :class="{
-                            'is-selected': step.ex.id === selectedExchangeId,
-                            'is-warn': step.hasCacheBreak,
-                          }"
-                          :data-exchange-id="step.ex.id"
-                          :aria-pressed="step.ex.id === selectedExchangeId"
-                          :aria-label="formatExchangeLabel(step.ex)"
-                          @mouseenter="hoveredExchangeId = step.ex.id"
-                          @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
-                          @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
-                          @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
-                          @click="handleTocExchangeClick(step.ex)"
-                        >
-                          <span>{{ step.shortTag }}</span>
-                        </button>
-                      </div>
 
                       <div
                         v-for="entry in tocMenuData.entries"
@@ -2189,19 +2159,25 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                   :tools-audit="activeDetail.tools_audit"
                   :tools="activeDetail.tools"
                   :delta="activeDetail.delta"
-                  :active-model="activeDetail.exchange.model"
+                  :active-model="exchangeModelId(activeDetail.exchange)"
                   :models="client.models?.value"
                   :show-call-counts="recordedExchanges.length > 0"
                   :total-input-tokens="activeDetail.exchange.tokens.input"
                   :window-max="windowMax"
-                  :is-compacted="isCompactedExchange(activeDetail.exchange)"
                   :in-dual-column="true"
                   :enable-chapters="true"
                   :chapters="browserChapters"
                   :focused-anchor="focusedTocAnchor"
                   @inspect-chapter-steps="handleInspectChapterSteps"
                   @inspect="handleInspect"
-                />
+                >
+                  <template v-if="!isLatestPage" #footer>
+                    <button type="button" class="page-continue" data-testid="page-continue" @click="openNextPageHandoff">
+                      <span>{{ t('inspector.profiler.pageContinue', { n: currentPageIndex + 2 }) }}</span>
+                      <Icon name="chevron-right" size="sm" />
+                    </button>
+                  </template>
+                </ContextCategoryBrowser>
               </ScrollArea>
             </div>
 
@@ -2242,7 +2218,7 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
               <ScrollArea class="dual-scroll">
                 <ContextDiagnosticsTabs
                   v-model:search-query="wireSearchQuery"
-                  v-model:focused-turn-id="focusedWireTurnId"
+                  v-model:step-filter="wireStepFilter"
                   :detail="activeDetail"
                   :exchanges="exchanges"
                   :selected-exchange-id="selectedExchangeId"
@@ -2271,6 +2247,37 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
               </div>
 
               <div class="switch-bar-right">
+                <div
+                  v-if="activeView === 'visual' && contextPages.length > 1"
+                  class="page-pill"
+                  role="group"
+                  :aria-label="currentPageGroupLabel"
+                  data-testid="context-page-pill"
+                >
+                  <button
+                    type="button"
+                    class="req-step-btn"
+                    :disabled="currentPageIndex <= 0"
+                    :aria-label="t('inspector.profiler.prevPage')"
+                    @click="selectPage(currentPageIndex - 1)"
+                  >
+                    <Icon name="chevron-left" size="sm" />
+                  </button>
+                  <Tooltip :text="currentPageTooltip" placement="bottom">
+                    <span class="page-pill-label">
+                      {{ t('inspector.profiler.pagePill', { n: currentPageIndex + 1, total: contextPages.length }) }}
+                    </span>
+                  </Tooltip>
+                  <button
+                    type="button"
+                    class="req-step-btn"
+                    :disabled="isLatestPage"
+                    :aria-label="t('inspector.profiler.nextPage')"
+                    @click="selectPage(currentPageIndex + 1)"
+                  >
+                    <Icon name="chevron-right" size="sm" />
+                  </button>
+                </div>
                 <div v-if="activeView === 'visual' && showTocPopover" class="toc-popover-wrap">
                   <button
                     type="button"
@@ -2302,43 +2309,6 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                     >
                       {{ t('inspector.profiler.jumpLive') }}
                     </button>
-                    <button
-                      v-else-if="preCompactionEpoch"
-                      type="button"
-                      role="menuitem"
-                      class="toc-epoch-banner"
-                      @click="tocPopoverOpen = false; selectExchange(preCompactionEpoch.targetId)"
-                    >
-                      {{
-                        t('inspector.profiler.tocPreCompactionEpoch', {
-                          start: preCompactionEpoch.startSeq,
-                          end: preCompactionEpoch.endSeq,
-                        })
-                      }}
-                    </button>
-
-                    <div v-if="tocMenuData.leadingSteps.length > 0" class="toc-pop-steps is-leading">
-                      <button
-                        v-for="step in tocMenuData.leadingSteps"
-                        :key="`lead-${step.ex.id}`"
-                        type="button"
-                        class="toc-req-chip"
-                        :class="{
-                          'is-selected': step.ex.id === selectedExchangeId,
-                          'is-warn': step.hasCacheBreak,
-                        }"
-                        :data-exchange-id="step.ex.id"
-                        :aria-pressed="step.ex.id === selectedExchangeId"
-                        :aria-label="formatExchangeLabel(step.ex)"
-                        @mouseenter="hoveredExchangeId = step.ex.id"
-                        @mouseleave="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
-                        @focus="($event.currentTarget as HTMLElement | null)?.matches(':focus-visible') && (hoveredExchangeId = step.ex.id)"
-                        @blur="hoveredExchangeId === step.ex.id && (hoveredExchangeId = null)"
-                        @click="handleTocExchangeClick(step.ex)"
-                      >
-                        <span>{{ step.shortTag }}</span>
-                      </button>
-                    </div>
 
                     <div
                       v-for="entry in tocMenuData.entries"
@@ -2510,22 +2480,28 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
                 :tools-audit="activeDetail.tools_audit"
                 :tools="activeDetail.tools"
                 :delta="activeDetail.delta"
-                :active-model="activeDetail.exchange.model"
+                :active-model="exchangeModelId(activeDetail.exchange)"
                 :models="client.models?.value"
                 :show-call-counts="recordedExchanges.length > 0"
                 :total-input-tokens="activeDetail.exchange.tokens.input"
                 :window-max="windowMax"
-                :is-compacted="isCompactedExchange(activeDetail.exchange)"
                 :enable-chapters="true"
                 :chapters="browserChapters"
                 :focused-anchor="focusedTocAnchor"
                 @inspect-chapter-steps="handleInspectChapterSteps"
                 @inspect="handleInspect"
-              />
+              >
+                <template v-if="!isLatestPage" #footer>
+                  <button type="button" class="page-continue" data-testid="page-continue" @click="openNextPageHandoff">
+                    <span>{{ t('inspector.profiler.pageContinue', { n: currentPageIndex + 2 }) }}</span>
+                    <Icon name="chevron-right" size="sm" />
+                  </button>
+                </template>
+              </ContextCategoryBrowser>
               <ContextDiagnosticsTabs
                 v-else
                 v-model:search-query="wireSearchQuery"
-                v-model:focused-turn-id="focusedWireTurnId"
+                v-model:step-filter="wireStepFilter"
                 :detail="activeDetail"
                 :exchanges="exchanges"
                 :selected-exchange-id="selectedExchangeId"
@@ -3341,6 +3317,33 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
   min-height: 0;
 }
 
+.page-continue {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: calc(100% + 12px);
+  margin: 8px -6px 0;
+  padding: 8px 6px 4px;
+  border: none;
+  border-top: var(--p-hairline) solid var(--insp-grid-line);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.page-continue:hover {
+  color: var(--color-accent);
+}
+
+.page-continue:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+
 .dual-workbench {
   flex: 1;
   min-height: 0;
@@ -3380,7 +3383,8 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
   flex: none;
 }
 
-.workbench-req-capsule {
+.workbench-req-capsule,
+.page-pill {
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -3389,6 +3393,11 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-text) 4.5%, var(--color-bg));
   min-width: 0;
+}
+
+.page-pill {
+  flex: none;
+  margin-right: var(--space-1-5);
 }
 
 .req-step-btn {
@@ -3421,7 +3430,8 @@ function isChapterNodeActive(chapter: ContextTimelineChapter): boolean {
   box-shadow: var(--p-focus-ring);
 }
 
-.req-active-label {
+.req-active-label,
+.page-pill-label {
   padding: 0 4px;
   font-size: 11px;
   font-weight: var(--weight-medium);

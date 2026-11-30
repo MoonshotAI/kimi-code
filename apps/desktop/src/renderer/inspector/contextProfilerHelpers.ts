@@ -940,13 +940,8 @@ export function splitHighlightSegments(text: string, query: string): HighlightSe
 }
 
 export interface ExchangeBriefDigest {
-  isTurnStart: boolean;
-  turnNumber?: number;
-  stepNumber?: number;
-  turnTotalSteps: number;
-  turnPrompt?: string;
-  stepEntered?: string;
-  stepEnteredKind?: 'tool_result' | 'injected' | 'compaction';
+  prompt?: string;
+  entered?: string;
   outputKind: 'tool_call' | 'reply' | 'pending' | 'failed' | 'none';
   outputText?: string;
 }
@@ -954,8 +949,6 @@ export interface ExchangeBriefDigest {
 const TOOL_CALL_REPLY_RE = /^[A-Za-z0-9_.:-]+\([^)]*\)(?:,\s*[A-Za-z0-9_.:-]+\([^)]*\))*(?:\s*\+\d+)?$/;
 const TOOL_CALL_LOOSE_HEAD_RE = /^[A-Za-z0-9_.:-]+(?:\([\s\S]*|\s*·\s*[\s\S]+)?(?:\s*\+\d+)?$/;
 const INTERNAL_MSG_COUNT_RE = /^\d+\s+msgs\s*\(/i;
-const COMPACTION_ENTERED_RE = /^(?:✂|Context compaction|Rewritten\b)/i;
-const INJECTED_ENTERED_RE = /^(?:↳\s|Skill\s*·)/i;
 
 function compactShellCommand(rawCmd: string, maxChars: number): string {
   let cmd = rawCmd.replace(/\\n/g, '; ').replace(/\s+/g, ' ').trim();
@@ -1050,19 +1043,6 @@ export function formatConciseToolBrief(raw: string): string {
   return totalExtra > 0 ? `${base} +${totalExtra}` : base;
 }
 
-export function resolveStepEnteredLabel(
-  digest: Pick<ExchangeBriefDigest, 'stepEnteredKind'> | undefined,
-  t: TranslateFn,
-): string {
-  if (digest?.stepEnteredKind === 'injected') {
-    return t('inspector.profiler.briefInjected');
-  }
-  if (digest?.stepEnteredKind === 'compaction') {
-    return t('inspector.profiler.briefCompaction');
-  }
-  return t('inspector.profiler.briefPrevResult');
-}
-
 function isDuplicatePromptEntered(prompt: string, entered: string): boolean {
   const normP = prompt.replace(/\s+/g, ' ').replace(/(?:…|\.\.\.)$/, '').trim();
   const normE = entered.replace(/\s+/g, ' ').replace(/(?:…|\.\.\.)$/, '').trim();
@@ -1080,54 +1060,28 @@ export function truncateBriefSnippet(text: string, maxChars: number): string {
 export function buildExchangeBriefDigests(
   exchanges: readonly SessionContextExchangeSummary[],
 ): Map<string, ExchangeBriefDigest> {
-  const stepCountsByTurn = new Map<number, number>();
-  for (const ex of exchanges) {
-    if (ex.kind === 'next' || ex.turn_id === undefined) continue;
-    const prevMax = stepCountsByTurn.get(ex.turn_id) ?? 0;
-    stepCountsByTurn.set(ex.turn_id, Math.max(prevMax, ex.step ?? prevMax + 1));
-  }
-
   const out = new Map<string, ExchangeBriefDigest>();
-  let lastMainTurnId: number | undefined;
   let inheritedPrompt: string | undefined;
 
   for (const ex of exchanges) {
     const ownPrompt = ex.brief?.prompt?.trim() || undefined;
     if (ownPrompt) inheritedPrompt = ownPrompt;
-    const effectivePrompt = ownPrompt ?? inheritedPrompt;
-
-    const isTurnStart =
-      ex.kind === 'turn' &&
-      (ex.step === 1 ||
-        (ex.step === undefined && ex.turn_id !== undefined && ex.turn_id !== lastMainTurnId) ||
-        (ex.turn_id === undefined && lastMainTurnId === undefined && ex.seq === 1));
-
-    if (ex.kind !== 'next' && ex.turn_id !== undefined) {
-      lastMainTurnId = ex.turn_id;
-    }
+    const prompt = ownPrompt ?? inheritedPrompt;
 
     const rawEntered = ex.brief?.entered?.trim() || undefined;
-    let stepEntered: string | undefined;
-    let stepEnteredKind: ExchangeBriefDigest['stepEnteredKind'];
-    if (rawEntered && !INTERNAL_MSG_COUNT_RE.test(rawEntered)) {
-      if (ex.kind === 'compaction' || !effectivePrompt || !isDuplicatePromptEntered(effectivePrompt, rawEntered)) {
-        stepEntered = rawEntered;
-        if (ex.kind === 'compaction' || COMPACTION_ENTERED_RE.test(rawEntered)) {
-          stepEnteredKind = 'compaction';
-        } else if (INJECTED_ENTERED_RE.test(rawEntered)) {
-          stepEnteredKind = 'injected';
-        } else {
-          stepEnteredKind = 'tool_result';
-        }
-      }
-    }
+    const entered =
+      rawEntered !== undefined &&
+      !INTERNAL_MSG_COUNT_RE.test(rawEntered) &&
+      (ex.kind === 'compaction' || !prompt || !isDuplicatePromptEntered(prompt, rawEntered))
+        ? rawEntered
+        : undefined;
 
     const rawReply = ex.brief?.reply?.trim() || undefined;
     let outputKind: ExchangeBriefDigest['outputKind'] = 'none';
     let outputText: string | undefined;
     if (ex.kind === 'next') {
       outputKind = 'pending';
-      outputText = stepEntered;
+      outputText = entered;
     } else if (rawReply) {
       const hasToolFinish =
         ex.finish_reason === 'tool_calls' || ex.finish_reason === 'tool_use';
@@ -1141,16 +1095,9 @@ export function buildExchangeBriefDigests(
       outputText = ex.error?.message;
     }
 
-    const effectiveTurnNumber = ex.turn_id ?? (ex.kind === 'next' ? lastMainTurnId : undefined);
-
     out.set(ex.id, {
-      isTurnStart,
-      ...(effectiveTurnNumber !== undefined ? { turnNumber: effectiveTurnNumber } : {}),
-      ...(ex.step !== undefined ? { stepNumber: ex.step } : {}),
-      turnTotalSteps: effectiveTurnNumber !== undefined ? (stepCountsByTurn.get(effectiveTurnNumber) ?? 1) : 1,
-      ...(effectivePrompt ? { turnPrompt: effectivePrompt } : {}),
-      ...(stepEntered ? { stepEntered } : {}),
-      ...(stepEnteredKind ? { stepEnteredKind } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(entered ? { entered } : {}),
       outputKind,
       ...(outputText ? { outputText } : {}),
     });
@@ -1159,38 +1106,98 @@ export function buildExchangeBriefDigests(
   return out;
 }
 
+export function exchangeModelId(ex: SessionContextExchangeSummary | undefined): string | undefined {
+  return ex?.model_alias ?? ex?.model;
+}
+
+export function multiStepTurnIds(exchanges: readonly SessionContextExchangeSummary[]): Set<number> {
+  const ids = new Set<number>();
+  for (const ex of exchanges) {
+    if (ex.kind === 'turn' && ex.turn_id !== undefined && (ex.step ?? 1) > 1) ids.add(ex.turn_id);
+  }
+  return ids;
+}
+
+export function formatExchangeScope(
+  ex: SessionContextExchangeSummary,
+  multiStepTurns: ReadonlySet<number>,
+  t: TranslateFn,
+): string {
+  if (ex.kind === 'next') return t('inspector.profiler.nextPreviewLabel');
+  if (ex.kind === 'compaction') return t('inspector.profiler.scopeCompaction');
+  if (ex.turn_id === undefined) return '';
+  const turn = ex.turn_id + 1;
+  return ex.step !== undefined && multiStepTurns.has(ex.turn_id)
+    ? t('inspector.profiler.requestTurnStep', { turn, step: ex.step })
+    : t('inspector.profiler.requestTurnOnly', { turn });
+}
+
+export interface ContextPage {
+  epoch: number;
+  exchanges: SessionContextExchangeSummary[];
+}
+
+export function buildContextPages(exchanges: readonly SessionContextExchangeSummary[]): ContextPage[] {
+  const pages: ContextPage[] = [];
+  for (const ex of exchanges) {
+    const page = pages.at(-1);
+    if (page?.epoch === ex.epoch) page.exchanges.push(ex);
+    else pages.push({ epoch: ex.epoch, exchanges: [ex] });
+  }
+  return pages;
+}
+
 export type ContextTocAnchor =
   | { kind: 'chapter'; chapterId: string }
   | { kind: 'seq'; seq: number; exchangeId: string }
   | { kind: 'exchange'; exchangeId: string };
 
-export interface ContextTimelineChapter {
-  id: string;
-  kind: 'prefix' | 'compaction' | 'turn';
-  turnId?: number;
-  label: string;
-  shortLabel: string;
-  promptSnippet?: string;
+export type ContextChapterKind = 'prefix' | 'handoff' | 'turn' | 'compaction' | 'next';
+
+type CacheBreakReason = NonNullable<SessionContextExchangeSummary['cache_break']>['reason'];
+
+interface ChapterExchangeStats {
+  exchangeIds: string[];
+  targetExchangeId?: string;
   seqStart?: number;
   seqEnd?: number;
   seqRangeLabel?: string;
-  exchangeIds: string[];
-  targetExchangeId?: string;
-  itemIds: string[];
-  firstItemId?: string;
-  tokens: number;
-  sharePct: number;
   hasCacheBreak: boolean;
-  cacheBreakReason?: NonNullable<SessionContextExchangeSummary['cache_break']>['reason'];
-  dominantRole: string;
+  cacheBreakReason?: CacheBreakReason;
   model?: string;
-  modelChanged?: boolean;
   cacheHitPct?: number;
   cacheReadTokens?: number;
   cacheEligibleTokens?: number;
   ttftMs?: number;
   avgTps?: number;
+}
+
+export interface ContextTimelineChapter extends ChapterExchangeStats {
+  id: string;
+  kind: ContextChapterKind;
+  turnId?: number;
+  continued?: boolean;
+  label: string;
+  shortLabel: string;
+  promptSnippet?: string;
+  itemIds: string[];
+  tokens: number;
+  sharePct: number;
+  modelChanged?: boolean;
   stepCount?: number;
+}
+
+export interface TimelineChapterLabels {
+  prefix: string;
+  prefixSub?: string;
+  handoff: string;
+  handoffSub: (count: number) => string;
+  compaction: string;
+  next: string;
+  nextShort: string;
+  turn: (turn: number) => string;
+  turnContinued: (turn: number) => string;
+  turnShort: (turn: number) => string;
 }
 
 export interface BuildTimelineChaptersInput {
@@ -1199,15 +1206,16 @@ export interface BuildTimelineChaptersInput {
   toolsCount: number;
   streamItems: readonly SessionContextProfilerItem[];
   exchanges: readonly SessionContextExchangeSummary[];
+  epoch: number;
   totalInputTokens: number;
-  prefixLabel: string;
-  prefixSubLabel?: string;
-  compactionLabel: string;
-  compactionShortLabel: string;
-  nextShortLabel: string;
-  turnLabel: (turnId: number) => string;
-  turnShortLabel: (turnId: number) => string;
+  labels: TimelineChapterLabels;
 }
+
+type ChapterPlacement =
+  | { readonly kind: 'handoff' }
+  | { readonly kind: 'turn'; readonly turnId: number }
+  | { readonly kind: 'compaction'; readonly exchange: SessionContextExchangeSummary }
+  | { readonly kind: 'next'; readonly exchange: SessionContextExchangeSummary };
 
 function cleanPromptPreviewNoise(raw: string): string {
   return raw
@@ -1217,460 +1225,210 @@ function cleanPromptPreviewNoise(raw: string): string {
     .trim();
 }
 
-export function buildContextTimelineChapters(
-  input: BuildTimelineChaptersInput,
-): ContextTimelineChapter[] {
-  const {
-    systemItems,
-    toolsTokens,
-    toolsCount,
-    streamItems,
-    exchanges,
-    totalInputTokens,
-    prefixLabel,
-    prefixSubLabel,
-    compactionLabel,
-    compactionShortLabel,
-    nextShortLabel,
-    turnLabel,
-    turnShortLabel,
-  } = input;
+function chapterPlacement(
+  item: SessionContextProfilerItem,
+  exById: ReadonlyMap<string, SessionContextExchangeSummary>,
+  epoch: number,
+): ChapterPlacement {
+  const origin = item.origin_exchange_id === undefined ? undefined : exById.get(item.origin_exchange_id);
+  if (item.carried === true || origin === undefined || origin.epoch !== epoch) return { kind: 'handoff' };
+  if (origin.kind === 'compaction') return { kind: 'compaction', exchange: origin };
+  if (origin.kind === 'next') return { kind: 'next', exchange: origin };
+  return { kind: 'turn', turnId: origin.turn_id ?? 0 };
+}
 
-  const chapters: ContextTimelineChapter[] = [];
-  const denom = Math.max(1, totalInputTokens);
+function chapterKey(placement: ChapterPlacement): string {
+  if (placement.kind === 'turn') return `turn-${placement.turnId + 1}`;
+  if (placement.kind === 'compaction') return `compaction-${placement.exchange.seq ?? placement.exchange.id}`;
+  return placement.kind;
+}
 
-  const exById = new Map<string, SessionContextExchangeSummary>();
-  const exBySeq = new Map<number, SessionContextExchangeSummary>();
-  const exsByTurn = new Map<number, SessionContextExchangeSummary[]>();
-  for (const ex of exchanges) {
-    exById.set(ex.id, ex);
-    if (ex.seq !== undefined) exBySeq.set(ex.seq, ex);
-    if (ex.turn_id !== undefined && ex.kind !== 'next') {
-      const bucket = exsByTurn.get(ex.turn_id) ?? [];
-      bucket.push(ex);
-      exsByTurn.set(ex.turn_id, bucket);
+function claimChapterId(key: string, used: Set<string>): string {
+  let id = key;
+  for (let n = 2; used.has(id); n += 1) id = `${key}-${n}`;
+  used.add(id);
+  return id;
+}
+
+function summarizeChapterExchanges(chapterExs: readonly SessionContextExchangeSummary[]): ChapterExchangeStats {
+  const seqs = chapterExs.flatMap((ex) => (ex.seq === undefined ? [] : [ex.seq]));
+  const seqStart = seqs.length > 0 ? Math.min(...seqs) : undefined;
+  const seqEnd = seqs.length > 0 ? Math.max(...seqs) : undefined;
+  let sumCacheRead = 0;
+  let sumCacheEligible = 0;
+  let sumTtftMs = 0;
+  let ttftCount = 0;
+  let sumOutTokens = 0;
+  let sumStreamMs = 0;
+  let cacheBreakReason: CacheBreakReason | undefined;
+
+  for (const ex of chapterExs) {
+    cacheBreakReason ??= ex.cache_break?.reason;
+    if (ex.tokens.measured && ex.tokens.cache_read !== undefined && ex.tokens.input > 0) {
+      sumCacheRead += ex.tokens.cache_read;
+      sumCacheEligible += ex.tokens.input;
+    }
+    if (ex.status !== 'completed') continue;
+    if (ex.timing?.ttft_ms !== undefined) {
+      sumTtftMs += ex.timing.ttft_ms;
+      ttftCount += 1;
+    }
+    const output = ex.tokens.output ?? 0;
+    const durationMs = ex.timing?.duration_ms;
+    if (ex.tokens.measured && output > 0 && durationMs !== undefined) {
+      const streamMs = durationMs - (ex.timing?.ttft_ms ?? 0);
+      if (streamMs >= MIN_STREAM_MS_FOR_TPS) {
+        sumOutTokens += output;
+        sumStreamMs += streamMs;
+      }
     }
   }
+
+  const last = chapterExs.at(-1);
+  const model = exchangeModelId(last);
+  return {
+    exchangeIds: chapterExs.map((ex) => ex.id),
+    ...(last === undefined ? {} : { targetExchangeId: last.id }),
+    ...(model === undefined ? {} : { model }),
+    ...(seqStart === undefined || seqEnd === undefined
+      ? {}
+      : { seqStart, seqEnd, seqRangeLabel: seqStart === seqEnd ? `#${seqStart}` : `#${seqStart}–#${seqEnd}` }),
+    hasCacheBreak: cacheBreakReason !== undefined,
+    ...(cacheBreakReason === undefined ? {} : { cacheBreakReason }),
+    ...(sumCacheEligible > 0
+      ? {
+          cacheHitPct: Math.min(100, Math.round((sumCacheRead / sumCacheEligible) * 100)),
+          cacheReadTokens: sumCacheRead,
+          cacheEligibleTokens: sumCacheEligible,
+        }
+      : {}),
+    ...(ttftCount > 0 ? { ttftMs: sumTtftMs / ttftCount } : {}),
+    ...(sumStreamMs > 0 ? { avgTps: sumOutTokens / (sumStreamMs / 1000) } : {}),
+  };
+}
+
+function turnPromptSnippet(
+  items: readonly SessionContextProfilerItem[],
+  chapterExs: readonly SessionContextExchangeSummary[],
+): string | undefined {
+  const userPreviews = items.filter((it) => it.role === 'user' && it.preview.trim()).map((it) => it.preview);
+  const cleaned = [...userPreviews, ...chapterExs.map((ex) => ex.brief?.prompt ?? '')]
+    .map(cleanPromptPreviewNoise)
+    .find((text) => text.length > 0);
+  const snippet = cleaned ?? userPreviews[0];
+  return snippet === undefined ? undefined : truncateBriefSnippet(snippet, 28);
+}
+
+export function buildContextTimelineChapters(input: BuildTimelineChaptersInput): ContextTimelineChapter[] {
+  const { systemItems, toolsTokens, toolsCount, streamItems, exchanges, epoch, totalInputTokens, labels } = input;
+  const denom = Math.max(1, totalInputTokens);
+  const sharePct = (tokens: number): number => Math.max(1, Math.round((tokens / denom) * 100));
+  const exById = new Map(exchanges.map((ex) => [ex.id, ex]));
+  const chapters: ContextTimelineChapter[] = [];
 
   const sysTokens = systemItems.reduce((sum, it) => sum + Math.max(0, it.tokens), 0);
   const prefixTotal = sysTokens + Math.max(0, toolsTokens);
   if (systemItems.length > 0 || toolsCount > 0 || prefixTotal > 0) {
-    const prefixItemIds = systemItems.map((it) => it.id);
-    const firstId = systemItems[0]?.id ?? (toolsCount > 0 ? '__tools__' : undefined);
     chapters.push({
       id: 'prefix',
       kind: 'prefix',
-      label: prefixLabel,
-      shortLabel: prefixLabel,
-      ...(prefixSubLabel ? { promptSnippet: prefixSubLabel } : {}),
-      exchangeIds: exchanges[0] ? [exchanges[0].id] : [],
-      ...(exchanges[0] ? { targetExchangeId: exchanges[0].id } : {}),
-      itemIds: prefixItemIds,
-      ...(firstId ? { firstItemId: firstId } : {}),
+      label: labels.prefix,
+      shortLabel: labels.prefix,
+      ...(labels.prefixSub ? { promptSnippet: labels.prefixSub } : {}),
+      exchangeIds: [],
+      itemIds: systemItems.map((it) => it.id),
       tokens: prefixTotal,
-      sharePct: Math.max(1, Math.round((prefixTotal / denom) * 100)),
+      sharePct: sharePct(prefixTotal),
       hasCacheBreak: false,
-      dominantRole: toolsTokens >= sysTokens ? 'definition' : 'system',
     });
   }
 
-  interface MutableBucket {
-    key: string;
-    kind: 'compaction' | 'turn';
-    turnId?: number;
-    items: SessionContextProfilerItem[];
-    closingItemIds: Set<string>;
-    hasUserItem: boolean;
-  }
-
-  const buckets: MutableBucket[] = [];
-  let syntheticTurn = 0;
-
+  const groups: { key: string; placement: ChapterPlacement; items: SessionContextProfilerItem[] }[] = [];
   for (const item of streamItems) {
-    if (item.role === 'compaction') {
-      const prev = buckets.at(-1);
-      if (prev && prev.kind === 'compaction') {
-        prev.items.push(item);
-      } else {
-        buckets.push({
-          key: `compaction-${buckets.length}`,
-          kind: 'compaction',
-          items: [item],
-          closingItemIds: new Set(),
-          hasUserItem: false,
-        });
-      }
-      continue;
-    }
-
-    const matchedEx =
-      (item.entered_exchange_id ? exById.get(item.entered_exchange_id) : undefined) ??
-      (item.entered_seq !== undefined ? exBySeq.get(item.entered_seq) : undefined);
-    const explicitTurn = item.entered_turn_id ?? matchedEx?.turn_id;
-
-    const prev = buckets.at(-1);
-    if (
-      explicitTurn !== undefined &&
-      prev?.kind === 'turn' &&
-      prev.turnId !== undefined &&
-      explicitTurn !== prev.turnId &&
-      item.role === 'assistant'
-    ) {
-      prev.items.push(item);
-      prev.closingItemIds.add(item.id);
-      continue;
-    }
-
-    let resolvedTurn: number;
-    if (explicitTurn !== undefined) {
-      resolvedTurn = explicitTurn;
-      if (resolvedTurn > syntheticTurn) syntheticTurn = resolvedTurn;
-    } else {
-      if (item.role === 'user') {
-        const cleaned = cleanPromptPreviewNoise(item.preview);
-        if (!prev || prev.kind !== 'turn' || (prev.hasUserItem && cleaned.length > 0)) {
-          syntheticTurn += 1;
-        }
-      } else if (syntheticTurn === 0) {
-        syntheticTurn = 1;
-      }
-      resolvedTurn = syntheticTurn;
-    }
-
-    const key = `turn-${resolvedTurn}`;
-    if (prev && prev.key === key) {
-      prev.items.push(item);
-      if (item.role === 'user' && cleanPromptPreviewNoise(item.preview).length > 0) {
-        prev.hasUserItem = true;
-      }
-    } else {
-      buckets.push({
-        key,
-        kind: 'turn',
-        turnId: resolvedTurn,
-        items: [item],
-        closingItemIds: new Set(),
-        hasUserItem:
-          item.role === 'user' && cleanPromptPreviewNoise(item.preview).length > 0,
-      });
-    }
+    const placement = chapterPlacement(item, exById, epoch);
+    const key = chapterKey(placement);
+    const last = groups.at(-1);
+    if (last?.key === key) last.items.push(item);
+    else groups.push({ key, placement, items: [item] });
   }
 
-  const rawTurnIds = buckets
-    .filter((b) => b.kind === 'turn' && b.turnId !== undefined)
-    .map((b) => b.turnId!);
-  const turnDisplayOffset =
-    rawTurnIds.length > 0 && Math.min(...rawTurnIds) === 0 ? 1 : 0;
-
+  const usedIds = new Set(chapters.map((ch) => ch.id));
   let prevTurnModel: string | undefined;
+  for (const { key, placement, items } of groups) {
+    const tokens = items.reduce((sum, it) => sum + Math.max(0, it.tokens), 0);
+    const base = {
+      id: claimChapterId(key, usedIds),
+      itemIds: items.map((it) => it.id),
+      tokens,
+      sharePct: sharePct(tokens),
+    };
 
-  for (const bucket of buckets) {
-    const tokSum = bucket.items.reduce((sum, it) => sum + Math.max(0, it.tokens), 0);
-    const roleTotals = new Map<string, number>();
-    let userSnippet: string | undefined;
-    let fallbackRawUserSnippet: string | undefined;
-    const seqs: number[] = [];
-    const exIdSet = new Set<string>();
-    let hasNext = false;
-
-    for (const it of bucket.items) {
-      roleTotals.set(it.role, (roleTotals.get(it.role) ?? 0) + Math.max(0, it.tokens));
-      if (it.role === 'user' && it.preview.trim()) {
-        if (!fallbackRawUserSnippet) {
-          fallbackRawUserSnippet = truncateBriefSnippet(it.preview, 28);
-        }
-        const cleaned = cleanPromptPreviewNoise(it.preview);
-        if (!userSnippet && cleaned) {
-          userSnippet = truncateBriefSnippet(cleaned, 28);
-        }
-      }
-      if (!bucket.closingItemIds.has(it.id)) {
-        if (it.entered_seq !== undefined) seqs.push(it.entered_seq);
-        if (it.entered_exchange_id) {
-          exIdSet.add(it.entered_exchange_id);
-          if (it.entered_exchange_id === 'next') hasNext = true;
-        }
-      }
-    }
-
-    if (bucket.kind === 'turn' && bucket.turnId !== undefined) {
-      const turnExs = exsByTurn.get(bucket.turnId) ?? [];
-      for (const tex of turnExs) {
-        exIdSet.add(tex.id);
-        if (tex.seq !== undefined) seqs.push(tex.seq);
-        if (!userSnippet && tex.brief?.prompt?.trim()) {
-          const cleanedBrief = cleanPromptPreviewNoise(tex.brief.prompt);
-          if (cleanedBrief) {
-            userSnippet = truncateBriefSnippet(cleanedBrief, 28);
-          }
-        }
-      }
-    }
-    if (!userSnippet && fallbackRawUserSnippet) {
-      userSnippet = fallbackRawUserSnippet;
-    }
-
-    let dominantRole = bucket.kind === 'compaction' ? 'compaction' : 'user';
-    let bestRoleTok = -1;
-    for (const [role, rTok] of roleTotals) {
-      if (rTok > bestRoleTok) {
-        bestRoleTok = rTok;
-        dominantRole = role;
-      }
-    }
-
-    const minSeq = seqs.length > 0 ? Math.min(...seqs) : undefined;
-    const maxSeq = seqs.length > 0 ? Math.max(...seqs) : undefined;
-    let seqRangeLabel: string | undefined;
-    if (minSeq !== undefined && maxSeq !== undefined) {
-      seqRangeLabel = minSeq === maxSeq ? `#${minSeq}` : `#${minSeq}–#${maxSeq}`;
-    } else if (hasNext) {
-      seqRangeLabel = nextShortLabel;
-    }
-
-    const exchangeIds = [...exIdSet];
-    const chapterExIdSet = new Set<string>();
-    for (const id of exchangeIds) {
-      const ex = exById.get(id);
-      if (!ex || ex.kind === 'next') continue;
-      if (
-        bucket.kind === 'turn' &&
-        bucket.turnId !== undefined &&
-        ex.turn_id !== undefined &&
-        ex.turn_id !== bucket.turnId
-      ) {
-        continue;
-      }
-      chapterExIdSet.add(ex.id);
-    }
-    for (const s of seqs) {
-      const ex = exBySeq.get(s);
-      if (!ex || ex.kind === 'next') continue;
-      if (
-        bucket.kind === 'turn' &&
-        bucket.turnId !== undefined &&
-        ex.turn_id !== undefined &&
-        ex.turn_id !== bucket.turnId
-      ) {
-        continue;
-      }
-      chapterExIdSet.add(ex.id);
-    }
-    const chapterExs = exchanges.filter((ex) => chapterExIdSet.has(ex.id));
-
-    const fallbackItemModel = bucket.items
-      .toReversed()
-      .find((it) => it.role === 'assistant' && it.model)?.model;
-    const rawModel = chapterExs.at(-1)?.model ?? fallbackItemModel;
-    const firstChapterEx = chapterExs[0];
-    const firstExIdx = firstChapterEx ? exchanges.indexOf(firstChapterEx) : -1;
-    const priorExchangeModel =
-      firstExIdx > 0 ? exchanges[firstExIdx - 1]?.model : undefined;
-    const refPrevModel = prevTurnModel ?? priorExchangeModel;
-    let modelChanged = chapterExs.some((ex) => ex.cache_break?.reason === 'model_changed');
-    if (bucket.kind === 'turn' && rawModel) {
-      if (refPrevModel !== undefined && refPrevModel !== rawModel) {
-        modelChanged = true;
-      }
-      prevTurnModel = rawModel;
-    }
-
-    let sumCacheRead = 0;
-    let sumCacheEligible = 0;
-    let sumTtftMs = 0;
-    let ttftCount = 0;
-    let sumOutTokens = 0;
-    let sumStreamMs = 0;
-    let cacheBreakReason:
-      | NonNullable<SessionContextExchangeSummary['cache_break']>['reason']
-      | undefined;
-
-    for (const ex of chapterExs) {
-      if (!cacheBreakReason && ex.cache_break?.reason) {
-        cacheBreakReason = ex.cache_break.reason;
-      }
-      if (ex.tokens.measured && ex.tokens.cache_read !== undefined && ex.tokens.input > 0) {
-        sumCacheRead += ex.tokens.cache_read;
-        sumCacheEligible += ex.tokens.input;
-      }
-      if (ex.status === 'completed' && ex.timing?.ttft_ms !== undefined) {
-        sumTtftMs += ex.timing.ttft_ms;
-        ttftCount += 1;
-      }
-      if (
-        ex.status === 'completed' &&
-        ex.tokens.measured &&
-        ex.tokens.output !== undefined &&
-        ex.tokens.output > 0 &&
-        ex.timing?.duration_ms !== undefined
-      ) {
-        const streamMs =
-          ex.timing.ttft_ms !== undefined
-            ? ex.timing.duration_ms - ex.timing.ttft_ms
-            : ex.timing.duration_ms;
-        if (streamMs >= 50) {
-          sumOutTokens += ex.tokens.output;
-          sumStreamMs += streamMs;
-        }
-      }
-    }
-
-    const cacheHitPct =
-      sumCacheEligible > 0
-        ? Math.min(100, Math.round((sumCacheRead / sumCacheEligible) * 100))
-        : undefined;
-    const ttftMs = ttftCount > 0 ? sumTtftMs / ttftCount : undefined;
-    const avgTps = sumStreamMs > 0 ? sumOutTokens / (sumStreamMs / 1000) : undefined;
-    const stepCount = chapterExs.length > 0 ? chapterExs.length : undefined;
-
-    const hasCacheBreak =
-      Boolean(cacheBreakReason) ||
-      exchangeIds.some((id) => Boolean(exById.get(id)?.cache_break)) ||
-      seqs.some((s) => Boolean(exBySeq.get(s)?.cache_break));
-
-    const targetExchangeId =
-      chapterExs.at(-1)?.id ??
-      exchangeIds.at(-1) ??
-      (maxSeq !== undefined ? exBySeq.get(maxSeq)?.id : undefined);
-
-    if (bucket.kind === 'compaction') {
+    if (placement.kind === 'handoff') {
       chapters.push({
-        id: bucket.key,
-        kind: 'compaction',
-        label: compactionLabel,
-        shortLabel: compactionShortLabel,
-        ...(seqRangeLabel ? { seqRangeLabel } : {}),
-        exchangeIds,
-        ...(targetExchangeId ? { targetExchangeId } : {}),
-        itemIds: bucket.items.map((it) => it.id),
-        ...(bucket.items[0] ? { firstItemId: bucket.items[0].id } : {}),
-        tokens: tokSum,
-        sharePct: Math.max(1, Math.round((tokSum / denom) * 100)),
-        hasCacheBreak,
-        ...(cacheBreakReason ? { cacheBreakReason } : {}),
-        dominantRole: 'compaction',
-        ...(rawModel ? { model: rawModel } : {}),
-        ...(cacheHitPct !== undefined ? { cacheHitPct } : {}),
-        ...(sumCacheEligible > 0
-          ? { cacheReadTokens: sumCacheRead, cacheEligibleTokens: sumCacheEligible }
-          : {}),
-        ...(ttftMs !== undefined ? { ttftMs } : {}),
-        ...(avgTps !== undefined ? { avgTps } : {}),
-        ...(stepCount !== undefined ? { stepCount } : {}),
+        ...base,
+        kind: 'handoff',
+        label: labels.handoff,
+        shortLabel: labels.handoff,
+        promptSnippet: labels.handoffSub(items.length),
+        exchangeIds: [],
+        hasCacheBreak: false,
       });
       continue;
     }
 
-    const rawTid = bucket.turnId ?? 1;
-    const displayTid = rawTid + turnDisplayOffset;
+    if (placement.kind === 'next') {
+      chapters.push({
+        ...base,
+        kind: 'next',
+        label: labels.next,
+        shortLabel: labels.nextShort,
+        exchangeIds: [placement.exchange.id],
+        targetExchangeId: placement.exchange.id,
+        seqRangeLabel: labels.nextShort,
+        hasCacheBreak: false,
+      });
+      continue;
+    }
+
+    if (placement.kind === 'compaction') {
+      chapters.push({
+        ...base,
+        ...summarizeChapterExchanges([placement.exchange]),
+        kind: 'compaction',
+        label: labels.compaction,
+        shortLabel: labels.compaction,
+      });
+      continue;
+    }
+
+    const chapterExs = exchanges.filter(
+      (ex) => ex.kind === 'turn' && ex.epoch === epoch && ex.turn_id === placement.turnId,
+    );
+    const stats = summarizeChapterExchanges(chapterExs);
+    const firstIdx = chapterExs[0] === undefined ? -1 : exchanges.indexOf(chapterExs[0]);
+    const refModel = prevTurnModel ?? (firstIdx > 0 ? exchangeModelId(exchanges[firstIdx - 1]) : undefined);
+    const modelChanged =
+      chapterExs.some((ex) => ex.cache_break?.reason === 'model_changed') ||
+      (stats.model !== undefined && refModel !== undefined && refModel !== stats.model);
+    if (stats.model !== undefined) prevTurnModel = stats.model;
+    const continued = exchanges.some(
+      (ex) => ex.kind === 'turn' && ex.turn_id === placement.turnId && ex.epoch < epoch,
+    );
+    const turn = placement.turnId + 1;
+    const promptSnippet = turnPromptSnippet(items, chapterExs);
     chapters.push({
-      id: bucket.key,
+      ...base,
+      ...stats,
       kind: 'turn',
-      turnId: rawTid,
-      label: turnLabel(displayTid),
-      shortLabel: turnShortLabel(displayTid),
-      ...(userSnippet ? { promptSnippet: userSnippet } : {}),
-      ...(minSeq !== undefined ? { seqStart: minSeq } : {}),
-      ...(maxSeq !== undefined ? { seqEnd: maxSeq } : {}),
-      ...(seqRangeLabel ? { seqRangeLabel } : {}),
-      exchangeIds,
-      ...(targetExchangeId ? { targetExchangeId } : {}),
-      itemIds: bucket.items.map((it) => it.id),
-      ...(bucket.items[0] ? { firstItemId: bucket.items[0].id } : {}),
-      tokens: tokSum,
-      sharePct: Math.max(1, Math.round((tokSum / denom) * 100)),
-      hasCacheBreak,
-      ...(cacheBreakReason ? { cacheBreakReason } : {}),
-      dominantRole,
-      ...(rawModel ? { model: rawModel } : {}),
+      turnId: placement.turnId,
+      ...(continued ? { continued: true } : {}),
+      label: continued ? labels.turnContinued(turn) : labels.turn(turn),
+      shortLabel: labels.turnShort(turn),
+      ...(promptSnippet === undefined ? {} : { promptSnippet }),
       ...(modelChanged ? { modelChanged: true } : {}),
-      ...(cacheHitPct !== undefined ? { cacheHitPct } : {}),
-      ...(sumCacheEligible > 0
-        ? { cacheReadTokens: sumCacheRead, cacheEligibleTokens: sumCacheEligible }
-        : {}),
-      ...(ttftMs !== undefined ? { ttftMs } : {}),
-      ...(avgTps !== undefined ? { avgTps } : {}),
-      ...(stepCount !== undefined ? { stepCount } : {}),
+      stepCount: chapterExs.length,
     });
   }
 
   return chapters;
-}
-
-export interface ExchangeDeltaPulse {
-  id: string;
-  seq?: number;
-  turnId?: number;
-  isTurnStart: boolean;
-  isNext: boolean;
-  isCompacted: boolean;
-  hasCacheBreak: boolean;
-  deltaTokens: number;
-  heightPct: number;
-  heat: 'low' | 'mid' | 'high' | 'warn' | 'drop';
-}
-
-export function buildExchangeDeltaPulses(
-  exchanges: readonly SessionContextExchangeSummary[],
-  compactedIds: ReadonlySet<string>,
-): ExchangeDeltaPulse[] {
-  if (exchanges.length === 0) return [];
-
-  const rawDeltas = exchanges.map((ex, idx) => {
-    if (idx === 0) {
-      const staticPrefix = ex.groups
-        .filter((g) => g.role === 'system' || g.role === 'definition')
-        .reduce((sum, g) => sum + Math.max(0, g.tokens), 0);
-      const dynamicInit = ex.tokens.input - staticPrefix;
-      return dynamicInit > 0 ? dynamicInit : ex.tokens.input;
-    }
-    const prev = exchanges[idx - 1]!;
-    return ex.tokens.input - prev.tokens.input;
-  });
-
-  const maxAbs = Math.max(1, ...rawDeltas.map((d) => Math.abs(d)));
-  let prevTurnId: number | undefined;
-
-  return exchanges.map((ex, idx) => {
-    const d = rawDeltas[idx]!;
-    const isCompacted =
-      ex.kind === 'compaction' ||
-      compactedIds.has(ex.id) ||
-      (ex.kind !== 'next' && ex.tokens.measured && d < -1000);
-    const hasCacheBreak = Boolean(ex.cache_break);
-    const heightPct = Math.max(14, Math.min(100, Math.round((Math.abs(d) / maxAbs) * 100)));
-    const isTurnStart =
-      idx > 0 &&
-      ex.kind !== 'next' &&
-      ex.turn_id !== undefined &&
-      prevTurnId !== undefined &&
-      ex.turn_id !== prevTurnId;
-    if (ex.kind !== 'next' && ex.turn_id !== undefined) {
-      prevTurnId = ex.turn_id;
-    }
-
-    let heat: ExchangeDeltaPulse['heat'] = 'low';
-    if (isCompacted || d < 0) {
-      heat = 'drop';
-    } else if (hasCacheBreak) {
-      heat = 'warn';
-    } else if (d >= 8_000 || heightPct >= 68) {
-      heat = 'high';
-    } else if (d >= 1_500 || heightPct >= 32) {
-      heat = 'mid';
-    }
-
-    return {
-      id: ex.id,
-      ...(ex.seq !== undefined ? { seq: ex.seq } : {}),
-      ...(ex.turn_id !== undefined ? { turnId: ex.turn_id } : {}),
-      isTurnStart,
-      isNext: ex.kind === 'next',
-      isCompacted,
-      hasCacheBreak,
-      deltaTokens: d,
-      heightPct,
-      heat,
-    };
-  });
 }

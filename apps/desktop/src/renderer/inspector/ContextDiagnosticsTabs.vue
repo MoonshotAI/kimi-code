@@ -12,26 +12,34 @@ import {
   cacheHitPercent,
   exchangeTps,
   formatDurationMs,
+  formatExchangeScope,
   formatTps,
+  multiStepTurnIds,
   splitHighlightSegments,
   type HighlightSegment,
+  type TranslateFn,
 } from './contextProfilerHelpers';
 
 type WireSide = 'headers' | 'request' | 'response';
+
+interface WireStepFilter {
+  label: string;
+  exchangeIds: string[];
+}
 
 const props = withDefaults(
   defineProps<{
     detail: SessionContextExchangeDetail;
     exchanges?: readonly SessionContextExchangeSummary[];
     selectedExchangeId?: string;
-    focusedTurnId?: number | null;
+    stepFilter?: WireStepFilter | null;
     searchQuery?: string;
     inDualColumn?: boolean;
   }>(),
   {
     exchanges: () => [],
     selectedExchangeId: undefined,
-    focusedTurnId: null,
+    stepFilter: null,
     searchQuery: '',
     inDualColumn: false,
   },
@@ -39,11 +47,13 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:searchQuery': [val: string];
-  'update:focusedTurnId': [turnId: number | null];
+  'update:stepFilter': [filter: WireStepFilter | null];
   selectExchange: [exchangeId: string];
 }>();
 
 const { t } = useI18n();
+const translate: TranslateFn = (key, params) =>
+  typeof params === 'string' ? t(key, params) : t(key, params ?? {});
 
 const wireSide = ref<WireSide>('headers');
 const wireCopyState = ref<'idle' | 'copied'>('idle');
@@ -53,11 +63,9 @@ const collapsedSections = ref<Set<'general' | 'response' | 'request'>>(new Set()
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 watch(
-  () => props.focusedTurnId,
-  (turnId) => {
-    if (turnId !== null && turnId !== undefined) {
-      stepsOpen.value = true;
-    }
+  () => props.stepFilter,
+  (filter) => {
+    if (filter) stepsOpen.value = true;
   },
   { immediate: true },
 );
@@ -82,6 +90,7 @@ interface StepRowViewModel {
   ex: SessionContextExchangeSummary;
   seqLabel: string;
   scopeLabel: string;
+  pageLabel?: string;
   switchedModel?: string;
   statusTone: 'ok' | 'warn' | 'danger' | 'live' | 'preview';
   inputText: string;
@@ -98,32 +107,20 @@ const allStepRows = computed<StepRowViewModel[]>(() => {
   const list = props.exchanges;
   if (list.length === 0) return [];
 
-  const turnCounts = new Map<number, number>();
-  for (const ex of list) {
-    if (ex.kind === 'next' || ex.turn_id === undefined) continue;
-    turnCounts.set(ex.turn_id, (turnCounts.get(ex.turn_id) ?? 0) + 1);
-  }
-
-  const turnSeen = new Map<number, number>();
+  const multiStepTurns = multiStepTurnIds(list);
+  const pageCount = new Set(list.map((ex) => ex.epoch)).size;
   let prevRecordedModel: string | undefined;
+  let pageNumber = 0;
 
-  return list.map((ex) => {
-    let seqLabel = ex.seq !== undefined ? `#${ex.seq}` : 'Next';
-    let scopeLabel = '';
-    if (ex.kind === 'next') {
-      seqLabel = 'Next';
-      scopeLabel = 'Preview';
-    } else if (ex.kind === 'compaction') {
-      scopeLabel = 'Compaction';
-    } else if (ex.turn_id !== undefined) {
-      const idxInTurn = (turnSeen.get(ex.turn_id) ?? 0) + 1;
-      turnSeen.set(ex.turn_id, idxInTurn);
-      const totalInTurn = turnCounts.get(ex.turn_id) ?? 1;
-      scopeLabel =
-        totalInTurn > 1
-          ? t('inspector.profiler.requestTurnStep', { turn: ex.turn_id, step: idxInTurn })
-          : t('inspector.profiler.requestTurnOnly', { turn: ex.turn_id });
-    }
+  return list.map((ex, idx) => {
+    const seqLabel = ex.kind === 'next' ? 'Next' : `#${ex.seq ?? idx + 1}`;
+    const scopeLabel = ex.kind === 'next' ? 'Preview' : formatExchangeScope(ex, multiStepTurns, translate);
+    const opensPage = idx === 0 || list[idx - 1]!.epoch !== ex.epoch;
+    if (opensPage) pageNumber += 1;
+    const pageLabel =
+      opensPage && pageCount > 1
+        ? t('inspector.profiler.pageLabel', { n: pageNumber, total: pageCount })
+        : undefined;
 
     let switchedModel: string | undefined;
     if (ex.kind !== 'next' && ex.model) {
@@ -159,6 +156,7 @@ const allStepRows = computed<StepRowViewModel[]>(() => {
       ex,
       seqLabel,
       scopeLabel,
+      ...(pageLabel ? { pageLabel } : {}),
       ...(switchedModel ? { switchedModel } : {}),
       statusTone,
       inputText: formatTokens(ex.tokens.input),
@@ -172,10 +170,9 @@ const allStepRows = computed<StepRowViewModel[]>(() => {
 });
 
 const visibleStepRows = computed<StepRowViewModel[]>(() => {
-  if (props.focusedTurnId === null || props.focusedTurnId === undefined) {
-    return allStepRows.value;
-  }
-  const matched = allStepRows.value.filter((r) => r.ex.turn_id === props.focusedTurnId);
+  const filterIds = props.stepFilter?.exchangeIds;
+  if (!filterIds || filterIds.length === 0) return allStepRows.value;
+  const matched = allStepRows.value.filter((r) => filterIds.includes(r.ex.id));
   return matched.length > 0 ? matched : allStepRows.value;
 });
 
@@ -720,19 +717,14 @@ function closeStepHover(): void {
           class="wire-step-popover-wrap"
         >
           <button
-            v-if="focusedTurnId !== null && focusedTurnId !== undefined"
+            v-if="stepFilter"
             type="button"
             class="wire-turn-filter-chip"
             data-testid="wire-clear-turn-filter"
-            @click="emit('update:focusedTurnId', null)"
+            @click="emit('update:stepFilter', null)"
           >
             <span>
-              {{
-                t('inspector.profiler.wireTurnStepsChip', {
-                  turn: focusedTurnId,
-                  n: visibleStepRows.length,
-                })
-              }}
+              {{ stepFilter.label }} · {{ t('inspector.profiler.stepsBadge', { n: visibleStepRows.length }) }}
             </span>
             <Icon name="close" size="sm" />
           </button>
@@ -766,39 +758,42 @@ function closeStepHover(): void {
           </button>
 
           <div v-if="stepsOpen" class="wire-steps-popover" role="listbox">
-            <button
-              v-for="row in visibleStepRows"
-              :key="row.ex.id"
-              type="button"
-              role="option"
-              class="wire-step-row"
-              data-testid="wire-step-row"
-              :data-exchange-id="row.ex.id"
-              :class="{ 'is-selected': row.ex.id === activeExchangeId }"
-              :aria-selected="row.ex.id === activeExchangeId"
-              @click="emit('selectExchange', row.ex.id)"
-            >
-              <span class="step-row-left">
-                <span class="step-dot" :data-tone="row.statusTone" aria-hidden="true" />
-                <span class="step-seq">{{ row.seqLabel }}</span>
-                <span v-if="row.scopeLabel" class="step-scope">{{ row.scopeLabel }}</span>
-                <span v-if="row.switchedModel" class="step-model-tag">{{ row.switchedModel }}</span>
-              </span>
-              <span
-                class="step-right-metrics"
-                :class="{ 'is-hoverable': row.hoverable }"
-                @mouseenter="openStepHover(row, $event)"
-                @mouseleave="closeStepHover"
+            <template v-for="row in visibleStepRows" :key="row.ex.id">
+              <div v-if="row.pageLabel && !stepFilter" class="wire-page-divider" role="presentation">
+                {{ row.pageLabel }}
+              </div>
+              <button
+                type="button"
+                role="option"
+                class="wire-step-row"
+                data-testid="wire-step-row"
+                :data-exchange-id="row.ex.id"
+                :class="{ 'is-selected': row.ex.id === activeExchangeId }"
+                :aria-selected="row.ex.id === activeExchangeId"
+                @click="emit('selectExchange', row.ex.id)"
               >
-                <span class="step-metric-text">
-                  {{
-                    row.durationMs !== undefined
-                      ? `${row.inputText} · ${formatDurationMs(row.durationMs)}`
-                      : row.inputText
-                  }}
+                <span class="step-row-left">
+                  <span class="step-dot" :data-tone="row.statusTone" aria-hidden="true" />
+                  <span class="step-seq">{{ row.seqLabel }}</span>
+                  <span v-if="row.scopeLabel" class="step-scope">{{ row.scopeLabel }}</span>
+                  <span v-if="row.switchedModel" class="step-model-tag">{{ row.switchedModel }}</span>
                 </span>
-              </span>
-            </button>
+                <span
+                  class="step-right-metrics"
+                  :class="{ 'is-hoverable': row.hoverable }"
+                  @mouseenter="openStepHover(row, $event)"
+                  @mouseleave="closeStepHover"
+                >
+                  <span class="step-metric-text">
+                    {{
+                      row.durationMs !== undefined
+                        ? `${row.inputText} · ${formatDurationMs(row.durationMs)}`
+                        : row.inputText
+                    }}
+                  </span>
+                </span>
+              </button>
+            </template>
           </div>
         </div>
 
@@ -1222,6 +1217,19 @@ function closeStepHover(): void {
   border: var(--p-hairline) solid var(--color-line);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-lg);
+}
+
+.wire-page-divider {
+  padding: 6px 7px 2px;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-faint);
+}
+
+.wire-page-divider:not(:first-child) {
+  margin-top: 3px;
+  border-top: var(--p-hairline) solid var(--color-line);
 }
 
 .wire-step-row {

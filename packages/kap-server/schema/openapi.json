@@ -3341,6 +3341,11 @@
             ],
             "type": "object"
           },
+          "epoch": {
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "error": {
             "$ref": "#/components/schemas/GetSessionsContextExchangesResponseOkResponseMetaError"
           },
@@ -3495,6 +3500,7 @@
         },
         "required": [
           "id",
+          "epoch",
           "kind",
           "status",
           "attempt",
@@ -3508,22 +3514,15 @@
         "items": {
           "additionalProperties": false,
           "properties": {
+            "carried": {
+              "type": "boolean"
+            },
             "entered_exchange_id": {
               "type": "string"
             },
             "entered_seq": {
               "exclusiveMinimum": true,
               "maximum": 9007199254740991,
-              "type": "integer"
-            },
-            "entered_step": {
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "entered_turn_id": {
-              "maximum": 9007199254740991,
-              "minimum": 0,
               "type": "integer"
             },
             "has_media": {
@@ -3549,6 +3548,9 @@
               "type": "string"
             },
             "name": {
+              "type": "string"
+            },
+            "origin_exchange_id": {
               "type": "string"
             },
             "parts": {

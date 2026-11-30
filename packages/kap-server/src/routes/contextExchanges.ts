@@ -1,6 +1,8 @@
 import { STATUS_CODES } from 'node:http';
 
 import {
+  COMPACTION_CONTINUATION_VARIANT,
+  COMPACTION_ELISION_VARIANT,
   IAgentLlmExchangeLogService,
   IAgentLoopService,
   IProviderCatalogService,
@@ -53,6 +55,7 @@ const CACHE_BREAK_RETENTION_RATIO = 0.7;
 interface UnifiedExchangeNode {
   readonly id: string;
   readonly seq?: number;
+  readonly epoch: number;
   readonly kind: ContextExchangeKind;
   readonly status: ContextExchangeStatus;
   readonly attempt: number;
@@ -89,12 +92,19 @@ interface CalibratedExchange {
   readonly prevMainIndex?: number;
 }
 
+type ExchangeNodeDraft = Omit<UnifiedExchangeNode, 'epoch'>;
+
 interface HashStamp {
   readonly exchangeId: string;
   readonly seq?: number;
   readonly turnId?: number;
   readonly step?: number;
-  readonly producerModel?: string;
+}
+
+interface MessageStamp {
+  readonly entered: UnifiedExchangeNode;
+  readonly origin?: UnifiedExchangeNode;
+  readonly carried?: boolean;
 }
 
 interface ToolCallResolved {
@@ -347,6 +357,52 @@ function hasPrefixHashes(prev: readonly string[], curr: readonly string[]): bool
   return true;
 }
 
+function isCompactionHandoffEntry(msg: LlmExchangeMessageEntry): boolean {
+  const origin = msg.origin;
+  if (origin?.kind === 'compaction_summary') return true;
+  return (
+    origin?.kind === 'injection' &&
+    (origin.variant === COMPACTION_CONTINUATION_VARIANT || origin.variant === COMPACTION_ELISION_VARIANT)
+  );
+}
+
+function opensNewEpoch(prev: ExchangeNodeDraft, node: ExchangeNodeDraft): boolean {
+  const prevHashes = new Set(prev.messageHashes);
+  return node.messages.some(
+    (msg, idx) => msg.origin?.kind === 'compaction_summary' && !prevHashes.has(node.messageHashes[idx] ?? ''),
+  );
+}
+
+function assignEpochs(drafts: readonly ExchangeNodeDraft[]): UnifiedExchangeNode[] {
+  let epoch = 1;
+  return drafts.map((draft, idx) => {
+    const prev = drafts[idx - 1];
+    if (prev !== undefined && opensNewEpoch(prev, draft)) epoch += 1;
+    return { ...draft, epoch };
+  });
+}
+
+function resolveMessageStamps(calibrated: readonly CalibratedExchange[], targetIdx: number): MessageStamp[] {
+  const nodes = calibrated.slice(0, targetIdx + 1).map((entry) => entry.node);
+  const target = nodes.at(-1)!;
+  const epochNodes = nodes.filter((node) => node.epoch === target.epoch);
+  const opening = epochNodes[0]!;
+  const closingCompaction = nodes.findLast((node) => node.epoch === target.epoch - 1 && node.kind === 'compaction');
+  const handoffEnd = target.epoch > 1 ? opening.messages.findLastIndex(isCompactionHandoffEntry) : -1;
+
+  return target.messages.map((msg, idx) => {
+    const hash = target.messageHashes[idx];
+    const enteredPos = Math.max(0, epochNodes.findIndex((node) => node.messageHashes[idx] === hash));
+    const entered = epochNodes[enteredPos]!;
+    if (entered === opening && idx <= handoffEnd) {
+      if (!isCompactionHandoffEntry(msg)) return { entered, carried: true };
+      return closingCompaction === undefined ? { entered } : { entered, origin: closingCompaction };
+    }
+    const isOutput = msg.role === 'assistant' || msg.role === 'tool';
+    return { entered, origin: isOutput && enteredPos > 0 ? epochNodes[enteredPos - 1]! : entered };
+  });
+}
+
 function detectCacheBreak(
   prev: CalibratedExchange | undefined,
   curr: UnifiedExchangeNode,
@@ -557,7 +613,6 @@ function calibrateNodes(
     const prevCalibrated = lastMainCompletedIdx === undefined ? undefined : results[lastMainCompletedIdx];
     const hasSameMessagePrefix =
       prevCalibrated !== undefined &&
-      node.kind !== 'compaction' &&
       hasPrefixHashes(prevCalibrated.node.messageHashes, node.messageHashes);
     const sameBaseAndPrefix =
       hasSameMessagePrefix &&
@@ -692,6 +747,7 @@ function calibrateNodes(
     const summary: ContextExchangeSummary = {
       id: node.id,
       ...(node.seq === undefined ? {} : { seq: node.seq }),
+      epoch: node.epoch,
       kind: node.kind,
       status: node.status,
       attempt: node.attempt,
@@ -759,9 +815,6 @@ function calibrateNodes(
 function buildHashFirstSeenMap(calibrated: readonly CalibratedExchange[]): Map<string, HashStamp> {
   const stamps = new Map<string, HashStamp>();
   for (const entry of calibrated) {
-    const prevMain = entry.prevMainIndex === undefined ? undefined : calibrated[entry.prevMainIndex];
-    const producerModel =
-      prevMain?.node.modelAlias ?? prevMain?.node.model ?? entry.node.modelAlias ?? entry.node.model;
     for (const hash of entry.node.messageHashes) {
       if (!stamps.has(hash)) {
         stamps.set(hash, {
@@ -769,7 +822,6 @@ function buildHashFirstSeenMap(calibrated: readonly CalibratedExchange[]): Map<s
           ...(entry.node.seq === undefined ? {} : { seq: entry.node.seq }),
           ...(entry.node.turnId === undefined ? {} : { turnId: entry.node.turnId }),
           ...(entry.node.step === undefined ? {} : { step: entry.node.step }),
-          ...(producerModel === undefined ? {} : { producerModel }),
         });
       }
     }
@@ -825,7 +877,7 @@ function buildItemPartsFromMessage(msg: LlmExchangeMessageEntry): ContextItemPar
 
 function buildProfilerItemsForExchange(
   entry: CalibratedExchange,
-  firstSeen: ReadonlyMap<string, HashStamp>,
+  stamps: readonly MessageStamp[],
   tokenCounting: ISessionTokenCountingService,
   idPrefix = 'item',
 ): ContextProfilerItem[] {
@@ -859,15 +911,16 @@ function buildProfilerItemsForExchange(
     const msg = node.messages[mIdx]!;
     const msgHash = node.messageHashes[mIdx] ?? sha256Json(msg);
     const totalMsgTokens = messageTokens[mIdx] ?? 0;
-    const stamp = firstSeen.get(msgHash);
+    const stamp = stamps[mIdx];
     const stampFields = stamp === undefined
       ? {}
       : {
-          entered_exchange_id: stamp.exchangeId,
-          ...(stamp.seq === undefined ? {} : { entered_seq: stamp.seq }),
-          ...(stamp.turnId === undefined ? {} : { entered_turn_id: stamp.turnId }),
-          ...(stamp.step === undefined ? {} : { entered_step: stamp.step }),
+          entered_exchange_id: stamp.entered.id,
+          ...(stamp.entered.seq === undefined ? {} : { entered_seq: stamp.entered.seq }),
+          ...(stamp.origin === undefined ? {} : { origin_exchange_id: stamp.origin.id }),
+          ...(stamp.carried === true ? { carried: true } : {}),
         };
+    const producerModel = stamp?.origin?.modelAlias ?? stamp?.origin?.model ?? node.modelAlias ?? node.model;
 
     if (msg.role === 'assistant' && (msg.content.length + (msg.toolCalls?.length ?? 0)) > 0) {
       const segCandidates: Array<{
@@ -926,7 +979,7 @@ function buildProfilerItemsForExchange(
       for (let sIdx = 0; sIdx < segCandidates.length; sIdx++) {
         const seg = segCandidates[sIdx]!;
         const segHash = sha256Json([msgHash, sIdx, seg.segment]);
-        const itemModel = msg.model ?? stamp?.producerModel ?? node.modelAlias ?? node.model;
+        const itemModel = msg.model ?? producerModel;
         items.push({
           id: `${idPrefix}-msg-${mIdx}-seg-${sIdx}`,
           hash: segHash,
@@ -975,10 +1028,7 @@ function buildProfilerItemsForExchange(
       title = identity.name ? `Dynamic Tools · ${identity.name}` : 'Dynamic Tools';
     }
 
-    const fallbackAssistantModel =
-      identity.role === 'assistant'
-        ? (msg.model ?? stamp?.producerModel ?? node.modelAlias ?? node.model)
-        : undefined;
+    const fallbackAssistantModel = identity.role === 'assistant' ? (msg.model ?? producerModel) : undefined;
     items.push({
       id: `${idPrefix}-msg-${mIdx}`,
       hash: msgHash,
@@ -1170,7 +1220,10 @@ function buildLifecycleEvents(
   return events;
 }
 
-function buildFilesAndCommands(items: readonly ContextProfilerItem[]): {
+function buildFilesAndCommands(
+  items: readonly ContextProfilerItem[],
+  nodeById: ReadonlyMap<string, UnifiedExchangeNode>,
+): {
   files: ContextFileActivity[];
   commands: ContextCommandActivity[];
 } {
@@ -1210,12 +1263,13 @@ function buildFilesAndCommands(items: readonly ContextProfilerItem[]): {
     }
 
     if (meta.command !== undefined && item.role === 'tool') {
+      const entered = item.entered_exchange_id === undefined ? undefined : nodeById.get(item.entered_exchange_id);
       commands.push({
         command: meta.command,
         exchange_id: item.entered_exchange_id ?? 'next',
         ...(item.entered_seq === undefined ? {} : { seq: item.entered_seq }),
-        ...(item.entered_turn_id === undefined ? {} : { turn_id: item.entered_turn_id }),
-        ...(item.entered_step === undefined ? {} : { step: item.entered_step }),
+        ...(entered?.turnId === undefined ? {} : { turn_id: entered.turnId }),
+        ...(entered?.step === undefined ? {} : { step: entered.step }),
         tokens: item.tokens,
         is_error: item.is_error === true,
         ...(meta.duration_ms === undefined ? {} : { duration_ms: meta.duration_ms }),
@@ -1380,6 +1434,11 @@ function buildExchangeHttpDetail(node: UnifiedExchangeNode): ContextExchangeHttp
   };
 }
 
+function isTimelineRecord(rec: LlmExchangeRecord): boolean {
+  if (rec.mainLine) return true;
+  return rec.kind === 'compaction' && rec.status !== 'failed' && rec.status !== 'aborted';
+}
+
 function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
   readonly recordedCount: number;
   readonly nodes: readonly UnifiedExchangeNode[];
@@ -1403,19 +1462,19 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
       : loop.previewRequestContent();
     const nextPreview: LlmExchangeNextPreview = exchangeLog.buildNextPreview(previewInput);
 
-    const mainLineRecords = recorded.filter((rec) => rec.mainLine);
+    const timelineRecords = recorded.filter(isTimelineRecord);
     const fallbackTurn =
-      mainLineRecords.length === 0
+      timelineRecords.length === 0
         ? recorded.filter((rec) => rec.kind === 'turn').at(-1)
         : undefined;
     const selectedRecords =
-      mainLineRecords.length > 0
-        ? mainLineRecords
+      timelineRecords.length > 0
+        ? timelineRecords
         : fallbackTurn === undefined
           ? []
           : [fallbackTurn];
 
-    const recordedNodes: UnifiedExchangeNode[] = selectedRecords.map((rec, idx) => ({
+    const recordedNodes: ExchangeNodeDraft[] = selectedRecords.map((rec, idx) => ({
       id: rec.id,
       seq: idx + 1,
       kind: rec.kind,
@@ -1456,7 +1515,7 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
     const lastRecordedMax = recordedNodes.at(-1)?.maxContextTokens;
     const nextMaxContextTokens = nextPreview.maxContextTokens ?? lastRecordedMax;
     const nextAlias = nextPreview.modelAlias ?? loop.data().modelAlias ?? undefined;
-    const nextNode: UnifiedExchangeNode = {
+    const nextNode: ExchangeNodeDraft = {
       id: 'next',
       kind: 'next',
       status: 'preview',
@@ -1492,7 +1551,7 @@ function collectAgentNodes(agent: IAgentScopeHandle): Promise<{
         : (legacyStatus?.maxContextTokens ?? nextPreview.maxContextTokens ?? lastRecordedMax);
     return {
       recordedCount: recorded.length,
-      nodes: [...recordedNodes, nextNode],
+      nodes: assignEpochs([...recordedNodes, nextNode]),
       tokenCounting,
       ...(resolvedFallbackMax === undefined ? {} : { fallbackMaxTokens: resolvedFallbackMax }),
     };
@@ -1535,8 +1594,12 @@ export async function readSessionContextExchangeDetail(
   if (targetIdx === -1) return undefined;
 
   const target = calibrated[targetIdx]!;
-  const firstSeen = buildHashFirstSeenMap(calibrated);
-  const items = buildProfilerItemsForExchange(target, firstSeen, tokenCounting, target.node.id);
+  const items = buildProfilerItemsForExchange(
+    target,
+    resolveMessageStamps(calibrated, targetIdx),
+    tokenCounting,
+    target.node.id,
+  );
 
   const callCounts = new Map<string, number>();
   const seenCallIds = new Set<string>();
@@ -1583,7 +1646,12 @@ export async function readSessionContextExchangeDetail(
   let delta: ContextExchangeDelta | null = null;
   if (target.prevMainIndex !== undefined) {
     const prev = calibrated[target.prevMainIndex]!;
-    const prevItems = buildProfilerItemsForExchange(prev, firstSeen, tokenCounting, prev.node.id);
+    const prevItems = buildProfilerItemsForExchange(
+      prev,
+      resolveMessageStamps(calibrated, target.prevMainIndex),
+      tokenCounting,
+      prev.node.id,
+    );
     const prefixIntact = hasPrefixHashes(prev.node.messageHashes, target.node.messageHashes);
     const prevSysItems = prevItems.filter((it) => it.role !== 'system');
     const currNonSysItems = items.filter((it) => it.role !== 'system');
@@ -1649,7 +1717,10 @@ export async function readSessionContextExchangeDetail(
     };
   }
 
-  const { files, commands } = buildFilesAndCommands(items);
+  const { files, commands } = buildFilesAndCommands(
+    items,
+    new Map(calibrated.map((entry) => [entry.node.id, entry.node])),
+  );
   const suggestions = buildSuggestions(target.summary, toolsAudit, items, files);
 
   const responseMeta =

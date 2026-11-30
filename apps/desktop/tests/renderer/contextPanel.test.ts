@@ -49,10 +49,11 @@ function buildFixtureExchanges(): {
   const req1 = {
     id: 'req-1',
     seq: 1,
+    epoch: 1,
     kind: 'turn' as const,
     status: 'completed' as const,
     attempt: 1,
-    turn_id: 1,
+    turn_id: 0,
     step: 1,
     started_at: 1_700_000_000_000,
     finished_at: 1_700_000_001_000,
@@ -82,10 +83,11 @@ function buildFixtureExchanges(): {
   const req2 = {
     id: 'req-2',
     seq: 2,
-    kind: 'compaction' as const,
+    epoch: 2,
+    kind: 'turn' as const,
     status: 'completed' as const,
     attempt: 1,
-    turn_id: 2,
+    turn_id: 1,
     step: 1,
     started_at: 1_700_000_010_000,
     finished_at: 1_700_000_012_000,
@@ -124,6 +126,7 @@ function buildFixtureExchanges(): {
 
   const nextPreview = {
     id: 'next',
+    epoch: 2,
     kind: 'next' as const,
     status: 'preview' as const,
     attempt: 1,
@@ -227,6 +230,7 @@ function buildFixtureExchanges(): {
         has_media: false,
         entered_exchange_id: 'req-2',
         entered_seq: 2,
+        origin_exchange_id: 'req-2',
         parts: [{ kind: 'text', text: '继续重构 ContextPanel', tokens: 2_000 }],
       },
       {
@@ -241,6 +245,7 @@ function buildFixtureExchanges(): {
         has_media: false,
         entered_exchange_id: 'req-2',
         entered_seq: 2,
+        origin_exchange_id: 'req-2',
         parts: [{ kind: 'text', text: '已定位 Composer.vue 的环形统计实现。', tokens: 400 }],
       },
       {
@@ -254,6 +259,7 @@ function buildFixtureExchanges(): {
         line_count: 84,
         entered_exchange_id: 'req-2',
         entered_seq: 2,
+        origin_exchange_id: 'req-2',
         tool_meta: {
           tool_name: 'Read',
           args: { file_path: 'packages/app-components/src/composer/Composer.vue' },
@@ -337,6 +343,22 @@ function buildFixtureExchanges(): {
   const req1Detail: SessionContextExchangeDetail = {
     ...baseDetail,
     exchange: req1,
+    items: [
+      baseDetail.items[0]!,
+      {
+        id: 'old-usr-1',
+        hash: 'h-old',
+        role: 'user',
+        title: '旧长日志消息（已被压缩）',
+        preview: 'Full stacktrace from earlier run',
+        tokens: 68_000,
+        has_media: false,
+        entered_exchange_id: 'req-1',
+        entered_seq: 1,
+        origin_exchange_id: 'req-1',
+        parts: [{ kind: 'text', text: 'Full stacktrace from earlier run', tokens: 68_000 }],
+      },
+    ],
     delta: null,
   };
 
@@ -381,6 +403,18 @@ function buildFixtureExchanges(): {
     },
   };
 }
+
+const chapterLabels = {
+  prefix: '固定前缀',
+  handoff: '压缩交接',
+  handoffSub: (n: number) => `承接上一页 · ${n} 项`,
+  compaction: '压缩请求',
+  next: '下一次请求',
+  nextShort: '当前',
+  turn: (n: number) => `Turn ${n}`,
+  turnContinued: (n: number) => `Turn ${n}（续）`,
+  turnShort: (n: number) => `T${n}`,
+};
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -524,22 +558,39 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('.delta-filter-btn')).toBeNull();
 
     const popCard1 = await openTocPopover(root);
-    const reqChips1 = popCard1.querySelectorAll<HTMLButtonElement>('.toc-req-chip');
-    expect(reqChips1.length).toBe(3);
+    const reqChips1 = [...popCard1.querySelectorAll<HTMLButtonElement>('.toc-req-chip')];
+    expect(reqChips1.map((chip) => chip.dataset.exchangeId)).toEqual(['req-2', 'next']);
 
-    popCard1.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
+    popCard1.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
-    expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'req-1', undefined, undefined);
-    expect(root.textContent).toContain('84.3k');
+    expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'next', undefined, undefined);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('43.5k');
     expect(root.querySelector('.live-pill-btn')).toBeNull();
     expect(root.querySelector('.zoom-req-title')).toBeNull();
     expect(root.querySelector('.primary-usage .ui-tip')).toBeNull();
 
     const popCard2 = await openTocPopover(root);
-    popCard2.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="req-1"]')!.click();
+    popCard2.querySelector<HTMLButtonElement>('.toc-req-chip[data-exchange-id="next"]')!.click();
     await settle();
     expect(root.textContent).toContain('41.3k');
     expect(root.querySelector('.aux-pill')).toBeNull();
+
+    const pagePill = () => root.querySelector<HTMLElement>('.detail-switch-bar [data-testid="context-page-pill"]');
+    expect(root.querySelector('.page-bar')).toBeNull();
+    expect(pagePill()?.textContent?.trim()).toBe('2/2 页');
+    expect(pagePill()?.getAttribute('aria-label')).toBe('第 2/2 页 · #2 – 当前');
+    expect(root.querySelector('[data-testid="page-continue"]')).toBeNull();
+    pagePill()!.querySelector<HTMLButtonElement>('button[aria-label="上一页"]')!.click();
+    await settle();
+    expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'req-1', undefined, undefined);
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('84.3k');
+    expect(pagePill()?.textContent?.trim()).toBe('1/2 页');
+    expect(pagePill()?.getAttribute('aria-label')).toBe('第 1/2 页 · #1 · 已压缩');
+    expect(root.querySelector('[data-testid="page-continue"]')?.textContent).toContain('已压缩 · 摘要见第 2 页');
+
+    pagePill()!.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!.click();
+    await settle();
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
   });
 
   it('filters unified context items via 100%-proportional composition bar and role chips and opens modal Dialog for items and tools', async () => {
@@ -613,27 +664,37 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('.role-chip[data-role-chip="all"]')).toBeNull();
   });
 
-  it('supports inline compaction inspection, file/command search, and inline switch to raw wire JSON view', async () => {
+  it('keeps compacted messages inspectable on the previous page, file/command search, and inline switch to raw wire JSON view', async () => {
     const root = await mountPanel(400);
 
-    expect(root.textContent).toContain('上下文已压缩');
-    const showRemovedBtn = root.querySelector<HTMLButtonElement>('.anomaly-link-btn')!;
-    showRemovedBtn.click();
-    await settle();
-    expect(root.textContent).toContain('旧长日志消息（已被压缩）');
+    expect(root.textContent).not.toContain('上下文已压缩');
+    expect(root.querySelector('.seq-fold-bar')).toBeNull();
+    expect(root.textContent).not.toContain('旧长日志消息（已被压缩）');
+    const handoff = root.querySelector<HTMLElement>('.chapter-section[data-chapter-id="handoff"]')!;
+    expect(handoff.querySelector('.chapter-title')?.textContent?.trim()).toBe('压缩交接');
+    expect(handoff.querySelector('.seq-row[data-context-role="compaction"]')).toBeTruthy();
 
-    const removedBtn = [...root.querySelectorAll<HTMLButtonElement>('.is-removed-row')].find((b) =>
-      b.textContent?.includes('旧长日志消息（已被压缩）'),
+    root.querySelector<HTMLButtonElement>('[data-testid="context-page-pill"] button[aria-label="上一页"]')!.click();
+    await settle();
+    const compactedRow = [...root.querySelectorAll<HTMLButtonElement>('.seq-row')].find((b) =>
+      b.textContent?.includes('Full stacktrace from earlier run'),
     );
-    removedBtn!.click();
+    expect(compactedRow).toBeTruthy();
+    compactedRow!.click();
     await settle();
-    const deltaDialog = document.body.querySelector('.ui-dialog');
-    expect(deltaDialog?.textContent).toContain('Full stacktrace from earlier run');
-    deltaDialog!.querySelector<HTMLButtonElement>('[aria-label="关闭详情"]')!.click();
+    const compactedDialog = document.body.querySelector('.ui-dialog');
+    expect(compactedDialog?.textContent).toContain('Full stacktrace from earlier run');
+    compactedDialog!.querySelector<HTMLButtonElement>('[aria-label="关闭详情"]')!.click();
     await settle();
 
-    showRemovedBtn.click();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    root.querySelector<HTMLButtonElement>('[data-testid="page-continue"]')!.click();
     await settle();
+    expect(root.querySelector('.headline-numbers .usage-used')?.textContent).toBe('41.3k');
+    expect(
+      root.querySelector('.chapter-section[data-chapter-id="handoff"] > .chapter-head')?.classList.contains('is-toc-focused'),
+    ).toBe(true);
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 
     const searchInput = root.querySelector<HTMLInputElement>('.ctx-search-input')!;
     searchInput.value = 'Composer.vue';
@@ -696,7 +757,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(root.querySelector('.timeline-card')).toBeNull();
     expect(root.querySelector('[data-testid="toc-popover-trigger"]')).toBeTruthy();
     const popCard = await openTocPopover(root);
-    expect(popCard.querySelectorAll('.toc-req-chip').length).toBe(3);
+    expect(popCard.querySelectorAll('.toc-req-chip').length).toBe(2);
 
     cleanupMount();
     mocks.getSessionContextItems.mockClear();
@@ -740,6 +801,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           preview: longThinking,
           tokens: 78,
           has_media: false,
+          origin_exchange_id: 'req-2',
           parts: [{ kind: 'think', text: `${longThinking}\nFull hydrated thinking trace.` }],
         },
         {
@@ -753,6 +815,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           preview: '{"path":"packages/agent-core-v2/package.json"}',
           tokens: 10,
           has_media: false,
+          origin_exchange_id: 'req-2',
           tool_meta: {
             tool_name: 'Read',
             file_path: 'packages/agent-core-v2/package.json',
@@ -769,6 +832,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           preview: '1 { 2 "name": "@moonshot-ai/agent-core-v2" }',
           tokens: 320,
           has_media: false,
+          origin_exchange_id: 'req-2',
           tool_meta: {
             tool_name: 'Read',
             file_path: 'packages/agent-core-v2/package.json',
@@ -813,7 +877,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
 
     expect(root.querySelector('.dual-workbench')).toBeTruthy();
     expect(root.textContent).toContain('工具定义');
-    expect(root.textContent).toContain('上下文已压缩');
+    expect(root.textContent).not.toContain('上下文已压缩');
+    expect(root.querySelector('.dual-left [data-testid="context-page-pill"]')?.textContent?.trim()).toBe('2/2 页');
+    expect(root.querySelector('.dual-left .chapter-section[data-chapter-id="handoff"]')).toBeTruthy();
     expect(root.querySelector('.dual-right .dual-col-label')?.textContent?.trim()).toBe('原始报文');
     expect(root.querySelector('.dual-right .ui-seg')).toBeNull();
     expect(root.textContent).toContain('200 OK');
@@ -863,10 +929,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const step1: SessionContextExchangeSummary = {
       id: 'req-1',
       seq: 1,
+      epoch: 1,
       kind: 'turn',
       status: 'completed',
       attempt: 1,
-      turn_id: 1,
+      turn_id: 0,
       step: 1,
       started_at: 1_700_000_010_000,
       finished_at: 1_700_000_011_000,
@@ -882,10 +949,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const step2: SessionContextExchangeSummary = {
       id: 'req-2',
       seq: 2,
+      epoch: 1,
       kind: 'turn',
       status: 'completed',
       attempt: 1,
-      turn_id: 1,
+      turn_id: 0,
       step: 2,
       started_at: 1_700_000_015_000,
       finished_at: 1_700_000_016_000,
@@ -903,10 +971,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const step3: SessionContextExchangeSummary = {
       id: 'req-3',
       seq: 3,
+      epoch: 1,
       kind: 'turn',
       status: 'completed',
       attempt: 1,
-      turn_id: 2,
+      turn_id: 1,
       step: 1,
       started_at: 1_700_000_020_000,
       finished_at: 1_700_000_021_000,
@@ -923,6 +992,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     };
     const nextEx: SessionContextExchangeSummary = {
       id: 'next',
+      epoch: 1,
       kind: 'next',
       status: 'preview',
       attempt: 1,
@@ -1016,6 +1086,11 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
   });
 
   it('keeps selected request card stable while hovering TOC request chips, renders structured Turn/Step + user/reply hover card, and scales cleanly to 43-step dense sessions', async () => {
+    const singlePage = buildFixtureExchanges().list;
+    mocks.getSessionContextExchanges.mockResolvedValueOnce({
+      ...singlePage,
+      exchanges: singlePage.exchanges.map((ex) => ({ ...ex, epoch: 1 })),
+    });
     const sparseRoot = await mountPanel(420);
     expect(sparseRoot.querySelector('.zoom-req-title')).toBeNull();
 
@@ -1044,7 +1119,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         ...baseFixture.list.exchanges[0]!,
         id: `req-${seq}`,
         seq,
-        turn_id: turnNum,
+        turn_id: turnNum - 1,
         step: stepNum,
         finish_reason: stepNum < 5 ? 'tool_calls' : 'stop',
         tokens: {
@@ -1072,6 +1147,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     });
     const next44 = {
       ...baseFixture.list.exchanges[2]!,
+      epoch: 1,
       brief: {},
       tokens: {
         input: 152_000,
@@ -1504,7 +1580,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(host.textContent).toContain('41.3k');
   });
 
-  it('renders candidate 5 waterfall drop bar and selects post-compaction preview when compaction just finished', async () => {
+  it('opens the post-compaction preview as the current page when compaction just finished', async () => {
     const fixture = buildFixtureExchanges();
     const wire1 = {
       ...fixture.list.exchanges[0]!,
@@ -1589,7 +1665,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       popCard.querySelector('.toc-req-chip[data-exchange-id="next"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
     expect(root.textContent).toContain('74.7k');
-    expect(root.textContent).toContain('上下文已压缩');
+    expect(root.querySelector('[data-testid="context-page-pill"]')?.textContent?.trim()).toBe('2/2 页');
+    expect(root.textContent).not.toContain('上下文已压缩');
   });
 
   it('renders top-right visual perf capsule with cache ring, sparklines, and hover sync', async () => {
@@ -1640,6 +1717,10 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(agg.totalOutputTokens).toBe(920);
     expect(agg.totalDurationMs).toBe(2_700);
 
+    mocks.getSessionContextExchanges.mockResolvedValueOnce({
+      ...fixture.list,
+      exchanges: fixture.list.exchanges.map((ex) => ({ ...ex, epoch: 1 })),
+    });
     const root = await mountPanel(960);
     expect(root.querySelector('.secondary-metrics')).toBeNull();
 
@@ -1682,7 +1763,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const fixture = buildFixtureExchanges();
     const singleList: SessionContextExchangesResponse = {
       ...fixture.list,
-      exchanges: [fixture.list.exchanges[0]!, fixture.list.exchanges[2]!],
+      exchanges: [fixture.list.exchanges[0]!, { ...fixture.list.exchanges[2]!, epoch: 1 }],
       events: [],
     };
     mocks.getSessionContextExchanges.mockResolvedValueOnce(singleList);
@@ -1705,6 +1786,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const uncalibratedNext: SessionContextExchangeSummary = {
       ...fixture.list.exchanges[2]!,
       id: 'next',
+      epoch: 1,
       tokens: {
         input: 29_000,
         measured: false,
@@ -1779,6 +1861,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       async (_sid: string, exchangeId: string) => ({
         ...fixture.details['req-2']!,
         exchange: exchangeId === 'req-23' ? modelSwitchTurn : fixture.list.exchanges[0]!,
+        items: fixture.details['req-2']!.items.map((it) =>
+          it.origin_exchange_id === undefined ? it : { ...it, origin_exchange_id: 'req-23' },
+        ),
         delta: {
           ...fixture.details['req-2']!.delta!,
           previous_input_tokens: 189_700,
@@ -2043,8 +2128,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const fixture = buildFixtureExchanges();
     const turn2Ex: SessionContextExchangeSummary = {
       ...fixture.list.exchanges[1]!,
+      epoch: 1,
       kind: 'turn',
-      turn_id: 2,
+      turn_id: 1,
       step: 1,
       model: 'kimi-for-coding',
       tokens: {
@@ -2075,8 +2161,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 180,
           has_media: false,
           entered_seq: 2,
-          entered_turn_id: 2,
           entered_exchange_id: 'req-2',
+          origin_exchange_id: 'req-2',
           parts: [{ kind: 'text', text: '切到 coding 模型继续分析' }],
         },
         {
@@ -2090,8 +2176,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 240,
           has_media: false,
           entered_seq: 2,
-          entered_turn_id: 2,
           entered_exchange_id: 'req-2',
+          origin_exchange_id: 'req-2',
           parts: [{ kind: 'text', text: '已切换模型继续处理。' }],
         },
       ],
@@ -2100,7 +2186,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     mocks.getSessionContextExchanges.mockResolvedValue({
       ...fixture.list,
       events: [],
-      exchanges: [fixture.list.exchanges[0]!, turn2Ex, fixture.list.exchanges[2]!],
+      exchanges: [fixture.list.exchanges[0]!, turn2Ex, { ...fixture.list.exchanges[2]!, epoch: 1 }],
     });
     mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, exchangeId: string) =>
       exchangeId === 'req-2' ? multiTurnDetail : fixture.details[exchangeId] ?? multiTurnDetail,
@@ -2169,13 +2255,14 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     const step2: SessionContextExchangeSummary = {
       id: 'req-3',
       seq: 3,
+      epoch: 2,
       kind: 'turn',
       status: 'completed',
       attempt: 1,
       started_at: 1_700_000_020_000,
       timing: { ttft_ms: 210, duration_ms: 820 },
       model: 'kimi-k2.5',
-      turn_id: 2,
+      turn_id: 1,
       step: 2,
       tokens: {
         input: 56_900,
@@ -2212,8 +2299,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 120,
           has_media: false,
           entered_seq: 2,
-          entered_turn_id: 2,
           entered_exchange_id: 'req-2',
+          origin_exchange_id: 'req-2',
           parts: [{ kind: 'text', text: '排查 config.toml 加载耗时' }],
         },
         {
@@ -2225,8 +2312,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 14_600,
           has_media: false,
           entered_seq: 3,
-          entered_turn_id: 2,
           entered_exchange_id: 'req-3',
+          origin_exchange_id: 'req-2',
           parts: [{ kind: 'text', text: '[providers]' }],
         },
       ],
@@ -2268,7 +2355,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     await settle();
     const popCard = root.querySelector<HTMLElement>('.toc-popover-card')!;
     expect(popCard).toBeTruthy();
-    expect(popCard.querySelectorAll('.toc-pop-steps.is-leading .toc-req-chip').length).toBe(1);
+    expect(popCard.querySelector('.toc-req-chip[data-exchange-id="req-1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="context-page-pill"]')?.textContent?.trim()).toBe('2/2 页');
     expect(popCard.querySelectorAll('.toc-pop-item .toc-pop-steps .toc-req-chip').length).toBe(2);
 
     const popItems = [...popCard.querySelectorAll<HTMLElement>('.toc-pop-item')];
@@ -2326,8 +2414,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 110,
           has_media: false,
           entered_seq: 1,
-          entered_turn_id: 0,
           entered_exchange_id: 'r1',
+          origin_exchange_id: 'r1',
           parts: [],
         },
         {
@@ -2339,8 +2427,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 10,
           has_media: false,
           entered_seq: 1,
-          entered_turn_id: 0,
           entered_exchange_id: 'r1',
+          origin_exchange_id: 'r1',
           parts: [],
         },
         {
@@ -2353,8 +2441,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 90,
           has_media: false,
           entered_seq: 2,
-          entered_turn_id: 1,
           entered_exchange_id: 'r2',
+          origin_exchange_id: 'r1',
           parts: [],
         },
         {
@@ -2366,8 +2454,8 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           tokens: 25,
           has_media: false,
           entered_seq: 2,
-          entered_turn_id: 1,
           entered_exchange_id: 'r2',
+          origin_exchange_id: 'r2',
           parts: [],
         },
       ],
@@ -2375,6 +2463,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         {
           id: 'r1',
           seq: 1,
+          epoch: 1,
           kind: 'turn',
           status: 'completed',
           attempt: 1,
@@ -2387,6 +2476,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         {
           id: 'r2',
           seq: 2,
+          epoch: 1,
           kind: 'turn',
           status: 'completed',
           attempt: 1,
@@ -2398,13 +2488,9 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
           brief: {},
         },
       ],
+      epoch: 1,
       totalInputTokens: 30_235,
-      prefixLabel: '固定前缀',
-      compactionLabel: '压缩',
-      compactionShortLabel: '压缩',
-      nextShortLabel: '待发',
-      turnLabel: (n) => `Turn ${n}`,
-      turnShortLabel: (n) => `T${n}`,
+      labels: chapterLabels,
     });
 
     expect(chapters.map((c) => c.shortLabel)).toEqual(['固定前缀', 'T1', 'T2']);
@@ -2420,19 +2506,169 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
     expect(t2.hasCacheBreak).toBe(true);
   });
 
+  it('pages the composition at compaction: the compaction request closes page 1, carried input stays out of turn chapters, and turn labels match the raw steps', async () => {
+    const base = buildFixtureExchanges();
+    const exchange = (
+      overrides: Partial<SessionContextExchangeSummary> & Pick<SessionContextExchangeSummary, 'id' | 'epoch' | 'kind'>,
+    ): SessionContextExchangeSummary => ({
+      status: 'completed',
+      attempt: 1,
+      model: 'kimi-k2.5',
+      tokens: { input: 30_000, measured: true, max: 256_000, output: 60, cache_read: 0 },
+      timing: { ttft_ms: 300, stream_ms: 600, duration_ms: 900 },
+      groups: [{ role: 'system', count: 1, tokens: 6_300 }],
+      brief: {},
+      ...overrides,
+    });
+    const r1 = exchange({ id: 'r1', seq: 1, epoch: 1, kind: 'turn', turn_id: 0, step: 1, brief: { prompt: 'hello there' } });
+    const r2 = exchange({ id: 'r2', seq: 2, epoch: 1, kind: 'turn', turn_id: 1, step: 1, brief: { prompt: 'benchmark K31' } });
+    const r3 = exchange({ id: 'r3', seq: 3, epoch: 1, kind: 'compaction', turn_id: 1, tokens: { input: 30_900, measured: true, output: 600 } });
+    const r4 = exchange({
+      id: 'r4',
+      seq: 4,
+      epoch: 2,
+      kind: 'turn',
+      turn_id: 1,
+      step: 2,
+      model: 'kimi-for-coding',
+      model_alias: 'kimi-code/kimi-for-coding',
+      brief: { prompt: 'benchmark K31' },
+    });
+    const client = mocks.client as { models: { value: Array<Record<string, string>> } };
+    client.models.value = [
+      ...client.models.value,
+      { id: 'kimi-code/kimi-for-coding', model: 'kimi-code/kimi-for-coding', displayName: 'K2.8 Preview', provider: 'managed:kimi-code' },
+    ];
+    const next = exchange({ id: 'next', epoch: 2, kind: 'next', status: 'preview', tokens: { input: 22_100, measured: false } });
+
+    const row = (
+      id: string,
+      role: string,
+      preview: string,
+      stamps: Pick<SessionContextExchangeDetail['items'][number], 'entered_exchange_id' | 'origin_exchange_id' | 'carried'>,
+      extra: Partial<SessionContextExchangeDetail['items'][number]> = {},
+    ): SessionContextExchangeDetail['items'][number] => ({
+      id,
+      hash: `h-${id}`,
+      role,
+      title: preview,
+      preview,
+      tokens: 100,
+      has_media: false,
+      parts: [{ kind: 'text', text: preview }],
+      ...stamps,
+      ...extra,
+    });
+    const system = base.details['req-2']!.items[0]!;
+    const closingItems = [
+      system,
+      row('u0', 'user', 'hello there', { entered_exchange_id: 'r1', origin_exchange_id: 'r1' }),
+      row('a0', 'assistant', 'Hi! How can I help?', { entered_exchange_id: 'r2', origin_exchange_id: 'r1' }, { segment: 'reply' }),
+      row('u1', 'user', 'benchmark K31', { entered_exchange_id: 'r2', origin_exchange_id: 'r2' }),
+      row('tool', 'tool', 'K31 decodes 83 tok/s', { entered_exchange_id: 'r3', origin_exchange_id: 'r2' }),
+      row('instr', 'user', 'Summarize the conversation so far.', { entered_exchange_id: 'r3', origin_exchange_id: 'r3' }),
+    ];
+    const openingItems = [
+      system,
+      row('ku0', 'user', 'hello there', { entered_exchange_id: 'r4', carried: true }),
+      row('ku1', 'user', 'benchmark K31', { entered_exchange_id: 'r4', carried: true }),
+      row('sum', 'compaction', 'Summary: greeted the user and benchmarked K31.', { entered_exchange_id: 'r4', origin_exchange_id: 'r3' }),
+      row('cont', 'reminder', 'Context compaction is complete.', { entered_exchange_id: 'r4', origin_exchange_id: 'r3' }, { name: 'compaction_continuation' }),
+      row('upd', 'reminder', 'Tool "Read" has an update.', { entered_exchange_id: 'r4', origin_exchange_id: 'r4' }, { name: 'tool_update_pending' }),
+    ];
+    const details: Record<string, SessionContextExchangeDetail> = {
+      r1: { ...base.details['req-1']!, exchange: r1 },
+      r2: { ...base.details['req-1']!, exchange: r2 },
+      r3: { ...base.details['req-2']!, exchange: r3, items: closingItems, delta: null },
+      r4: { ...base.details['req-2']!, exchange: r4, items: openingItems },
+      next: { ...base.details['req-2']!, exchange: next, items: openingItems },
+    };
+    mocks.getSessionContextExchanges.mockResolvedValue({ ...base.list, exchanges: [r1, r2, r3, r4, next], events: [] });
+    mocks.getSessionContextExchangeDetail.mockImplementation(async (_sid: string, id: string) => details[id]);
+
+    const root = await mountPanel(420);
+    expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'r4', undefined, undefined);
+    const pagePill = () => root.querySelector<HTMLElement>('[data-testid="context-page-pill"]');
+    const chapterIds = () =>
+      [...root.querySelectorAll<HTMLElement>('.browser-root .chapter-section')].map((s) => s.dataset.chapterId);
+    const chapterTitles = () =>
+      [...root.querySelectorAll('.browser-root .chapter-title')].map((el) => el.textContent?.trim());
+    const rowIdsIn = (chapterId: string) =>
+      [...root.querySelectorAll<HTMLElement>(`.chapter-section[data-chapter-id="${chapterId}"] .seq-row[data-item-id]`)].map(
+        (el) => el.dataset.itemId,
+      );
+
+    expect(pagePill()?.textContent?.trim()).toBe('2/2 页');
+    expect(pagePill()?.getAttribute('aria-label')).toBe('第 2/2 页 · #4 – 当前');
+    expect(root.querySelector('[data-testid="page-continue"]')).toBeNull();
+    expect(chapterIds()).toEqual(['prefix', 'handoff', 'turn-2']);
+    expect(chapterTitles()).toEqual(['固定前缀', '压缩交接', 'Turn 2（续）']);
+    expect(rowIdsIn('handoff')).toEqual(['ku0', 'ku1', 'sum', 'cont']);
+    expect(rowIdsIn('turn-2')).toEqual(['upd']);
+    expect(root.querySelector('.chapter-section[data-chapter-id="turn-2"] .chapter-model')?.textContent?.trim()).toBe(
+      'K2.8 Preview',
+    );
+
+    root.querySelector<HTMLElement>('[data-item-id="sum"] .item-right')!.dispatchEvent(
+      new MouseEvent('mouseenter', { bubbles: false }),
+    );
+    await settle();
+    expect(document.body.querySelector('.chapter-hover-card')?.textContent).toContain('#3 · 压缩');
+
+    pagePill()!.querySelector<HTMLButtonElement>('button[aria-label="上一页"]')!.click();
+    await settle();
+    expect(mocks.getSessionContextExchangeDetail).toHaveBeenCalledWith('s1', 'r3', undefined, undefined);
+    expect(pagePill()?.textContent?.trim()).toBe('1/2 页');
+    expect(pagePill()?.getAttribute('aria-label')).toBe('第 1/2 页 · #1 – #3 · 已压缩');
+    expect(root.querySelector('[data-testid="page-continue"]')?.textContent).toContain('已压缩 · 摘要见第 2 页');
+    expect(chapterIds()).toEqual(['prefix', 'turn-1', 'turn-2', 'compaction-3']);
+    expect(chapterTitles()).toEqual(['固定前缀', 'Turn 1', 'Turn 2', '压缩请求']);
+    expect(rowIdsIn('turn-1')).toEqual(['u0', 'a0']);
+    expect(rowIdsIn('compaction-3')).toEqual(['instr']);
+    const popCard = await openTocPopover(root);
+    expect([...popCard.querySelectorAll<HTMLElement>('.toc-req-chip')].map((chip) => chip.dataset.exchangeId)).toEqual([
+      'r1',
+      'r2',
+    ]);
+    expect([...popCard.querySelectorAll('.toc-pop-title')].map((el) => el.textContent?.trim())).toEqual([
+      '固定前缀',
+      'Turn 1',
+      'Turn 2',
+    ]);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+
+    clickMainTab(root, '原始报文');
+    await settle();
+    root.querySelector<HTMLButtonElement>('[data-testid="wire-steps-toggle"]')!.click();
+    await settle();
+    expect([...root.querySelectorAll('.wire-page-divider')].map((el) => el.textContent?.trim())).toEqual([
+      '第 1/2 页',
+      '第 2/2 页',
+    ]);
+    const scopeOf = (id: string) =>
+      root.querySelector(`[data-testid="wire-step-row"][data-exchange-id="${id}"] .step-scope`)?.textContent?.trim();
+    expect([scopeOf('r1'), scopeOf('r2'), scopeOf('r3'), scopeOf('r4')]).toEqual([
+      'Turn 1',
+      'Turn 2 · Step 1',
+      '压缩',
+      'Turn 2 · Step 2',
+    ]);
+  });
+
   it('links multi-step chapter pills into DevTools-style Raw Steps & HTTP Headers inspector', async () => {
     const fixture = buildFixtureExchanges();
     const step2a: SessionContextExchangeSummary = {
       ...fixture.list.exchanges[1]!,
       kind: 'turn',
-      turn_id: 2,
+      turn_id: 1,
       step: 1,
     };
     const step2b: SessionContextExchangeSummary = {
       ...step2a,
       id: 'req-3',
       seq: 3,
-      turn_id: 2,
+      turn_id: 1,
       step: 2,
       tokens: {
         input: 44_200,
@@ -2553,7 +2789,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       seq: 2,
       kind: 'turn',
       status: 'completed',
-      turn_id: 2,
+      turn_id: 1,
       step: 1,
       model: 'kimi-k2-5',
       tokens: {
@@ -2569,7 +2805,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
       ...step2a,
       id: 'req-3',
       seq: 3,
-      turn_id: 2,
+      turn_id: 1,
       step: 2,
       tokens: {
         input: 44_200,
@@ -2593,6 +2829,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         has_media: false,
         entered_exchange_id: 'req-2',
         entered_seq: 2,
+        origin_exchange_id: 'req-2',
         parts: [{ kind: 'text', text: 'Inspect and run tests', tokens: 120 }],
       },
       {
@@ -2606,6 +2843,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         has_media: false,
         entered_exchange_id: 'req-3',
         entered_seq: 3,
+        origin_exchange_id: 'req-2',
         parts: [{ kind: 'function', name: 'Shell', text: 'pnpm test', tokens: 180 }],
       },
       {
@@ -2619,6 +2857,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         line_count: 18,
         entered_exchange_id: 'req-3',
         entered_seq: 3,
+        origin_exchange_id: 'req-2',
         tool_meta: {
           tool_name: 'Shell',
           duration_ms: 1_450,
@@ -2635,6 +2874,7 @@ describe('ContextPanel HTTP Exchange Profiler', () => {
         tokens: 310,
         has_media: false,
         entered_exchange_id: 'next',
+        origin_exchange_id: 'req-3',
         parts: [{ kind: 'text', text: 'All tests passed cleanly.', tokens: 310 }],
       },
     ];

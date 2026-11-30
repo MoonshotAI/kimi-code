@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   agentContextOf,
   closeSessionById,
+  COMPACTION_CONTINUATION_VARIANT,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   getLiveSessionById,
   IAgentLifecycleService,
@@ -788,6 +789,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
       ['req-4', 3, 1100, -1320],
       ['next', undefined, timeline.exchanges[3]!.tokens.input, timeline.exchanges[3]!.tokens.delta_input],
     ]);
+    expect(timeline.exchanges.map((entry) => entry.epoch)).toEqual([1, 1, 2, 2]);
     expect(timeline.exchanges.some((entry) => entry.id === 'req-2')).toBe(false);
     expect(timeline.events.some((ev) => ev.kind === 'injection')).toBe(true);
     expect(timeline.events.some((ev) => ev.kind === 'compaction')).toBe(true);
@@ -1177,5 +1179,152 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const nextDetail = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
     expect(nextDetail.delta?.prefix_intact).toBe(true);
     expect(nextDetail.delta?.removed_items).toEqual([]);
+  });
+
+  it('closes each context page with its compaction request and attributes post-compaction messages to the page they entered', async () => {
+    const sid = await createSession();
+    const lifecycle = getLiveSessionById(server!.core.accessor, sid)!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'main' });
+    const main = lifecycle.handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    await loop.setProfile({
+      modelAlias: 'kimi-code/k3',
+      profileName: 'agent',
+      thinkingLevel: 'high',
+      systemPrompt: 'You are Kimi Code.',
+    });
+    const exchangeLog = main.accessor.get(IAgentLlmExchangeLogService);
+    const catalogModel = server!.core.accessor.get(IProviderCatalogService).get('kimi-code/k3');
+    const fakeProtocol = {
+      base: {
+        media: { kinds: {} },
+        encode: (mod: { model: { spec: { name: string } }; content: { messages: unknown[] } }) => ({
+          params: { model: mod.model.spec.name, messages: mod.content.messages },
+        }),
+      },
+      options: undefined,
+    } as never;
+    const recordExchange = (
+      source: { type: 'turn'; turnId: number; step: number } | { type: 'operation'; turnId: number; requestKind: string },
+      startedAt: number,
+      messages: readonly unknown[],
+      response: unknown,
+    ): void => {
+      const id = exchangeLog.beginAttempt({
+        source,
+        modelAlias: 'kimi-code/k3',
+        protocol: 'openai',
+        maxContextTokens: 262_144,
+        attempt: 1,
+        startedAt,
+        request: {
+          model: { spec: catalogModel.spec, thinking: { effort: 'high' } },
+          protocol: fakeProtocol,
+          profile: { systemPrompt: 'You are Kimi Code.', tools: [] },
+          content: { messages },
+        } as never,
+      });
+      exchangeLog.completeAttempt(id, {
+        type: 'done',
+        message: response as never,
+        usage: { inputCacheRead: 0, inputCacheCreation: 0, inputOther: 1_000 + startedAt, output: 50 },
+        finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+      });
+    };
+
+    const hello = { role: 'user' as const, content: [{ type: 'text' as const, text: 'hello there' }] };
+    const helloReply = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Hi! How can I help?' }], toolCalls: [] };
+    const ask = { role: 'user' as const, content: [{ type: 'text' as const, text: 'benchmark the K31 model' }] };
+    const readCall = {
+      role: 'assistant' as const,
+      content: [],
+      toolCalls: [{ type: 'function' as const, id: 'call_bench', name: 'Read', arguments: '{"path":"bench.md"}' }],
+    };
+    const readResult = {
+      role: 'tool' as const,
+      toolCallId: 'call_bench',
+      content: [{ type: 'text' as const, text: 'K31 decodes 83 tok/s' }],
+    };
+    const instruction = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Summarize the conversation so far.' }] };
+    const summaryReply = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Greeted the user and benchmarked K31.' }], toolCalls: [] };
+    const summary = {
+      role: 'user' as const,
+      attributes: { origin: { kind: 'compaction_summary' as const } },
+      content: [{ type: 'text' as const, text: 'Summary: greeted the user and benchmarked K31.' }],
+    };
+    const continuation = {
+      role: 'user' as const,
+      attributes: { origin: { kind: 'injection' as const, variant: COMPACTION_CONTINUATION_VARIANT } },
+      content: [{ type: 'text' as const, text: '<system-reminder>Context compaction is complete.</system-reminder>' }],
+    };
+    const toolUpdate = {
+      role: 'user' as const,
+      attributes: { origin: { kind: 'injection' as const, variant: 'tool_update_pending' } },
+      content: [{ type: 'text' as const, text: '<system-reminder>Tool "Read" has an update.</system-reminder>' }],
+    };
+    const answer = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'K31 runs at 83 tok/s.' }], toolCalls: [] };
+
+    recordExchange({ type: 'turn', turnId: 0, step: 1 }, 1_000, [hello], helloReply);
+    recordExchange({ type: 'turn', turnId: 1, step: 1 }, 2_000, [hello, helloReply, ask], readCall);
+    recordExchange(
+      { type: 'operation', turnId: 1, requestKind: 'full_compaction' },
+      3_000,
+      [hello, helloReply, ask, readCall, readResult, instruction],
+      summaryReply,
+    );
+    recordExchange({ type: 'turn', turnId: 1, step: 2 }, 4_000, [hello, ask, summary, continuation, toolUpdate], answer);
+    await loop.initializeHistory([hello, ask, summary, continuation, toolUpdate, answer] as never);
+    await main.accessor.get(IEventDispatcher).flush();
+
+    const timeline = await getJson<ContextExchangesResponse>(`/api/v1/sessions/${sid}/context/exchanges`);
+    expect(timeline.exchanges.map((ex) => [ex.id, ex.kind, ex.epoch, ex.turn_id, ex.step])).toEqual([
+      ['req-1', 'turn', 1, 0, 1],
+      ['req-2', 'turn', 1, 1, 1],
+      ['req-3', 'compaction', 1, 1, undefined],
+      ['req-4', 'turn', 2, 1, 2],
+      ['next', 'next', 2, undefined, undefined],
+    ]);
+
+    const itemWith = (detail: ContextExchangeDetail, text: string) =>
+      detail.items.find((it) => it.preview.includes(text));
+
+    const closing = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/req-3`);
+    expect(itemWith(closing, 'How can I help')).toMatchObject({ entered_exchange_id: 'req-2', origin_exchange_id: 'req-1' });
+    expect(closing.items.find((it) => it.segment === 'tool_call')).toMatchObject({
+      entered_exchange_id: 'req-3',
+      origin_exchange_id: 'req-2',
+    });
+    expect(itemWith(closing, '83 tok/s')).toMatchObject({ role: 'tool', origin_exchange_id: 'req-2' });
+    expect(itemWith(closing, 'Summarize the conversation')).toMatchObject({
+      role: 'user',
+      entered_exchange_id: 'req-3',
+      origin_exchange_id: 'req-3',
+    });
+    expect(closing.items.some((it) => it.carried === true)).toBe(false);
+
+    const opening = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/req-4`);
+    expect(
+      opening.items.filter((it) => it.role === 'user').map((it) => [it.preview, it.carried, it.origin_exchange_id]),
+    ).toEqual([
+      ['hello there', true, undefined],
+      ['benchmark the K31 model', true, undefined],
+    ]);
+    expect(opening.items.find((it) => it.role === 'compaction')).toMatchObject({
+      entered_exchange_id: 'req-4',
+      origin_exchange_id: 'req-3',
+    });
+    expect(itemWith(opening, 'compaction is complete')).toMatchObject({ origin_exchange_id: 'req-3' });
+    expect(itemWith(opening, 'has an update')).toMatchObject({
+      entered_exchange_id: 'req-4',
+      origin_exchange_id: 'req-4',
+    });
+    expect(opening.items.filter((it) => it.role !== 'system').every((it) => it.entered_exchange_id === 'req-4')).toBe(true);
+
+    const live = await getJson<ContextExchangeDetail>(`/api/v1/sessions/${sid}/context/exchanges/next`);
+    expect(itemWith(live, 'K31 runs at 83 tok/s')).toMatchObject({
+      entered_exchange_id: 'next',
+      origin_exchange_id: 'req-4',
+    });
+    expect(itemWith(live, 'hello there')?.carried).toBe(true);
   });
 });

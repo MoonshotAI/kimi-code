@@ -173,7 +173,7 @@ export function sha256Text(value: string): string {
 
 export function classifyExchangeKind(source: AgentLLMRequestSource): LlmExchangeKind {
   if (source.type === 'turn') return 'turn';
-  if (source.requestKind === 'compaction') return 'compaction';
+  if (source.requestKind === 'full_compaction') return 'compaction';
   if (source.requestKind === 'prompt_prediction') return 'prediction';
   return 'operation';
 }

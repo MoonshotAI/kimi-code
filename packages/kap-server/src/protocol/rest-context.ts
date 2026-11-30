@@ -121,6 +121,7 @@ export type ContextExchangeError = z.infer<typeof contextExchangeErrorSchema>;
 export const contextExchangeSummarySchema = z.object({
   id: z.string().min(1),
   seq: z.number().int().positive().optional(),
+  epoch: z.number().int().positive(),
   kind: contextExchangeKindSchema,
   status: contextExchangeStatusSchema,
   attempt: z.number().int().positive(),
@@ -242,8 +243,8 @@ export const contextProfilerItemSchema = z.object({
   line_count: z.number().int().nonnegative().optional(),
   entered_exchange_id: z.string().optional(),
   entered_seq: z.number().int().positive().optional(),
-  entered_turn_id: z.number().int().nonnegative().optional(),
-  entered_step: z.number().int().nonnegative().optional(),
+  origin_exchange_id: z.string().optional(),
+  carried: z.boolean().optional(),
   tool_meta: contextProfilerToolMetaSchema.optional(),
   parts: z.array(contextItemPartSchema),
 });

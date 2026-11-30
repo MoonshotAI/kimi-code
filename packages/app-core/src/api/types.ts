@@ -1469,6 +1469,7 @@ export interface SessionContextExchangeError {
 export interface SessionContextExchangeSummary {
   id: string;
   seq?: number;
+  epoch: number;
   kind: SessionContextExchangeKind;
   status: SessionContextExchangeStatus;
   attempt: number;
@@ -1580,8 +1581,8 @@ export interface SessionContextProfilerItem {
   line_count?: number;
   entered_exchange_id?: string;
   entered_seq?: number;
-  entered_turn_id?: number;
-  entered_step?: number;
+  origin_exchange_id?: string;
+  carried?: boolean;
   tool_meta?: SessionContextProfilerToolMeta;
   parts: SessionContextItemPart[];
 }
