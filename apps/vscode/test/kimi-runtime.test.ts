@@ -1,10 +1,3 @@
-/**
- * Scenario: the VS Code host owns one Kimi harness and routes Webviews to shared SDK sessions.
- * Responsibilities: create/resume/switch, per-session settings, multi-view ownership, detach, and disposal.
- * Wiring: KimiRuntime and SessionRuntime are real; in-memory Session/KimiHarness fakes form the public SDK boundary.
- * Run: pnpm exec vitest run --config apps/vscode/vitest.config.ts test/kimi-runtime.test.ts
- */
-
 import type {
   ApprovalHandler,
   CreateSessionOptions,
@@ -14,6 +7,7 @@ import type {
   PermissionMode,
   PromptInput,
   QuestionHandler,
+  RefreshProviderModelsResponse,
   ResumeSessionInput,
   Session,
   SessionStatus,
@@ -21,13 +15,22 @@ import type {
   ThinkingEffort,
 } from "@moonshot-ai/kimi-code-sdk";
 import { setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Events } from "../shared/bridge";
 import { KimiRuntime, type OpenSessionOptions } from "../src/runtime/kimi-runtime";
+import { startModelCatalogRefresh } from "../src/runtime/model-catalog-refresh";
 
 const sdkFactories = vi.hoisted(() => {
-  const harness = { homeDir: "/tmp/kimi-runtime-home", close: vi.fn(async () => undefined) };
+  const harness = {
+    homeDir: "/tmp/kimi-runtime-home",
+    close: vi.fn(async () => undefined),
+    getConfig: vi.fn(async () => ({
+      providers: {},
+      modelCatalog: { refreshOnStart: false, refreshIntervalMs: 0 },
+    })),
+    refreshProviderModels: vi.fn(async () => ({ changed: [], unchanged: [], failed: [] })),
+  };
   return {
     harness,
     createKimiHarness: vi.fn(() => harness),
@@ -161,6 +164,8 @@ interface FakeHarnessBoundary {
   readonly resumeInputs: ResumeSessionInput[];
   readonly closeSessionIds: string[];
   readonly deleteSessionIds: string[];
+  readonly getConfig: ReturnType<typeof vi.fn>;
+  readonly refreshProviderModels: ReturnType<typeof vi.fn>;
   readonly closeCount: () => number;
   readonly sessions: Map<string, FakeSessionBoundary>;
   addSession(
@@ -193,7 +198,15 @@ function createFakeHarness(
     return boundary;
   };
 
+  const getConfig = vi.fn(async () => ({
+    providers: {},
+    modelCatalog: { refreshOnStart: false, refreshIntervalMs: 0 },
+  }));
+  const refreshProviderModels = vi.fn(async () => ({ changed: [], unchanged: [], failed: [] }));
+
   const harness = {
+    getConfig,
+    refreshProviderModels,
     async createSession(options: CreateSessionOptions) {
       createInputs.push(options);
       creates += 1;
@@ -231,6 +244,8 @@ function createFakeHarness(
     resumeInputs,
     closeSessionIds,
     deleteSessionIds,
+    getConfig,
+    refreshProviderModels,
     closeCount: () => closes,
     sessions,
     addSession,
@@ -261,6 +276,227 @@ function createRuntime(
   });
   return { runtime, sdk };
 }
+
+const EMPTY_REFRESH_RESULT: RefreshProviderModelsResponse = {
+  changed: [],
+  unchanged: [],
+  failed: [],
+};
+
+const CHANGED_REFRESH_RESULT: RefreshProviderModelsResponse = {
+  changed: [{ provider_id: "managed:kimi-code", provider_name: "Kimi Code", added: 1, removed: 0 }],
+  unchanged: [],
+  failed: [],
+};
+
+describe("Model catalog refresh", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refreshes on start and every six hours, then broadcasts changes until disposal", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({ providers: {} });
+    sdk.refreshProviderModels.mockResolvedValue(CHANGED_REFRESH_RESULT);
+    const broadcast = vi.fn();
+    const runtime = new KimiRuntime({
+      version: "test",
+      harness: sdk.harness,
+      broadcast,
+      captureBaseline: () => undefined,
+      log: () => undefined,
+    });
+
+    await vi.waitFor(() => {
+      expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    });
+    expect(sdk.refreshProviderModels).toHaveBeenCalledWith({ scope: "all" });
+    expect(broadcast).toHaveBeenCalledWith(Events.ModelCatalogChanged, {});
+
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(2);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+
+    await runtime.dispose();
+    await runtime.dispose();
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(2);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the configured interval and startup policy", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({
+      providers: {},
+      modelCatalog: { refreshOnStart: false, refreshIntervalMs: 1000 },
+    });
+    const onChanged = vi.fn();
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged,
+      log: () => undefined,
+      env: {},
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sdk.refreshProviderModels).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sdk.refreshProviderModels).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("lets env override config and disables the interval at zero", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({
+      providers: {},
+      modelCatalog: { refreshOnStart: false, refreshIntervalMs: 1000 },
+    });
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged: () => undefined,
+      log: () => undefined,
+      env: {
+        KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: "yes",
+        KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: "0",
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("logs partial failures and exceptions without suppressing changes or later ticks", async () => {
+    const sdk = createFakeHarness();
+    const failed = [{ provider: "managed:kimi-code", reason: "partial failure" }];
+    const error = new Error("network down");
+    sdk.getConfig.mockResolvedValue({ providers: {} });
+    sdk.refreshProviderModels
+      .mockResolvedValueOnce({ ...CHANGED_REFRESH_RESULT, failed })
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue(EMPTY_REFRESH_RESULT);
+    const onChanged = vi.fn();
+    const log = vi.fn();
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged,
+      log,
+      env: { KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: "1000" },
+    });
+
+    await vi.waitFor(() => {
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+    expect(log).toHaveBeenCalledWith(expect.any(String), failed);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(log).toHaveBeenCalledWith(expect.any(String), error);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(3);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("skips interval ticks while a refresh is in flight", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({
+      providers: {},
+      modelCatalog: { refreshOnStart: false, refreshIntervalMs: 1000 },
+    });
+    let resolveRefresh!: (result: RefreshProviderModelsResponse) => void;
+    sdk.refreshProviderModels.mockReturnValue(new Promise((resolve) => {
+      resolveRefresh = resolve;
+    }));
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged: () => undefined,
+      log: () => undefined,
+      env: {},
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    resolveRefresh(EMPTY_REFRESH_RESULT);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("falls back when an interval exceeds the Node timer limit", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({
+      providers: {},
+      modelCatalog: { refreshOnStart: false, refreshIntervalMs: 1000 },
+    });
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged: () => undefined,
+      log: () => undefined,
+      env: { KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: "2147483648" },
+    });
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sdk.refreshProviderModels).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("does not start after disposal while config is pending", async () => {
+    const sdk = createFakeHarness();
+    let resolveConfig!: (config: { providers: Record<string, never> }) => void;
+    sdk.getConfig.mockReturnValue(new Promise((resolve) => {
+      resolveConfig = resolve;
+    }));
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged: () => undefined,
+      log: () => undefined,
+      env: {},
+    });
+
+    dispose();
+    resolveConfig({ providers: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sdk.refreshProviderModels).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("suppresses an in-flight change notification after disposal", async () => {
+    const sdk = createFakeHarness();
+    sdk.getConfig.mockResolvedValue({ providers: {} });
+    let resolveRefresh!: (result: RefreshProviderModelsResponse) => void;
+    sdk.refreshProviderModels.mockReturnValue(new Promise((resolve) => {
+      resolveRefresh = resolve;
+    }));
+    const onChanged = vi.fn();
+    const dispose = startModelCatalogRefresh({
+      harness: sdk.harness,
+      onChanged,
+      log: () => undefined,
+      env: {},
+    });
+
+    await vi.waitFor(() => {
+      expect(sdk.refreshProviderModels).toHaveBeenCalledTimes(1);
+    });
+    dispose();
+    resolveRefresh(CHANGED_REFRESH_RESULT);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+});
 
 describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
   it("creates the harness through the SDK factory when none is injected", async () => {
@@ -727,7 +963,6 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
 
     await expect(opened.prompt("concurrent message")).resolves.toEqual({ status: "failed" });
 
-    // The rejection surfaces as a mid-turn warning; the active turn is untouched.
     expect(opened.isBusy).toBe(true);
     const busyWarning = broadcasts.find(({ data }) => (data as { type?: string }).type === "error");
     expect(busyWarning?.data).toMatchObject({
@@ -753,8 +988,6 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
         releaseExclusive = resolve;
       }),
     );
-    // No active work means no later stream_complete: the rejection must be
-    // terminal so the caller's composer can unlock.
     expect(opened.isBusy).toBe(true);
 
     await expect(opened.prompt("during fork")).resolves.toEqual({ status: "failed" });
@@ -787,7 +1020,6 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
       message: "Failed to write agent records: EACCES",
     } as unknown as Event);
 
-    // The turn is still running: no settlement, no terminal error on the wire.
     expect(opened.isBusy).toBe(true);
     const warning = broadcasts.find(({ data }) => (data as { type?: string }).type === "error");
     expect(warning?.data).toMatchObject({

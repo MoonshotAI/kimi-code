@@ -1,6 +1,5 @@
 import type { ReplayableStateKey } from '#/state/state';
 
-import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
 import { fullCompactionKey, fullCompactionWireRangesKey } from '#/agent/fullCompaction/compactionOps';
 import { interruptionReminderKey } from '#/agent/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
@@ -14,10 +13,9 @@ import {
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
-import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
+import { workdirMoveStateKey } from '#/agent/workdirMove/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
-import { taskNotificationDeliveryKey } from '#/agent/task/taskService';
 import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
@@ -26,7 +24,6 @@ import { swarmKey } from '#/features/swarm/swarmOps';
 import { towerKey, towerOwnerKey } from '#/features/tower/towerOps';
 
 export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] = [
-  contextMemoryKey,
   fullCompactionKey,
   fullCompactionWireRangesKey,
   interruptionReminderKey,
@@ -39,11 +36,9 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   permissionRulesKey,
   pluginSessionStartSnapshotKey,
   changeNotifierSnapshotKey,
-  profileKey,
-  profileActiveToolsKey,
   environmentBindingKey,
+  workdirMoveStateKey,
   taskKey,
-  taskNotificationDeliveryKey,
   toolSelectKey,
   userToolKey,
   fileHistoryKey,

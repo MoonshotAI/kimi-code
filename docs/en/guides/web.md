@@ -56,7 +56,7 @@ The `#token=` fragment is the access credential — don't share it. Stop the ser
 
 ## Relationship with the CLI
 
-The web UI and the CLI share the same login state, configuration (`config.toml`), and session data.
+The web UI and the CLI share the same login state, configuration (`config.toml`), and session data. Browser tab titles show the current project and session so you can distinguish tasks across tabs.
 
 The web UI supports only a subset of the CLI's slash commands — see [Common slash commands](#common-slash-commands) above. Everything else usually has a point-and-click equivalent in the UI (the settings page, the model picker, the account menu, the task panel).
 
@@ -102,6 +102,7 @@ Make sure you started with `--host` (bare is fine), and use the LAN URL from the
 
 ## Next steps
 
-- [Server API](../reference/server-api.md) — REST / WebSocket APIs for scripts and third-party integrations (experimental)
+- [Print mode](../reference/kimi-command.md#print-mode) — one-shot runs, structured JSONL output, and exit codes
+- [Working with Other Agents](../customization/other-agents.md) — drive and hand off sessions from Claude Code, Codex, and Cursor
 - [kimi command](../reference/kimi-command.md#kimi-web) — all `kimi web` command-line options
 - [Remote Control](./remote-control.md) — remotely view and take over local sessions from any device over the public internet

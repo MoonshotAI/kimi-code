@@ -65,6 +65,7 @@ function activityStub(disposables: DisposableStore) {
 describe('SessionRunGateService', () => {
   let homeDir: string;
   let disposables: DisposableStore;
+  let storage: FileStorageService;
   let log: IAppendLogStore;
   let serviceA: SessionLockService;
   let serviceB: SessionLockService;
@@ -74,7 +75,8 @@ describe('SessionRunGateService', () => {
     homeDir = mkdtempSync(join(tmpdir(), 'session-run-gate-'));
     disposables = new DisposableStore();
     const ix = disposables.add(new TestInstantiationService());
-    ix.stub(IFileSystemStorageService, new FileStorageService(homeDir));
+    storage = new FileStorageService(homeDir);
+    ix.stub(IFileSystemStorageService, storage);
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     log = ix.get(IAppendLogStore);
     serviceA = new SessionLockService(bootstrapStub(homeDir, 'client_a'), noopLogger);
@@ -178,6 +180,50 @@ describe('SessionRunGateService', () => {
     expect(serviceA.held(SID)).toBe(false);
   });
 
+  it('throws session.stale while a re-read of externally written bytes is still in progress', async () => {
+    writeExternally(`${JSON.stringify({ type: 'metadata', protocol_version: 1 })}\n`);
+    await readAll();
+    writeExternally(`${JSON.stringify({ type: 'turn.prompt' })}\n`);
+
+    const originalReadStream = storage.readStream.bind(storage);
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let markReading!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      markReading = resolve;
+    });
+    storage.readStream = async function* (scope, key, range) {
+      markReading();
+      await readGate;
+      yield* originalReadStream(scope, key, range);
+    };
+
+    try {
+      const rereading = readAll();
+      await reading;
+      let caught: unknown;
+      try {
+        gate().begin();
+      } catch (error) {
+        caught = error;
+      }
+      expect(isError2(caught)).toBe(true);
+      expect((caught as { code: string }).code).toBe('session.stale');
+
+      releaseRead();
+      await rereading;
+      expect(() => {
+        gate().begin();
+      }).not.toThrow();
+      serviceA.release(SID);
+    } finally {
+      storage.readStream = originalReadStream;
+      releaseRead();
+    }
+  });
+
   it('passes after own appends are flushed', async () => {
     await readAll();
     gate().begin();
@@ -203,10 +249,23 @@ describe('SessionRunGateService', () => {
     serviceB.release(SID);
   });
 
-  it('releases a directly held lock only after the session becomes idle', async () => {
+  it('reports an occupied session without acquiring the lock', async () => {
+    await readAll();
+    serviceB.hold(SID);
+    expect(gate().tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+    serviceB.release(SID);
+    const lease = gate().tryAcquire();
+    lease?.release();
+    expect(serviceA.held(SID)).toBe(true);
+    serviceA.release(SID);
+    expect(serviceA.held(SID)).toBe(false);
+  });
+
+  it('releases a direct hold when idle but retains an operation lease until released', async () => {
     vi.useFakeTimers();
     try {
-      gate();
+      const runGate = gate();
       serviceA.hold(SID);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(serviceA.held(SID)).toBe(true);
@@ -214,6 +273,13 @@ describe('SessionRunGateService', () => {
       await vi.advanceTimersByTimeAsync(2_999);
       expect(serviceA.held(SID)).toBe(true);
       await vi.advanceTimersByTimeAsync(1);
+      expect(serviceA.held(SID)).toBe(false);
+
+      const lease = runGate.acquire();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(serviceA.held(SID)).toBe(true);
+      expect(() => serviceB.hold(SID)).toThrow();
+      lease.release();
       expect(serviceA.held(SID)).toBe(false);
     } finally {
       vi.useRealTimers();

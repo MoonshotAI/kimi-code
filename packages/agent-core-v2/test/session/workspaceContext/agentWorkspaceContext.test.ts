@@ -16,7 +16,8 @@ import {
   makeSessionContext,
 } from '#/session/sessionContext/sessionContext';
 import { SessionStateService } from '#/session/state/sessionStateService';
-import { ISessionWorkspaceInfo } from '#/session/workspaceInfo/workspaceInfo';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
 import {
   ISessionWorkspaceContext,
 } from '#/session/workspaceContext/workspaceContext';
@@ -25,7 +26,7 @@ import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type { IWorkspaceInstanceManager } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import type { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 
 interface AgentHarness {
@@ -33,7 +34,10 @@ interface AgentHarness {
   readonly binding: IAgentEnvironmentBindingService & { apply(next: EnvironmentBinding): void };
 }
 
-function setup(options: { readonly sessionCwd?: string } = {}) {
+function setup(options: {
+  readonly sessionCwd?: string;
+  readonly primaryByWorkspace?: Readonly<Record<string, string>>;
+} = {}) {
   const registry = new EnvironmentRegistry();
   registry.register(fakeEnvironment('local', 'local-one'));
   registry.register(fakeEnvironment('remote', 'remote-one'));
@@ -50,11 +54,18 @@ function setup(options: { readonly sessionCwd?: string } = {}) {
     sessionScope: 'sessions/session',
     cwd: sessionCwd,
   });
+  const workspaceInfo = {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    primaryByWorkspace: options.primaryByWorkspace ?? {},
+    additionalDirs: ['/extra'],
+    onDidChange: () => ({ dispose: () => {} }),
+  };
   const workspaces = {
     _serviceBrand: undefined,
     onDidChange: () => ({ dispose: () => {} }),
     get: () => ({ environments: registry }),
-  } as unknown as IWorkspaceInstanceManager;
+  } as unknown as IProjectInstanceManager;
   const busHandlers = new Map<string, ((event: { readonly agentId?: string }) => void)[]>();
   const eventBus = {
     subscribe: (cls: { readonly type: string }, handler: (event: { readonly agentId?: string }) => void) => {
@@ -86,7 +97,10 @@ function setup(options: { readonly sessionCwd?: string } = {}) {
       agentContext: stubAgentContext(agentId, 1),
       scope: (subKey?: string) => subKey ?? '',
     };
-    const environment = new AgentEnvironmentService(scopeContext, binding, registry as unknown as IEnvironmentService, eventBus, session, sessionState);
+    const environment = new AgentEnvironmentService(scopeContext, binding, registry as unknown as IEnvironmentService, eventBus, session, workspaceInfo, {
+      _serviceBrand: undefined,
+      decorate: (lease) => lease,
+    });
     const shadow = new AgentWorkspaceContextService(sessionState, {
       current: environment,
       onDidChange: () => ({ dispose: () => {} }),
@@ -139,16 +153,18 @@ describe('ISessionWorkspaceContext scope resolution', () => {
   const workspaceInfo = {
     _serviceBrand: undefined,
     ready: Promise.resolve(),
+    primaryByWorkspace: {},
     additionalDirs: [],
     onDidChange: Event.None,
-  } as unknown as ISessionWorkspaceInfo;
+  } as unknown as ISessionProjectInfo;
 
   it('resolves the session service at session scope and the binding-derived shadow at agent scope', () => {
     const host = createScopedTestHost();
     try {
       const session = host.child(LifecycleScope.Session, 'session-1', [
         [ISessionContext, sessionContext],
-        [ISessionWorkspaceInfo, workspaceInfo],
+        [ISessionProjectInfo, workspaceInfo],
+        [ISessionWorkdir, { _serviceBrand: undefined, environmentId: 'local' } as ISessionWorkdir],
       ]);
       const fromSession = session.accessor.get(ISessionWorkspaceContext);
       expect(fromSession).toBeInstanceOf(SessionWorkspaceContextService);

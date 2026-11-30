@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptHandle } from '#/agent/loop/loop';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { IAgentTitlePromptSource } from '#/session/sessionTitle/agentTitlePromptSource';
 import { AgentTitlePromptSourceService } from '#/session/sessionTitle/agentTitlePromptSourceService';
 
@@ -37,7 +36,6 @@ interface MockQueueState {
   pending: {
     id: string;
     message: ContextMessage;
-    tracked: true;
     createdAt: string;
     userMessageId: string;
   }[];
@@ -55,17 +53,18 @@ describe('AgentTitlePromptSource', () => {
     disposables = new DisposableStore();
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.definePartialInstance(IAgentContextMemoryService, { get: () => liveMessages });
         reg.definePartialInstance(IAgentLoopService, {
+          history: () => liveMessages,
           snapshot: () => ({
             state: 'idle' as const,
             activeTurnId: undefined,
             activePromptId: queue.active?.id,
             queue: queue.pending.map((item) => ({
-              message: { role: 'user' as const, content: [...item.message.content] },
-              meta: {
+              role: 'user' as const,
+              content: [...item.message.content],
+              attributes: {
                 promptId: item.id,
-                tracked: item.tracked,
+                origin: item.message.origin,
                 createdAt: item.createdAt,
                 userMessageId: item.userMessageId,
               },
@@ -104,14 +103,18 @@ describe('AgentTitlePromptSource', () => {
           id: 'two',
           userMessageId: 'two',
           createdAt: '2026-01-01T00:00:00.000Z',
-          tracked: true,
           message: userMessage('two', '第二条'),
+        },
+        {
+          id: 'goal',
+          userMessageId: 'goal',
+          createdAt: '2026-01-01T00:00:00.500Z',
+          message: userMessage('goal', '不应进入标题', { kind: 'system_trigger', name: 'goal_continuation' }),
         },
         {
           id: 'three',
           userMessageId: 'three',
           createdAt: '2026-01-01T00:00:01.000Z',
-          tracked: true,
           message: userMessage('three', '第三条'),
         },
       ],
@@ -138,7 +141,7 @@ describe('AgentTitlePromptSource', () => {
     ]);
   });
 
-  it('returns no title prompts when history contains only slash activations', async () => {
+  it('uses slash skill labels without exposing expanded instructions, and skips plugin or model activations', async () => {
     liveMessages = [
       userMessage('skill', 'expanded skill instructions', {
         kind: 'skill_activation',
@@ -153,9 +156,94 @@ describe('AgentTitlePromptSource', () => {
         commandName: 'run',
         trigger: 'user-slash',
       }),
+      userMessage('model-skill', 'model loaded skill instructions', {
+        kind: 'skill_activation',
+        activationId: 'skill-2',
+        skillName: 'internal',
+        trigger: 'model-tool',
+      }),
     ];
 
-    await expect(ix.get(IAgentTitlePromptSource).firstUserPrompts(3)).resolves.toEqual([]);
+    await expect(ix.get(IAgentTitlePromptSource).firstUserPrompts(3)).resolves.toEqual(['/compact']);
+  });
+
+  it('pairs a user-slash skill opener with its assistant reply for first turn and digest', async () => {
+    liveMessages = [
+      userMessage('skill-1', 'User activated the skill "review".\n\n<skill-loaded>hidden body</skill-loaded>', {
+        kind: 'skill_activation',
+        activationId: 'act-1',
+        skillName: 'review',
+        skillArgs: 'src/app.ts',
+        trigger: 'user-slash',
+      }),
+      assistantMessage('a1', [{ type: 'text', text: 'Reviewed src/app.ts and found two issues.' }]),
+      userMessage('u2', 'Fix the first one'),
+      assistantMessage('a2', [{ type: 'text', text: 'Fixed.' }]),
+    ];
+    const source = ix.get(IAgentTitlePromptSource);
+
+    await expect(source.firstTurnExcerpt()).resolves.toEqual({
+      user: '/review src/app.ts',
+      assistant: 'Reviewed src/app.ts and found two issues.',
+    });
+    await expect(source.digestExcerpt()).resolves.toEqual({
+      turns: [
+        { user: '/review src/app.ts', assistant: 'Reviewed src/app.ts and found two issues.' },
+        { user: 'Fix the first one', assistant: 'Fixed.' },
+      ],
+    });
+  });
+
+  it('prefers client display text for a user-slash skill opener and falls back when empty', async () => {
+    liveMessages = [
+      userMessage('skill-1', 'expanded skill body', {
+        kind: 'skill_activation',
+        activationId: 'act-1',
+        skillName: 'review',
+        skillArgs: 'src',
+        trigger: 'user-slash',
+        clientMetadata: [{ display_text: 'Review the Save button' }],
+      }),
+      assistantMessage('a1', [{ type: 'text', text: 'Done' }]),
+    ];
+    const source = ix.get(IAgentTitlePromptSource);
+    await expect(source.firstTurnExcerpt()).resolves.toEqual({
+      user: 'Review the Save button',
+      assistant: 'Done',
+    });
+
+    liveMessages = [
+      userMessage('skill-2', 'expanded skill body', {
+        kind: 'skill_activation',
+        activationId: 'act-2',
+        skillName: 'review',
+        trigger: 'user-slash',
+        clientMetadata: [{ display_text: '' }],
+      }),
+    ];
+    await expect(source.firstUserPrompts(3)).resolves.toEqual(['/review']);
+  });
+
+  it('falls back to bundled skill labels when a bundled prompt has no remaining text', async () => {
+    liveMessages = [
+      userMessage('bundled', '   ', {
+        kind: 'user',
+        skillActivations: [
+          { activationId: 'act-1', skillName: 'review', skillArgs: 'src' },
+          { activationId: 'act-2', skillName: 'security' },
+        ],
+      }),
+      assistantMessage('a1', [{ type: 'text', text: 'Checked.' }]),
+    ];
+    const source = ix.get(IAgentTitlePromptSource);
+    await expect(source.firstUserPrompts(3)).resolves.toEqual(['/review src /security']);
+    await expect(source.firstTurnExcerpt()).resolves.toEqual({
+      user: '/review src /security',
+      assistant: 'Checked.',
+    });
+    await expect(source.digestExcerpt()).resolves.toEqual({
+      turns: [{ user: '/review src /security', assistant: 'Checked.' }],
+    });
   });
 
   it('counts a queued prompt already appended to the context only once', async () => {

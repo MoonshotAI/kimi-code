@@ -1,7 +1,7 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { AgentEvent2 } from '#/app/event/event2';
+import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 
 import type { LoopRecordedEvent } from './loopEventFold';
 import type { ContextMessage } from './types';
@@ -26,6 +26,8 @@ export interface ContextAppendMessage {
   readonly message: ContextMessage;
 }
 
+registerEvent2Class(ContextAppendMessage);
+
 const contextAppendLoopEventSchema = z.object({
   agentId: z.string(),
   event: loopRecordedEventSchema,
@@ -35,7 +37,7 @@ export class ContextAppendLoopEvent extends AgentEvent2<
   z.infer<typeof contextAppendLoopEventSchema>
 > {
   static override readonly type = 'context.append_loop_event';
-  static override readonly durable = true;
+  static override readonly durable = false;
   static override readonly schema = contextAppendLoopEventSchema;
 }
 export interface ContextAppendLoopEvent {
@@ -61,6 +63,7 @@ const contextCompactionBaseShape = {
   summaryOutputTokens: z.number().optional(),
   keptUserMessageCount: z.number().optional(),
   keptHeadUserMessageCount: z.number().optional(),
+  appendedInjectionCount: z.number().optional(),
   droppedCount: z.number().optional(),
   legacyTail: z.boolean().optional(),
   wireLines: z

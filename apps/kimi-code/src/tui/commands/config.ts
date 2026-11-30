@@ -1,12 +1,15 @@
 import {
+  BETA_MASTER_CONFIG_KEY,
   ErrorCodes,
-  PRIMARY_SUBAGENT_MODEL_CHOICE,
+  isKimiError,
+  type BetaMasterSwitchState,
   type ExperimentalFeatureState,
   type ModelAlias,
   type PermissionMode,
   type Session,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk';
+import { isKittyProtocolActive, TuiAltScreen } from '@moonshot-ai/pi-tui';
 
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
 import { EffortSelectorComponent } from '../components/dialogs/effort-selector';
@@ -16,15 +19,37 @@ import {
 } from '../components/dialogs/experiments-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
+import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
 import { PermissionSelectorComponent } from '../components/dialogs/permission-selector';
-import { SettingsSelectorComponent, type SettingsSelection } from '../components/dialogs/settings-selector';
+import {
+  CopyOnSelectSelectorComponent,
+  formatWheelScrollSpeedLabel,
+  ScrollSpeedSelectorComponent,
+  SettingsSelectorComponent,
+  ThinkingDisplaySelectorComponent,
+  ToolCallDensitySelectorComponent,
+  type SettingsSelection,
+} from '../components/dialogs/settings-selector';
 import { SurveyPreferenceSelectorComponent } from '../components/dialogs/survey-preference-selector';
 import { ThemeSelectorComponent } from '../components/dialogs/theme-selector';
 import { TuiModeSelectorComponent } from '../components/dialogs/tui-mode-selector';
 import { UpdatePreferenceSelectorComponent } from '../components/dialogs/update-preference-selector';
-import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, saveTuiConfig, type MarkdownConfig, type TuiConfig, type TuiMode } from '../config';
+import {
+  DEFAULT_MARKDOWN_CONFIG,
+  DEFAULT_TUI_CONFIG,
+  resolveFollowUpBehavior,
+  resolveTuiMode,
+  resolveWheelScrollLines,
+  saveTuiConfig,
+  type FollowUpBehavior,
+  type MarkdownConfig,
+  type TranscriptConfig,
+  type TuiConfig,
+  type TuiMode,
+  type WheelScrollLines,
+} from '../config';
 import type { ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, lightColors, loadCustomThemeMerged } from '#/tui/theme';
 import {
@@ -45,7 +70,9 @@ import {
   type EffortSwitchRule,
 } from '#/utils/effort-switch-config';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
-import { NO_ACTIVE_SESSION_MESSAGE, TUI_MODE_RESTART_NOTICE } from '../constant/kimi-tui';
+import { MAIN_AGENT_ID, NO_ACTIVE_SESSION_MESSAGE, TUI_MODE_RESTART_NOTICE } from '../constant/kimi-tui';
+import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
 import {
@@ -60,10 +87,6 @@ import { showUsage } from './info';
 import { setExperimentalFeatures } from './experimental-flags';
 import type { SlashCommandHost } from './dispatch';
 
-// ---------------------------------------------------------------------------
-// Plan / Config commands
-// ---------------------------------------------------------------------------
-
 const MODEL_PICKER_REFRESH_TIMEOUT_MS = 2_000;
 
 const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -77,14 +100,26 @@ export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConf
     tuiMode: host.state.appState.tuiMode,
     editorCommand: host.state.appState.editorCommand,
     disablePasteBurst: host.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    copyOnSelect:
+      host.state.appState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
+    wheelScrollLines: host.state.appState.wheelScrollLines,
     renderLatex: host.state.appState.renderLatex ?? DEFAULT_TUI_CONFIG.renderLatex ?? true,
     cacheExpiryHint: host.state.appState.cacheExpiryHint ?? DEFAULT_TUI_CONFIG.cacheExpiryHint,
     autoSessionTitle: host.state.appState.autoSessionTitle ?? DEFAULT_TUI_CONFIG.autoSessionTitle,
+    followUpBehavior: host.state.appState.followUpBehavior,
     notifications: host.state.appState.notifications,
     upgrade: host.state.appState.upgrade,
     statusLine: host.state.appState.statusLine ?? DEFAULT_TUI_CONFIG.statusLine,
     markdown: host.state.appState.markdown ?? DEFAULT_MARKDOWN_CONFIG,
+    transcript: host.state.appState.transcript,
   };
+}
+
+export function applyTranscriptPresentation(host: SlashCommandHost): void {
+  host.state.transcriptContainer.setPresentationOptions({
+    ...host.state.appState.transcript,
+    fullscreen: host.state.ui.mode === 'fullscreen',
+  });
 }
 
 export async function handlePlanCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -110,8 +145,6 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
     return;
   }
 
-  // The session may already be in the requested mode (e.g. it was created
-  // with config.defaultPlanMode applied), and re-entering plan mode throws.
   if (host.state.appState.planMode === enabled) {
     host.showNotice(`Plan mode is already ${enabled ? 'on' : 'off'}`);
     return;
@@ -123,7 +156,7 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
 async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: boolean): Promise<void> {
   try {
     await session.setPlanMode(enabled);
-    host.setAppState({ planMode: enabled });
+    host.setAppState(enabled ? { planMode: true, towerMode: false } : { planMode: false });
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(
@@ -198,15 +231,6 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
   const alias = args.trim();
   await refreshModelsForPicker(host);
   const models = pickerModelsForHost(host);
-  // The pool reserves `primary` for Tower spawn's symbolic "tower's own model"
-  // choice — a user alias with that name can never be the subagent default.
-  delete models[PRIMARY_SUBAGENT_MODEL_CHOICE];
-  if (alias === PRIMARY_SUBAGENT_MODEL_CHOICE) {
-    host.showError(
-      `"${PRIMARY_SUBAGENT_MODEL_CHOICE}" is reserved by the subagent model pool — rename the [models] alias to use it here.`,
-    );
-    return;
-  }
   if (Object.keys(models).length === 0) {
     host.showNotice(
       'No models configured',
@@ -219,8 +243,6 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     return;
   }
   const secondary = (await host.harness.getConfig()).secondaryModel;
-  // The v2 engine honors a lone legacy `model` key as the fallback pool
-  // default — reflect it as the picker's current value.
   const current = secondary?.defaultModel ?? secondary?.model ?? '';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined);
 }
@@ -295,8 +317,7 @@ async function confirmThenPerformEffortSwitch(
   const model = host.state.appState.availableModels[alias];
   if (
     model?.provider !== DEFAULT_OAUTH_PROVIDER_NAME ||
-    thinking === host.state.appState.thinkingEffort ||
-    host.state.appState.streamingPhase !== 'idle'
+    thinking === host.state.appState.thinkingEffort
   ) {
     await performModelSwitch(host, alias, thinking, persist);
     return;
@@ -325,10 +346,6 @@ async function ensureEffortSwitchConfig(host: SlashCommandHost): Promise<void> {
     await refreshEffortSwitchConfig({ accessToken: await host.harness.auth.getCachedAccessToken() });
   } catch {}
 }
-
-// ---------------------------------------------------------------------------
-// Pickers & config apply
-// ---------------------------------------------------------------------------
 
 function showEditorPicker(host: SlashCommandHost): void {
   const currentValue = host.state.appState.editorCommand ?? '';
@@ -406,10 +423,6 @@ async function applyEditorChoice(host: SlashCommandHost, value: string): Promise
   );
 }
 
-/**
- * The models a picker may offer: the user's configured aliases with
- * host-effective provider resolution applied.
- */
 function pickerModelsForHost(host: SlashCommandHost): Record<string, ModelAlias> {
   return Object.fromEntries(
     Object.entries(host.state.appState.availableModels).map(([alias, model]) => [
@@ -446,6 +459,10 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       warning: hasConversationHistory(host) ? MODEL_SWITCH_CACHE_WARNING : undefined,
       effortDescriptions: effortDescriptions(),
       onSelect: ({ alias, thinking }) => {
@@ -463,11 +480,6 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
   );
 }
 
-/**
- * Cloud-gated confirmation for a model or effort switch. Model changes ignore
- * effort rules; pure effort changes use the effort config and offer only
- * confirm/cancel in either session type.
- */
 export function confirmThenPerformModelSwitch(
   host: SlashCommandHost,
   alias: string,
@@ -487,9 +499,6 @@ export function confirmThenPerformModelSwitch(
   const toModel = effortOnly ? thinking : modelDisplayName(alias, availableModels[alias]);
   const sessionType = hasConversationHistory(host) ? 'old' : 'new';
   const dismiss = (): void => {
-    // Only close while this dialog still owns the editor replacement: an
-    // approval/question panel mounted over it must never be wiped out by the
-    // async finalizer of a settled action.
     if (host.state.activeDialog !== 'model-switch-confirm') return;
     host.state.activeDialog = null;
     host.restoreEditor();
@@ -523,7 +532,7 @@ function matchedEffortSwitchRule(host: SlashCommandHost, thinking: ThinkingEffor
   const previous = host.state.appState.thinkingEffort;
   const model = host.state.appState.availableModels[host.state.appState.model];
   if (model?.provider !== DEFAULT_OAUTH_PROVIDER_NAME) return undefined;
-  if (thinking === previous || host.state.appState.streamingPhase !== 'idle') return undefined;
+  if (thinking === previous) return undefined;
   return matchEffortSwitchRule(
     peekEffortSwitchConfig(),
     previous,
@@ -534,10 +543,7 @@ function matchedEffortSwitchRule(host: SlashCommandHost, thinking: ThinkingEffor
 
 export function matchedModelSwitchRule(host: SlashCommandHost, alias: string): ModelSwitchRule | undefined {
   const prevAlias = host.state.appState.model;
-  // Same-alias effort changes use matchedEffortSwitchRule instead. Streaming
-  // switches keep the existing error path without a preceding dialog.
   if (alias === prevAlias) return undefined;
-  if (host.state.appState.streamingPhase !== 'idle') return undefined;
   const fromModelId = host.state.appState.availableModels[prevAlias]?.model;
   const toModelId = host.state.appState.availableModels[alias]?.model;
   if (fromModelId === undefined || toModelId === undefined) return undefined;
@@ -549,15 +555,6 @@ export function matchedModelSwitchRule(host: SlashCommandHost, alias: string): M
   );
 }
 
-/**
- * Fire a compaction and wait for it to settle before the model switch. The
- * compact RPC resolves as soon as the engine *starts* compacting — the
- * completed/cancelled/failed outcome arrives later as an event — and
- * performModelSwitch rejects any switch while the session is busy, so the
- * switch must hold until one of those events lands. True only when the
- * compaction completed on the same session; any other outcome shows a
- * message and leaves the model unchanged.
- */
 export async function compactForModelSwitch(
   host: SlashCommandHost,
   session: Session,
@@ -568,6 +565,7 @@ export async function compactForModelSwitch(
     settle = resolve;
   });
   const unsubscribe = session.onEvent((event) => {
+    if (event.agentId !== MAIN_AGENT_ID) return;
     if (event.type === 'compaction.completed') settle('completed');
     else if (event.type === 'compaction.cancelled') settle('cancelled');
     else if (event.type === 'error' && event.code === ErrorCodes.COMPACTION_FAILED) {
@@ -592,7 +590,13 @@ export async function compactForModelSwitch(
     }
     return false;
   } catch (error) {
-    host.showError(`Failed to compact: ${formatErrorMessage(error)}. Model unchanged.`);
+    if (isKimiError(error) && error.code === ErrorCodes.COMPACTION_UNABLE) {
+      host.showError(
+        "Couldn't compact while the agent is still running — model unchanged. Pause the goal or switch with Continue as-is.",
+      );
+    } else {
+      host.showError(`Failed to compact: ${formatErrorMessage(error)}. Model unchanged.`);
+    }
     return false;
   } finally {
     clearTimeout(timer);
@@ -607,28 +611,75 @@ async function runModelSwitchAction(
   thinking: ThinkingEffort,
   persist: ModelSwitchPersistence,
 ): Promise<void> {
+  const busy = host.state.appState.streamingPhase !== 'idle' || host.state.appState.isCompacting;
   switch (action) {
     case 'cancel':
       return;
     case 'continue':
       await performModelSwitch(host, alias, thinking, persist);
       return;
-    case 'compact': {
-      // Compact with the current model first, then switch: the new model
-      // starts from the compacted context.
-      if (host.session !== undefined && !(await compactForModelSwitch(host, host.session))) {
+    case 'compact':
+      if (busy) {
+        host.enqueueModelSwitch(alias, thinking, persist);
         return;
       }
-      await performModelSwitch(host, alias, thinking, persist);
+      await runModelSwitchWithQueueHeld(host, () =>
+        compactThenPerformModelSwitch(host, alias, thinking, persist),
+      );
       return;
+  }
+}
+
+export async function runQueuedModelSwitch(
+  host: SlashCommandHost,
+  item: QueuedModelSwitch,
+): Promise<void> {
+  await runModelSwitchWithQueueHeld(host, async () => {
+    if (item.queuedAfterCompactionSerial === host.completedCompactionSerial) {
+      await compactThenPerformModelSwitch(host, item.alias, item.thinking, item.persist);
+      return;
+    }
+    host.showNotice('Skipped compaction — context was already compacted. Switching model.');
+    await performModelSwitch(host, item.alias, item.thinking, item.persist, {
+      appliesNextTurn: false,
+    });
+  });
+}
+
+async function compactThenPerformModelSwitch(
+  host: SlashCommandHost,
+  alias: string,
+  thinking: ThinkingEffort,
+  persist: ModelSwitchPersistence,
+): Promise<void> {
+  if (host.session !== undefined && !(await compactForModelSwitch(host, host.session))) return;
+  await performModelSwitch(host, alias, thinking, persist, { appliesNextTurn: false });
+}
+
+async function runModelSwitchWithQueueHeld(
+  host: SlashCommandHost,
+  action: () => Promise<unknown>,
+): Promise<void> {
+  const session = host.session;
+  host.state.queuedMessageDispatchPending = true;
+  host.setAppState({ streamingPhase: 'waiting', streamingStartTime: Date.now() });
+  try {
+    await action();
+  } finally {
+    host.state.queuedMessageDispatchPending = false;
+    if (
+      (session === undefined || host.session === session) &&
+      !host.streamingUI.hasActiveTurn() &&
+      host.state.appState.streamingPhase !== 'shell' &&
+      !host.state.appState.isCompacting
+    ) {
+      host.resetLivePane();
+      host.setAppState({ streamingPhase: 'idle' });
+      host.drainQueueIfIdle();
     }
   }
 }
 
-
-// ---------------------------------------------------------------------------
-// Secondary model (`/secondary-model`) — persists `[secondary_model] default_model`
-// ---------------------------------------------------------------------------
 
 function showSecondaryModelPicker(
   host: SlashCommandHost,
@@ -642,10 +693,12 @@ function showSecondaryModelPicker(
       currentValue,
       selectedValue,
       currentThinkingEffort: 'off',
-      // Subagent pool bindings carry no explicit thinking level, so the picker
-      // hides the Thinking footer instead of offering a no-op choice.
       thinkingControl: false,
       title: ' Select a secondary model (subagents)',
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       onSelect: ({ alias }) => {
         host.restoreEditor();
         void performSecondaryModelSave(host, alias);
@@ -657,15 +710,6 @@ function showSecondaryModelPicker(
   );
 }
 
-/**
- * Persists `[secondary_model] default_model`. When a
- * `[secondary_model.models]` pool exists and does not list the alias yet, the
- * alias is added with an empty description — the engine requires the default
- * to be a pool key. Without a pool the default alone forms an implicit
- * single-entry pool, so nothing else is written. No live-apply step: the
- * engine resolves the pool per spawn, so the next subagent dispatch picks the
- * new value up on its own.
- */
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
   try {
@@ -710,9 +754,6 @@ async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promi
     return;
   }
 
-  // Validate custom themes up front so a missing / malformed file reports an
-  // error instead of silently persisting a name that resolves to the dark
-  // fallback.
   if (!isBuiltInTheme(theme)) {
     const palette = await loadCustomThemeMerged(theme);
     if (palette === null) {
@@ -777,13 +818,17 @@ export function showUpdatePreferencePicker(host: SlashCommandHost): void {
 
 export async function showExperimentsPanel(host: SlashCommandHost): Promise<void> {
   let features: readonly ExperimentalFeatureState[];
+  let betaState: BetaMasterSwitchState | undefined;
   try {
-    features = await host.harness.getExperimentalFeatures();
+    [features, betaState] = await Promise.all([
+      host.harness.getExperimentalFeatures(),
+      host.harness.getExperimentalBetaState?.(),
+    ]);
   } catch (error) {
     host.showError(`Failed to load experimental features: ${formatErrorMessage(error)}`);
     return;
   }
-  mountExperimentsPanel(host, features);
+  mountExperimentsPanel(host, features, betaState);
 }
 
 export async function applyExperimentalFeatureChanges(
@@ -798,18 +843,32 @@ export async function applyExperimentalFeatureChanges(
     return;
   }
 
-  const experimental: Record<string, boolean> = {};
+  const experimentalBucket: Record<string, boolean> = {};
   for (const change of changes) {
-    experimental[change.id] = change.enabled;
+    experimentalBucket[change.id] = change.enabled;
   }
 
   try {
-    await host.harness.setConfig({ experimental });
+    await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
     const features = await host.harness.getExperimentalFeatures();
     setExperimentalFeatures(features);
     host.refreshSlashCommandAutocomplete();
     host.restoreEditor();
-    if (host.session !== undefined && changes.some((change) => change.id !== 'notify_user')) {
+
+    const featureById = new Map(features.map((feature) => [feature.id, feature]));
+    const shouldReloadSession =
+      host.session !== undefined &&
+      changes.some((change) => {
+        if (change.id === BETA_MASTER_CONFIG_KEY) {
+          return features.some(
+            (feature) => feature.stage === 'beta' && feature.effectTiming === 'immediate',
+          );
+        }
+        const meta = featureById.get(change.id);
+        return meta === undefined || meta.effectTiming === 'immediate';
+      });
+
+    if (shouldReloadSession && host.session !== undefined) {
       const reloadedSession = await host.harness.reloadSession({ id: host.session.id });
       await host.reloadCurrentSessionView(
         reloadedSession,
@@ -818,24 +877,37 @@ export async function applyExperimentalFeatureChanges(
     } else {
       host.showStatus('Experimental features updated.', 'success');
     }
-    if (
-      host.session !== undefined &&
-      changes.some((change) => change.id === 'notify_user' && change.enabled)
-    ) {
-      host.showNotice(
-        'Start a new session to use Updates if this session was created with the feature disabled.',
-      );
+
+    const noticedIds = new Set<string>();
+    for (const change of changes) {
+      const affected =
+        change.id === BETA_MASTER_CONFIG_KEY
+          ? features.filter((feature) => feature.stage === 'beta')
+          : [featureById.get(change.id)].filter(
+              (feature): feature is ExperimentalFeatureState => feature !== undefined,
+            );
+      for (const feature of affected) {
+        if (noticedIds.has(feature.id)) continue;
+        if (feature.effectTiming === 'restart' && feature.enabled && !feature.active) {
+          noticedIds.add(feature.id);
+          host.showNotice(`${feature.title} takes effect after restarting Kimi Code.`);
+        } else if (
+          host.session !== undefined &&
+          feature.effectTiming === 'next-session' &&
+          change.enabled
+        ) {
+          noticedIds.add(feature.id);
+          host.showNotice(
+            `Start a new session to use ${feature.title} if this session was created with the feature disabled.`,
+          );
+        }
+      }
     }
-    if (changes.some((change) => change.id === 'tower')) {
-      // TowerFeature assembles its tool/profile contributions once at App
-      // scope construction, so a live flag flip cannot install or retract
-      // them; only the mode machinery (enter/injection/guards) reacts live.
-      host.showNotice('Tower mode takes effect after restarting Kimi Code.');
-    }
+
     host.track('experimental_features_apply', {
       changed: changes.length,
       flags: features
-        .filter((feature) => feature.enabled)
+        .filter((feature) => feature.stage !== 'ga' && feature.enabled)
         .map((feature) => feature.id)
         .toSorted()
         .join(','),
@@ -848,10 +920,12 @@ export async function applyExperimentalFeatureChanges(
 function mountExperimentsPanel(
   host: SlashCommandHost,
   features: readonly ExperimentalFeatureState[],
+  betaState?: BetaMasterSwitchState,
 ): void {
   host.mountEditorReplacement(
     new ExperimentsSelectorComponent({
       features,
+      betaState,
       onApply: (changes) => {
         void applyExperimentalFeatureChanges(host, changes);
       },
@@ -912,8 +986,6 @@ async function applyPermissionChoice(host: SlashCommandHost, mode: PermissionMod
     if (host.session !== undefined) {
       await host.session.setPermission(mode);
     }
-    // v2 session-less: the chosen mode is recorded in appState and passed to
-    // the lazy-created session.
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to set permission mode: ${msg}`);
@@ -1038,10 +1110,155 @@ export async function applyMermaidPreferenceChoice(
   host.showStatus(`Mermaid diagrams ${enabled ? 'enabled' : 'disabled'}.`);
 }
 
+function showCopyOnSelectPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new CopyOnSelectSelectorComponent({
+      currentValue: host.state.appState.copyOnSelect !== false,
+      onSelect: (enabled) => {
+        host.restoreEditor();
+        void applyCopyOnSelectChoice(host, enabled);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyCopyOnSelectChoice(
+  host: Pick<SlashCommandHost, 'state' | 'setAppState' | 'showStatus'>,
+  enabled: boolean,
+): Promise<void> {
+  if (enabled === (host.state.appState.copyOnSelect !== false)) {
+    host.showStatus(`Copy on select already ${enabled ? 'enabled' : 'disabled'}.`);
+    return;
+  }
+
+  try {
+    await saveTuiConfig({ ...currentTuiConfig(host), copyOnSelect: enabled });
+  } catch (error) {
+    host.showStatus(`Failed to save copy on select setting: ${formatErrorMessage(error)}`, 'error');
+    return;
+  }
+
+  host.setAppState({ copyOnSelect: enabled });
+  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setCopyOnSelect(enabled);
+  host.showStatus(`Copy on select ${enabled ? 'enabled' : 'disabled'}.`);
+}
+
+function showScrollSpeedPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new ScrollSpeedSelectorComponent({
+      currentValue: resolveWheelScrollLines(host.state.appState.wheelScrollLines),
+      onSelect: (lines) => {
+        host.restoreEditor();
+        void applyScrollSpeedChoice(host, lines);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyScrollSpeedChoice(
+  host: Pick<SlashCommandHost, 'state' | 'setAppState' | 'showStatus'>,
+  lines: WheelScrollLines,
+): Promise<void> {
+  const label = formatWheelScrollSpeedLabel(lines);
+  if (lines === resolveWheelScrollLines(host.state.appState.wheelScrollLines)) {
+    host.showStatus(`Scroll speed already ${label}.`);
+    return;
+  }
+
+  try {
+    await saveTuiConfig({ ...currentTuiConfig(host), wheelScrollLines: lines });
+  } catch (error) {
+    host.showStatus(`Failed to save scroll speed setting: ${formatErrorMessage(error)}`, 'error');
+    return;
+  }
+
+  host.setAppState({ wheelScrollLines: lines });
+  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setWheelScrollLines(lines);
+  host.showStatus(`Scroll speed set to ${label}.`, 'success');
+}
+
+function showToolCallDensityPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new ToolCallDensitySelectorComponent({
+      current: host.state.appState.transcript,
+      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      onSelect: (toolCallDensity) => {
+        host.restoreEditor();
+        void applyTranscriptConfigChoice(host, {
+          ...host.state.appState.transcript,
+          toolCallDensity,
+        });
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+function showThinkingDisplayPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new ThinkingDisplaySelectorComponent({
+      current: host.state.appState.transcript,
+      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      onSelect: (thinking) => {
+        host.restoreEditor();
+        void applyTranscriptConfigChoice(host, {
+          ...host.state.appState.transcript,
+          thinking,
+        });
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyTranscriptConfigChoice(
+  host: SlashCommandHost,
+  transcript: TranscriptConfig,
+): Promise<void> {
+  const current = host.state.appState.transcript;
+  if (
+    transcript.toolCallDensity === current.toolCallDensity &&
+    transcript.thinking === current.thinking
+  ) {
+    host.showStatus('Transcript display settings unchanged.');
+    return;
+  }
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host),
+      transcript,
+    });
+  } catch (error) {
+    host.showStatus(
+      `Failed to save transcript display settings: ${formatErrorMessage(error)}`,
+      'error',
+    );
+    return;
+  }
+  host.setAppState({ transcript });
+  applyTranscriptPresentation(host);
+  host.track('transcript_display_settings', {
+    tool_call_density: transcript.toolCallDensity,
+    thinking: transcript.thinking,
+    source: 'settings',
+  });
+  host.showStatus('Transcript display settings updated.', 'success');
+}
+
 export function showTuiModePicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new TuiModeSelectorComponent({
-      currentValue: host.state.appState.tuiMode ?? 'regular',
+      currentValue: host.state.appState.tuiMode ?? host.state.ui.mode,
       onSelect: (value) => {
         host.restoreEditor();
         void applyTuiModeChoice(host, value);
@@ -1061,34 +1278,92 @@ type TuiModeHost = {
   setAppState(patch: Pick<SlashCommandHost['state']['appState'], 'tuiMode'>): void;
   showStatus(msg: string, color?: string): void;
   showNotice(msg: string): void;
+  track?: SlashCommandHost['track'];
 };
 
 export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): Promise<void> {
-  if (tuiMode === (host.state.appState.tuiMode ?? 'regular')) {
+  const resolved = resolveTuiMode(tuiMode);
+  if (tuiMode === host.state.appState.tuiMode) {
     host.showStatus(`TUI mode already ${tuiMode}.`);
+  } else {
+    try {
+      await saveTuiConfig({
+        ...currentTuiConfig(host as unknown as SlashCommandHost),
+        tuiMode,
+      });
+    } catch (error) {
+      host.showStatus(`Failed to save TUI mode: ${formatErrorMessage(error)}`, 'error');
+      return;
+    }
+
+    host.setAppState({ tuiMode });
+    host.track?.('tui_mode_switch', { tui_mode: tuiMode });
+    host.showStatus(`TUI mode set to ${tuiMode}.`, 'success');
+  }
+  if (resolved.mode !== tuiMode) {
+    host.showNotice(
+      resolved.overriddenByEnv
+        ? 'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.'
+        : 'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
+    );
+    return;
+  }
+  if (resolved.mode !== host.state.ui.mode) {
+    host.showNotice(TUI_MODE_RESTART_NOTICE);
+  }
+}
+
+function showFollowUpBehaviorPicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new FollowUpBehaviorSelectorComponent({
+      currentValue: resolveFollowUpBehavior(host.state.appState.followUpBehavior),
+      ctrlEnterRecognized: isKittyProtocolActive(),
+      onSelect: (value) => {
+        host.restoreEditor();
+        void applyFollowUpBehaviorChoice(host, value);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+type FollowUpBehaviorHost = {
+  readonly state: {
+    readonly appState: Pick<SlashCommandHost['state']['appState'], 'followUpBehavior'>;
+  };
+  setAppState(patch: Pick<SlashCommandHost['state']['appState'], 'followUpBehavior'>): void;
+  showStatus(msg: string, color?: string): void;
+};
+
+export async function applyFollowUpBehaviorChoice(
+  host: FollowUpBehaviorHost,
+  followUpBehavior: FollowUpBehavior,
+): Promise<void> {
+  if (followUpBehavior === host.state.appState.followUpBehavior) {
+    host.showStatus(`Follow-up behavior already ${followUpBehavior}.`);
     return;
   }
 
   try {
     await saveTuiConfig({
       ...currentTuiConfig(host as unknown as SlashCommandHost),
-      tuiMode,
+      followUpBehavior,
     });
   } catch (error) {
-    host.showStatus(`Failed to save TUI mode: ${formatErrorMessage(error)}`, 'error');
+    host.showStatus(`Failed to save follow-up behavior: ${formatErrorMessage(error)}`, 'error');
     return;
   }
 
-  host.setAppState({ tuiMode });
-  host.showStatus(`TUI mode set to ${tuiMode}.`, 'success');
-  if (tuiMode !== host.state.ui.mode) {
-    host.showNotice(TUI_MODE_RESTART_NOTICE);
-  }
+  host.setAppState({ followUpBehavior });
+  host.showStatus(`Follow-up behavior set to ${followUpBehavior}.`, 'success');
 }
 
 export function showSettingsSelector(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new SettingsSelectorComponent({
+      fullscreen: host.state.ui.mode === 'fullscreen',
       onSelect: (value) => {
         handleSettingsSelection(host, value);
       },
@@ -1106,8 +1381,13 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'permission': showPermissionPicker(host); return;
     case 'theme': showThemePicker(host); return;
     case 'tuiMode': showTuiModePicker(host); return;
+    case 'toolCallDensity': showToolCallDensityPicker(host); return;
+    case 'thinking': showThinkingDisplayPicker(host); return;
+    case 'copyOnSelect': showCopyOnSelectPicker(host); return;
+    case 'scrollSpeed': showScrollSpeedPicker(host); return;
     case 'mermaid': showMermaidPreferencePicker(host); return;
     case 'editor': showEditorPicker(host); return;
+    case 'followUpBehavior': showFollowUpBehaviorPicker(host); return;
     case 'survey': showSurveyPreferencePicker(host); return;
     case 'experiments': void showExperimentsPanel(host); return;
     case 'upgrade': showUpdatePreferencePicker(host); return;

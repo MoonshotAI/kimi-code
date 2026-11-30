@@ -1,15 +1,3 @@
-/**
- * Scenario: the `kimi exec-server` light entry (bare or with the explicit
- * `--listen stdio` spelling) — argv
- * pre-dispatch shape, transport validation, hidden Commander subcommand, and
- * the import-graph rule that keeps the SDK mega-module out of the executor
- * path — plus a real stdio handshake against the source entry (tsx).
- * Responsibilities: light-entry contract, exit codes/stderr discipline,
- * executorVersion surface.
- * Wiring: child processes spawn the real `src/main.ts` through tsx; no mocks.
- * Run: pnpm -C apps/kimi-code exec vitest run test/cli/exec-server.test.ts
- */
-
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -186,7 +174,7 @@ async function runExecServerHandshake(
   try {
     send({ method: 'initialize', id: 1, params: { clientName: 'vitest', clientVersion: '0.0.0' } });
     const initialize = await nextLine();
-    send({ method: 'fs/getMetadata', id: 2, params: { path: '/' } });
+    send({ method: 'fs/getMetadata', id: 2, params: { path: options.cwd ?? appRoot } });
     const status = await nextLine();
     child.stdin.end();
     const exitCode = await new Promise<number | null>((resolveExit) => {
@@ -214,7 +202,7 @@ async function runExecServerHandshake(
 
 describe('exec-server stdio handshake (source entry)', () => {
   it(
-    'answers initialize with the host version and a posix environment, then exits 0 on stdin EOF',
+    'answers initialize with the host version and a target-native environment, then exits 0 on stdin EOF',
     { timeout: 60_000 },
     async () => {
       const tsxBin = resolve(appRoot, 'node_modules/.bin/tsx');
@@ -223,10 +211,10 @@ describe('exec-server stdio handshake (source entry)', () => {
       expect(result.initialize['id']).toBe(1);
       const initializeResult = result.initialize['result'] as {
         executorVersion: string;
-        environment: { osKind: string; cwd: string };
+        environment: { pathClass: string; cwd: string };
       };
       expect(initializeResult.executorVersion).toBe(hostPackage.version);
-      expect(initializeResult.environment.osKind).not.toBe('windows');
+      expect(initializeResult.environment.pathClass).toBe(process.platform === 'win32' ? 'win32' : 'posix');
       expect(initializeResult.environment.cwd).toBe(appRoot);
 
       expect(result.status['id']).toBe(2);

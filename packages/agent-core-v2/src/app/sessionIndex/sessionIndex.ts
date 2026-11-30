@@ -11,6 +11,8 @@ export interface SessionSummary {
   readonly id: string;
   readonly workspaceId: string;
   readonly cwd?: string;
+  readonly environmentId?: string;
+  readonly environmentCwd?: string;
   readonly title?: string;
   readonly lastPrompt?: string;
   readonly createdAt: number;
@@ -80,4 +82,11 @@ export function isSafeSessionId(id: string): boolean {
     !id.includes('\\') &&
     !id.includes('\0')
   );
+}
+
+export function isContainmentSafeSessionId(id: string): boolean {
+  if (!id || id.includes('\0') || id.includes('\\') || id.startsWith('/') || id.endsWith('/')) {
+    return false;
+  }
+  return id.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
 }

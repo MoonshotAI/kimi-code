@@ -6,30 +6,29 @@ import { createServices, type ServiceRegistration, type TestInstantiationService
 import { OrderedHookSlot } from '#/hooks';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2, Event2Class } from '#/app/event/event2';
-import { IFlagService } from '#/app/flag/flag';
-import type { ModelCapability } from '#/llm-adapter/contract/capability';
-import type { Message, ToolCall, ToolDescription as Tool } from '#human/llm/message';
-import type { LlmRequest } from '#human/llm/request';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import type { LlmRequest, ModelCapability } from '@moonshot-ai/core/llm/request';
+import { fromLlmModelSpec, type ModelCapability as LegacyModelCapability } from '#/provider-catalog/capability';
+import type { Message, ToolCall, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import type { UndoCut } from '#/agent/contextMemory/contextOps';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderHarness } from '../../features/reminder/stubs';
 import {
   IAgentLoopService,
   type AfterStepContext,
   type BeforeStepContext,
-  type LoopNotifyHandle,
+  type LoopRequestContent,
   type LoopSnapshot,
   type PromptSubmitContext,
   type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/agent/loop/toolSelectPolicy';
 import { TurnStarted } from '#/agent/loop/turnEvents';
-import { IAgentProfileService } from '#/agent/profile/profile';
+import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../loop/stubs';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type {
@@ -37,13 +36,19 @@ import type {
   ToolDisclosure,
   ToolExecution,
 } from '#/tool/toolContract';
-import { IAgentToolExecutorService, type ToolExecutionResult } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { memoryOutputStore } from '#/tool/executor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { DYNAMIC_TOOL_SCHEMA_VARIANT, LOADABLE_TOOLS_VARIANT } from '#/agent/toolSelect/dynamicTools';
-import { TOOL_SELECT_FLAG_ID } from '#/agent/toolSelect/flag';
-import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import {
+  IAgentToolSelectService,
+  SELECT_TOOLS_TOOL_NAME,
+  type ToolSelectAnnouncement,
+} from '#/agent/toolSelect/toolSelect';
 import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import { AgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncementsService';
 import { AgentToolSelectService } from '#/agent/toolSelect/toolSelectService';
@@ -53,14 +58,17 @@ import {
   toolSelectKey,
 } from '#/agent/toolSelect/toolSelectOps';
 import { SelectToolsTool } from '#/agent/tools/select-tools/selectToolsTool';
+import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IWireService } from '#/wire/wire';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { registerLogServices } from '../../_base/log/stubs';
+import { IConfigService } from '#/app/config/config';
+import { stubConfigService } from '../../app/config/stubs';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
-import { stubToolExecutor, stubWire } from '../loop/stubs';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 
 function toolsOf(message: Message | undefined) {
@@ -87,7 +95,6 @@ const REQUIRED_PAYLOAD_PARAMETERS = {
 
 let disposables: DisposableStore;
 let capabilities: ModelCapability;
-let flagEnabled: boolean;
 let activeToolNames: ReadonlySet<string> | undefined;
 let disclosureToolActive: boolean;
 let deniedToolNames: ReadonlySet<string>;
@@ -95,7 +102,6 @@ let deniedToolNames: ReadonlySet<string>;
 beforeEach(() => {
   disposables = new DisposableStore();
   capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: true });
-  flagEnabled = false;
   activeToolNames = undefined;
   disclosureToolActive = true;
   deniedToolNames = new Set();
@@ -113,7 +119,6 @@ function makeCapabilities(overrides: {
     audio_in: false,
     thinking: false,
     tool_use: overrides.tool_use ?? false,
-    max_context_tokens: 128_000,
     dynamically_loaded_tools: overrides.dynamically_loaded_tools,
   };
 }
@@ -140,7 +145,7 @@ function schemaMessage(...names: string[]): ContextMessage {
 }
 
 class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
-  readonly description: string;
+  description: string;
   calls = 0;
   readonly parameters: Record<string, unknown>;
 
@@ -168,11 +173,10 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
 }
 
 class EchoTool implements ExecutableTool<Record<string, unknown>> {
-  readonly description = 'Echo input text.';
   readonly parameters: Record<string, unknown> = { type: 'object', additionalProperties: true };
   calls = 0;
 
-  constructor(readonly name = 'Echo') {}
+  constructor(readonly name = 'Echo', readonly description = 'Echo input text.') {}
 
   resolveExecution(): ToolExecution {
     return {
@@ -221,9 +225,61 @@ class RecordingEventBus implements IEventBus {
   }
 }
 
-class FakeLoopService implements IAgentLoopService {
+class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopService {
   readonly _serviceBrand = undefined;
   readonly requester = {} as IAgentLoopService['requester'];
+  readonly started = false;
+  readonly hasPersistedState = false;
+
+  resolveMaxOutputTokens(): undefined {
+    return undefined;
+  }
+
+  async start(): Promise<void> {}
+
+  baselineTools(): readonly Tool[] {
+    return [];
+  }
+
+  override getModelCapabilities(): LegacyModelCapability {
+    return fromLlmModelSpec({ provider: 'stub', name: 'stub', capability: capabilities });
+  }
+
+  bindingSnapshot(): ReturnType<IAgentLoopService['bindingSnapshot']> {
+    return { thinkingLevel: 'off', systemPrompt: '' };
+  }
+
+  async setProfile(): Promise<void> {}
+
+  async bindProfile(): Promise<void> {}
+
+  async applyBindingSnapshot(): Promise<void> {}
+
+  async setModel(model: string) {
+    return { model };
+  }
+
+  history(): readonly ContextMessage[] {
+    return [];
+  }
+
+  rawHistory(): readonly Message[] {
+    return [];
+  }
+
+  previewRequestContent(): LoopRequestContent {
+    return { systemPrompt: '', tools: [], messages: this.history() };
+  }
+
+  historyRevision(): number {
+    return 0;
+  }
+
+  replaceHistory(_entries: readonly Message[]): boolean {
+    return true;
+  }
+
+  async initializeHistory(_entries: readonly Message[]): Promise<void> {}
 
   readonly hooks: IAgentLoopService['hooks'] = {
     onWillBeginStep: new OrderedHookSlot<BeforeStepContext>(),
@@ -243,6 +299,16 @@ class FakeLoopService implements IAgentLoopService {
     throw new Error('unused in this suite');
   }
 
+  detachTool(): void {}
+
+  suppressTaskNotifications(): void {}
+
+  registerToolBatchStarting(): IDisposable {
+    return toDisposable(() => {});
+  }
+
+  abortTool(): void {}
+
   snapshot(): LoopSnapshot {
     return {
       state: 'idle',
@@ -261,80 +327,83 @@ class FakeLoopService implements IAgentLoopService {
     throw new Error('unused in this suite');
   }
 
-  notify(): LoopNotifyHandle {
+  notifyClient(): never {
     throw new Error('unused in this suite');
   }
 
-  remind(): LoopNotifyHandle {
+  notify(): never {
     throw new Error('unused in this suite');
   }
+
+  sendNow(): never {
+    throw new Error('unused in this suite');
+  }
+
+  remind(): void {}
+
+  flushReminders(): void {}
 
   tryAcquireQuiescence(): IDisposable | undefined {
     return toDisposable(() => {});
   }
 
-  buildAttachBundle(): never {
+  tryAcquireHistorySnapshot(): IDisposable | undefined {
+    return toDisposable(() => {});
+  }
+
+  async settled(): Promise<undefined> {}
+
+  continueTurn(): void {}
+
+  async retry(): Promise<never> {
     throw new Error('unused in this suite');
   }
 
-  attachEngine(): never {
-    throw new Error('unused in this suite');
-  }
-
-  async resetMachineEngine(): Promise<void> {}
-
-  async settled(): Promise<void> {}
+  async close(): Promise<void> {}
 
   registerLoopErrorHandler(): IDisposable {
     throw new Error('unused in this suite');
   }
 }
 
-class FakeContextMemory implements IAgentContextMemoryService {
-  readonly _serviceBrand = undefined;
-  readonly history: ContextMessage[] = [];
+class FakeContextMemory extends FakeLoopService {
+  readonly messages: ContextMessage[] = [];
   readonly appended: ContextMessage[] = [];
+  private revision = 0;
 
-  get(): readonly ContextMessage[] {
-    return this.history;
+  override history(): readonly ContextMessage[] {
+    return this.messages;
   }
 
-  prefixRevision(): number {
-    return 0;
+  override rawHistory(): readonly Message[] {
+    return this.messages;
   }
 
-  append(...messages: readonly ContextMessage[]): void {
-    this.appended.push(...messages);
+  override historyRevision(): number {
+    return this.revision;
   }
 
-  appendLoopEvent(_event: LoopRecordedEvent): void {
-    throw new Error('unused in this suite');
+  override replaceHistory(entries: readonly Message[], _reason?: string): boolean {
+    this.revision += 1;
+    this.messages.splice(0, this.messages.length, ...entries.map((entry) => contextFromHistoryEntry(entry)));
+    return true;
   }
 
-  publishTrailingRemoval(): boolean {
-    return false;
+  override async initializeHistory(entries: readonly Message[]): Promise<void> {
+    this.replaceHistory(entries);
   }
 
-  clear(): void {
-    this.history.length = 0;
-    this.appended.length = 0;
-  }
-
-  undo(): UndoCut {
-    throw new Error('unused in this suite');
-  }
-
-  applyCompaction(): never {
-    throw new Error('unused in this suite');
+  override remind(...entries: readonly Message[]): void {
+    this.appended.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
   }
 
   landAppended(): void {
-    this.history.push(...this.appended);
+    this.messages.push(...this.appended);
     this.appended.length = 0;
   }
 
   landAnnouncement(content: string): void {
-    this.history.push({
+    this.messages.push({
       role: 'user',
       content: [{ type: 'text', text: `<system-reminder>\n${content.trim()}\n</system-reminder>` }],
       origin: { kind: 'system_trigger', name: LOADABLE_TOOLS_VARIANT },
@@ -363,17 +432,12 @@ function registerSharedServices(
   reg.definePartialInstance(IAgentMcpService, {
     waitForInitialLoad: () => Promise.resolve(),
   });
-  reg.definePartialInstance(ISessionMcpHandle, {
-    ready: Promise.resolve(),
-  });
-  reg.defineInstance(IAgentContextMemoryService, contextMemory);
-  reg.defineInstance(
-    IAgentScopeContext,
-    makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main', generation: 1 }),
-  );
-  reg.definePartialInstance(IAgentProfileService, {
-    getModelCapabilities: () => capabilities,
-  });
+  reg.defineInstance(IAgentLoopService, contextMemory);
+  const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main', generation: 1 });
+  if (scope.agentContext.space instanceof AgentSpaceImpl) {
+    scope.agentContext.space._setHistoryProvider(() => contextMemory.history());
+  }
+  reg.defineInstance(IAgentScopeContext, scope);
   reg.definePartialInstance(IAgentToolPolicyService, {
     isToolActive: (name: string) => activeToolNames === undefined || activeToolNames.has(name),
     isToolDenied: (name: string) => deniedToolNames.has(name),
@@ -382,9 +446,6 @@ function registerSharedServices(
       [...deniedToolNames].toSorted(),
     ]),
     isToolActiveForDisclosure: () => disclosureToolActive,
-  });
-  reg.definePartialInstance(IFlagService, {
-    enabled: (id: string) => (id === TOOL_SELECT_FLAG_ID ? flagEnabled : false),
   });
   reg.defineInstance(IWireService, stubWire());
   reg.defineInstance(IEventDispatcher, {
@@ -411,6 +472,13 @@ function registerSharedServices(
     IAgentReminderService,
     createReminderHarness(loop, contextMemory, eventBus),
   );
+  reg.defineInstance(IConfigService, stubConfigService());
+  reg.defineInstance(ISessionMcpHandle, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    connectionManager: new McpConnectionManager(),
+    isBaselineServer: () => true,
+  } satisfies ISessionMcpHandle);
   reg.define(IAgentToolRegistryService, AgentToolRegistryService);
   reg.define(IAgentToolSelectService, AgentToolSelectService);
   reg.define(IAgentToolSelectAnnouncementsService, AgentToolSelectAnnouncementsService);
@@ -433,9 +501,12 @@ function createHarness(): Harness {
     strict: true,
   });
   mountAnnouncements(ix);
+  const sut = ix.get(IAgentToolSelectService);
+  let baseline: readonly Tool[] | undefined;
+  contextMemory.baselineTools = () => baseline ??= sut.initialTools();
   return {
     ix,
-    sut: ix.get(IAgentToolSelectService),
+    sut,
     registry: ix.get(IAgentToolRegistryService),
     contextMemory,
     loop,
@@ -483,8 +554,13 @@ function createExecutorHarness(): ExecutorHarness {
     additionalServices: (reg) => {
       registerSharedServices(reg, contextMemory, loop, eventBus);
       reg.defineInstance(ITelemetryService, recordingTelemetry([]));
-      reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
+      const scope = makeAgentScopeContext({ agentId: 'main', agentScope: '' });
+      if (scope.agentContext.space instanceof AgentSpaceImpl) {
+        scope.agentContext.space._setHistoryProvider(() => contextMemory.history());
+      }
+      reg.defineInstance(IAgentScopeContext, scope);
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
+      reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       registerToolResultTruncationServices(reg);
     },
     strict: true,
@@ -506,6 +582,7 @@ function registerMcp(
   tool: StubMcpTool,
   disclosure: ToolDisclosure = 'deferred',
 ): IDisposable {
+  h.registry.unregister(tool.name);
   const registration = h.registry.register(tool, { source: 'mcp', disclosure });
   disposables.add(registration);
   return registration;
@@ -520,6 +597,7 @@ function registerUser(
   tool: EchoTool,
   disclosure?: ToolDisclosure,
 ): IDisposable {
+  h.registry.unregister(tool.name);
   const registration = h.registry.register(tool, { source: 'user', disclosure });
   disposables.add(registration);
   return registration;
@@ -527,6 +605,10 @@ function registerUser(
 
 function announcementText(message: ContextMessage): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+}
+
+function renderedAnnouncementText(announcement: ToolSelectAnnouncement | undefined): string {
+  return announcement?.content.map((part) => part.type === 'text' ? part.text : '').join('') ?? '';
 }
 
 function isNewAnnouncement(message: ContextMessage): boolean {
@@ -543,8 +625,24 @@ async function announce(h: Harness, step = 1): Promise<string | undefined> {
   });
   const announcement = h.contextMemory.appended.slice(before).find(isNewAnnouncement);
   h.contextMemory.landAppended();
+  await resolveWith(h, {
+    messages: h.contextMemory.history(),
+    tools: h.contextMemory.baselineTools(),
+    inferredCapabilities: makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }),
+  });
   if (announcement === undefined) return undefined;
   return announcementText(announcement);
+}
+
+async function resolveInitialAnnouncement(h: Harness): Promise<string | undefined> {
+  const baseline = h.contextMemory.baselineTools();
+  const resolved = await resolveWith(h, {
+    messages: h.contextMemory.history(),
+    tools: baseline,
+    inferredCapabilities: makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }),
+  });
+  const first = resolved.content.messages[0];
+  return first !== undefined && isNewAnnouncement(first) ? announcementText(first) : undefined;
 }
 
 async function announceAfterCompaction(h: Harness): Promise<string | undefined> {
@@ -567,54 +665,130 @@ async function announceAfterCompaction(h: Harness): Promise<string | undefined> 
 async function execute(
   h: ExecutorHarness,
   call: ToolCall,
-): Promise<readonly ToolExecutionResult[]> {
-  const results: ToolExecutionResult[] = [];
-  for await (const result of h.executor.execute([call], {
+): Promise<readonly LegacyExecutionResult[]> {
+  const results = await executeLegacyTool(h.executor, [call], {
     signal: new AbortController().signal,
     turnId: 1,
-    remind: (message) => h.contextMemory.append(message),
-  })) {
-    results.push(result);
-    h.contextMemory.landAppended();
-  }
+  });
+  h.contextMemory.landAppended();
   return results;
 }
 
 describe('AgentToolSelectService gate', () => {
-  it('opens only when dynamically_loaded_tools capability, tool_use capability and flag are all on', () => {
-    flagEnabled = true;
+  it('opens when dynamically_loaded_tools and tool_use capabilities are both on', () => {
     const { sut } = createHarness();
     expect(sut.enabled()).toBe(true);
   });
 
   it('stays closed without the dynamically_loaded_tools capability', () => {
-    flagEnabled = true;
     capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
     const { sut } = createHarness();
     expect(sut.enabled()).toBe(false);
   });
 
   it('stays closed without tool_use capability', () => {
-    flagEnabled = true;
     capabilities = makeCapabilities({ tool_use: false, dynamically_loaded_tools: true });
-    const { sut } = createHarness();
-    expect(sut.enabled()).toBe(false);
-  });
-
-  it('stays closed without the flag', () => {
-    flagEnabled = false;
     const { sut } = createHarness();
     expect(sut.enabled()).toBe(false);
   });
 });
 
 describe('AgentToolSelectService S0 baseline (gate closed)', () => {
+  beforeEach(() => {
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+  });
+
+  it.each([false, true])('keeps initial schemas pinned without dynamic loading (restored: %s)', async (restoring) => {
+    const h = createHarness();
+    const old = new StubMcpTool('SchemaTool');
+    const registration = h.registry.register(old, { source: 'builtin' });
+    disposables.add(registration);
+    registerBuiltin(h, new EchoTool('Unchanged'));
+    disposables.add(h.registry.register(h.ix.createInstance(SelectToolsTool), { source: 'builtin' }));
+    await h.sut.prepareForRequest();
+    registration.dispose();
+    const updated = new StubMcpTool('SchemaTool', 'ok', REQUIRED_PAYLOAD_PARAMETERS);
+    disposables.add(h.registry.register(updated, { source: 'builtin' }));
+    registerBuiltin(h, new EchoTool('LateTool'));
+    await h.sut.prepareForRequest();
+    const persisted = JSON.stringify(h.ix.get(IAgentStateService).get(toolSelectKey));
+    const current = restoring ? createHarness() : h;
+    if (restoring) {
+      disposables.add(current.registry.register(updated, { source: 'builtin' }));
+      registerBuiltin(current, new EchoTool('Unchanged'));
+      registerBuiltin(current, new EchoTool('LateTool'));
+      disposables.add(current.registry.register(current.ix.createInstance(SelectToolsTool), { source: 'builtin' }));
+      current.ix.get(IAgentStateService).set(toolSelectKey, JSON.parse(persisted));
+    }
+    current.contextMemory.messages.push({
+      role: 'system', content: [],
+      tools: [{ name: updated.name, description: updated.description, parameters: updated.parameters }],
+    }, userMessage('continue'));
+    const history = structuredClone(current.contextMemory.history());
+    const capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+    const resolved = await resolveWith(current, {
+      messages: current.contextMemory.history(),
+      tools: current.sut.initialTools(),
+      capabilities,
+    });
+    expect(resolved.profile?.tools?.map((tool) => tool.name)).toEqual(['SchemaTool', 'Unchanged']);
+    expect(resolved.profile?.tools?.find((tool) => tool.name === updated.name)?.parameters).toEqual(old.parameters);
+    expect(resolved.content.messages).toEqual([userMessage('continue')]);
+    expect(current.contextMemory.history()).toEqual(history);
+    expect(JSON.stringify(current.ix.get(IAgentStateService).get(toolSelectKey))).toBe(persisted);
+    expect(current.ix.get(IAgentStateService).get(toolSelectKey).initial?.find((tool) => tool.name === old.name)?.parameters)
+      .toEqual(old.parameters);
+    expect(current.ix.get(IAgentStateService).get(toolSelectKey).current.find((tool) => tool.name === old.name)?.parameters)
+      .toEqual(old.parameters);
+    const baseline = current.sut.initialTools();
+    expect(baseline.find((tool) => tool.name === old.name)?.parameters).toEqual(old.parameters);
+    expect(baseline.some((tool) => tool.name === 'LateTool')).toBe(false);
+    activeToolNames = new Set(['Unchanged']);
+    const filtered = await resolveWith(current, {
+      messages: current.contextMemory.history(),
+      tools: current.sut.initialTools(),
+      capabilities,
+    });
+    expect(filtered.profile?.tools?.map((tool) => tool.name)).toEqual(['Unchanged']);
+  });
+
+  it('keeps out-of-baseline MCP tools out of the loop baseline request and explicit tool overrides', async () => {
+    const h = createHarness();
+    registerBuiltin(h, new EchoTool('Base'));
+    registerMcp(h, new StubMcpTool('mcp__docs__search'), 'inline');
+    const baseline = h.contextMemory.baselineTools();
+    registerMcp(h, new StubMcpTool('mcp__docs__lookup'));
+    registerMcp(h, new StubMcpTool('mcp__late__deferred'));
+    disposables.add(h.registry.register(new StubMcpTool('mcp__late__inline'), { source: 'mcp', disclosure: 'inline' }));
+    registerBuiltin(h, new EchoTool('LateBuiltin'));
+    await h.sut.prepareForRequest();
+
+    const capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+    const loopRequest = await resolveWith(h, {
+      messages: [userMessage('go')],
+      tools: [...baseline],
+      capabilities,
+    });
+    expect(loopRequest.profile?.tools?.map((tool) => tool.name)).toEqual(['Base', 'mcp__docs__search']);
+    expect(loopRequest.profile?.tools?.every((tool) => tool.deferred === undefined)).toBe(true);
+
+    const explicit = await resolveWith(h, {
+      messages: [userMessage('go')],
+      tools: [{ name: 'explicit', description: 'explicit tool', parameters: {} }],
+      capabilities,
+    });
+    expect(explicit.profile?.tools?.map((tool) => tool.name)).toEqual(['explicit']);
+  });
+
   it('shapeTools returns the identical array when dynamically_loaded_tools is absent', () => {
     const h = createHarness();
     registerBuiltin(h, new EchoTool());
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const entries = h.registry.list();
     expect(h.sut.shapeTools(entries)).toBe(entries);
+    const baseline = h.sut.initialTools();
+    expect(baseline.find((tool) => tool.name === MCP_ALPHA)?.deferred).toBe(true);
+    expect(baseline.find((tool) => tool.name === 'Echo')?.deferred).toBeUndefined();
   });
 
   it('shapeHistory returns the identical array when there is nothing to strip', () => {
@@ -683,7 +857,7 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     h.contextMemory.landAnnouncement('<tools_added>\nt\n</tools_added>');
     const selectCall = toolCall('select-1', SELECT_TOOLS_TOOL_NAME, { names: ['t'] });
     const otherCall = toolCall('other-1', 'other');
-    h.contextMemory.history.push(
+    h.contextMemory.messages.push(
       schemaMessage('t'),
       { role: 'assistant', content: [], toolCalls: [selectCall] },
       { role: 'tool', toolCallId: 'select-1', content: [{ type: 'text', text: 'loaded' }] },
@@ -691,14 +865,17 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
       { role: 'tool', toolCallId: 'other-1', content: [{ type: 'text', text: 'other result' }] },
       userMessage('keep'),
     );
-    const messages = h.contextMemory.get();
+    const messages = h.contextMemory.history();
     const explicitTools: Tool[] = [
       { name: 'explicit', description: 'explicit tool', parameters: {}, deferred: true },
     ];
 
     const resolved = await resolveWith(h, { messages, tools: explicitTools });
 
-    expect(resolved.profile?.tools).toBe(explicitTools);
+    expect(resolved.profile?.tools).toEqual([
+      { name: 'explicit', description: 'explicit tool', parameters: {} },
+    ]);
+    expect(explicitTools[0]?.deferred).toBe(true);
     expect(resolved.content.messages.map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -714,19 +891,23 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
     );
     expect(messages).toHaveLength(7);
 
+    const baseline = h.sut.initialTools();
     const inline = await resolveWith(h, {
       messages,
+      tools: baseline,
       capabilities: makeCapabilities({ tool_use: true, dynamically_loaded_tools: false }),
     });
-    expect(inline.profile?.tools?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
-    expect(inline.profile?.tools?.[0]?.deferred).toBeUndefined();
+    expect(inline.profile?.tools).not.toBe(baseline);
+    expect(inline.profile?.tools?.every((tool) => tool.deferred === undefined)).toBe(true);
 
     const withoutToolUse = await resolveWith(h, {
       messages,
+      tools: baseline,
       capabilities: makeCapabilities({ tool_use: false, dynamically_loaded_tools: false }),
     });
-    expect(withoutToolUse.profile?.tools?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
-    expect(withoutToolUse.profile?.tools?.[0]?.deferred).toBeUndefined();
+    expect(withoutToolUse.profile?.tools).not.toBe(baseline);
+    expect(withoutToolUse.profile?.tools?.every((tool) => tool.deferred === undefined)).toBe(true);
+    expect(baseline.some((tool) => tool.deferred === true)).toBe(true);
   });
 
   it('missing-tool wording falls back to the default message', async () => {
@@ -739,11 +920,410 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
 });
 
 describe('AgentToolSelectService view shaping (gate open)', () => {
-  beforeEach(() => {
-    flagEnabled = true;
+  it.each(['builtin', 'mcp'] as const)('keeps pinned inline %s tools without duplicate declarations', async (source) => {
+    const h = createExecutorHarness();
+    const name = source === 'mcp' ? MCP_BETA : 'Echo';
+    const old = new EchoTool(name);
+    const registration = h.registry.register(old, { source, disclosure: 'inline' });
+    disposables.add(registration);
+    registerBuiltin(h, new EchoTool('Unchanged'));
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    await h.sut.prepareForRequest();
+    const before = h.sut.defaultTools();
+    const firstAnnouncement = h.sut.loadableToolsAnnouncement();
+    await h.sut.prepareForRequest();
+    expect(h.sut.defaultTools()).toEqual(before);
+
+    registration.dispose();
+    const updated = new EchoTool(name, 'Updated echo input text.');
+    disposables.add(h.registry.register(updated, { source, disclosure: 'inline' }));
+    registerUser(h, new EchoTool('LateTool'));
+    await h.sut.prepareForRequest();
+    const schema = { name, description: old.description, parameters: old.parameters };
+    const earlierCall = toolCall('earlier-call', name);
+    h.contextMemory.landAnnouncement(`<tools_added>\n${name}\n</tools_added>`);
+    h.contextMemory.messages.push(
+      userMessage('before update'),
+      { role: 'assistant', content: [], toolCalls: [earlierCall] },
+      { role: 'tool', toolCallId: earlierCall.id, content: [{ type: 'text', text: 'earlier result' }] },
+      { role: 'system', content: [], tools: [schema] },
+      { role: 'system', content: [{ type: 'text', text: 'keep body' }], tools: [schema] },
+      schemaMessage(MCP_ALPHA),
+    );
+    const persisted = JSON.stringify(h.ix.get(IAgentStateService).get(toolSelectKey));
+    const restored = createExecutorHarness();
+    disposables.add(restored.registry.register(updated, { source, disclosure: 'inline' }));
+    registerBuiltin(restored, new EchoTool('Unchanged'));
+    registerMcp(restored, new StubMcpTool(MCP_ALPHA));
+    registerUser(restored, new EchoTool('LateTool'));
+    restored.ix.get(IAgentStateService).set(toolSelectKey, JSON.parse(persisted));
+    restored.contextMemory.messages.push(...structuredClone(h.contextMemory.history()));
+
+    for (const current of [h, restored]) {
+      const resolved = await resolveWith(current, {
+        messages: current.contextMemory.history(),
+        tools: current.sut.initialTools(),
+        capabilities,
+      });
+      const top = resolved.profile?.tools ?? [];
+      expect(top.find((tool) => tool.name === name)).toEqual({ ...schema, deferred: undefined });
+      expect(top.find((tool) => tool.name === 'Unchanged')).toEqual(before.find((tool) => tool.name === 'Unchanged'));
+      expect(top.some((tool) => tool.name === 'LateTool')).toBe(false);
+      expect(top.some((tool) => tool.name === MCP_ALPHA)).toBe(false);
+      expect(current.sut.load([name])).toMatchObject({ alreadyCallable: [name], toLoad: [], schemas: [] });
+      const announcement = current.sut.loadableToolsAnnouncement(firstAnnouncement?.disclosure);
+      expect(renderedAnnouncementText(announcement)).toContain('LateTool');
+      expect(renderedAnnouncementText(announcement)).not.toContain(name);
+      const legacy = current.sut.loadableToolsAnnouncement()?.disclosure;
+      expect(legacy?.kind).toBe('delta');
+      if (legacy?.kind !== 'delta') throw new Error('expected a legacy loading correction');
+      expect(legacy.added.map((tool) => tool.name)).not.toContain(name);
+      expect(legacy.removed.map((tool) => tool.name)).toContain(name);
+      expect(resolved.content.messages.some((message) => toolsOf(message)?.some((tool) => tool.name === name))).toBe(false);
+      expect(resolved.content.messages).toContainEqual({ role: 'system', content: [{ type: 'text', text: 'keep body' }] });
+      expect(resolved.content.messages).toContainEqual({ role: 'assistant', content: [], toolCalls: [earlierCall] });
+      const encoded = kimiOpenAIProtocol.encode({
+        model: { spec: { provider: 'kimi', name: 'test-model' } },
+        profile: resolved.profile ?? {},
+        content: resolved.content,
+        options: undefined,
+      });
+      expect(encoded.params.tools).toContainEqual({ type: 'function', function: schema });
+      expect(encoded.params.messages.some((message) => 'tools' in message &&
+        (message.tools as Array<{ function: { name: string } }>).some((tool) => tool.function.name === name))).toBe(false);
+      const results = await execute(current, toolCall('current-call', name));
+      expect(results[0]?.result.output).toBe('echo ok');
+      expect(JSON.stringify(current.ix.get(IAgentStateService).get(toolSelectKey))).toBe(persisted);
+      const original = current.ix.get(IAgentStateService).get(toolSelectKey).initial?.find((tool) => tool.name === name);
+      expect(original?.description).toBe(old.description);
+    }
   });
 
-  it('resolver shapes defaults and history with protocol-inferred capabilities', async () => {
+  it('preserves removal announcements for initial inline tools that disappear', async () => {
+    const h = createHarness();
+    const registration = registerUser(h, new EchoTool(USER_INLINE));
+    await h.sut.prepareForRequest();
+    const initial = h.sut.loadableToolsAnnouncement();
+    registration.dispose();
+    await h.sut.prepareForRequest();
+    const next = h.sut.loadableToolsAnnouncement(initial?.disclosure);
+    expect(renderedAnnouncementText(next)).toContain(`<tools_removed>\n${USER_INLINE}\n</tools_removed>`);
+  });
+
+  it('unloads only tools declared by earlier system messages when shaping requests', async () => {
+    const h = createHarness();
+    registerBuiltin(h, new EchoTool('CreateGoal'));
+    registerBuiltin(h, new EchoTool('Read'));
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    registerMcp(h, new StubMcpTool(MCP_BETA));
+    activeToolNames = new Set(['Read', MCP_ALPHA, MCP_BETA]);
+    await h.sut.prepareForRequest();
+    await announce(h);
+    h.contextMemory.messages.push(userMessage('load alpha'), schemaMessage(MCP_ALPHA));
+
+    const persisted = JSON.stringify(h.ix.get(IAgentStateService).get(toolSelectKey));
+    const restored = createHarness();
+    registerBuiltin(restored, new EchoTool('Read'));
+    registerMcp(restored, new StubMcpTool(MCP_ALPHA));
+    restored.ix.get(IAgentStateService).set(toolSelectKey, JSON.parse(persisted));
+    restored.contextMemory.messages.push(...structuredClone(h.contextMemory.history()));
+
+    const removedText = await announce(restored, 2);
+    expect(removedText).toContain(`<tools_removed>\nCreateGoal\n${MCP_BETA}\n</tools_removed>`);
+    const persistedDelta = restored.contextMemory.history().at(-1)!;
+    expect(persistedDelta.content[0]).toMatchObject({
+      meta: { kind: 'tool_lifecycle', added: [], removed: ['CreateGoal', MCP_BETA] },
+    });
+
+    const encodeHistory = async (harness: Harness) => {
+      const resolved = await resolveWith(harness, {
+        messages: harness.contextMemory.history(),
+        tools: harness.sut.initialTools(),
+        capabilities,
+      });
+      return kimiOpenAIProtocol.encode({
+        model: { spec: { provider: 'kimi', name: 'test-model', capability: capabilities } },
+        profile: resolved.profile ?? {},
+        content: resolved.content,
+        options: undefined,
+      });
+    };
+
+    const restoredWire = await encodeHistory(restored);
+    expect(restoredWire.params.messages.filter((message) => 'unload_tools' in message)).toEqual([]);
+    expect(restoredWire.params.messages.some((message) =>
+      typeof message.content === 'string' &&
+      message.content.includes(`<tools_removed>\nCreateGoal\n${MCP_BETA}\n</tools_removed>`))).toBe(true);
+    expect(restored.contextMemory.history().at(-1)).toBe(persistedDelta);
+
+    restored.registry.unregister(MCP_ALPHA);
+    await announce(restored, 3);
+    const unloadedWire = await encodeHistory(restored);
+    expect(unloadedWire.params.messages.filter((message) => 'unload_tools' in message)).toEqual([
+      { role: 'system', unload_tools: [MCP_ALPHA] },
+    ]);
+  });
+
+  it('projects persisted replacement announcements without rewriting history or losing the unload', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    await announce(h);
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
+    const updated = new StubMcpTool(MCP_ALPHA, 'updated ok', REQUIRED_PAYLOAD_PARAMETERS);
+    registerMcp(h, updated);
+    await announce(h, 2);
+    const delta = h.contextMemory.messages.at(-1)!;
+    delta.content = [{
+      ...delta.content[0]!,
+      type: 'text',
+      text: `<system-reminder>\n<tools_added>\n${MCP_ALPHA}\n</tools_added>\n\n` +
+        `<tools_removed>\n${MCP_ALPHA}\n</tools_removed>\n\n` +
+        'Names listed as removed are no longer loadable — do not select them.\n</system-reminder>',
+    }, { type: 'text', text: 'keep context' }];
+    const persisted = JSON.stringify({
+      state: h.ix.get(IAgentStateService).get(toolSelectKey),
+      messages: h.contextMemory.history(),
+    });
+    const restored = createHarness();
+    registerMcp(restored, updated);
+    const parsed = JSON.parse(persisted);
+    restored.ix.get(IAgentStateService).set(toolSelectKey, parsed.state);
+    await restored.contextMemory.initializeHistory(parsed.messages);
+    const resolved = await resolveWith(restored, {
+      messages: restored.contextMemory.history(),
+      tools: [],
+      capabilities,
+    });
+    const shaped = resolved.content.messages.find((message) => announcementText(message).includes('<tools_removed>'))!;
+    const text = announcementText(shaped);
+    expect(text.indexOf('<tools_removed>')).toBeLessThan(text.indexOf('<tools_added>'));
+    expect(text).toContain('A name added again is loadable with its updated definition.');
+    expect(shaped.content.at(-1)).toEqual({ type: 'text', text: 'keep context' });
+    expect(shaped).toMatchObject({ origin: delta.origin });
+    expect(shaped.content[0]).toMatchObject({
+      meta: { kind: 'tool_lifecycle', added: [MCP_ALPHA], removed: [MCP_ALPHA] },
+    });
+    const encoded = kimiOpenAIProtocol.encode({
+      model: { spec: { provider: 'kimi', name: 'test-model', capability: capabilities } },
+      profile: resolved.profile ?? {},
+      content: resolved.content,
+      options: undefined,
+    });
+    const deltaIndex = encoded.params.messages.findIndex((message) =>
+      Array.isArray(message.content) && message.content.some((part) =>
+        part.type === 'text' && part.text.includes('<tools_removed>')));
+    expect(deltaIndex).toBeGreaterThan(0);
+    expect(encoded.params.messages[deltaIndex - 1]).toHaveProperty('tools');
+    expect(encoded.params.messages[deltaIndex + 1]).toEqual({ role: 'system', unload_tools: [MCP_ALPHA] });
+    expect(restored.sut.load([MCP_ALPHA])).toMatchObject({
+      toLoad: [MCP_ALPHA],
+      schemas: [{ name: MCP_ALPHA, parameters: REQUIRED_PAYLOAD_PARAMETERS }],
+    });
+    expect(JSON.stringify(restored.contextMemory.history())).toBe(JSON.stringify(JSON.parse(persisted).messages));
+  });
+
+  it('announces unload/load replacements and gates execution until reselection', async () => {
+    const h = createExecutorHarness();
+    const original = new StubMcpTool(MCP_ALPHA);
+    registerMcp(h, original);
+    expect(await announce(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+    const originalSchemaMessage = schemaMessage(MCP_ALPHA);
+    h.contextMemory.messages.push(originalSchemaMessage);
+
+    const updated = new StubMcpTool(MCP_ALPHA, 'updated ok', REQUIRED_PAYLOAD_PARAMETERS);
+    registerMcp(h, updated);
+    const deltaText = await announce(h, 2);
+    expect(deltaText).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
+    expect(deltaText).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+    expect(deltaText!.indexOf('<tools_removed>')).toBeLessThan(deltaText!.indexOf('<tools_added>'));
+    const delta = h.contextMemory.history().at(-1)!;
+    expect(delta.content[0]).toMatchObject({
+      type: 'text',
+      text: deltaText,
+      meta: { kind: 'tool_lifecycle', added: [MCP_ALPHA], removed: [MCP_ALPHA] },
+    });
+    expect(h.ix.get(IAgentStateService).get(toolSelectKey).changes.at(-1)).toMatchObject({
+      added: [{ name: MCP_ALPHA, parameters: updated.parameters }],
+      removed: [{ name: MCP_ALPHA, parameters: original.parameters }],
+    });
+
+    const rejected = await execute(h, toolCall('call-before-reload', MCP_ALPHA));
+    expect(rejected[0]?.result).toMatchObject({
+      isError: true,
+      output: `Tool "${MCP_ALPHA}" has a schema update. Use select_tools to load the updated schema before calling it again.`,
+    });
+    expect(updated.calls).toBe(0);
+
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+    const nonDynamic = await execute(h, toolCall('call-non-dynamic', MCP_ALPHA, { payload: 'value' }));
+    expect(nonDynamic[0]?.result).toMatchObject({ output: 'updated ok' });
+    expect(updated.calls).toBe(1);
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: true });
+
+    const selection = h.sut.load([MCP_ALPHA]);
+    expect(selection.toLoad).toEqual([MCP_ALPHA]);
+    expect(selection.schemas).toEqual([{
+      name: MCP_ALPHA,
+      description: updated.description,
+      parameters: updated.parameters,
+    }]);
+    h.contextMemory.messages.push({
+      role: 'system',
+      content: [],
+      tools: [...selection.schemas],
+      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+    });
+    const resolved = await resolveWith(h, {
+      messages: h.contextMemory.history(),
+      tools: [],
+      capabilities,
+    });
+    expect(resolved.content.messages.flatMap((message) => toolsOf(message) ?? []).map((tool) => tool.parameters))
+      .toEqual([original.parameters, updated.parameters]);
+    expect(h.contextMemory.history()).toHaveLength(4);
+
+    const encoded = kimiOpenAIProtocol.encode({
+      model: { spec: { provider: 'kimi', name: 'test-model', capability: capabilities } },
+      profile: resolved.profile ?? {},
+      content: resolved.content,
+      options: undefined,
+    });
+    const deltaIndex = encoded.params.messages.findIndex((message) => message.content === deltaText);
+    expect(deltaIndex).toBeGreaterThan(0);
+    expect(encoded.params.messages[deltaIndex - 1]).toMatchObject({
+      role: 'system',
+      tools: [{ function: { name: MCP_ALPHA, description: original.description } }],
+    });
+    expect(encoded.params.messages[deltaIndex + 1]).toEqual({ role: 'system', unload_tools: [MCP_ALPHA] });
+    expect(encoded.params.messages[deltaIndex + 2]).toMatchObject({
+      role: 'system',
+      tools: [{ function: { name: MCP_ALPHA, description: updated.description } }],
+    });
+
+    const accepted = await execute(h, toolCall('call-after-reload', MCP_ALPHA, { payload: 'value' }));
+    expect(accepted[0]?.result).toMatchObject({ output: 'updated ok' });
+    expect(updated.calls).toBe(2);
+    expect(original.calls).toBe(0);
+
+    const third = new StubMcpTool(MCP_ALPHA, 'third ok', {
+      type: 'object',
+      properties: { payload: { type: 'string' }, extra: { type: 'string' } },
+      required: ['payload', 'extra'],
+      additionalProperties: false,
+    });
+    registerMcp(h, third);
+    expect(await announce(h, 3)).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
+    h.contextMemory.messages.push({
+      role: 'system',
+      content: [],
+      tools: [...h.sut.load([MCP_ALPHA]).schemas],
+      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+    });
+    const thirdAccepted = await execute(
+      h,
+      toolCall('call-third', MCP_ALPHA, { payload: 'value', extra: 'next' }),
+    );
+    expect(thirdAccepted[0]?.result).toMatchObject({ output: 'third ok' });
+    expect(third.calls).toBe(1);
+
+    registerMcp(h, original);
+    expect(await announce(h, 4)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+    h.contextMemory.messages.push({
+      role: 'system',
+      content: [],
+      tools: [...h.sut.load([MCP_ALPHA]).schemas],
+      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+    });
+    const reverted = await resolveWith(h, {
+      messages: h.contextMemory.history(),
+      tools: [],
+      capabilities,
+    });
+    expect(reverted.content.messages.flatMap((message) => toolsOf(message) ?? []).map((tool) => tool.parameters))
+      .toEqual([original.parameters, updated.parameters, third.parameters, original.parameters]);
+    const revertedWire = kimiOpenAIProtocol.encode({
+      model: { spec: { provider: 'kimi', name: 'test-model', capability: capabilities } },
+      profile: reverted.profile ?? {},
+      content: reverted.content,
+      options: undefined,
+    });
+    expect(revertedWire.params.messages.filter((message) => 'unload_tools' in message)).toEqual([
+      { role: 'system', unload_tools: [MCP_ALPHA] },
+      { role: 'system', unload_tools: [MCP_ALPHA] },
+      { role: 'system', unload_tools: [MCP_ALPHA] },
+    ]);
+    expect(JSON.stringify(reverted.content.messages)).not.toContain('not supported in this session');
+    const revertedAccepted = await execute(h, toolCall('call-reverted', MCP_ALPHA));
+    expect(revertedAccepted[0]?.result).toMatchObject({ output: 'mcp ok' });
+    expect(original.calls).toBe(1);
+
+    h.registry.unregister(MCP_ALPHA);
+    const removedText = await announce(h, 5);
+    expect(removedText).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
+    expect(removedText).not.toContain('<tools_added>\n');
+    expect(h.contextMemory.history().at(-1)?.content[0]).toMatchObject({
+      meta: { kind: 'tool_lifecycle', added: [], removed: [MCP_ALPHA] },
+    });
+
+    const neverLoaded = createHarness();
+    registerMcp(neverLoaded, original);
+    await neverLoaded.sut.prepareForRequest();
+    registerMcp(neverLoaded, new StubMcpTool(MCP_ALPHA));
+    expect(await announce(neverLoaded, 2)).toBeUndefined();
+    registerMcp(neverLoaded, updated);
+    const neverLoadedDelta = await announce(neverLoaded, 3);
+    expect(neverLoadedDelta).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
+    expect(neverLoadedDelta).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+    expect(neverLoaded.contextMemory.history().every((message) => toolsOf(message) === undefined)).toBe(true);
+    const neverLoadedResolved = await resolveWith(neverLoaded, {
+      messages: neverLoaded.contextMemory.history(),
+      tools: [],
+      capabilities,
+    });
+    const neverLoadedWire = kimiOpenAIProtocol.encode({
+      model: { spec: { provider: 'kimi', name: 'test-model', capability: capabilities } },
+      profile: neverLoadedResolved.profile ?? {},
+      content: neverLoadedResolved.content,
+      options: undefined,
+    });
+    expect(neverLoadedWire.params.messages.filter((message) => 'unload_tools' in message)).toEqual([]);
+
+    const legacy = h.sut.shapeHistory([
+      originalSchemaMessage,
+      {
+        role: 'system',
+        content: [{ type: 'text', text: 'keep body' }],
+        tools: [{ name: MCP_ALPHA, description: original.description, parameters: original.parameters }],
+      },
+      {
+        role: 'system',
+        content: [],
+        tools: [{ name: MCP_ALPHA, description: updated.description, parameters: updated.parameters }],
+      },
+    ]);
+    expect(legacy.flatMap((message) => toolsOf(message) ?? []).map((tool) => tool.parameters))
+      .toEqual([original.parameters]);
+    expect(legacy).toContainEqual({ role: 'system', content: [{ type: 'text', text: 'keep body' }] });
+  });
+
+  it.each(['inline', 'deferred', 'empty'] as const)('uses actual explicit %s tools when shaping historical definitions', async (mode) => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
+    const tools: Tool[] = mode === 'empty' ? [] : [{
+      name: MCP_ALPHA,
+      description: 'Explicit definition.',
+      parameters: {},
+      deferred: mode === 'deferred' ? true : undefined,
+    }];
+    const resolved = await resolveWith(h, { messages: h.contextMemory.history(), tools, capabilities });
+    expect(resolved.profile?.tools).toEqual(mode === 'deferred' ? [] : tools);
+    expect(resolved.content.messages.flatMap((message) => toolsOf(message) ?? []).map((tool) => tool.name))
+      .toEqual(mode === 'inline' ? [] : [MCP_ALPHA]);
+    expect(h.contextMemory.history()).toHaveLength(1);
+  });
+
+  it('resolver freezes the turn baseline and projects history with protocol-inferred capabilities', async () => {
     capabilities = makeCapabilities({ tool_use: false, dynamically_loaded_tools: false });
     const h = createHarness();
     registerBuiltin(h, new EchoTool());
@@ -751,21 +1331,69 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     registerMcp(h, new StubMcpTool(MCP_BETA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     disposables.add(h.registry.register(selectTools, { source: 'builtin' }));
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
-    const messages = h.contextMemory.get();
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
+    const messages = h.contextMemory.history();
+    const baseline = h.sut.initialTools();
 
     const resolved = await resolveWith(h, {
       messages,
+      tools: baseline,
       inferredCapabilities: makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }),
     });
 
     const shaped = resolved.profile?.tools ?? [];
-    expect(shaped.map((entry) => entry.name)).toEqual(['Echo', MCP_ALPHA, SELECT_TOOLS_TOOL_NAME]);
-    const byName = new Map(shaped.map((entry) => [entry.name, entry]));
-    expect(byName.get(MCP_ALPHA)?.deferred).toBe(true);
-    expect(byName.get('Echo')?.deferred).toBeUndefined();
-    expect(byName.get(SELECT_TOOLS_TOOL_NAME)?.deferred).toBeUndefined();
-    expect(resolved.content.messages).toBe(messages);
+    expect(shaped.map((entry) => entry.name)).toEqual(['Echo', SELECT_TOOLS_TOOL_NAME]);
+    expect(shaped.every((entry) => entry.deferred !== true)).toBe(true);
+    const initialAnnouncement = resolved.content.messages[0]!;
+    expect(initialAnnouncement).toMatchObject({
+      role: 'user',
+      origin: {
+        kind: 'injection',
+        variant: LOADABLE_TOOLS_VARIANT,
+        disclosure: { kind: 'snapshot', revision: 0 },
+      },
+    });
+    expect(announcementText(initialAnnouncement)).toContain(`<tools_added>\n${MCP_ALPHA}\n${MCP_BETA}\n</tools_added>`);
+    expect(resolved.content.messages.slice(1)).toEqual(messages);
+
+    const replayed = await resolveWith(h, {
+      messages: resolved.content.messages,
+      tools: baseline,
+      inferredCapabilities: makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }),
+    });
+    expect(replayed.content.messages).toEqual(resolved.content.messages);
+
+    const encoded = kimiOpenAIProtocol.encode({
+      model: {
+        spec: {
+          provider: 'kimi',
+          name: 'test-model',
+          capability: makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }),
+        },
+      },
+      profile: resolved.profile ?? {},
+      content: resolved.content,
+      options: undefined,
+    });
+    const encodedToolNames = (encoded.params.tools as Array<{ function: { name: string } }>)
+      .map((tool) => tool.function.name);
+    expect(encodedToolNames).toEqual(['Echo', SELECT_TOOLS_TOOL_NAME]);
+    expect(encoded.params.messages.some((message) => 'tools' in message &&
+      (message.tools as Array<{ function: { name: string } }>).some((tool) => tool.function.name === MCP_ALPHA))).toBe(true);
+
+    const frozen = shaped.filter((tool) => tool.name !== 'Echo' && tool.name !== MCP_ALPHA);
+    expect(h.sut.requestTools(undefined, true)).toEqual([]);
+    expect(h.sut.requestTools([], true)).toEqual([]);
+    expect(h.sut.requestTools(frozen, true)).toBe(frozen);
+    const staticTools = h.sut.requestTools(baseline, false);
+    expect(staticTools.map((tool) => tool.name)).toEqual(['Echo', MCP_ALPHA, MCP_BETA]);
+    expect(staticTools.find((tool) => tool.name === MCP_ALPHA)?.deferred).toBeUndefined();
+    expect(staticTools.find((tool) => tool.name === MCP_BETA)?.deferred).toBeUndefined();
+    expect(staticTools.find((tool) => tool.name === SELECT_TOOLS_TOOL_NAME)).toBeUndefined();
+    expect(baseline.find((tool) => tool.name === MCP_ALPHA)?.deferred).toBe(true);
+    expect(baseline.find((tool) => tool.name === MCP_BETA)?.deferred).toBe(true);
+    expect(h.sut.requestTools(shaped, true)).toBe(shaped);
+    expect(shaped.find((tool) => tool.name === SELECT_TOOLS_TOOL_NAME)).toBeDefined();
   });
 
   it('keeps inline-disclosed MCP tools visible and out of the loadable manifest', async () => {
@@ -780,8 +1408,8 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     expect(byName.has(MCP_BETA)).toBe(false);
 
     const announcement = h.sut.loadableToolsAnnouncement();
-    expect(announcement?.content).toContain(MCP_BETA);
-    expect(announcement?.content).not.toContain(MCP_ALPHA);
+    expect(renderedAnnouncementText(announcement)).toContain(MCP_BETA);
+    expect(renderedAnnouncementText(announcement)).not.toContain(MCP_ALPHA);
   });
 
   it('defers only opted-in user tools and restores them after selection', () => {
@@ -793,7 +1421,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     expect(beforeLoad.map((entry) => entry.name)).toContain(USER_INLINE);
     expect(beforeLoad.map((entry) => entry.name)).not.toContain(USER_DEFERRED);
 
-    h.contextMemory.history.push(schemaMessage(USER_DEFERRED));
+    h.contextMemory.messages.push(schemaMessage(USER_DEFERRED));
     const afterLoad = h.sut.shapeTools(h.registry.list());
     expect(afterLoad.map((entry) => entry.name)).toContain(USER_DEFERRED);
     expect(afterLoad.find((entry) => entry.name === USER_DEFERRED)?.deferred).toBe(true);
@@ -806,7 +1434,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     disposables.add(h.registry.register(selectTools, { source: 'builtin' }));
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     activeToolNames = new Set([MCP_ALPHA]);
 
     const shaped = h.sut.shapeTools(h.registry.list());
@@ -831,33 +1459,31 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
 
   it('shapeHistory returns the identical array', () => {
     const h = createHarness();
-    h.contextMemory.history.push(userMessage('a'), schemaMessage(MCP_ALPHA));
-    const messages = h.contextMemory.get();
+    h.contextMemory.messages.push(userMessage('a'), schemaMessage(MCP_ALPHA));
+    const messages = h.contextMemory.history();
     expect(h.sut.shapeHistory(messages)).toBe(messages);
   });
 
-  it('shapeHistory removes loaded schemas when the profile disables them', () => {
+  it('shapeHistory keeps loaded schemas when the current policy changes without a history removal', () => {
     const h = createHarness();
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA, MCP_BETA), userMessage('keep'));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA, MCP_BETA), userMessage('keep'));
     activeToolNames = new Set([MCP_BETA]);
+    const messages = h.contextMemory.history();
 
-    const shaped = h.sut.shapeHistory(h.contextMemory.get());
+    const shaped = h.sut.shapeHistory(messages);
 
-    expect(shaped).toHaveLength(2);
-    expect(toolsOf(shaped[0])?.map((tool) => tool.name)).toEqual([MCP_BETA]);
-    expect(toolsOf(h.contextMemory.get()[0])?.map((tool) => tool.name)).toEqual([
-      MCP_ALPHA,
-      MCP_BETA,
-    ]);
+    expect(shaped).toBe(messages);
+    expect(toolsOf(shaped[0])?.map((tool) => tool.name)).toEqual([MCP_ALPHA, MCP_BETA]);
   });
 
-  it('shapeHistory removes a deferred user schema after unregister', () => {
+  it('shapeHistory preserves a deferred user schema after unregister while execution reports it stale', () => {
     const h = createHarness();
     const registration = registerUser(h, new EchoTool(USER_DEFERRED), 'deferred');
-    h.contextMemory.history.push(schemaMessage(USER_DEFERRED));
+    h.contextMemory.messages.push(schemaMessage(USER_DEFERRED));
+    const messages = h.contextMemory.history();
     registration.dispose();
 
-    expect(h.sut.shapeHistory(h.contextMemory.get())).toEqual([]);
+    expect(h.sut.shapeHistory(messages)).toBe(messages);
     expect(h.sut.load([USER_DEFERRED])).toEqual({
       toLoad: [],
       alreadyAvailable: [],
@@ -871,29 +1497,29 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
       loadable: [],
       schemas: [],
     });
-    expect(toolsOf(h.contextMemory.get()[0])?.map((tool) => tool.name)).toEqual([
+    expect(toolsOf(h.contextMemory.history()[0])?.map((tool) => tool.name)).toEqual([
       USER_DEFERRED,
     ]);
   });
 
-  it('shapeHistory removes a deferred schema after re-registering the user tool inline', () => {
+  it('shapeHistory keeps a deferred schema after an explicit same-name inline replacement', async () => {
     const h = createHarness();
     registerUser(h, new EchoTool(USER_DEFERRED), 'deferred');
-    h.contextMemory.history.push(schemaMessage(USER_DEFERRED));
+    h.contextMemory.messages.push(schemaMessage(USER_DEFERRED));
+    await h.sut.prepareForRequest();
     registerUser(h, new EchoTool(USER_DEFERRED));
+    await h.sut.prepareForRequest();
 
-    expect(h.sut.shapeHistory(h.contextMemory.get())).toEqual([]);
-    const inline = h.sut
+    expect(h.sut.shapeHistory(h.contextMemory.history())).toHaveLength(1);
+    const current = h.sut
       .shapeTools(h.registry.list())
       .find((entry) => entry.name === USER_DEFERRED);
-    expect(inline).toEqual(
-      expect.objectContaining({ name: USER_DEFERRED, disclosure: undefined }),
-    );
-    expect(inline?.deferred).toBeUndefined();
+    expect(current).toMatchObject({ name: USER_DEFERRED, disclosure: undefined });
+    expect(current).not.toHaveProperty('deferred');
     expect(h.sut.load([USER_DEFERRED])).toEqual({
       toLoad: [],
-      alreadyAvailable: [],
-      alreadyCallable: [USER_DEFERRED],
+      alreadyAvailable: [USER_DEFERRED],
+      alreadyCallable: [],
       staleLoaded: [],
       policyDenied: [],
       unknown: [],
@@ -903,35 +1529,57 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
       loadable: [],
       schemas: [],
     });
+    expect(h.contextMemory.appended.filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
+    )).toHaveLength(1);
   });
 });
 
 describe('AgentToolSelectService.load', () => {
-  beforeEach(() => {
-    flagEnabled = true;
-  });
-
-  it('settles per name: toLoad, alreadyAvailable, unknown', async () => {
+  it('settles per name and keeps same-name updates active with one reminder', async () => {
     const h = createHarness();
-    const alphaRegistration = registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    const alpha = new StubMcpTool(MCP_ALPHA);
+    registerMcp(h, alpha, 'inline');
     registerMcp(h, new StubMcpTool(MCP_BETA));
     await h.sut.prepareForRequest();
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
 
     const result = h.sut.load([MCP_BETA, MCP_ALPHA, MCP_GONE]);
     expect(result.toLoad).toEqual([MCP_BETA]);
-    expect(result.alreadyAvailable).toEqual([MCP_ALPHA]);
+    expect(result.alreadyCallable).toEqual([MCP_ALPHA]);
     expect(result.unknown).toEqual([MCP_GONE]);
     expect(result.schemas.map((tool) => tool.name)).toEqual([MCP_BETA]);
     expect(h.contextMemory.appended).toHaveLength(0);
 
-    alphaRegistration.dispose();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', REQUIRED_PAYLOAD_PARAMETERS));
+    alpha.description = `${MCP_ALPHA} updated desc`;
     await h.sut.prepareForRequest();
     const modified = h.sut.load([MCP_ALPHA]);
-    expect(modified.toLoad).toEqual([MCP_ALPHA]);
-    expect(modified.alreadyAvailable).toEqual([]);
-    expect(modified.schemas.map((tool) => tool.parameters)).toEqual([REQUIRED_PAYLOAD_PARAMETERS]);
+    expect(modified.toLoad).toEqual([]);
+    expect(modified.alreadyCallable).toEqual([MCP_ALPHA]);
+    expect(modified.schemas).toEqual([]);
+    expect(h.registry.resolve(MCP_ALPHA)).toBe(alpha);
+    expect(h.registry.list().find((tool) => tool.name === MCP_ALPHA)?.description)
+      .toBe(`${MCP_ALPHA} updated desc`);
+    expect(h.sut.defaultTools().find((tool) => tool.name === MCP_ALPHA)?.description)
+      .toBe(`${MCP_ALPHA} desc`);
+
+    const updateReminders = () => h.contextMemory.appended.filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
+    );
+    expect(updateReminders()).toHaveLength(1);
+    expect(announcementText(updateReminders()[0]!)).toContain('not applied in this session');
+    await h.sut.prepareForRequest();
+    expect(updateReminders()).toHaveLength(1);
+
+    const replacement = new StubMcpTool(MCP_ALPHA);
+    replacement.description = `${MCP_ALPHA} updated desc`;
+    h.registry.unregister(MCP_ALPHA);
+    h.registry.register(replacement, { source: 'mcp', disclosure: 'inline' });
+    await h.sut.prepareForRequest();
+    expect(h.registry.resolve(MCP_ALPHA)).toBe(replacement);
+    expect(h.registry.list().find((tool) => tool.name === MCP_ALPHA)?.description)
+      .toBe(`${MCP_ALPHA} updated desc`);
+    expect(updateReminders()).toHaveLength(1);
   });
 
   it('loads the schema of an opted-in user tool', () => {
@@ -985,7 +1633,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerMcp(h, new StubMcpTool(MCP_BETA));
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
@@ -1188,7 +1836,7 @@ describe('AgentToolSelectService.load', () => {
     if (kind === 'policyDenied') deniedToolNames = new Set([MCP_GONE]);
     if (kind === 'staleLoaded') {
       const registration = registerMcp(h, new StubMcpTool(MCP_GONE));
-      h.contextMemory.history.push(schemaMessage(MCP_GONE));
+      h.contextMemory.messages.push(schemaMessage(MCP_GONE));
       registration.dispose();
     }
     expect(h.sut.load([MCP_GONE])).toEqual({
@@ -1236,7 +1884,7 @@ describe('AgentToolSelectService.load', () => {
   it('does not suggest a disconnected loaded name as a did-you-mean candidate', () => {
     const h = createHarness();
     const registration = registerMcp(h, new StubMcpTool(MCP_ALPHA));
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     registration.dispose();
 
     const result = h.sut.load(['mcp__srv__alph']);
@@ -1266,10 +1914,6 @@ describe('AgentToolSelectService.load', () => {
 });
 
 describe('AgentToolSelectService consecutive failures', () => {
-  beforeEach(() => {
-    flagEnabled = true;
-  });
-
   it('counts failed calls across different names and turns, not names within a batch', () => {
     const h = createHarness();
     expect(h.sut.load(['Automation', 'automations', 'AutomationList']).consecutiveFailures).toBe(1);
@@ -1280,7 +1924,7 @@ describe('AgentToolSelectService consecutive failures', () => {
 
   it('appends one cross-name warning after three failures without replacing the reasons', async () => {
     const h = createHarness();
-    h.contextMemory.history.push(schemaMessage(MCP_GONE));
+    h.contextMemory.messages.push(schemaMessage(MCP_GONE));
     deniedToolNames = new Set(['DisabledTool']);
     h.sut.load(['first_guess']);
     h.sut.load(['second_guess']);
@@ -1302,7 +1946,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerBuiltin(h, new EchoTool());
-    if (kind === 'loaded') h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    if (kind === 'loaded') h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     h.sut.load([MCP_GONE]);
     expect(h.sut.load([MCP_GONE]).escalated[MCP_GONE]).toBe(2);
     const names = kind === 'static' ? ['Echo'] : kind === 'mixed' ? [MCP_ALPHA, MCP_GONE] : [MCP_ALPHA];
@@ -1325,7 +1969,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     expect(next.escalated).toEqual({ [MCP_GONE]: 2 });
   });
 
-  it.each(['add', 'remove', 'policy', 'disclosure'] as const)('resets both counters when tools change: %s', (change) => {
+  it.each(['add', 'remove', 'policy', 'disclosure'] as const)('resets counters for active registration changes: %s', (change) => {
     const h = createHarness();
     const registration = registerMcp(h, new StubMcpTool(MCP_ALPHA));
     h.sut.load([MCP_GONE]);
@@ -1357,7 +2001,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     h.sut.load([MCP_GONE]);
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     h.sut.loadableToolsAnnouncement();
-    h.contextMemory.clear();
+    h.contextMemory.replaceHistory([], 'clear');
     h.sut.loadableToolsAnnouncement();
     const next = h.sut.load([MCP_GONE]);
     expect(next.consecutiveFailures).toBe(2);
@@ -1374,7 +2018,7 @@ describe('AgentToolSelectService consecutive failures', () => {
 
   it('prioritizes a policy denial over a missing historical registration', () => {
     const h = createHarness();
-    h.contextMemory.history.push(schemaMessage(MCP_GONE));
+    h.contextMemory.messages.push(schemaMessage(MCP_GONE));
     deniedToolNames = new Set([MCP_GONE]);
     const result = h.sut.load([MCP_GONE]);
     expect(result.policyDenied).toEqual([MCP_GONE]);
@@ -1396,10 +2040,6 @@ describe('AgentToolSelectService consecutive failures', () => {
 });
 
 describe('AgentToolSelectService executor disclosure independence', () => {
-  beforeEach(() => {
-    flagEnabled = true;
-  });
-
   it('the executor runs a deferred tool without requiring selection', async () => {
     const h = createExecutorHarness();
     const alpha = new StubMcpTool(MCP_ALPHA);
@@ -1421,7 +2061,6 @@ describe('AgentToolSelectService executor disclosure independence', () => {
     expect(results).toHaveLength(1);
     expect(results[0]!.result).toEqual(expect.objectContaining({
       isError: true,
-      stopTurn: false,
     }));
     expect(results[0]!.result.output).toContain(`Invalid args for tool "${MCP_ALPHA}"`);
     expect(results[0]!.result.output).toContain("must have required property 'payload'");
@@ -1432,7 +2071,7 @@ describe('AgentToolSelectService executor disclosure independence', () => {
     const h = createExecutorHarness();
     const alpha = new StubMcpTool(MCP_ALPHA);
     registerMcp(h, alpha);
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
 
     const results = await execute(h, toolCall('call-1', MCP_ALPHA));
     expect(results).toHaveLength(1);
@@ -1444,18 +2083,17 @@ describe('AgentToolSelectService executor disclosure independence', () => {
     const h = createExecutorHarness();
     const alpha = new StubMcpTool(MCP_ALPHA);
     registerMcp(h, alpha);
-    h.contextMemory.history.push(schemaMessage(MCP_ALPHA));
+    h.contextMemory.messages.push(schemaMessage(MCP_ALPHA));
     activeToolNames = new Set([]);
 
     const results = await execute(h, toolCall('call-1', MCP_ALPHA));
 
     expect(results).toHaveLength(1);
-    expect(results[0]!.result).toEqual({
+    expect(results[0]!.result).toEqual(expect.objectContaining({
       output:
         `Tool "${MCP_ALPHA}" was loaded but is no longer active. Ask the user to enable it before calling it again.`,
       isError: true,
-      stopTurn: false,
-    });
+    }));
     expect(alpha.calls).toBe(0);
   });
 
@@ -1479,7 +2117,7 @@ describe('AgentToolSelectService executor disclosure independence', () => {
     expect(beforeLoad[0]!.result.output).toBe('echo ok');
     expect(dashboard.calls).toBe(1);
 
-    h.contextMemory.history.push(schemaMessage(USER_DEFERRED));
+    h.contextMemory.messages.push(schemaMessage(USER_DEFERRED));
     const afterLoad = await execute(h, toolCall('call-2', USER_DEFERRED));
     expect(afterLoad[0]!.result.output).toBe('echo ok');
     expect(dashboard.calls).toBe(2);
@@ -1487,13 +2125,9 @@ describe('AgentToolSelectService executor disclosure independence', () => {
 });
 
 describe('AgentToolSelectService missing tool wording', () => {
-  beforeEach(() => {
-    flagEnabled = true;
-  });
-
   it('tells a loaded-but-disconnected MCP tool apart from an unknown name', async () => {
     const h = createExecutorHarness();
-    h.contextMemory.history.push(schemaMessage(MCP_GONE));
+    h.contextMemory.messages.push(schemaMessage(MCP_GONE));
 
     const results = await execute(h, toolCall('call-1', MCP_GONE));
     expect(results).toHaveLength(1);
@@ -1513,7 +2147,7 @@ describe('AgentToolSelectService missing tool wording', () => {
   it('reports a loaded user tool that is no longer registered', async () => {
     const h = createExecutorHarness();
     const registration = registerUser(h, new EchoTool(USER_DEFERRED), 'deferred');
-    h.contextMemory.history.push(schemaMessage(USER_DEFERRED));
+    h.contextMemory.messages.push(schemaMessage(USER_DEFERRED));
     registration.dispose();
 
     const results = await execute(h, toolCall('call-1', USER_DEFERRED));
@@ -1526,10 +2160,6 @@ describe('AgentToolSelectService missing tool wording', () => {
 });
 
 describe('AgentToolSelectService loadable-tools announcements', () => {
-  beforeEach(() => {
-    flagEnabled = true;
-  });
-
   it('tells the model not to select tools without an added announcement', () => {
     const h = createHarness();
     const tool = h.ix.createInstance(SelectToolsTool);
@@ -1539,30 +2169,30 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     );
   });
 
-  it('announces an initially empty set once, including across turns', async () => {
+  it('stays silent for an initially empty set, including across turns', async () => {
     const h = createHarness();
     registerBuiltin(h, new EchoTool());
-    const first = await announce(h);
-    expect(first).toContain('No tools are currently available for dynamic loading in this session.');
-    expect(first).toContain('use the tools you already have');
+    expect(await resolveInitialAnnouncement(h)).toBeUndefined();
+    expect(await announce(h)).toBeUndefined();
     expect(await announce(h, 2)).toBeUndefined();
 
     h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
     expect(await announce(h)).toBeUndefined();
   });
 
-  it.each([false, true])('announces emptiness once after legacy removal, with earlier empty announcement: %s', async (earlierEmpty) => {
+  it.each([false, true])('stays silent for initial emptiness after legacy removal, with earlier empty announcement: %s', async (earlierEmpty) => {
     const h = createHarness();
     if (earlierEmpty) await announce(h);
     for (const tag of ['tools_added', 'tools_removed']) {
-      h.contextMemory.history.push({
+      h.contextMemory.messages.push({
         role: 'user',
         content: [{ type: 'text', text: `<${tag}>\n${MCP_ALPHA}\n</${tag}>` }],
           origin: { kind: 'system_trigger', name: LOADABLE_TOOLS_VARIANT },
       });
     }
     h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
-    expect(await announce(h)).toContain('No tools are currently available for dynamic loading in this session.');
+    expect(await announce(h)).toBeUndefined();
+    expect(await resolveInitialAnnouncement(h)).toBeUndefined();
     expect(await announce(h, 2)).toBeUndefined();
   });
 
@@ -1599,39 +2229,42 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(removed).not.toContain('No tools are currently available');
   });
 
-  it('announces an empty set when policy excludes every deferred tool', async () => {
+  it('stays silent initially when policy excludes every deferred tool', async () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     activeToolNames = new Set();
-    const first = await announce(h);
-    expect(first).toContain('No tools are currently available for dynamic loading in this session.');
-    expect(first).not.toContain(MCP_ALPHA);
+    expect(await resolveInitialAnnouncement(h)).toBeUndefined();
+    expect(await announce(h)).toBeUndefined();
   });
 
-  it('re-announces an empty set after compaction removes its announcement', async () => {
+  it('stays silent for an empty set after compaction', async () => {
     const h = createHarness();
     await announce(h);
-    h.contextMemory.clear();
-    expect(await announceAfterCompaction(h)).toContain(
-      'No tools are currently available for dynamic loading in this session.',
-    );
+    h.contextMemory.replaceHistory([], 'clear');
+    expect(await announceAfterCompaction(h)).toBeUndefined();
+    expect(await resolveInitialAnnouncement(h)).toBeUndefined();
   });
 
-  it('produces announcements independently of model capabilities for resolver filtering', async () => {
+  it('produces delta announcements independently of model capabilities for resolver filtering', async () => {
     capabilities = makeCapabilities({ tool_use: true });
     const h = createHarness();
-    expect(await announce(h)).toContain('No tools are currently available for dynamic loading in this session.');
+    await announce(h);
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    expect(await announce(h, 2)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
   });
 
-  it('announces the full loadable set on first run, then stays silent while unchanged', async () => {
+  it('projects the full loadable set in the resolver without a persisted initial announcement', async () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_BETA));
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
 
-    const first = await announce(h);
+    const first = await resolveInitialAnnouncement(h);
     expect(first).toContain(`<tools_added>\n${MCP_ALPHA}\n${MCP_BETA}\n</tools_added>`);
     expect(first).not.toContain('<tools_removed>');
 
+    expect(h.contextMemory.baselineTools().map((tool) => tool.name)).toEqual([MCP_ALPHA, MCP_BETA]);
+    expect(h.sut.loadableToolsAnnouncement(undefined, false)).toBeUndefined();
+    expect(await announce(h)).toBeUndefined();
     expect(await announce(h, 2)).toBeUndefined();
   });
 
@@ -1644,6 +2277,44 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     const diff = await announce(h, 2);
     expect(diff).toContain(`<tools_added>\n${MCP_GAMMA}\n</tools_added>`);
     expect(await announce(h, 3)).toBeUndefined();
+  });
+
+  it.each([false, true])('skips inline-only update announcements without blocking later changes (deferred tools: %s)', async (withDeferred) => {
+    const h = createHarness();
+    const original = h.registry.register(new EchoTool(), { source: 'builtin' });
+    disposables.add(original);
+    if (withDeferred) registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    await announce(h);
+    original.dispose();
+    registerBuiltin(h, new EchoTool('Echo', 'Updated description.'));
+    expect(await announce(h, 2)).toBeUndefined();
+    const before = h.contextMemory.history().length;
+    const updateReminders = () => h.contextMemory.history().filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
+    );
+    expect(updateReminders()).toHaveLength(1);
+    expect(h.contextMemory.history()).toHaveLength(before);
+
+    const added = registerMcp(h, new StubMcpTool(MCP_BETA));
+    expect(await announce(h, 3)).toContain(`<tools_added>\n${MCP_BETA}\n</tools_added>`);
+    added.dispose();
+    expect(await announce(h, 4)).toContain(`<tools_removed>\n${MCP_BETA}\n</tools_removed>`);
+    expect(await announce(h, 5)).toBeUndefined();
+    expect(updateReminders()).toHaveLength(1);
+  });
+
+  it('checks policy changes after a skipped inline-only update', async () => {
+    const h = createHarness();
+    const original = h.registry.register(new EchoTool(), { source: 'builtin' });
+    disposables.add(original);
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+    await resolveInitialAnnouncement(h);
+    original.dispose();
+    registerBuiltin(h, new EchoTool('Echo', 'Updated description.'));
+    expect(await announce(h, 2)).toBeUndefined();
+    activeToolNames = new Set(['Echo']);
+    expect(await announce(h, 3)).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
+    expect(await announce(h, 4)).toBeUndefined();
   });
 
   it('diffs registry additions and removals against the folded announcements', async () => {
@@ -1671,7 +2342,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     registerMcp(h, new StubMcpTool(MCP_BETA));
     activeToolNames = new Set([MCP_ALPHA]);
     deniedToolNames = new Set([MCP_BETA]);
-    expect(await announce(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+    expect(await resolveInitialAnnouncement(h)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
 
     activeToolNames = new Set([MCP_BETA]);
     deniedToolNames = new Set([MCP_ALPHA]);
@@ -1682,7 +2353,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(await announce(h, 3)).toBeUndefined();
   });
 
-  it('re-announces the full set after compaction discards the history', async () => {
+  it('rebuilds the full set in the resolver after compaction discards the history', async () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerMcp(h, new StubMcpTool(MCP_BETA));
@@ -1690,26 +2361,21 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     await announce(h);
     expect(await announce(h, 2)).toBeUndefined();
 
-    h.contextMemory.clear();
-    const reannounced = await announceAfterCompaction(h);
+    h.contextMemory.replaceHistory([], 'clear');
+    expect(await announceAfterCompaction(h)).toBeUndefined();
+    const reannounced = await resolveInitialAnnouncement(h);
     expect(reannounced).toContain(`<tools_added>\n${MCP_ALPHA}\n${MCP_BETA}\n</tools_added>`);
   });
 
-  it('announces only profile-active tools', async () => {
+  it('announces only profile-active tools in the resolver snapshot', async () => {
     const h = createHarness();
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     registerMcp(h, new StubMcpTool(MCP_BETA));
     activeToolNames = new Set([MCP_BETA]);
 
-    const first = await announce(h);
+    const first = await resolveInitialAnnouncement(h);
     expect(first).toContain(`<tools_added>\n${MCP_BETA}\n</tools_added>`);
     expect(first).not.toContain(MCP_ALPHA);
-  });
-
-  it('stays silent while the gate is closed', async () => {
-    flagEnabled = false;
-    const h = createHarness();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA));
     expect(await announce(h)).toBeUndefined();
   });
 });
