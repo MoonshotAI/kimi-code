@@ -5,7 +5,7 @@ import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
 import i18n from './i18n';
-import { initClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 import { clientPinia } from '@moonshot-ai/app-client/stores';
@@ -65,6 +65,9 @@ setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
 setKimiClientDeps({
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
+});
+
+setSessionLifecycleHandlers({
   onSessionDestroyed: (sessionId) => {
     useNativeTerminal().destroySession(sessionId);
     destroyPanelSessionSnapshot(sessionId);
