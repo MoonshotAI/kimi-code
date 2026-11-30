@@ -50,38 +50,18 @@ const rcMode = isRcLocation(window.location);
 const userInfo = client.managedUserInfo;
 const membership = client.managedMembership;
 const managedWorkspaces = client.managedWorkspaces;
-const workspacesLoaded = client.managedWorkspacesLoaded;
 const workspacesLoading = client.managedWorkspacesLoading;
 const workspacesError = client.managedWorkspacesError;
 const hasBusinessWorkspace = client.hasBusinessWorkspace;
-const showWorkspaceSection = computed(
-  () =>
-    signedIn.value &&
-    (hasBusinessWorkspace.value ||
-      (!workspacesLoaded.value && (workspacesLoading.value || Boolean(workspacesError.value)))),
-);
-const currentWorkspace = client.currentManagedWorkspace;
+const showWorkspaceSection = computed(() => signedIn.value && hasBusinessWorkspace.value);
 const recentWorkspaceKeys = client.recentWorkspaceKeys;
 const switchingKey = client.switchingWorkspaceKey;
-const switchingName = client.switchingWorkspaceName;
 const isSwitchingWorkspace = computed(() => switchingKey.value !== null);
 
 const nickname = computed(() => userInfo.value?.nickname || t('sidebar.defaultUserName'));
 const showUpgrade = computed(() => membership.value === 'free' || shouldShowUpgrade(userInfo.value?.userLevel));
 const showUsageRow = computed(() => membership.value !== 'free');
 const accountLevel = computed(() => userInfo.value?.userLevelName?.trim() ?? '');
-
-const activeWorkspaceSubtitle = computed(() => {
-  if (!hasBusinessWorkspace.value) return '';
-  const serverWorkspaceName = userInfo.value?.workspaceName?.trim();
-  if (currentWorkspace.value?.kind === 'business') {
-    return serverWorkspaceName || currentWorkspace.value.name;
-  }
-  if (currentWorkspace.value?.kind === 'personal') {
-    return t('account.personalWorkspace');
-  }
-  return serverWorkspaceName || t('account.personalWorkspace');
-});
 
 const primaryWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const all = managedWorkspaces.value;
@@ -109,6 +89,12 @@ const overflowWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const primaryKeys = new Set(primaryWorkspaces.value.map((entry) => entry.key));
   return all.filter((entry) => !primaryKeys.has(entry.key));
 });
+
+const switchingOverflowWorkspace = computed(
+  () =>
+    switchingKey.value !== null &&
+    overflowWorkspaces.value.some((entry) => entry.key === switchingKey.value),
+);
 
 const workspaceQuery = ref('');
 const workspaceSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
@@ -156,7 +142,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     usageResult.value = null;
     closeMenu();
     toast({
-      variant: 'info',
+      variant: 'success',
       position: 'bottom-right',
       title: t('account.switchSuccessToast', { name: ws.name }),
     });
@@ -378,6 +364,7 @@ function onParentRowKeydown(e: KeyboardEvent, target: SubmenuTarget): void {
 
 function scheduleSubmenuClose(): void {
   cancelSubmenuClose();
+  if (isSwitchingWorkspace.value && openSubmenu.value === 'workspaces') return;
   submenuCloseTimer = setTimeout(() => {
     openSubmenu.value = null;
     submenuCloseTimer = null;
@@ -456,7 +443,7 @@ watch([signedIn, client.businessMembershipRevokedOpen], ([nextSignedIn, revokedO
   }
 });
 
-watch([managedWorkspaces, switchingName], async () => {
+watch(managedWorkspaces, async () => {
   if (!menuOpen.value) return;
   await nextTick();
   positionMenu();
@@ -518,25 +505,12 @@ async function onLogout(): Promise<void> {
   <button
     ref="triggerRef"
     class="user-menu-trigger"
-    :class="{ 'user-menu-trigger--stacked': signedIn && hasBusinessWorkspace }"
     type="button"
     aria-haspopup="menu"
     :aria-expanded="menuOpen"
     @click.stop="toggleMenu"
   >
-    <template v-if="signedIn && hasBusinessWorkspace">
-      <Avatar :src="userInfo?.avatar" size="sm" shape="circle" aria-hidden="true">
-        <template v-if="!userInfo?.avatar">{{ workspaceInitial(nickname) }}</template>
-      </Avatar>
-      <span class="user-menu-identity">
-        <span class="user-menu-identity-top">
-          <span class="user-menu-name">{{ nickname }}</span>
-          <Badge v-if="accountLevel" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-        </span>
-        <span class="user-menu-workspace-sub">{{ activeWorkspaceSubtitle }}</span>
-      </span>
-    </template>
-    <template v-else-if="signedIn">
+    <template v-if="signedIn">
       <Avatar :src="userInfo?.avatar" size="sm" shape="circle" aria-hidden="true" />
       <span class="user-menu-name">{{ nickname }}</span>
       <Badge v-if="accountLevel" variant="neutral" size="sm">{{ accountLevel }}</Badge>
@@ -579,10 +553,6 @@ async function onLogout(): Promise<void> {
             </Button>
           </div>
 
-          <div v-if="switchingName" class="user-menu-ws-progress" role="status">
-            {{ t('account.switchingTo', { name: switchingName }) }}
-          </div>
-
           <MenuItem
             v-if="overflowWorkspaces.length > 0"
             :ref="setRowRef('workspaces')"
@@ -595,8 +565,11 @@ async function onLogout(): Promise<void> {
           >
             <Icon name="view-switch" size="sm" />
             <span class="user-menu-item-label">{{ t('account.moreWorkspaces') }}</span>
-            <span v-if="!workspacesLoading" class="user-menu-row-value">{{ overflowWorkspaces.length }}</span>
-            <Icon name="chevron-right" size="sm" />
+            <Spinner v-if="switchingOverflowWorkspace" size="sm" />
+            <template v-else>
+              <span v-if="!workspacesLoading" class="user-menu-row-value">{{ overflowWorkspaces.length }}</span>
+              <Icon name="chevron-right" size="sm" />
+            </template>
           </MenuItem>
 
           <MenuItem separator />
@@ -791,10 +764,6 @@ async function onLogout(): Promise<void> {
   border: none;
   border-radius: var(--radius-sm);
 }
-.user-menu-trigger--stacked {
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
 .user-menu-trigger:hover,
 .user-menu-trigger[aria-expanded='true'] {
   background: var(--sb-hover);
@@ -811,34 +780,11 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-badge--neutral) {
 html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
   background: var(--color-selected);
 }
-.user-menu-identity {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
-}
-.user-menu-identity-top {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
 .user-menu-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.user-menu-workspace-sub {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  color: var(--color-text-muted);
 }
 
 .user-menu {
@@ -866,16 +812,6 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
   font-weight: var(--weight-medium);
   line-height: 18px;
   color: var(--color-text-faint);
-}
-.user-menu-ws-progress {
-  padding: 4px var(--menu-item-padding-inline);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--color-text-muted);
 }
 .user-menu-ws-inline-state {
   display: flex;

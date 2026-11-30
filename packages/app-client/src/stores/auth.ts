@@ -57,7 +57,6 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   const managedWorkspacesLoading = ref(false);
   const managedWorkspacesError = ref<string | null>(null);
   const switchingWorkspaceKey = ref<string | null>(null);
-  const switchingWorkspaceName = ref<string | null>(null);
   const recentWorkspaceKeys = ref<string[]>([]);
   const businessMembershipRevokedOpen = ref(false);
   const authChecked = ref(false);
@@ -99,7 +98,6 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     managedWorkspacesLoading.value = false;
     managedWorkspacesError.value = null;
     switchingWorkspaceKey.value = null;
-    switchingWorkspaceName.value = null;
     recentWorkspaceKeys.value = [];
   }
 
@@ -261,7 +259,6 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       target.kind === 'business' ? 'enterprise' : 'personal';
 
     switchingWorkspaceKey.value = targetKey;
-    switchingWorkspaceName.value = displayName ?? null;
     try {
       const result = await api.switchManagedWorkspace!(target);
       if (switchEpoch !== epoch || managedProviderStatus.value !== 'authenticated') {
@@ -326,7 +323,6 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     } finally {
       if (switchingWorkspaceKey.value === targetKey) {
         switchingWorkspaceKey.value = null;
-        switchingWorkspaceName.value = null;
       }
     }
   }
@@ -483,11 +479,9 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     managedUserInfo,
     managedMembership,
     managedWorkspaces,
-    managedWorkspacesLoaded,
     managedWorkspacesLoading,
     managedWorkspacesError,
     switchingWorkspaceKey,
-    switchingWorkspaceName,
     recentWorkspaceKeys,
     businessMembershipRevokedOpen,
     authChecked,

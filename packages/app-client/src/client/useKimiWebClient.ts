@@ -2313,14 +2313,11 @@ const managedProviderStatus = computed<string | null>(() => authStore().managedP
 const managedUserInfo = computed<ManagedUserInfo | null>(() => authStore().managedUserInfo);
 const managedMembership = computed<ManagedMembership>(() => authStore().managedMembership);
 const managedWorkspaces = computed<readonly ManagedWorkspace[]>(() => authStore().managedWorkspaces);
-const managedWorkspacesLoaded = computed<boolean>(() => authStore().managedWorkspacesLoaded);
 const managedWorkspacesLoading = computed<boolean>(() => authStore().managedWorkspacesLoading);
 const managedWorkspacesError = computed<string | null>(() => authStore().managedWorkspacesError);
 const hasBusinessWorkspace = computed<boolean>(() => authStore().hasBusinessWorkspace);
-const currentManagedWorkspace = computed<ManagedWorkspace | null>(() => authStore().currentManagedWorkspace);
 const recentWorkspaceKeys = computed<readonly string[]>(() => authStore().recentWorkspaceKeys);
 const switchingWorkspaceKey = computed<string | null>(() => authStore().switchingWorkspaceKey);
-const switchingWorkspaceName = computed<string | null>(() => authStore().switchingWorkspaceName);
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
 const config = computed<AppConfig | null>(() => rawState.config);
 
@@ -3971,14 +3968,11 @@ export function useKimiWebClient() {
     managedUserInfo,
     managedMembership,
     managedWorkspaces,
-    managedWorkspacesLoaded,
     managedWorkspacesLoading,
     managedWorkspacesError,
     hasBusinessWorkspace,
-    currentManagedWorkspace,
     recentWorkspaceKeys,
     switchingWorkspaceKey,
-    switchingWorkspaceName,
     businessMembershipRevokedOpen,
     chatGateVerdict,
     ensureChatReady,

@@ -15,7 +15,6 @@ export default {
   loadingWorkspaces: 'Loading workspaces…',
   loadWorkspacesFailed: 'Unable to load workspaces',
   retryWorkspaces: 'Retry',
-  switchingTo: 'Switching to {name}',
   switchSuccessToast: 'Switched to {name}. Usage will be billed accordingly.',
   switchFailedTitle: 'Unable to switch workspace',
   switchBusyMessage: 'Finish or stop the active response before switching workspaces.',
