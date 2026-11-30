@@ -54,7 +54,7 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
-import { initialVisibility, type ClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
@@ -263,10 +263,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
       .catch(() => undefined);
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
-    const clientKind = this.bootstrap.clientKind;
+    const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
     try {
-      await this.addProjectVisibleClient();
+      await this.addProjectVisibleClient(clientKind);
       if (environment !== undefined) {
         await handle.accessor.get(ISessionMetadata).update(
           environment.environmentId === LOCAL_ENVIRONMENT_ID
@@ -796,6 +796,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       sessionDir,
       metaScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
+      clientKind: opts.clientKind,
       scope: (subKey?: string): string =>
         subKey === undefined || subKey === '' ? sessionScope : `${sessionScope}/${subKey}`,
     };
@@ -959,16 +960,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
   }
 
-  private async addProjectVisibleClient(): Promise<void> {
-    if (this.bootstrap.clientKind === undefined) return;
-    await this.projects.addVisibleClients(this.workspaceId, [this.bootstrap.clientKind]);
+  private async addProjectVisibleClient(clientKind: ClientKind | undefined): Promise<void> {
+    const visibility = initialVisibility(clientKind);
+    if (visibility === undefined) return;
+    await this.projects.addVisibleClients(this.workspaceId, visibility);
   }
 
   private async appendSessionIndexEntry(
     sessionId: string,
     workDir: string,
     clientKind?: ClientKind,
-    visibility?: readonly ClientKind[],
+    visibility?: readonly VisibilityClientKind[],
   ): Promise<void> {
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId);
     this.appendLogStore.append(
@@ -1352,7 +1354,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         };
       }
       const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd;
-      const clientKind = this.bootstrap.clientKind;
+      const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
       const visibility = initialVisibility(clientKind);
       const meta: SessionMeta = {
         id: targetId,
@@ -1396,7 +1398,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           visibility: meta.visibility,
         }),
       );
-      await this.addProjectVisibleClient();
+      await this.addProjectVisibleClient(clientKind);
       await this.appendSessionIndexEntry(
         targetId,
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),
@@ -1430,6 +1432,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       newSessionId: opts.newSessionId,
       title,
       metadata,
+      clientKind: opts.clientKind,
     });
   }
 

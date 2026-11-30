@@ -101,6 +101,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
+import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -277,6 +278,7 @@ export function registerSessionsRoutes(
           environmentCwd: body.environment_cwd,
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
+          clientKind: requestClientKind(core, req),
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
@@ -601,6 +603,7 @@ interface SessionActionExtra {
   readonly conversations: ConversationService;
   readonly req: {
     readonly id: string;
+    readonly headers: Record<string, unknown>;
     readonly raw?: {
       readonly aborted: boolean;
       once(event: 'aborted', listener: () => void): unknown;
@@ -833,6 +836,7 @@ async function forkSessionAction(
       title: body.title,
       metadata: body.metadata,
       turnIndex: body.turn_index,
+      clientKind: requestClientKind(core, req),
     });
     const workspaceId = lease.instance.program.workspaceId;
     const session = toWireSession(

@@ -1583,14 +1583,14 @@ describe('implicit project resolution', () => {
     const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
     const managed = await cli.create({ root: cliDir });
     const implicit = await cli.resolveImplicit(cliImplicitDir);
-    expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli'] });
+    expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli'] });
 
     currentHost?.dispose();
     const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
     const desktopProject = await desktopService.create({ root: desktopDir });
     expect(desktopProject.clientKind).toBe('desktop');
-    expect(desktopProject.visibility).toBeUndefined();
+    expect(desktopProject.visibility).toEqual(['desktop', 'cli']);
 
     currentHost?.dispose();
     const unknownService = build();
@@ -1600,10 +1600,12 @@ describe('implicit project resolution', () => {
 
     const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
     expect(onDisk.schema_version).toBe(2);
-    expect(onDisk.projects[managed.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(onDisk.projects[implicit.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
-    expect(onDisk.projects[desktopProject.id]).toMatchObject({ client_kind: 'desktop' });
-    expect(onDisk.projects[desktopProject.id]).not.toHaveProperty('visibility');
+    expect(onDisk.projects[managed.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
+    expect(onDisk.projects[implicit.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
+    expect(onDisk.projects[desktopProject.id]).toMatchObject({
+      client_kind: 'desktop',
+      visibility: ['desktop', 'cli'],
+    });
     expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('client_kind');
     expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('visibility');
   });
@@ -1627,7 +1629,7 @@ describe('implicit project resolution', () => {
     currentHost?.dispose();
     const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
     const reusedCli = await desktopService.resolveImplicit(cliDir);
-    expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+    expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
     expect(legacy.id).toBe(reusedLegacy.id);
     expect(cliProject.id).toBe(reusedCli.id);
   });
@@ -1681,7 +1683,7 @@ describe('implicit project resolution', () => {
     const cliProject = await cli.resolveImplicit(cliDir);
 
     const updated = await cli.addVisibleClients(cliProject.id, ['desktop']);
-    expect(updated?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(updated?.visibility).toEqual(['cli', 'desktop']);
 
     published = [];
     await cli.addVisibleClients(cliProject.id, ['desktop', 'cli']);
@@ -1694,7 +1696,23 @@ describe('implicit project resolution', () => {
     expect(published).toEqual([]);
 
     const persisted = await restart().get(cliProject.id);
-    expect(persisted?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    expect(persisted?.visibility).toEqual(['cli', 'desktop']);
+  });
+
+  it('uses an explicit request clientKind over the host clientKind when creating projects', async () => {
+    const webDir = join(homeDir, 'cli-web-implicit');
+    const rcDir = join(homeDir, 'desktop-rc-managed');
+    mkdirSync(webDir);
+    mkdirSync(rcDir);
+
+    const cliHost = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const implicit = await cliHost.resolveImplicit(webDir, 'cli/web');
+    expect(implicit).toMatchObject({ clientKind: 'cli/web', visibility: ['desktop', 'cli'] });
+
+    currentHost?.dispose();
+    const desktopHost = build(new HostFileSystem(), undefined, osHome, 'desktop');
+    const managed = await desktopHost.create({ root: rcDir, clientKind: 'desktop/rc' });
+    expect(managed).toMatchObject({ clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] });
   });
 });
 

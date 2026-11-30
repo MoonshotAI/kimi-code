@@ -216,7 +216,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const { client, homeDir, workDir } = await makeClientKindClient('cli');
       try {
         const session = await client.createSession({ workDir });
-        const expected = { clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] };
+        const expected = { clientKind: 'cli', visibility: ['cli'] };
         expect(await readStateJson(homeDir, session.id)).toMatchObject(expected);
         expect(await client.engineAccessor.get(ISessionIndex).get(session.id)).toMatchObject(expected);
         const lines = await readIndexLines(homeDir);
@@ -274,7 +274,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
       const cliSession = await cliClient.createSession({ workDir });
       const cliProject = (await cliClient.engineAccessor.get(IProjectService).list())[0]!;
-      expect(cliProject).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] });
+      expect(cliProject).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
       await cliClient.close();
 
       const desktopClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'desktop' });
@@ -284,14 +284,14 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         desktopForkId = forked.id;
         const forkedState = await readStateJson(homeDir, forked.id);
         expect(forkedState['clientKind']).toBe('desktop');
-        expect(forkedState['visibility']).toBeUndefined();
+        expect(forkedState['visibility']).toEqual(['desktop', 'cli']);
         const forkedLine = (await readIndexLines(homeDir)).find((entry) => entry['sessionId'] === forked.id);
         expect(forkedLine?.['clientKind']).toBe('desktop');
-        expect(forkedLine?.['visibility']).toBeUndefined();
+        expect(forkedLine?.['visibility']).toEqual(['desktop', 'cli']);
 
         const widenedProject = await desktopClient.engineAccessor.get(IProjectService).get(cliProject.id);
         expect(widenedProject?.clientKind).toBe('cli');
-        expect(widenedProject?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+        expect(widenedProject?.visibility).toEqual(['cli', 'desktop']);
       } finally {
         await desktopClient.close();
       }
@@ -301,7 +301,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         const forkedByCli = await cliAgain.forkSession({ id: desktopForkId });
         expect(await readStateJson(homeDir, forkedByCli.id)).toMatchObject({
           clientKind: 'cli',
-          visibility: ['cli', 'vscode', 'acp'],
+          visibility: ['cli'],
         });
       } finally {
         await cliAgain.close();

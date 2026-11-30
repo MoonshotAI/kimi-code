@@ -166,6 +166,7 @@ export class SessionManager implements ISessionManager {
     if (options.workDir !== undefined && !remote) await this.assertUsableWorkDir(options.workDir);
     const lease = await this.projects.acquire(
       options.workspaceId === undefined ? { cwd: options.workDir } : { workspaceId: options.workspaceId },
+      options.clientKind,
     );
     try {
       if (!remote) {
