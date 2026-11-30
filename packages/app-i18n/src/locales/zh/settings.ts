@@ -89,6 +89,8 @@ export default {
     notifyUserHint: '让 agent 在对话中发布进展更新，仅对之后新建的会话生效',
     waitFor: '等待后台任务',
     waitForHint: '让 agent 通过 WaitFor 在当前回合内等待后台任务完成，无需先结束回合',
+    readMediaMerged: '用 Read 读取图片和视频',
+    readMediaMergedHint: '让 Read 直接读取图片和视频，取代 ReadMediaFile；开启期间无法使用图片裁剪（region、full_resolution）',
     sessionMentions: '引用会话',
     sessionMentionsHint: "在 {'@'} 菜单中搜索并引用其他会话，agent 会自行读取被引用会话的记录",
     contextInspector: '上下文用量',
