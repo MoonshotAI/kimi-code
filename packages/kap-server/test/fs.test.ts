@@ -45,9 +45,11 @@ describe('server-v2 /api/v1 fs routes', () => {
   let home: string | undefined;
   let work: string | undefined;
   let base: string;
+  const previousKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-home-'));
+    process.env['KIMI_CODE_HOME'] = home;
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -79,6 +81,8 @@ describe('server-v2 /api/v1 fs routes', () => {
       await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
+    if (previousKimiCodeHome === undefined) delete process.env['KIMI_CODE_HOME'];
+    else process.env['KIMI_CODE_HOME'] = previousKimiCodeHome;
   });
 
   function git(cwd: string, ...args: string[]): void {
@@ -89,16 +93,16 @@ describe('server-v2 /api/v1 fs routes', () => {
     const override = process.env['KIMI_CODE_HOME'];
     const shareHome = override !== undefined && override !== '' ? override : join(homedir(), '.kimi-code');
     const cached = join(shareHome, 'bin', process.platform === 'win32' ? 'fd.exe' : 'fd');
-    return ['fd', 'fdfind', cached].some((binary) => {
-      const version = spawnSync(binary, ['--version'], { stdio: 'ignore' });
-      if (version.status !== 0) return false;
-      const probe = spawnSync(
-        binary,
-        ['--base-directory', work!, '--max-results', '1', '--hidden', '--no-require-git'],
-        { stdio: 'ignore' },
-      );
-      return probe.status === 0;
-    });
+    const selected = ['fd', 'fdfind', cached].find(
+      (binary) => spawnSync(binary, ['--version'], { stdio: 'ignore' }).status === 0,
+    );
+    if (selected === undefined) return false;
+    const probe = spawnSync(
+      selected,
+      ['--base-directory', work!, '--max-results', '1', '--hidden', '--no-require-git'],
+      { stdio: 'ignore' },
+    );
+    return probe.status === 0;
   }
 
   async function createWorkspaceSession(root: string, additionalDirs: string[]): Promise<string> {

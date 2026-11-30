@@ -15,7 +15,7 @@ import type {
   Event,
   QuestionHandler,
 } from '#/events';
-import type { ExperimentalFeatureState } from '#/flag';
+import { MASTER_ENV, type BetaMasterSwitchState, type ExperimentalFeatureState } from '#/flag';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -130,6 +130,10 @@ export interface ReloadSessionRpcInput extends SessionIdRpcInput {
   readonly forcePluginSessionStartReminder?: boolean;
 }
 
+export interface MoveSessionRpcInput extends SessionIdRpcInput {
+  readonly workDir: string;
+}
+
 export interface SetSessionModelRpcInput extends SessionIdRpcInput {
   readonly model: string;
 }
@@ -223,6 +227,13 @@ export abstract class SDKRpcClientBase {
 
   abstract reloadSession(input: ReloadSessionRpcInput): Promise<ResumedSessionSummary>;
 
+  async moveSession(_input: MoveSessionRpcInput): Promise<ResumedSessionSummary> {
+    throw new KimiError(
+      ErrorCodes.NOT_IMPLEMENTED,
+      'Moving a session is not implemented for this engine',
+    );
+  }
+
   abstract forkSession(input: ForkSessionInput): Promise<SessionSummary>;
 
   abstract closeSession(input: SessionIdRpcInput): Promise<void>;
@@ -282,6 +293,10 @@ export abstract class SDKRpcClientBase {
   abstract onConfigSectionChanged(listener: (change: ConfigSectionChange) => void): Unsubscribe;
 
   abstract getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]>;
+
+  async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
+    return { profile: 'cli', enabled: false, source: 'default', env: MASTER_ENV };
+  }
 
   abstract setConfig(input: KimiConfigPatch): Promise<KimiConfig>;
 
