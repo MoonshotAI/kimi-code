@@ -157,7 +157,7 @@ describe('sessionsForView', () => {
       workspaceName: 'Alpha',
       busy: false,
       pendingInteraction: 'none',
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
     expect(rows[1]).toMatchObject({ id: 's2', workspaceId: 'ws-b', workspaceName: 'Beta' });
   });
@@ -417,7 +417,7 @@ describe('recentSessionsForWorkspace', () => {
       busy: false,
       pendingInteraction: undefined,
       lastTurnReason: undefined,
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
   });
 
@@ -813,9 +813,9 @@ describe('view identity stability', () => {
 
 describe('formatTime', () => {
   it('formats relative buckets', () => {
-    expect(formatTime(new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
-    expect(formatTime(new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
-    expect(formatTime(new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
-    expect(formatTime(new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
+    expect(formatTime((key) => key, new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
+    expect(formatTime((key) => key, new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
+    expect(formatTime((key) => key, new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
+    expect(formatTime((key) => key, new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
   });
 });
