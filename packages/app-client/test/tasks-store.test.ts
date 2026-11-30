@@ -51,15 +51,42 @@ describe('tasksStore $resetSession / resetTasks', () => {
     const store = tasksStore();
     store.upsertTask('s1', 'main', makeTask('t1', { parentToolCallId: 'c1', detached: false }));
     store.upsertTask('s2', 'main', makeTask('t2', { parentToolCallId: 'c2', detached: false }));
-    store.pendingTaskCancellations = { t1: true, t2: true, unknown: true };
-    store.pendingTaskDetachments = { c1: true, c2: true };
+    store.beginTaskCancellation('s1', 't1');
+    store.beginTaskCancellation('s2', 't2');
+    store.beginTaskDetachment('s1', 'c1');
+    store.beginTaskDetachment('s2', 'c2');
 
     store.$resetSession('s1');
 
     expect(store.tasksOf('s1', 'main')).toEqual([]);
-    expect(store.pendingTaskCancellations).toEqual({ t2: true, unknown: true });
+    expect(store.pendingTaskCancellations).toEqual({ t2: true });
     expect(store.pendingTaskDetachments).toEqual({ c2: true });
     expect(store.tasksOf('s2', 'main')).toHaveLength(1);
+  });
+
+  it('clears pending flags by owning session when two sessions share task and tool call ids', () => {
+    const store = tasksStore();
+    store.upsertTask('s1', 'main', makeTask('t1', { parentToolCallId: 'c1', detached: false }));
+    store.upsertTask('s2', 'main', makeTask('t1', { parentToolCallId: 'c1', detached: false }));
+    store.beginTaskCancellation('s1', 't1');
+    store.beginTaskDetachment('s1', 'c1');
+
+    store.$resetSession('s2');
+
+    expect(store.pendingTaskCancellations).toEqual({ t1: true });
+    expect(store.pendingTaskDetachments).toEqual({ c1: true });
+    expect(store.tasksOf('s1', 'main')).toHaveLength(1);
+  });
+
+  it('clears an in-flight pending flag even after the task left the session list', () => {
+    const store = tasksStore();
+    store.upsertTask('s1', 'main', makeTask('t1'));
+    store.beginTaskCancellation('s1', 't1');
+    store.replaceRunningTasks('s1', 'main', []);
+
+    store.$resetSession('s1');
+
+    expect(store.pendingTaskCancellations).toEqual({});
   });
 
   it('resets the table and the pending sets', () => {
