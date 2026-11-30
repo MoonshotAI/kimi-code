@@ -138,28 +138,12 @@ describe('readClipboardMedia', () => {
   it('reads a WSL clipboard image through powershell.exe -STA (WinForms requires STA)', async () => {
     const imageBytes = png(8, 8);
     let linuxTmpPath = '';
-    const runCommand = vi.fn((command: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
+    const runCommand = vi.fn((command: string, args: string[], _options?: { env?: NodeJS.ProcessEnv }) => {
       if (command === 'wslpath') {
         linuxTmpPath = args[1] ?? '';
         return { ok: true, stdout: Buffer.from('C:\\Users\\test\\AppData\\Local\\Temp\\kimi.png') };
       }
       if (command === 'powershell.exe') {
-        const script = args[args.indexOf('-Command') + 1] ?? '';
-        expect(args).toContain('-STA');
-        expect(args).toContain('-NoProfile');
-        expect(args).toContain('-NonInteractive');
-        expect(args).toContain('-Command');
-        expect(options?.env?.['KIMI_WSL_CLIPBOARD_IMAGE_PATH']).toBe(
-          'C:\\Users\\test\\AppData\\Local\\Temp\\kimi.png',
-        );
-        expect(script).not.toContain('{;');
-        expect(script).not.toContain('};');
-        expect(script).toContain(
-          'if (($stream -is [System.IO.MemoryStream]) -and ($stream.Length -gt 0)) {\n' +
-            '    [System.IO.File]::WriteAllBytes($path, $stream.ToArray()); $ok = $true\n' +
-            '  }',
-        );
-        expect(script).toContain('if (-not $ok) {\n  $img = [System.Windows.Forms.Clipboard]::GetImage()');
         writeFileSync(linuxTmpPath, imageBytes);
         return { ok: true, stdout: Buffer.from('ok\n') };
       }
@@ -178,13 +162,25 @@ describe('readClipboardMedia', () => {
       bytes: imageBytes,
       mimeType: 'image/png',
     });
-    expect(runCommand).toHaveBeenCalledWith(
-      'powershell.exe',
-      expect.arrayContaining(['-STA', '-NoProfile', '-NonInteractive', '-Command']),
-      expect.objectContaining({
-        env: expect.objectContaining({ KIMI_WSL_CLIPBOARD_IMAGE_PATH: expect.any(String) }),
-      }),
+    const powerShellCall = runCommand.mock.calls.find(([command]) => command === 'powershell.exe');
+    expect(powerShellCall).toBeDefined();
+    const [, args = [], powerShellOptions] = powerShellCall ?? [];
+    const script = args[args.indexOf('-Command') + 1] ?? '';
+    expect(args).toContain('-STA');
+    expect(args).toContain('-NoProfile');
+    expect(args).toContain('-NonInteractive');
+    expect(args).toContain('-Command');
+    expect(powerShellOptions?.env?.['KIMI_WSL_CLIPBOARD_IMAGE_PATH']).toBe(
+      'C:\\Users\\test\\AppData\\Local\\Temp\\kimi.png',
     );
+    expect(script).not.toContain('{;');
+    expect(script).not.toContain('};');
+    expect(script).toContain(
+      'if (($stream -is [System.IO.MemoryStream]) -and ($stream.Length -gt 0)) {\n' +
+        '    [System.IO.File]::WriteAllBytes($path, $stream.ToArray()); $ok = $true\n' +
+        '  }',
+    );
+    expect(script).toContain('if (-not $ok) {\n  $img = [System.Windows.Forms.Clipboard]::GetImage()');
   });
 
   it('returns null when the WSL PowerShell clipboard fallback reports empty', async () => {
