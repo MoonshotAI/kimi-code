@@ -18,6 +18,8 @@ import {
 import { TEST_CLIENT_IDENTITY } from '../helpers/engine.js';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 import { IModelService } from '@moonshot-ai/agent-core-v2/llm-adapter/model/model';
+import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
+import { READ_MEDIA_MERGED_FLAG_ID } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/flag';
 
 import type { Klient } from '../../src/index.js';
 import type { AgentHandle } from '../../src/core/klient.js';
@@ -560,10 +562,10 @@ describe('video blocks', () => {
     }
   }, 60_000);
 
-  it('kimi (composed): Read on a video uploads via the files API (uploadVideo trait)', async () => {
+  it('kimi (composed): ReadMediaFile on a video uploads via the files API (uploadVideo trait)', async () => {
     const ctx = await newCase('kimi', 'kimi-video-upload');
     await writeFile(join(ctx.workDir, 'clip.mp4'), Buffer.from(MP4_FTYP_HEX, 'hex'));
-    ctx.lane.script(call('Read', { path: 'clip.mp4' }), say('OK'));
+    ctx.lane.script(call('ReadMediaFile', { path: 'clip.mp4' }), say('OK'));
 
     await promptAndWait(ctx, [{ type: 'text', text: 'watch clip.mp4' }]);
 
@@ -579,14 +581,14 @@ describe('video blocks', () => {
     expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
-  it('kimi (composed): cancelling Read aborts the in-flight video upload', async () => {
+  it('kimi (composed): cancelling ReadMediaFile aborts the in-flight video upload', async () => {
     const ctx = await newCase('kimi', 'kimi-video-upload-cancel');
     await writeFile(
       join(ctx.workDir, 'clip.mp4'),
       Buffer.concat([Buffer.from(MP4_FTYP_HEX, 'hex'), Buffer.from([0])]),
     );
     ctx.model.holdUploads();
-    ctx.lane.script(call('Read', { path: 'clip.mp4' }));
+    ctx.lane.script(call('ReadMediaFile', { path: 'clip.mp4' }));
 
     const promptAborted = onceEvent(ctx.agent.events, 'prompt.aborted', 10_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'watch clip.mp4' }] });
@@ -599,10 +601,58 @@ describe('video blocks', () => {
     expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('cancelled');
   }, 15_000);
 
+  it('kimi (composed, read_media_merged): Read on a video uploads via the files API', async () => {
+    const flags = app!.accessor.get(IFlagService);
+    flags.setConfigOverrides({ [READ_MEDIA_MERGED_FLAG_ID]: true });
+    try {
+      const ctx = await newCase('kimi', 'kimi-video-upload-merged-read');
+      await writeFile(join(ctx.workDir, 'clip.mp4'), Buffer.from(MP4_FTYP_HEX, 'hex'));
+      ctx.lane.script(call('Read', { path: 'clip.mp4' }), say('OK'));
+
+      await promptAndWait(ctx, [{ type: 'text', text: 'watch clip.mp4' }]);
+
+      const uploads = ctx.model.uploads();
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0]).toMatchObject({ purpose: 'video', filename: 'clip.mp4', state: 'stored' });
+      const secondBody = ctx.body(1) as { messages: Record<string, unknown>[] };
+      const toolMessage = secondBody.messages.find((message) => message['role'] === 'tool');
+      expect(JSON.stringify(toolMessage)).toContain(`ms://${uploads[0]!.id}`);
+      expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    } finally {
+      flags.setConfigOverrides(undefined);
+    }
+  }, 30_000);
+
+  it('kimi (composed, read_media_merged): cancelling Read aborts the in-flight video upload', async () => {
+    const flags = app!.accessor.get(IFlagService);
+    flags.setConfigOverrides({ [READ_MEDIA_MERGED_FLAG_ID]: true });
+    try {
+      const ctx = await newCase('kimi', 'kimi-video-upload-cancel-merged-read');
+      await writeFile(
+        join(ctx.workDir, 'clip.mp4'),
+        Buffer.concat([Buffer.from(MP4_FTYP_HEX, 'hex'), Buffer.from([0])]),
+      );
+      ctx.model.holdUploads();
+      ctx.lane.script(call('Read', { path: 'clip.mp4' }));
+
+      const promptAborted = onceEvent(ctx.agent.events, 'prompt.aborted', 10_000);
+      await ctx.agent.prompt({ input: [{ type: 'text', text: 'watch clip.mp4' }] });
+      await waitFor(() => ctx.model.uploads().length === 1, 10_000);
+
+      await ctx.agent.cancel();
+      await promptAborted;
+
+      await waitFor(() => ctx.model.uploads()[0]?.state === 'aborted', 2_000);
+      expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('cancelled');
+    } finally {
+      flags.setConfigOverrides(undefined);
+    }
+  }, 15_000);
+
   it('openai: no uploadVideo capability — the tool result is a path placeholder, no files call', async () => {
     const ctx = await newCase('openai-vision', 'openai-video-upload');
     await writeFile(join(ctx.workDir, 'clip.mp4'), Buffer.from(MP4_FTYP_HEX, 'hex'));
-    ctx.lane.script(call('Read', { path: 'clip.mp4' }), say('OK'));
+    ctx.lane.script(call('ReadMediaFile', { path: 'clip.mp4' }), say('OK'));
 
     await promptAndWait(ctx, [{ type: 'text', text: 'watch clip.mp4' }]);
 
@@ -677,7 +727,7 @@ describe('tool exchange structure', () => {
     ): Promise<Record<string, unknown>[]> => {
       const ctx = await newCase(kind, label);
       await writeFile(join(ctx.workDir, 'pixel.png'), Buffer.from(PNG_1X1_BASE64, 'base64'));
-      ctx.lane.script(call('Read', { path: 'pixel.png' }), say('OK'));
+      ctx.lane.script(call('ReadMediaFile', { path: 'pixel.png' }), say('OK'));
       await promptAndWait(ctx, [{ type: 'text', text: 'look at pixel.png' }]);
       expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
       return openAiMessages(ctx, 1);

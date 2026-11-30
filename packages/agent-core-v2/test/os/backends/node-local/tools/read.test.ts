@@ -23,6 +23,8 @@ import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { IFlagService } from '#/app/flag/flag';
+import { stubFlag } from '../../../../app/flag/stubs';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -90,9 +92,10 @@ function createReadTool(
   } as unknown as ISessionSkillCatalog,
   truncation: IAgentToolResultTruncationService = stubToolResultTruncationService(),
   profile: IAgentLoopService = stubProfileService({ image_in: true, video_in: true }),
-  _toolPolicy?: IAgentToolPolicyService,
-  _toolRegistry?: IAgentToolRegistryService,
+  toolPolicy: IAgentToolPolicyService = { isToolActive: () => true } as unknown as IAgentToolPolicyService,
+  toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
   config: IConfigService = stubConfigService(),
+  flags: IFlagService = stubFlag(),
 ): ReadTool {
   const environment = Object.assign(
     new FakeEnvironment(
@@ -102,7 +105,35 @@ function createReadTool(
     { host: env, fs },
   );
   const resolver = stubAgentEnvironment(environment);
-  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile);
+  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile, toolPolicy, toolRegistry, flags);
+}
+
+function createMergedReadTool(
+  fs: IHostFileSystem,
+  profile: IAgentLoopService = stubProfileService({ image_in: true, video_in: true }),
+): ReadTool {
+  return createReadTool(
+    fs,
+    createTestEnv(),
+    PERMISSIVE_WORKSPACE,
+    undefined,
+    undefined,
+    profile,
+    undefined,
+    undefined,
+    undefined,
+    stubFlag(true),
+  );
+}
+
+function pngHeaderWithSize(width: number, height: number): Buffer {
+  const header = Buffer.alloc(24);
+  header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  header.writeUInt32BE(13, 8);
+  header.write('IHDR', 12, 'latin1');
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
 }
 
 function createSpiedFs(content: string) {
@@ -248,6 +279,9 @@ function createRegistryBackedTool(environmentValue: FakeEnvironment) {
     stubToolResultTruncationService(),
     stubConfigService(),
     stubProfileService({ image_in: true, video_in: true }),
+    { isToolActive: () => true } as unknown as IAgentToolPolicyService,
+    { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
+    stubFlag(),
   );
   return { registry, tool };
 }
@@ -787,23 +821,20 @@ describe('ReadTool', () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
-  it('reads image files as multimodal parts without text decoding', async () => {
-    const pngHeader = Buffer.alloc(24);
-    pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-    pngHeader.writeUInt32BE(13, 8);
-    pngHeader.write('IHDR', 12, 'latin1');
-    pngHeader.writeUInt32BE(16, 16);
-    pngHeader.writeUInt32BE(16, 20);
+  it('rejects image files before text decoding', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const { fs, readText } = createSpiedMapFs({
       '/tmp/sample.png': { bytes: pngHeader },
     });
     const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
 
     const result = await execute(tool, { path: '/tmp/sample.png' });
+    const output = toolContentString(result);
 
-    expect(result.isError).toBe(false);
-    expect(Array.isArray(result.output)).toBe(true);
-    expect(result.output).toContainEqual({ type: 'text', text: '<image path="/tmp/sample.png">' });
+    expect(result.isError).toBe(true);
+    expect(output).toBe(
+      '"/tmp/sample.png" is an image file. Only text files can be read; use ReadMediaFile for image and video files.',
+    );
     expect(readText).not.toHaveBeenCalled();
   });
 
@@ -830,6 +861,53 @@ describe('ReadTool', () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
+  it('does not recommend ReadMediaFile for images when the tool policy disables it', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      { isToolActive: () => false } as unknown as IAgentToolPolicyService,
+    );
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    const output = toolContentString(result);
+
+    expect(result.isError).toBe(true);
+    expect(output).toBe('"/tmp/sample.png" is an image file. Only text files can be read.');
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('does not recommend ReadMediaFile for images when it is not registered', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      { isToolActive: () => true } as unknown as IAgentToolPolicyService,
+      { resolve: () => undefined } as unknown as IAgentToolRegistryService,
+    );
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    const output = toolContentString(result);
+
+    expect(result.isError).toBe(true);
+    expect(output).toBe('"/tmp/sample.png" is an image file. Only text files can be read.');
+    expect(readText).not.toHaveBeenCalled();
+  });
+
   it('rejects an image-extension file whose bytes are not an image as not readable', async () => {
     const plainText = Buffer.from('this is plain ascii text, not a png');
     const { fs, readText } = createSpiedMapFs({
@@ -842,31 +920,27 @@ describe('ReadTool', () => {
 
     expect(result.isError).toBe(true);
     expect(output).toBe(
-      '"/tmp/fake.png" is not readable as UTF-8 text. Only text, image, and video files can be read.',
+      '"/tmp/fake.png" is not readable as UTF-8 text. Only text files can be read.',
     );
     expect(readText).not.toHaveBeenCalled();
   });
 
-  it('reads extensionless image files using magic-byte sniffing', async () => {
-    const pngHeader = Buffer.alloc(24);
-    pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-    pngHeader.writeUInt32BE(13, 8);
-    pngHeader.write('IHDR', 12, 'latin1');
-    pngHeader.writeUInt32BE(16, 16);
-    pngHeader.writeUInt32BE(16, 20);
+  it('rejects extensionless image files using magic-byte sniffing', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const { fs, readText } = createSpiedMapFs({
       '/tmp/sample': { bytes: pngHeader },
     });
     const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
 
     const result = await execute(tool, { path: '/tmp/sample' });
+    const output = toolContentString(result);
 
-    expect(result.isError).toBe(false);
-    expect(result.output).toContainEqual({ type: 'text', text: '<image path="/tmp/sample">' });
+    expect(result.isError).toBe(true);
+    expect(output).toMatch(/image file/i);
     expect(readText).not.toHaveBeenCalled();
   });
 
-  it('reads video files as multimodal parts without text decoding', async () => {
+  it('rejects video files before text decoding', async () => {
     const mp4Header = Buffer.concat([
       Buffer.from([0x00, 0x00, 0x00, 0x18]),
       Buffer.from('ftyp'),
@@ -880,9 +954,12 @@ describe('ReadTool', () => {
     const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
 
     const result = await execute(tool, { path: '/tmp/sample.mp4' });
+    const output = toolContentString(result);
 
-    expect(result.isError).toBe(false);
-    expect(result.output).toContainEqual({ type: 'text', text: '<video path="/tmp/sample.mp4">' });
+    expect(result.isError).toBe(true);
+    expect(output).toBe(
+      '"/tmp/sample.mp4" is a video file. Only text files can be read; use ReadMediaFile for image and video files.',
+    );
     expect(readText).not.toHaveBeenCalled();
   });
 
@@ -912,7 +989,6 @@ describe('ReadTool', () => {
     expect(result.isError).toBe(true);
     expect(output).toContain('does not support video input');
     expect(output).toContain('this agent cannot view it');
-    expect(output).toContain('Only text and image files can be read.');
     expect(readText).not.toHaveBeenCalled();
   });
 
@@ -928,7 +1004,7 @@ describe('ReadTool', () => {
 
     expect(result.isError).toBe(true);
     expect(output).toBe(
-      '"/tmp/blob.bin" is not readable as UTF-8 text. Only text, image, and video files can be read.',
+      '"/tmp/blob.bin" is not readable as UTF-8 text. Only text files can be read.',
     );
     expect(output).not.toContain('Python tools');
     expect(readText).not.toHaveBeenCalled();
@@ -952,7 +1028,7 @@ describe('ReadTool', () => {
 
     expect(result.isError).toBe(true);
     expect(output).toBe(
-      '"/tmp/blob-with-late-nul" is not readable as UTF-8 text. Only text, image, and video files can be read.',
+      '"/tmp/blob-with-late-nul" is not readable as UTF-8 text. Only text files can be read.',
     );
     expect(output).not.toContain('Python tools');
   });
@@ -1621,5 +1697,93 @@ describe('ReadTool', () => {
     await expect(
       execution.execute({ turnId: 0, toolCallId: 'call_read_late', signal }),
     ).rejects.toMatchObject({ code: 'environment.unavailable' });
+  });
+});
+
+describe('ReadTool with read_media_merged enabled', () => {
+  const mp4Header = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x18]),
+    Buffer.from('ftyp'),
+    Buffer.from('mp42'),
+    Buffer.from([0x00, 0x00, 0x00, 0x00]),
+    Buffer.from('mp42isom'),
+  ]);
+
+  it('reads image files as multimodal parts without text decoding', async () => {
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeaderWithSize(16, 16) },
+    });
+
+    const result = await execute(createMergedReadTool(fs), { path: '/tmp/sample.png' });
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContainEqual({ type: 'text', text: '<image path="/tmp/sample.png">' });
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('reads extensionless image files using magic-byte sniffing', async () => {
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample': { bytes: pngHeaderWithSize(16, 16) },
+    });
+
+    const result = await execute(createMergedReadTool(fs), { path: '/tmp/sample' });
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContainEqual({ type: 'text', text: '<image path="/tmp/sample">' });
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('reads video files as multimodal parts without text decoding', async () => {
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample.mp4': { bytes: mp4Header },
+    });
+
+    const result = await execute(createMergedReadTool(fs), { path: '/tmp/sample.mp4' });
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContainEqual({ type: 'text', text: '<video path="/tmp/sample.mp4">' });
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('names the modalities the model can still read when video_in is missing', async () => {
+    const { fs, readText } = createSpiedMapFs({
+      '/tmp/sample.mp4': { bytes: mp4Header },
+    });
+    const tool = createMergedReadTool(fs, stubProfileService({ image_in: true, video_in: false }));
+
+    const result = await execute(tool, { path: '/tmp/sample.mp4' });
+    const output = toolContentString(result);
+
+    expect(result.isError).toBe(true);
+    expect(output).toContain('does not support video input');
+    expect(output).toContain('Only text and image files can be read.');
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('lists image and video files as readable when rejecting binary files', async () => {
+    const { fs } = createSpiedMapFs({
+      '/tmp/fake.png': { bytes: Buffer.from('this is plain ascii text, not a png') },
+      '/tmp/blob.bin': { bytes: Buffer.concat([Buffer.from('plain prefix'), Buffer.from([0x00, 0x01])]) },
+    });
+    const tool = createMergedReadTool(fs);
+
+    expect(toolContentString(await execute(tool, { path: '/tmp/fake.png' }))).toBe(
+      '"/tmp/fake.png" is not readable as UTF-8 text. Only text, image, and video files can be read.',
+    );
+    expect(toolContentString(await execute(tool, { path: '/tmp/blob.bin' }))).toBe(
+      '"/tmp/blob.bin" is not readable as UTF-8 text. Only text, image, and video files can be read.',
+    );
+  });
+
+  it('describes image and video reads in the tool description and schema', () => {
+    const { fs } = createSpiedMapFs({});
+    const merged = createMergedReadTool(fs);
+    const textOnly = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
+
+    expect(merged.description).toContain('an image, or a video file');
+    expect(merged.description).not.toContain('ReadMediaFile');
+    expect(textOnly.description).toContain('ReadMediaFile');
+    expect(JSON.stringify(merged.parameters)).toContain('Text files only');
+    expect(JSON.stringify(textOnly.parameters)).not.toContain('Text files only');
   });
 });

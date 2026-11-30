@@ -12,6 +12,10 @@ import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService, type PlanFileTarget } from '#/features/plan/plan';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
+import { IFlagService } from '#/app/flag/flag';
 import { isDaemonFileUrl } from '#/agent/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -52,12 +56,15 @@ import {
   IReadTool,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_MEGABYTES,
+  MergedReadInputSchema,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
 } from './read';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { READ_SECTION, type ReadConfig } from './configSection';
+import { READ_MEDIA_MERGED_FLAG_ID } from './flag';
+import mergedReadDescriptionTemplate from './read-merged.md?raw';
 import readDescriptionTemplate from './read.md?raw';
 
 interface LineEndingFlags {
@@ -264,8 +271,9 @@ function buildImageDeliveryLimitError(input: {
   );
 }
 
-function notReadableFileOutput(path: string): string {
-  return `"${path}" is not readable as UTF-8 text. Only text, image, and video files can be read.`;
+function notReadableFileOutput(path: string, mediaMerged: boolean): string {
+  const readable = mediaMerged ? 'Only text, image, and video files can be read.' : 'Only text files can be read.';
+  return `"${path}" is not readable as UTF-8 text. ${readable}`;
 }
 
 function notUtf8DecodableFileOutput(path: string): string {
@@ -276,18 +284,23 @@ function notUtf8DecodableFileOutput(path: string): string {
   );
 }
 
+const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+const MERGED_READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(MergedReadInputSchema);
+
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Read' as const;
   get description(): string {
     const limits = this.limits();
-    return renderPrompt(readDescriptionTemplate, {
+    return renderPrompt(this.mediaMerged() ? mergedReadDescriptionTemplate : readDescriptionTemplate, {
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
       MAX_MEDIA_MEGABYTES,
     });
   }
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+  get parameters(): Record<string, unknown> {
+    return this.mediaMerged() ? MERGED_READ_PARAMETERS : READ_PARAMETERS;
+  }
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
@@ -295,6 +308,9 @@ export class ReadTool implements IReadTool {
     @IAgentToolResultTruncationService private readonly resultTruncation: IAgentToolResultTruncationService,
     @IConfigService private readonly config: IConfigService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
+    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IFlagService private readonly flags: IFlagService,
     @ISessionMediaStore private readonly attachmentStore?: ISessionMediaStore,
     @IAgentPlanService private readonly planService?: IAgentPlanService,
     @IHostFileSystem private readonly hostFs?: IHostFileSystem,
@@ -303,6 +319,10 @@ export class ReadTool implements IReadTool {
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @ITelemetryService private readonly telemetry?: ITelemetryService,
   ) {}
+
+  private mediaMerged(): boolean {
+    return this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID);
+  }
 
   private limits(): { defaultMaxChars: number; maxChars: number } {
     const section = this.config.get<ReadConfig | undefined>(READ_SECTION);
@@ -318,7 +338,7 @@ export class ReadTool implements IReadTool {
   }
 
   async resolveExecution(args: ReadInput): Promise<ToolExecution> {
-    if (!args.path) {
+    if (!args.path && this.mediaMerged()) {
       return { isError: true, output: 'File path cannot be empty.' };
     }
     if (args.column_offset !== undefined && (args.line_offset ?? 1) < 0) {
@@ -444,12 +464,16 @@ export class ReadTool implements IReadTool {
         return { isError: true, output: `"${args.path}" is not a file.` };
       }
 
-      const fileType = detectFileType(source.name, header, 'media');
+      const mediaMerged = this.mediaMerged();
+      const fileType = detectFileType(source.name, header, mediaMerged ? 'media' : 'text');
+      if (!mediaMerged && (fileType.kind === 'image' || fileType.kind === 'video')) {
+        return this.redirectToReadMediaFile(args.path, fileType.kind);
+      }
       const detection = detectTextEncoding(header);
       const isUtf16Text = !detection.seemsBinary && detection.encoding !== 'utf-8';
       if (
-        fileType.kind === 'image' ||
-        (fileType.kind === 'video' && (!isUtf16Text || sniffMediaFromMagic(header) !== null))
+        mediaMerged && (fileType.kind === 'image' ||
+        (fileType.kind === 'video' && (!isUtf16Text || sniffMediaFromMagic(header) !== null)))
       ) {
         return await this.readMedia(
           source,
@@ -488,7 +512,7 @@ export class ReadTool implements IReadTool {
       } else if (fileType.kind === 'unknown') {
         return {
           isError: true,
-          output: notReadableFileOutput(args.path),
+          output: notReadableFileOutput(args.path, mediaMerged),
         };
       } else {
         readLines = () => source.readLines();
@@ -526,6 +550,27 @@ export class ReadTool implements IReadTool {
         output: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  private redirectToReadMediaFile(path: string, kind: 'image' | 'video'): ExecutableToolResult {
+    const article = kind === 'image' ? 'an' : 'a';
+    const capabilities = this.profile.getModelCapabilities();
+    const supported = kind === 'image' ? capabilities.image_in : capabilities.video_in;
+    if (!supported) {
+      return {
+        isError: true,
+        output: `"${path}" is ${article} ${kind} file. The current model does not support ${kind} input (missing ${kind}_in capability), so this agent cannot view it. Only text files can be read.`,
+      };
+    }
+    const mediaToolAvailable =
+      this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) !== undefined &&
+      this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME);
+    return {
+      isError: true,
+      output: mediaToolAvailable
+        ? `"${path}" is ${article} ${kind} file. Only text files can be read; use ReadMediaFile for image and video files.`
+        : `"${path}" is ${article} ${kind} file. Only text files can be read.`,
+    };
   }
 
   private async readMedia(
@@ -680,7 +725,7 @@ export class ReadTool implements IReadTool {
 
     for await (const rawLine of lines) {
       if (containsNulByte(rawLine)) {
-        return { isError: true, output: notReadableFileOutput(args.path) };
+        return { isError: true, output: notReadableFileOutput(args.path, this.mediaMerged()) };
       }
       currentLineNo += 1;
       updateLineEndingFlags(flags, rawLine);
@@ -901,7 +946,7 @@ export class ReadTool implements IReadTool {
     let totalLines = 0;
     for await (const rawLine of readLines()) {
       if (containsNulByte(rawLine)) {
-        return { isError: true, output: notReadableFileOutput(args.path) };
+        return { isError: true, output: notReadableFileOutput(args.path, this.mediaMerged()) };
       }
       totalLines += 1;
       updateLineEndingFlags(flags, rawLine);
@@ -918,7 +963,7 @@ export class ReadTool implements IReadTool {
         if (currentLine > rangeEnd) break;
         if (currentLine < rangeStart) continue;
         if (containsNulByte(rawLine)) {
-          return { isError: true, output: notReadableFileOutput(args.path) };
+          return { isError: true, output: notReadableFileOutput(args.path, this.mediaMerged()) };
         }
         retainLine(rawLine, currentLine);
       }

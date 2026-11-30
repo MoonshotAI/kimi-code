@@ -245,6 +245,8 @@ describe('SessionMediaStoreService', () => {
     expect(path).toBeDefined();
     expect((await readFile(JSON.parse(path!) as string)).equals(bytes)).toBe(true);
     expect(text).toContain('Attachment reference: "kimi-file://');
+    expect(text).toContain('Use the attachment reference as a file path in the current session.');
+    expect(text).not.toContain('ReadMediaFile');
   });
 
   it('provides a session-relative path for an original preserved during image compression', async () => {

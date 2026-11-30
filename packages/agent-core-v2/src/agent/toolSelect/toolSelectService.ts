@@ -14,7 +14,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { LEGACY_READ_MEDIA_FILE_TOOL_NAME } from '#/agent/loop/mediaPolicy';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
 import { toLegacyToolReturn } from '#/tool/executor';
@@ -116,7 +116,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         if (injectedPositions.length > 0) return undefined;
         if (
           !this.hasRetiredReadMediaInInitial() ||
-          this.toolRegistry.resolve(LEGACY_READ_MEDIA_FILE_TOOL_NAME) !== undefined ||
+          this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) !== undefined ||
           !this.toolPolicy.isToolActive(READ_TOOL_NAME)
         ) {
           return undefined;
@@ -173,14 +173,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     disclosure = this.enabled(),
   ): readonly Tool[] {
     const tools = base ?? [];
-    const readMediaRetired = this.toolRegistry.resolve(LEGACY_READ_MEDIA_FILE_TOOL_NAME) === undefined;
+    const readMediaRetired = this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) === undefined;
     const refreshRead = readMediaRetired && this.hasRetiredReadMediaInInitial();
     let liveRead: Tool | undefined;
     let shaped: Tool[] | undefined;
     for (let index = 0; index < tools.length; index += 1) {
       const tool = tools[index]!;
       const drop =
-        (readMediaRetired && tool.name === LEGACY_READ_MEDIA_FILE_TOOL_NAME) ||
+        (readMediaRetired && tool.name === READ_MEDIA_FILE_TOOL_NAME) ||
         (disclosure ? tool.deferred === true : tool.name === SELECT_TOOLS_TOOL_NAME);
       if (drop) {
         if (shaped === undefined) shaped = tools.slice(0, index);
@@ -190,7 +190,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (
         readMediaRetired &&
         current.name === READ_TOOL_NAME &&
-        (refreshRead || current.description.includes(LEGACY_READ_MEDIA_FILE_TOOL_NAME))
+        (refreshRead || current.description.includes(READ_MEDIA_FILE_TOOL_NAME))
       ) {
         liveRead ??= this.liveReadDescription();
         if (liveRead !== undefined) current = liveRead;
@@ -405,7 +405,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private hasRetiredReadMediaInInitial(): boolean {
     return (
-      this.modelState().initial?.some((tool) => tool.name === LEGACY_READ_MEDIA_FILE_TOOL_NAME) === true
+      this.modelState().initial?.some((tool) => tool.name === READ_MEDIA_FILE_TOOL_NAME) === true
     );
   }
 
@@ -426,18 +426,18 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private migrateLegacyReadMedia(tools: readonly ToolSelectTool[]): readonly ToolSelectTool[] {
-    if (this.toolRegistry.resolve(LEGACY_READ_MEDIA_FILE_TOOL_NAME) !== undefined) return tools;
+    if (this.toolRegistry.resolve(READ_MEDIA_FILE_TOOL_NAME) !== undefined) return tools;
     const refreshRead = this.hasRetiredReadMediaInInitial();
     let updated: ToolSelectTool[] | undefined;
     for (let index = 0; index < tools.length; index += 1) {
       const tool = tools[index]!;
-      if (tool.name === LEGACY_READ_MEDIA_FILE_TOOL_NAME) {
+      if (tool.name === READ_MEDIA_FILE_TOOL_NAME) {
         if (updated === undefined) updated = tools.slice(0, index);
         continue;
       }
       if (
         tool.name === READ_TOOL_NAME &&
-        (refreshRead || tool.description.includes(LEGACY_READ_MEDIA_FILE_TOOL_NAME))
+        (refreshRead || tool.description.includes(READ_MEDIA_FILE_TOOL_NAME))
       ) {
         const liveRead = this.liveReadTool(tool.origin);
         if (liveRead !== undefined && toolSelectVersionSignature(liveRead) !== toolSelectVersionSignature(tool)) {
@@ -830,7 +830,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private describeMissingTool(name: string): string | undefined {
     if (this.toolRegistry.resolve(name) !== undefined) return undefined;
-    if (name === LEGACY_READ_MEDIA_FILE_TOOL_NAME) {
+    if (name === READ_MEDIA_FILE_TOOL_NAME) {
       return (
         'Tool "ReadMediaFile" has been merged into "Read". ' +
         'Call Read with { "path": "..." } instead (region and full_resolution are no longer supported).'
@@ -853,7 +853,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 function hasLegacyReadMediaCall(message: ContextMessage): boolean {
   return (
     message.role === 'assistant' &&
-    message.toolCalls.some((call) => call.name === LEGACY_READ_MEDIA_FILE_TOOL_NAME)
+    message.toolCalls.some((call) => call.name === READ_MEDIA_FILE_TOOL_NAME)
   );
 }
 

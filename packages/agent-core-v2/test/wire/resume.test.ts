@@ -20,6 +20,7 @@ import {
 } from '#/index';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/tools/os/read/flag';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -29,6 +30,7 @@ import {
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 import {
+  type TestAgentContext,
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
   execEnvServices,
@@ -36,6 +38,10 @@ import {
   testAgent,
   testkitAgentFixtures,
 } from '../harness';
+
+const READ_MEDIA_MERGED = {
+  initialConfig: { experimental: { [READ_MEDIA_MERGED_FLAG_ID]: true } },
+} as const;
 
 const MOCK_PROVIDER = {
   type: 'kimi',
@@ -404,8 +410,7 @@ describe('Agent resume', () => {
     await live.rpc.prompt({ input: [{ type: 'text', text: 'Prompt before resume' }] });
     await live.untilTurnEnd();
     const liveTools = live.llmCalls.at(-1)!.tools.map((tool) => tool.name);
-    expect(liveTools).toContain('Read');
-    expect(liveTools).not.toContain('ReadMediaFile');
+    expect(liveTools).toContain('ReadMediaFile');
 
     const resumed = testAgent({
       persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
@@ -429,6 +434,73 @@ describe('Agent resume', () => {
     ).toBe(false);
     await live.dispose();
     await resumed.dispose();
+  });
+
+  it('announces ReadMediaFile again when read_media_merged is turned off before resume', async (context) => {
+    const persistence = new RecordingAgentPersistence([]);
+    const liveFixtures = testkitAgentFixtures(READ_MEDIA_MERGED, { persistence, autoConfigure: false });
+    await liveFixtures.model(context, async (model) => {
+      let liveConfig: TestAgentContext['kimiConfig'] | undefined;
+      await liveFixtures.agent({ model }, async (live) => {
+        live.configure({
+          modelCapabilities: {
+            image_in: true,
+            video_in: false,
+            audio_in: false,
+            thinking: false,
+            tool_use: true,
+            maxContextSize: 0,
+          },
+        });
+        model.script(say('Response before resume.'));
+        await live.rpc.prompt({ input: [{ type: 'text', text: 'Prompt before resume' }] });
+        await live.untilTurnEnd();
+        const liveTools = model.requests('main').at(-1)!.view.tools;
+        expect(liveTools.map((tool) => tool.name)).not.toContain('ReadMediaFile');
+        expect(liveTools.find((tool) => tool.name === 'Read')?.description).not.toContain('ReadMediaFile');
+        liveConfig = live.kimiConfig;
+      });
+
+      const resumedFixtures = testkitAgentFixtures({
+        persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
+        autoConfigure: false,
+        initialConfig: { ...liveConfig, experimental: { [READ_MEDIA_MERGED_FLAG_ID]: false } },
+      });
+      await resumedFixtures.agent({ model }, async (resumed) => {
+        await resumed.restorePersisted();
+        model.script(say('Response after resume.'));
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Prompt after resume' }] });
+        await resumed.untilTurnEnd();
+
+        const injections = resumed.context
+          .history()
+          .filter((message) => message.origin?.kind === 'injection');
+        expect(
+          injections.some(
+            (message) =>
+              message.origin?.kind === 'injection' &&
+              message.origin.variant === 'loadable-tools' &&
+              JSON.stringify(message.content).includes('<tools_added>\\nReadMediaFile'),
+          ),
+        ).toBe(true);
+        expect(
+          injections.some(
+            (message) =>
+              message.origin?.kind === 'injection' &&
+              message.origin.variant === 'tool_update_pending' &&
+              JSON.stringify(message.content).includes('Tool \\"Read\\" has an update'),
+          ),
+        ).toBe(true);
+        expect(
+          injections.some(
+            (message) =>
+              message.origin?.kind === 'injection' &&
+              (message.origin.variant === 'legacy_read_media_merged' ||
+                message.origin.variant === 'media_capability'),
+          ),
+        ).toBe(false);
+      });
+    });
   });
 
   it('refreshes Read schema, filters retired ReadMediaFile, and guides stray calls when resuming a legacy session', async (context) => {
@@ -456,7 +528,7 @@ describe('Agent resume', () => {
       } as unknown as WireRecord,
     ];
     const persistence = new RecordingAgentPersistence(legacyRecords);
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       persistence,
       autoConfigure: false,
     });
@@ -539,7 +611,7 @@ describe('Agent resume', () => {
         ],
       } as unknown as WireRecord,
     ];
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       persistence: new RecordingAgentPersistence(legacyRecords),
       autoConfigure: false,
     });
@@ -587,7 +659,7 @@ describe('Agent resume', () => {
   });
 
   it('explains retired ReadMediaFile once when resuming a legacy session with ReadMediaFile history', async (context) => {
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       persistence: new RecordingAgentPersistence(legacyReadMediaHistory()),
       autoConfigure: false,
     });
@@ -641,7 +713,7 @@ describe('Agent resume', () => {
       tokensBefore: 100,
       tokensAfter: 50,
     } as unknown as WireRecord;
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       persistence: new RecordingAgentPersistence([...legacyReadMediaHistory(), partialCompaction]),
       autoConfigure: false,
     });
@@ -690,7 +762,7 @@ describe('Agent resume', () => {
   });
 
   it('emits a media capability reminder when switching between vision and text-only models', async (context) => {
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       autoConfigure: false,
       initialConfig: {
         defaultModel: 'vision',
@@ -775,7 +847,7 @@ describe('Agent resume', () => {
       } as unknown as WireRecord,
       contextAppendRecord(1, [{ role: 'assistant', text: 'I see the image.' }]),
     ];
-    const fixtures = testkitAgentFixtures({
+    const fixtures = testkitAgentFixtures(READ_MEDIA_MERGED, {
       persistence: new RecordingAgentPersistence(legacyRecords),
       autoConfigure: false,
       initialConfig: {
