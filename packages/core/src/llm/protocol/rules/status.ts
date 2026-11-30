@@ -168,8 +168,12 @@ export function isTransientHttpStatus(statusCode: number | undefined): boolean {
 const QUOTA_EXHAUSTED_403_RE =
   /\b(?:reached your (?:\d+-hour |weekly |monthly )?usage limit|usage limit for this billing cycle|exceeded_current_quota_error)\b/i;
 
+export function isQuotaExhaustedMessage(message: string): boolean {
+  return QUOTA_EXHAUSTED_403_RE.test(message);
+}
+
 function isQuotaExhaustedStatusError(statusCode: number, message: string): boolean {
-  return statusCode === 403 && QUOTA_EXHAUSTED_403_RE.test(message);
+  return statusCode === 403 && isQuotaExhaustedMessage(message);
 }
 
 export function toLlmStreamErrorMessage(

@@ -1,9 +1,8 @@
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
+import { isQuotaExhaustedMessage } from '#/llm/protocol/rules/status';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
 const KIMI_QUOTA_EXHAUSTED_ERROR_CODES = new Set(['exceeded_current_quota_error']);
-const KIMI_QUOTA_EXHAUSTED_MESSAGE_RE =
-  /\b(?:reached your (?:\d+-hour |weekly |monthly )?usage limit|usage limit for this billing cycle|exceeded_current_quota_error)\b/i;
 
 function readStringProp(value: object, key: string): string | undefined {
   const raw = (value as Record<string, unknown>)[key];
@@ -46,7 +45,7 @@ export function classifyKimiQuotaError(error: unknown): LlmRemoteErrorMessage | 
   const structuredHit = collectErrorCodes(error).some((code) =>
     KIMI_QUOTA_EXHAUSTED_ERROR_CODES.has(code),
   );
-  const messageHit = status === 403 && KIMI_QUOTA_EXHAUSTED_MESSAGE_RE.test(message);
+  const messageHit = status === 403 && isQuotaExhaustedMessage(message);
   if (!structuredHit && !messageHit) return undefined;
 
   const requestId = readStringProp(error, 'requestID') ?? null;

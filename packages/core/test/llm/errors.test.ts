@@ -629,8 +629,10 @@ describe('OpenAI Responses stream errors', () => {
   });
 
   it('classifies HTTP 403 usage/quota exhaustion as quota_exhausted instead of auth', async () => {
+    const { APIError } = await import('openai');
     const { toLlmStatusErrorMessage, toLlmStreamErrorMessage } = await import('#/llm/protocol/rules/status');
     const { classifyKimiQuotaError } = await import('#/llm/builtin/provider/kimi/errors');
+    const { kimiOpenAIProtocol } = await import('#/llm/builtin/provider/kimi/protocol');
 
     const fiveHourMsg = "You've reached your 5-hour usage limit. Please try again later.";
     const billingMsg = "You've reached your usage limit for this billing cycle.";
@@ -650,6 +652,17 @@ describe('OpenAI Responses stream errors', () => {
       kind: 'quota_exhausted',
       statusCode: 403,
       message: fiveHourMsg,
+      retryable: false,
+    });
+    const streamQuotaError = new APIError(
+      403,
+      { code: 'exceeded_current_quota_error', message: 'custom quota message' },
+      'custom quota message',
+      new Headers(),
+    );
+    expect(kimiOpenAIProtocol.decodeError(streamQuotaError, 'stream')).toMatchObject({
+      kind: 'quota_exhausted',
+      message: 'custom quota message',
       retryable: false,
     });
     expect(toLlmStatusErrorMessage({ statusCode: 403, message: 'Forbidden: invalid key', retryable: false })).toMatchObject({
