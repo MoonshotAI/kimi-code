@@ -165,6 +165,13 @@ export function isTransientHttpStatus(statusCode: number | undefined): boolean {
   }
 }
 
+const QUOTA_EXHAUSTED_403_RE =
+  /\b(?:reached your (?:\d+-hour |weekly |monthly )?usage limit|usage limit for this billing cycle|exceeded_current_quota_error)\b/i;
+
+function isQuotaExhaustedStatusError(statusCode: number, message: string): boolean {
+  return statusCode === 403 && QUOTA_EXHAUSTED_403_RE.test(message);
+}
+
 export function toLlmStreamErrorMessage(
   input: Omit<LlmStatusErrorInput, 'statusCode'> & { readonly businessCode?: number },
 ): LlmRemoteErrorMessage {
@@ -176,6 +183,9 @@ export function toLlmStreamErrorMessage(
   };
   if (input.businessCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
+  }
+  if (input.businessCode !== undefined && isQuotaExhaustedStatusError(input.businessCode, input.message)) {
+    return { kind: 'quota_exhausted', message: input.message, ...info, retryable: false };
   }
   if (input.businessCode === 401 || input.businessCode === 403) {
     return { kind: 'auth', message: input.message, ...info };
@@ -212,6 +222,9 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
   };
   if (input.statusCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
+  }
+  if (input.statusCode !== undefined && isQuotaExhaustedStatusError(input.statusCode, input.message)) {
+    return { kind: 'quota_exhausted', message: input.message, ...info, retryable: false };
   }
   if (input.statusCode === 401 || input.statusCode === 403) {
     return { kind: 'auth', message: input.message, ...info };
