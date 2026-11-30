@@ -1801,6 +1801,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       type: input.type,
       models: (input.models ?? []).map(toWireProviderModel),
     };
+    if (input.displayName !== undefined) body.display_name = input.displayName;
     if (input.apiKey !== undefined) body.api_key = input.apiKey;
     if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
     if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
@@ -1848,6 +1849,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.apiKey !== undefined) body.api_key = input.apiKey;
     if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
     if (input.id !== undefined) body.id = input.id;
+    if (input.displayName !== undefined) body.display_name = input.displayName;
     const data = await this.http.post<WireImportCatalogProviderResult>(
       '/providers:import_catalog',
       body,

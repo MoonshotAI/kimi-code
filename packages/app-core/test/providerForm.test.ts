@@ -3,8 +3,10 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   emptyModelRow,
+  importedProviderDisplayName,
   isManagedOAuthProvider,
   PROVIDER_TYPES,
+  providerIdFromName,
   providerModelRows,
   validateProviderForm,
   type ModelRow,
@@ -65,9 +67,11 @@ describe('validateProviderForm', () => {
     expect(validateProviderForm(validForm({ id: 'My OpenAI' }))).toBeNull();
   });
 
-  it('checks only that the name is not empty when renaming an existing provider', () => {
-    expect(validateProviderForm(validForm({ displayName: 'My gateway (EU) / prod!' }), { renaming: true })).toBeNull();
-    expect(validateProviderForm(validForm({ displayName: '  ' }), { renaming: true })).toBe('idRequired');
+  it('accepts any non-empty name and checks the id only while creating', () => {
+    expect(validateProviderForm(validForm({ displayName: 'My gateway (EU) / prod!' }))).toBeNull();
+    expect(validateProviderForm(validForm({ displayName: '  ' }))).toBe('nameRequired');
+    expect(validateProviderForm(validForm({ displayName: '  ' }), { editing: true })).toBe('nameRequired');
+    expect(validateProviderForm(validForm({ id: 'bad!id' }), { editing: true })).toBeNull();
   });
 
   it('requires the api key and base url only when the caller asks (add path)', () => {
@@ -125,6 +129,47 @@ describe('buildAddProviderInput', () => {
         },
       ],
     });
+  });
+});
+
+describe('providerIdFromName', () => {
+  const none = new Set<string>();
+
+  it('keeps letters, digits and spaces and drops the other characters', () => {
+    expect(providerIdFromName('My Gateway (EU) / prod!', none)).toBe('My Gateway EU prod');
+    expect(providerIdFromName('我的网关', none)).toBe('我的网关');
+    expect(providerIdFromName(' -_lead ', none)).toBe('lead');
+  });
+
+  it('falls back when nothing usable is left and stays empty for an empty name', () => {
+    expect(providerIdFromName('🚀', none)).toBe('provider');
+    expect(providerIdFromName('  ', none)).toBe('');
+  });
+
+  it('adds a numeric suffix until the id is free', () => {
+    expect(providerIdFromName('openai', new Set(['openai', 'openai-2']))).toBe('openai-3');
+  });
+});
+
+describe('importedProviderDisplayName', () => {
+  it('sends a name that differs from the id and omits one that matches it for a new provider', () => {
+    expect(importedProviderDisplayName(' DeepSeek (CN) ', 'DeepSeek', { existing: false, nameEdited: false })).toBe(
+      'DeepSeek (CN)',
+    );
+    expect(importedProviderDisplayName('DeepSeek', 'DeepSeek', { existing: false, nameEdited: false })).toBeUndefined();
+  });
+
+  it('keeps the name of a provider being overwritten unless the user edited it', () => {
+    expect(importedProviderDisplayName('DeepSeek (CN)', 'DeepSeek', { existing: true, nameEdited: false })).toBeUndefined();
+    expect(importedProviderDisplayName('Work', 'DeepSeek', { existing: true, nameEdited: true })).toBe('Work');
+    expect(importedProviderDisplayName('DeepSeek', 'DeepSeek', { existing: true, nameEdited: true })).toBe('');
+  });
+});
+
+describe('buildAddProviderInput display name', () => {
+  it('sends the name only when it differs from the id', () => {
+    expect(buildAddProviderInput(validForm({ displayName: ' My OpenAI ' })).displayName).toBe('My OpenAI');
+    expect(buildAddProviderInput(validForm({ displayName: 'my-openai' }))).not.toHaveProperty('displayName');
   });
 });
 
@@ -260,6 +305,19 @@ describe('providerModelRows', () => {
     );
     expect(input.models[0]).toMatchObject({ model: 'mock kimi', protocol: 'openai_responses', maxOutputSize: 32000 });
     expect(input.models[1]).not.toHaveProperty('protocol');
+  });
+
+  it('shows the overridden model name so a save keeps the override', () => {
+    const rows = providerModelRows(provider, {
+      'mock/m': {
+        provider: 'mock-anthropic',
+        model: 'm',
+        maxContextSize: 1000,
+        displayName: 'Upstream',
+        overrides: { displayName: 'Mine' },
+      },
+    });
+    expect(rows[0]?.displayName).toBe('Mine');
   });
 
   it('ignores other providers and tolerates missing record fields', () => {

@@ -147,6 +147,7 @@ export const providerCollectionActionBodySchema = z.object({
   api_key: z.string().optional(),
   base_url: z.string().optional(),
   id: providerIdSchema.optional(),
+  display_name: z.string().trim().optional(),
   url: z.string().min(1).optional(),
 });
 export type ProviderCollectionActionBody = z.infer<typeof providerCollectionActionBodySchema>;

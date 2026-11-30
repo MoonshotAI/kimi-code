@@ -173,7 +173,8 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
 
     const provider: ProviderConfig = { type: resolution.wire };
-    if (existing?.displayName !== undefined) provider.displayName = existing.displayName;
+    const displayName = options.displayName ?? existing?.displayName;
+    provider.displayName = displayName === '' ? undefined : displayName;
     provider.baseUrl = resolution.baseUrl;
     const credential = reconcileProviderCredentialUpdate(
       existing ?? {},

@@ -2259,6 +2259,7 @@ POST /api/v1/providers{action} param path:action: string minLength=1
 POST /api/v1/providers{action} request.api_key: string optional
 POST /api/v1/providers{action} request.base_url: string optional
 POST /api/v1/providers{action} request.catalog_id: string minLength=1 optional
+POST /api/v1/providers{action} request.display_name: string optional
 POST /api/v1/providers{action} request.id: string pattern="^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$" optional
 POST /api/v1/providers{action} request.url: string minLength=1 optional
 POST /api/v1/providers{action} request: object

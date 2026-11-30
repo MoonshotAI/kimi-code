@@ -702,6 +702,53 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
+  it('saves a changed model name as an override and clears both when the name is omitted', async () => {
+    await boot(
+      [
+        '[providers.openai]',
+        'type = "openai"',
+        'api_key = "sk-openai"',
+        '',
+        '[models."openai/gpt-4o"]',
+        'provider = "openai"',
+        'model = "gpt-4o"',
+        'max_context_size = 128000',
+        'display_name = "GPT-4o"',
+        '',
+        '[models."openai/gpt-4o".overrides]',
+        'max_output_size = 4096',
+        '',
+      ].join('\n'),
+    );
+    const save = (display_name?: string) =>
+      putJson<unknown>('/api/v1/providers/openai', {
+        type: 'openai',
+        models: [
+          { model: 'gpt-4o', max_context_size: 128000, ...(display_name === undefined ? {} : { display_name }) },
+        ],
+      });
+    const storedModel = async () =>
+      ((await readConfigToml())['models'] as Record<string, Record<string, unknown>>)['openai/gpt-4o'];
+
+    expect((await save('My 4o')).body.code).toBe(0);
+    expect(await storedModel()).toMatchObject({
+      display_name: 'GPT-4o',
+      overrides: { max_output_size: 4096, display_name: 'My 4o' },
+    });
+    const listed = await getJson<{ items: Array<{ model: string; display_name?: string }> }>('/api/v1/models');
+    expect(listed.body.data.items.find((m) => m.model === 'openai/gpt-4o')?.display_name).toBe('My 4o');
+    const config = await getJson<{ models: Record<string, Record<string, unknown>> }>('/api/v1/config');
+    expect(config.body.data.models['openai/gpt-4o']).toMatchObject({ overrides: { displayName: 'My 4o' } });
+
+    expect((await save('GPT-4o')).body.code).toBe(0);
+    expect(await storedModel()).toMatchObject({ display_name: 'GPT-4o', overrides: { max_output_size: 4096 } });
+    expect(await storedModel()).not.toHaveProperty('overrides.display_name');
+
+    expect((await save()).body.code).toBe(0);
+    expect(await storedModel()).not.toHaveProperty('display_name');
+    expect(await storedModel()).toMatchObject({ overrides: { max_output_size: 4096 } });
+  });
+
   it('never touches default_model when the rebuild drops its alias (no rename)', async () => {
     await boot(DEFAULTED_TOML);
     const { status, body } = await putJson<unknown>(

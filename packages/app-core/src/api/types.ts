@@ -672,6 +672,7 @@ export interface AddProviderModelInput {
 
 export interface AddProviderInput {
   id?: string;
+  displayName?: string;
   type: string;
   apiKey?: string;
   baseUrl?: string;
@@ -722,6 +723,7 @@ export interface ImportCatalogProviderInput {
   apiKey?: string;
   baseUrl?: string;
   id?: string;
+  displayName?: string;
 }
 
 export interface ImportCatalogProviderResult {

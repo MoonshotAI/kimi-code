@@ -413,6 +413,7 @@ export interface WireCreateProviderModel {
 
 export interface WireCreateProviderRequest {
   id: string;
+  display_name?: string;
   type: string;
   api_key?: string;
   base_url?: string;
@@ -459,6 +460,7 @@ export interface WireImportCatalogProviderRequest {
   api_key?: string;
   base_url?: string;
   id?: string;
+  display_name?: string;
 }
 
 export interface WireImportCatalogProviderResult {

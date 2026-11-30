@@ -10,6 +10,7 @@ import {
   catalogModelToRow,
   emptyModelRow,
   fetchProviderModels,
+  importedProviderDisplayName,
   isManagedOAuthProvider,
   kimiCodingProviderFor,
   matchProviderPreset,
@@ -20,6 +21,7 @@ import {
   PROVIDER_PRESETS,
   PROVIDER_TYPES,
   providerDisplayName,
+  providerIdFromName,
   providerModelRows,
   validateProviderForm,
   type ProviderFormState,
@@ -27,6 +29,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { Badge, Banner, Button, Icon, IconButton, Input, Select, Spinner } from '@moonshot-ai/app-ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
+import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 
 const props = defineProps<{
@@ -92,15 +95,29 @@ const form = reactive<ProviderFormState>({
   models: [emptyModelRow()],
 });
 
-const nameField = computed({
-  get: () => (props.mode === 'edit' ? form.displayName : form.id),
-  set: (value: string) => {
-    if (props.mode === 'edit') form.displayName = value;
-    else form.id = value;
-  },
+const contentTouched = ref(false);
+const nameEdited = ref(false);
+const idEdited = ref(false);
+
+const existingProvider = computed(() => {
+  const id = form.id.trim();
+  return client.providers.value.find((p) => p.id === id);
 });
 
-const contentTouched = ref(false);
+function onIdEdited(): void {
+  idEdited.value = true;
+  contentTouched.value = true;
+}
+
+function onNameInput(): void {
+  nameEdited.value = true;
+  if (props.mode === 'add' && !idEdited.value) {
+    form.id = providerIdFromName(
+      form.displayName ?? '',
+      new Set(client.providers.value.map((p) => p.id)),
+    );
+  }
+}
 
 const typeOptions = computed(() =>
   PROVIDER_TYPES.map((type) => ({ value: type, label: t(`providers.types.${type}`) })),
@@ -113,7 +130,7 @@ function fill(): void {
     const override = kimiCodingProviderFor(p.catalogId);
     const entry = catalogEntry.value;
     form.id = presetProviderId(p, entry);
-    form.displayName = '';
+    form.displayName = presetName.value;
     form.type = override?.type ?? entry?.wireType ?? 'openai';
     form.baseUrl = override?.baseUrl ?? entry?.baseUrl ?? '';
     form.apiKey = '';
@@ -138,6 +155,8 @@ function fill(): void {
     form.models = [emptyModelRow()];
   }
   contentTouched.value = false;
+  nameEdited.value = false;
+  idEdited.value = false;
 }
 
 watch(
@@ -152,7 +171,8 @@ watch(catalogEntry, (entry, prev) => {
   const p = preset.value;
   if (p === undefined) return;
   const override = kimiCodingProviderFor(p.catalogId);
-  if (form.id === p.catalogId) form.id = presetProviderId(p, entry);
+  if (form.id === p.catalogId && !idEdited.value) form.id = presetProviderId(p, entry);
+  if (!nameEdited.value) form.displayName = presetName.value;
   form.type = override?.type ?? entry.wireType ?? 'openai';
   form.baseUrl = override?.baseUrl ?? entry.baseUrl ?? '';
   form.models = entry.models.length > 0 ? entry.models.map(catalogModelToRow) : [emptyModelRow()];
@@ -303,7 +323,7 @@ async function submit(): Promise<void> {
   const invalid = validateProviderForm(form, {
     requireApiKey: props.mode !== 'edit',
     requireBaseUrl: true,
-    renaming: props.mode === 'edit',
+    editing: props.mode === 'edit',
   });
   if (invalid !== null) return showError(t(`providers.error.${invalid}`));
 
@@ -315,10 +335,15 @@ async function submit(): Promise<void> {
       if (p === undefined) return;
       const id = form.id.trim();
       if (!contentTouched.value && kimiCodingProviderFor(p.catalogId) === null) {
+        const displayName = importedProviderDisplayName(form.displayName ?? '', id, {
+          existing: existingProvider.value !== undefined,
+          nameEdited: nameEdited.value,
+        });
         const message = await client.importCatalogProvider({
           catalogId: presetCatalogId(p, catalogItems.value),
           apiKey: form.apiKey.trim(),
           ...(id === p.catalogId ? {} : { id }),
+          ...(displayName === undefined ? {} : { displayName }),
         });
         if (message !== null) return showError(message);
       } else {
@@ -404,13 +429,19 @@ const persistedModelCount = computed(() => {
     <div class="pf-field">
       <label class="pf-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
       <Input
-        v-model="nameField"
+        v-model="form.displayName"
         size="sm"
-        placeholder="my-openai"
+        placeholder="My OpenAI"
         :disabled="managed"
         autocomplete="off"
         spellcheck="false"
-        @input="contentTouched = true"
+        @input="onNameInput"
+      />
+      <ProviderIdField
+        v-if="!managed"
+        v-model="form.id"
+        :editable="props.mode !== 'edit'"
+        @edited="onIdEdited"
       />
     </div>
 
