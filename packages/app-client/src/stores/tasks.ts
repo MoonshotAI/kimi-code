@@ -11,9 +11,35 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
   const pendingTaskCancellations = ref<Record<string, true>>({});
   const pendingTaskDetachments = ref<Record<string, true>>({});
   const actionGenerationBySession = new Map<string, number>();
+  const pendingCancellationSessionById = new Map<string, string>();
+  const pendingDetachmentSessionById = new Map<string, string>();
 
   function actionGeneration(sessionId: string): number {
     return actionGenerationBySession.get(sessionId) ?? 0;
+  }
+
+  function beginTaskCancellation(sessionId: string, taskId: string): boolean {
+    if (pendingTaskCancellations.value[taskId]) return false;
+    pendingTaskCancellations.value[taskId] = true;
+    pendingCancellationSessionById.set(taskId, sessionId);
+    return true;
+  }
+
+  function endTaskCancellation(taskId: string): void {
+    delete pendingTaskCancellations.value[taskId];
+    pendingCancellationSessionById.delete(taskId);
+  }
+
+  function beginTaskDetachment(sessionId: string, toolCallId: string): boolean {
+    if (pendingTaskDetachments.value[toolCallId]) return false;
+    pendingTaskDetachments.value[toolCallId] = true;
+    pendingDetachmentSessionById.set(toolCallId, sessionId);
+    return true;
+  }
+
+  function endTaskDetachment(toolCallId: string): void {
+    delete pendingTaskDetachments.value[toolCallId];
+    pendingDetachmentSessionById.delete(toolCallId);
   }
 
   function tasksOf(sessionId: string, agentId: string): readonly SessionTask[] {
@@ -47,18 +73,11 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
 
   function $resetSession(sessionId: string): void {
     actionGenerationBySession.set(sessionId, actionGeneration(sessionId) + 1);
-    const sessionTasks = Object.values(tasksBySession.value[sessionId] ?? {}).flat();
-    const taskIds = new Set(sessionTasks.map((task) => task.taskId));
-    const toolCallIds = new Set(
-      sessionTasks
-        .map((task) => task.parentToolCallId)
-        .filter((id): id is string => id !== undefined),
-    );
-    for (const id of Object.keys(pendingTaskCancellations.value)) {
-      if (taskIds.has(id)) delete pendingTaskCancellations.value[id];
+    for (const [taskId, owner] of pendingCancellationSessionById) {
+      if (owner === sessionId) endTaskCancellation(taskId);
     }
-    for (const id of Object.keys(pendingTaskDetachments.value)) {
-      if (toolCallIds.has(id)) delete pendingTaskDetachments.value[id];
+    for (const [toolCallId, owner] of pendingDetachmentSessionById) {
+      if (owner === sessionId) endTaskDetachment(toolCallId);
     }
     delete tasksBySession.value[sessionId];
   }
@@ -67,6 +86,9 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
     tasksBySession.value = {};
     pendingTaskCancellations.value = {};
     pendingTaskDetachments.value = {};
+    pendingCancellationSessionById.clear();
+    pendingDetachmentSessionById.clear();
+    actionGenerationBySession.clear();
   }
 
   return {
@@ -77,6 +99,10 @@ export const useTasksStore = defineStore('kimi.tasks', () => {
     replaceRunningTasks,
     upsertTask,
     actionGeneration,
+    beginTaskCancellation,
+    endTaskCancellation,
+    beginTaskDetachment,
+    endTaskDetachment,
     $resetSession,
     resetTasks,
   };
