@@ -10,6 +10,7 @@ import {
   isVisibleToClient,
   parseClientKind,
   parseVisibility,
+  resolveKapClientKind,
   type ClientKind,
 } from '#/app/clientKind/clientKind';
 
@@ -39,26 +40,46 @@ describe('initialVisibility', () => {
     expect(initialVisibility(undefined)).toBeUndefined();
   });
 
-  it('leaves visibility unrestricted for desktop', () => {
-    expect(initialVisibility('desktop')).toBeUndefined();
-  });
+  it.each(['desktop', 'desktop/rc', 'cli/web', 'cli/rc'] as const)(
+    'makes %s sessions visible to desktop and cli',
+    (clientKind) => {
+      expect(initialVisibility(clientKind)).toEqual(['desktop', 'cli']);
+    },
+  );
 
-  it.each(['cli', 'vscode', 'acp'] as const)('restricts %s to non-desktop clients', (clientKind) => {
-    expect(initialVisibility(clientKind)).toEqual(['cli', 'vscode', 'acp']);
+  it.each(['cli', 'vscode', 'acp'] as const)('restricts %s sessions to their own view', (clientKind) => {
+    expect(initialVisibility(clientKind)).toEqual([clientKind]);
+  });
+});
+
+describe('resolveKapClientKind', () => {
+  it.each([
+    ['desktop', undefined, 'desktop'],
+    ['desktop', 'rc', 'desktop/rc'],
+    ['cli', undefined, 'cli/web'],
+    ['cli', 'rc', 'cli/rc'],
+    ['vscode', undefined, 'vscode'],
+    ['acp', 'rc', 'acp'],
+    [undefined, 'rc', undefined],
+  ] as const)('resolves host %s with channel %s to %s', (host, channel, expected) => {
+    expect(resolveKapClientKind(host, channel)).toBe(expected);
   });
 });
 
 describe('parseClientKind / parseVisibility', () => {
   it('accepts only known client kinds', () => {
     expect(parseClientKind('cli')).toBe('cli');
+    expect(parseClientKind('cli/web')).toBe('cli/web');
+    expect(parseClientKind('cli/rc')).toBe('cli/rc');
+    expect(parseClientKind('desktop/rc')).toBe('desktop/rc');
     expect(parseClientKind('acp')).toBe('acp');
     expect(parseClientKind('web')).toBeUndefined();
     expect(parseClientKind(1)).toBeUndefined();
     expect(parseClientKind(undefined)).toBeUndefined();
   });
 
-  it('filters and dedupes visibility entries', () => {
-    expect(parseVisibility(['cli', 'desktop', 'cli', 'unknown'])).toEqual(['cli', 'desktop']);
+  it('filters and dedupes visibility entries to view kinds only', () => {
+    expect(parseVisibility(['cli', 'desktop', 'cli/web', 'cli/rc', 'cli', 'unknown'])).toEqual(['cli', 'desktop']);
   });
 
   it('falls back to unrestricted visibility for non-arrays and empty results', () => {

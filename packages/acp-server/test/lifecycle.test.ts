@@ -181,11 +181,11 @@ describe('acp-server session lifecycle', () => {
       const handle = core.get(ISessionManager).get(created.sessionId);
       expect(handle).toBeDefined();
       const meta = await handle!.accessor.get(ISessionMetadata).read();
-      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
 
       const workspaceId = handle!.accessor.get(ISessionContext).workspaceId;
       const project = await core.get(IProjectService).get(workspaceId);
-      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
     },
     30_000,
   );

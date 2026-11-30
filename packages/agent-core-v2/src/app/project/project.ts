@@ -1,5 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import type { ImplicitDecision } from './implicitProject';
 
@@ -14,7 +14,7 @@ export interface Project {
   readonly createdAt: number;
   readonly lastOpenedAt: number;
   readonly clientKind?: ClientKind;
-  readonly visibility?: readonly ClientKind[];
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface ProjectCreate {
@@ -22,6 +22,7 @@ export interface ProjectCreate {
   readonly name?: string;
   readonly additionalDirs?: readonly string[];
   readonly idempotencyKey?: string;
+  readonly clientKind?: ClientKind;
 }
 
 export interface ProjectUpdate {
@@ -35,7 +36,7 @@ export interface IProjectService {
   list(): Promise<readonly Project[]>;
   get(id: string): Promise<Project | undefined>;
   create(input: ProjectCreate): Promise<Project>;
-  resolveImplicit(dir: string): Promise<Project>;
+  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project>;
   peekImplicit(dir: string): Promise<ImplicitDecision>;
   reviveImplicit(id: string, workDir: string): Promise<Project>;
   projectDirAt(project: Pick<Project, 'root'>, dir: string): Promise<string | undefined>;
@@ -43,7 +44,7 @@ export interface IProjectService {
   touch(id: string): Promise<Project | undefined>;
   update(id: string, patch: ProjectUpdate): Promise<Project | undefined>;
   setPrimary(id: string, path: string): Promise<Project | undefined>;
-  addVisibleClients(id: string, clientKinds: readonly ClientKind[]): Promise<Project | undefined>;
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[]): Promise<Project | undefined>;
   readProjectConfigDirs(root: string): Promise<readonly string[]>;
   delete(id: string): Promise<void>;
 }

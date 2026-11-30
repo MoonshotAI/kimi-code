@@ -1,5 +1,5 @@
 import { encodeWorkDirKey, isWorkDirKey, sameDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
-import { parseClientKind, parseVisibility, type ClientKind } from '#/app/clientKind/clientKind';
+import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import type { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 
@@ -22,7 +22,7 @@ export interface SessionIndexLine {
   readonly workDir: string;
   readonly projectRoot?: string;
   readonly clientKind?: ClientKind;
-  readonly visibility?: readonly ClientKind[];
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export function sessionIndexLine(session: Omit<SessionIndexLine, 'projectRoot'>, projectRoot: string): SessionIndexLine {

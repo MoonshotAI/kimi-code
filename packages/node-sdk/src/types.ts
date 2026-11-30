@@ -33,7 +33,7 @@ export interface AgentEnvironmentBinding {
 }
 
 export type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
-export type { ClientKind } from '@moonshot-ai/agent-core-v2';
+export type { ClientKind, VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 
 export type SessionEnvironmentType = 'local' | 'ssh' | 'docker' | 'command';
 

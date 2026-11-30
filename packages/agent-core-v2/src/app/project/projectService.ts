@@ -15,7 +15,7 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import { initialVisibility, type ClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -87,13 +87,14 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  resolveImplicit(dir: string): Promise<Project> {
+  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project> {
     return this.runExclusive(async () => {
       if (await isNonDirectory(this.hostFs, dir)) {
         throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, `workspace root ${dir} is not a directory`);
       }
       await this.ensureMerged();
       const homeDirs = await this.homeDirs();
+      const effectiveClientKind = clientKind ?? this.bootstrap.clientKind;
       let ws!: Project;
       let existing: Project | undefined;
       await this.store.update(async (catalog) => {
@@ -109,8 +110,8 @@ export class ProjectService implements IProjectService {
                 decision.id,
                 decision.root,
                 now,
-                this.bootstrap.clientKind,
-                initialVisibility(this.bootstrap.clientKind),
+                effectiveClientKind,
+                initialVisibility(effectiveClientKind),
               );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
@@ -191,7 +192,7 @@ export class ProjectService implements IProjectService {
         input.additionalDirs ?? [],
       );
       await this.ensureMerged();
-      const clientKind = this.bootstrap.clientKind;
+      const clientKind = input.clientKind ?? this.bootstrap.clientKind;
       const visibility = initialVisibility(clientKind);
       let ws!: Project;
       let reused = false;
@@ -355,7 +356,7 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  addVisibleClients(id: string, clientKinds: readonly ClientKind[]): Promise<Project | undefined> {
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[]): Promise<Project | undefined> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
       let updated: Project | undefined;
@@ -508,11 +509,11 @@ export class ProjectService implements IProjectService {
   }
 
   private async bucketRoots(): Promise<
-    Map<string, { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly ClientKind[] }>
+    Map<string, { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly VisibilityClientKind[] }>
   > {
     const roots = new Map<
       string,
-      { root: string; clientKind?: ClientKind; visibility?: readonly ClientKind[]; unrestricted?: boolean }
+      { root: string; clientKind?: ClientKind; visibility?: readonly VisibilityClientKind[]; unrestricted?: boolean }
     >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
@@ -654,7 +655,7 @@ function implicitEntry(
   root: string,
   now: number,
   clientKind?: ClientKind,
-  visibility?: readonly ClientKind[],
+  visibility?: readonly VisibilityClientKind[],
 ): Project {
   return {
     id,

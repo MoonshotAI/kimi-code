@@ -1,6 +1,6 @@
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 export interface AgentMeta {
   readonly homedir?: string;
@@ -33,7 +33,7 @@ export interface SessionMeta {
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   readonly clientKind?: ClientKind;
-  readonly visibility?: readonly ClientKind[];
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export type SessionMetaPatch = Partial<Omit<SessionMeta, 'id' | 'createdAt' | 'clientKind' | 'visibility'>>;

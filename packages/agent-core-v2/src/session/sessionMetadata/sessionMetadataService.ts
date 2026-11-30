@@ -340,7 +340,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
-    const clientKind = this.bootstrap.clientKind;
+    const clientKind = this.ctx.clientKind ?? this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
     this.data = {
       id: this.ctx.sessionId,

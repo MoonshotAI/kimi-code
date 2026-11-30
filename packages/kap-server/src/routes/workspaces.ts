@@ -20,6 +20,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
+import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -53,7 +54,7 @@ interface WorkspaceRouteHost {
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; body: unknown; params: unknown },
+      req: { id: string; body: unknown; params: unknown; headers: Record<string, unknown> },
       reply: { send(payload: unknown): unknown },
     ) => Promise<void> | void,
   ): unknown;
@@ -160,6 +161,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
         name: req.body.name,
         additionalDirs: additional.dirs,
         idempotencyKey: req.body.idempotency_key,
+        clientKind: requestClientKind(core, req),
       });
       reply.send(okEnvelope(await toWireWorkspace(core, ws), req.id));
     },

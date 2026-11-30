@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
-import { parseClientKind, parseVisibility, type ClientKind } from '#/app/clientKind/clientKind';
+import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -169,7 +169,7 @@ export function buildSessionSummary(fields: {
   custom?: Record<string, unknown>;
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   clientKind?: ClientKind;
-  visibility?: readonly ClientKind[];
+  visibility?: readonly VisibilityClientKind[];
 }): SessionSummary {
   return {
     id: fields.id,

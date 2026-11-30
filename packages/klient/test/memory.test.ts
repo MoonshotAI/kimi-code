@@ -125,7 +125,7 @@ describe('memory dispatcher specifics', () => {
     const klient = createKlient({ scope: app });
     try {
       const created = await klient.global.sessions.create({ workDir: homeDir });
-      const expected = { clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] };
+      const expected = { clientKind: 'vscode', visibility: ['vscode'] };
       expect(created).toMatchObject(expected);
 
       const summary = await klient.global.sessions.get(created.id);
@@ -140,7 +140,7 @@ describe('memory dispatcher specifics', () => {
       await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);
       expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
         clientKind: 'vscode',
-        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+        visibility: ['vscode', 'desktop'],
       });
     } finally {
       await klient.close();

@@ -149,11 +149,11 @@ describe('SessionMetadata', () => {
     const meta = ix.get(ISessionMetadata);
     expect(await meta.read()).toMatchObject({
       clientKind: 'vscode',
-      visibility: ['cli', 'vscode', 'acp'],
+      visibility: ['vscode'],
     });
     expect(mirror.recorded.at(-1)).toMatchObject({
       clientKind: 'vscode',
-      visibility: ['cli', 'vscode', 'acp'],
+      visibility: ['vscode'],
     });
   });
 
