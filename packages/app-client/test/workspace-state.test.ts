@@ -125,6 +125,12 @@ function exportTraceRecordsToJsonl(): string {
   return traceRecords.map((entry) => JSON.stringify(entry)).join('\n');
 }
 
+vi.mock('../src/lib/trace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/lib/trace')>()),
+  traceKeyEvent: (event: string, info?: Record<string, unknown>) => recordKeyEvent(event, info),
+  sessionExportTraceToJsonl: () => exportTraceRecordsToJsonl(),
+}));
+
 function resetWorkspacesStore(): void {
   const store = workspacesStore();
   store.workspaces = [];
@@ -185,11 +191,7 @@ function resetSessionRuntimeStore(): void {
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
   initClientApi(apiMock as never);
-  setKimiClientDeps({
-    t,
-    traceKeyEvent: recordKeyEvent,
-    sessionExportTraceToJsonl: exportTraceRecordsToJsonl,
-  });
+  setKimiClientDeps({ t });
   pushFailureSpy.mockClear();
   warningsStore().resetWarnings();
   resetWorkspacesStore();
