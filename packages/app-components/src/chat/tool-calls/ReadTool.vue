@@ -13,7 +13,7 @@ import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useTool
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-const { panelApi, status, args, argText, hasOutput } = useToolCard(props);
+const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
 const path = computed(() => argFilePath(args.value) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));

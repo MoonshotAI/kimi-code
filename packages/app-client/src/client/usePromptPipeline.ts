@@ -1,3 +1,4 @@
+import { getClientApi } from './api';
 import { toRaw, type ComputedRef } from 'vue';
 import { isDaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
 import type { AppMessage, AppMessageContent, AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
@@ -6,7 +7,7 @@ import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { offsetAttachmentLinkIndices } from '@moonshot-ai/app-composer/model';
 import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
 import { prepareMergedPromptSnapshots } from '../lib/composerMessageSnapshot';
-import { consumeSessionIntent, getKimiWebApi, t, type SessionCreatedSource } from './deps';
+import { t } from './deps';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
@@ -14,7 +15,7 @@ import { retryWhileOccupied } from './sessionOccupancy';
 import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
-import { track } from '../contracts';
+import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
@@ -123,7 +124,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     ws: AppWorkspace,
     model: string | undefined,
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     const request = { cwd: ws.root, model };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
     const rootIsListed = workspacesStore().workspaces.some((w) => w.id === ws.id);
@@ -383,7 +384,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const promptId = newPromptId();
     let outcome: 'ok' | 'rejected' | null = null;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const content = buildPromptContent(prompt);
       if (content.length === 0) return 'rejected';
 
@@ -395,8 +396,12 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (!(await commitArmedPlanMode(sid))) return rollBackSubmit(sid, tempId);
 
       if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false }, sid))) return rollBackSubmit(sid, tempId);
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return rollBackSubmit(sid, tempId);
         modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
+        if (modeStore().towerModeBySession[sid]) {
+          modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
+          modeStore().saveTowerModeToStorage();
+        }
         modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: false };
         modeStore().saveGoalModeToStorage();
       }
@@ -533,7 +538,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       permissionsStore().noteSubmitPrepStart(sid);
       let steerOutcome: 'ok' | 'rejected' | null = null;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         if (
           !(await settleSessionSettings(sid)) ||
           permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry
@@ -716,7 +721,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
   async function uploadImage(file: Blob, name?: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<{ fileId: string; name: string; mediaType: string } | null> {
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const hostId = workspacesStore().visibleWorkspace?.hostId;
       const result = await api.uploadFile({ file, name, hostId, onProgress, signal });
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
@@ -780,7 +785,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     promptStore().dropQueueHead(sid);
     promptStore().holdCompactFlush(sid);
     promptStore().beginCompactStart(sid);
-    void getKimiWebApi()
+    void getClientApi()
       .compactSession(sid, item.instruction)
       .then(
         () => promptStore().holdCompactStartGrace(sid),
@@ -824,7 +829,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     const promptId = promptIdToAbort?.(sid);
-    const api = getKimiWebApi();
+    const api = getClientApi();
 
     if (promptId !== undefined) {
       try {
@@ -860,7 +865,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     let outcome: 'ok' | 'rejected' = 'rejected';
     try {
       if (!(await commitArmedPlanMode(sid)) || !(await settleSessionSettings(sid))) return 'rejected';
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await retryWhileOccupied(sid, async () => {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
         return api.continueSession(sid);

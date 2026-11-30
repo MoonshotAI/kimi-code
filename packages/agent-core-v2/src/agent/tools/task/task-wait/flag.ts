@@ -11,6 +11,8 @@ export const waitForFlag: FlagDefinitionInput = {
   env: WAIT_FOR_FLAG_ENV,
   stages: {
     tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
   },
   effectTiming: 'immediate',
 };

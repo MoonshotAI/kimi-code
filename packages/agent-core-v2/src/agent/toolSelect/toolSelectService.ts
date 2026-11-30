@@ -53,6 +53,7 @@ import {
   ToolSelectToolsChanged,
   toolSelectKey,
   toolSelectVersionSignature,
+  type ToolSelectChange,
   type ToolSelectModelState,
   type ToolSelectTool,
 } from './toolSelectOps';
@@ -314,27 +315,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         disclosure: { kind: 'snapshot', revision, tools },
       };
     }
-    for (let index = lastRevision; index < revision; index += 1) {
-      const change = state.changes[index];
-      if (change === undefined) return undefined;
-      const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
-      const removed = change.removed.filter((tool) =>
-        this.isDynamicallyLoadable(tool) || !change.added.some(
-          (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
-        ));
-      if (added.length === 0 && removed.length === 0) continue;
+    const change = mergeToolChanges(state.changes.slice(lastRevision));
+    const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
+    const removed = change.removed.filter((tool) =>
+      this.isDynamicallyLoadable(tool) || !change.added.some(
+        (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
+      ));
+    if (added.length > 0 || removed.length > 0) {
       return {
         content: renderDeltaAnnouncement(
           added,
           removed,
           state.current.some((tool) => this.isDynamicallyLoadable(tool)),
         ),
-        disclosure: {
-          kind: 'delta',
-          revision: index + 1,
-          added,
-          removed,
-        },
+        disclosure: { kind: 'delta', revision, added, removed },
       };
     }
     const legacy = this.legacyAnnouncement(revision, !includeSnapshot);
@@ -796,6 +790,33 @@ function normalizeTool(info: ToolInfo, origin: ToolSelectTool['origin']): ToolSe
     source: info.source,
     disclosure: info.disclosure,
     origin,
+  };
+}
+
+function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChange {
+  const first = new Map<string, ToolSelectTool | undefined>();
+  const last = new Map<string, ToolSelectTool | undefined>();
+  for (const change of changes) {
+    for (const tool of change.removed) {
+      if (!first.has(tool.name)) first.set(tool.name, tool);
+      last.set(tool.name, undefined);
+    }
+    for (const tool of change.added) {
+      if (!first.has(tool.name)) first.set(tool.name, undefined);
+      last.set(tool.name, tool);
+    }
+  }
+  const unchanged = (name: string): boolean => {
+    const before = first.get(name);
+    const after = last.get(name);
+    return before !== undefined && after !== undefined &&
+      toolSelectVersionSignature(before) === toolSelectVersionSignature(after);
+  };
+  return {
+    added: changes.flatMap((change) => change.added)
+      .filter((tool) => last.get(tool.name) === tool && !unchanged(tool.name)),
+    removed: changes.flatMap((change) => change.removed)
+      .filter((tool) => first.get(tool.name) === tool && !unchanged(tool.name)),
   };
 }
 

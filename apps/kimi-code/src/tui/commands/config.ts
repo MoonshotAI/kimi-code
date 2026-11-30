@@ -156,7 +156,7 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
 async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: boolean): Promise<void> {
   try {
     await session.setPlanMode(enabled);
-    host.setAppState({ planMode: enabled });
+    host.setAppState(enabled ? { planMode: true, towerMode: false } : { planMode: false });
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(
@@ -456,6 +456,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
       models,
+      providers: host.state.appState.availableProviders,
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
@@ -690,6 +691,7 @@ function showSecondaryModelPicker(
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
       models,
+      providers: host.state.appState.availableProviders,
       currentValue,
       selectedValue,
       currentThinkingEffort: 'off',

@@ -35,7 +35,7 @@ import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
@@ -61,6 +61,7 @@ import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from
 import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
 
 const { t } = useI18n();
+const providerCatalog = modelsStore();
 
 const { vibrancy, setVibrancy } = useVibrancy();
 const { preventSleepState, lidSleepStopped, setPreventSystemSleep, setPreventLidSleep } = usePreventSystemSleep();
@@ -124,6 +125,13 @@ const notifyUserEnabled = computed(
 const notifyUserLockedByEnv = computed(() => notifyUserFeature.value?.source === 'env');
 const notifyUserLocked = computed(() => notifyUserLockedByEnv.value || labProfilePending.value);
 
+const waitForFeature = computed(() => findExperimentalFeature('wait_for'));
+const waitForToggleEnabled = computed(
+  () => waitForFeature.value?.enabled ?? configStore().experimentalFlags['wait_for'] === true,
+);
+const waitForLockedByEnv = computed(() => waitForFeature.value?.source === 'env');
+const waitForLocked = computed(() => waitForLockedByEnv.value || labProfilePending.value);
+
 const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
 const sessionMentionsToggleEnabled = computed(
   () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
@@ -175,6 +183,12 @@ async function onPromptPredictionChange(on: boolean): Promise<void> {
 async function onNotifyUserChange(on: boolean): Promise<void> {
   if (await configStore().setNotifyUserEnabled(on)) {
     track('settings_changed', { key: 'notify-user', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onWaitForChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('wait_for', on)) {
+    track('settings_changed', { key: 'wait-for', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -636,7 +650,7 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
   const source = raw as Record<string, unknown>;
   const model = typeof source['model'] === 'string' ? source['model'] : undefined;
   const resolvedProvider = provider ?? extractConfigModelProvider(raw);
-  if (model && resolvedProvider) return `${id} (${providerDisplayName(resolvedProvider, t)}/${model})`;
+  if (model && resolvedProvider) return `${id} (${providerDisplayName(resolvedProvider, t, providerCatalog.providers)}/${model})`;
   if (model) return `${id} (${model})`;
   return id;
 }
@@ -1532,6 +1546,21 @@ defineExpose({ confirmDiscard });
                 :disabled="notifyUserLocked"
                 :label="t('settings.lab.notifyUser')"
                 @update:model-value="onNotifyUserChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.waitFor') }}
+                <span class="hint">{{ t('settings.lab.waitForHint') }}</span>
+                <span v-if="waitForLockedByEnv && waitForFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: waitForFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="waitForToggleEnabled"
+                :disabled="waitForLocked"
+                :label="t('settings.lab.waitFor')"
+                @update:model-value="onWaitForChange"
               />
             </div>
             <div class="row">

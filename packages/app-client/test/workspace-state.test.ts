@@ -1,7 +1,7 @@
 
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, KimiWebApi, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
@@ -12,6 +12,7 @@ import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { approvalsStore } from '../src/stores/approvals';
 import { authStore } from '../src/stores/auth';
@@ -124,6 +125,12 @@ function exportTraceRecordsToJsonl(): string {
   return traceRecords.map((entry) => JSON.stringify(entry)).join('\n');
 }
 
+vi.mock('../src/lib/trace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/lib/trace')>()),
+  traceKeyEvent: (event: string, info?: Record<string, unknown>) => recordKeyEvent(event, info),
+  sessionExportTraceToJsonl: () => exportTraceRecordsToJsonl(),
+}));
+
 function resetWorkspacesStore(): void {
   const store = workspacesStore();
   store.workspaces = [];
@@ -183,12 +190,8 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
-  setKimiClientDeps({
-    api: () => apiMock as unknown as KimiWebApi,
-    t,
-    traceKeyEvent: recordKeyEvent,
-    sessionExportTraceToJsonl: exportTraceRecordsToJsonl,
-  });
+  initClientApi(apiMock as never);
+  setKimiClientDeps({ t });
   pushFailureSpy.mockClear();
   warningsStore().resetWarnings();
   resetWorkspacesStore();
@@ -209,6 +212,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
   setGoalHooks(null);
@@ -1379,7 +1383,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
 
     await ws.createGoal({ text, snapshot, attachments: [] });
 
-    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false });
+    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false, towerMode: false });
     const sent = apiMock.submitPrompt.mock.calls[0]?.[1] as { content: { text?: string }[] };
     expect(sent.content.map((part) => part.text ?? '').join('\n')).toContain('<browser_references version="1">');
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -1396,6 +1400,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
       'sess_new',
@@ -1417,6 +1422,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
   });
@@ -1433,6 +1439,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
     expect(promptStore().queuedBySession['sess_1']).toEqual([
@@ -1528,6 +1535,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1);
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
@@ -1641,7 +1649,10 @@ describe('useWorkspaceState — first-load auth gate', () => {
   function createLoadDeps(): WorkspaceRigDeps {
     return {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
     } as unknown as WorkspaceRigDeps;
   }
 
@@ -1759,7 +1770,10 @@ describe('useWorkspaceState — session list loading', () => {
     state.activeSessionId = sessions[0]?.id ?? null;
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
     } as unknown as WorkspaceRigDeps;
     setSessionListHooks({
       pushOperationFailure: (...args) => pushFailureSpy(...args),
@@ -2036,7 +2050,10 @@ describe('useWorkspaceState — session list loading', () => {
     state.activeSessionId = rows[0]!.id;
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
       forgetSession: (id: string) => {
         state.sessions = state.sessions.filter((s) => s.id !== id);
       },
@@ -2472,6 +2489,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: prompt.text,
       planMode: false,
+      towerMode: false,
     });
     expect(state.goalModeBySession.sess_1).toBe(false);
     expect(saveGoalSpy).toHaveBeenCalledOnce();
@@ -4521,7 +4539,10 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
     });
     const deps = {
       ...createDeps(),
-      modelProvider: { loadModels: vi.fn().mockResolvedValue(undefined) },
+      modelProvider: {
+        loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
+      },
       updateSession: (id: string, update: (s: AppSession) => AppSession) => {
         state.sessions = state.sessions.map((s) => (s.id === id ? update(s) : s));
       },
@@ -4985,6 +5006,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
       ...createLoadDeps(state),
       modelProvider: {
         loadModels: vi.fn().mockResolvedValue(undefined),
+        loadProviders: vi.fn().mockResolvedValue(undefined),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn().mockResolvedValue(undefined),

@@ -2,6 +2,7 @@
 import type { InjectionKey, ComputedRef } from 'vue';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import type {
+  AppEvent,
   AppSessionRatingResponse,
   AppSessionRatingView,
   TurnFileHistoryChange,
@@ -149,3 +150,60 @@ export const InsertPathMentionKey: InjectionKey<((path: string, kind: 'file' | '
   Symbol('insertPathMention');
 
 export const OpenWithDefaultAppKey: InjectionKey<RevealInFolder | undefined> = Symbol('openWithDefaultApp');
+
+export type SessionCreatedSource =
+  | 'sidebar'
+  | 'shortcut'
+  | 'menu'
+  | 'jump_list'
+  | 'tray'
+  | 'notification'
+  | 'search'
+  | 'slash_command'
+  | 'deep_link';
+
+let sessionIntentConsumer: ((fallback: SessionCreatedSource) => SessionCreatedSource) | null = null;
+
+export function setSessionIntentConsumer(
+  consumer: ((fallback: SessionCreatedSource) => SessionCreatedSource) | null,
+): void {
+  sessionIntentConsumer = consumer;
+}
+
+export function consumeSessionIntent(fallback: SessionCreatedSource): SessionCreatedSource {
+  return sessionIntentConsumer?.(fallback) ?? fallback;
+}
+
+export type PluginsShelfEvent = Extract<AppEvent, { type: 'pluginsChanged' | 'capabilityChanged' }>;
+
+let pluginsShelfEventHandler: ((event: PluginsShelfEvent) => void) | null = null;
+
+export function setPluginsShelfEventHandler(handler: ((event: PluginsShelfEvent) => void) | null): void {
+  pluginsShelfEventHandler = handler;
+}
+
+export function notifyPluginsShelfEvent(event: PluginsShelfEvent): boolean {
+  if (!pluginsShelfEventHandler) return false;
+  pluginsShelfEventHandler(event);
+  return true;
+}
+
+let archivedSettingsOpener: (() => void) | null = null;
+
+export function registerArchivedSettingsOpener(opener: () => void): void {
+  archivedSettingsOpener = opener;
+}
+
+export function openArchivedSettings(): void {
+  archivedSettingsOpener?.();
+}
+
+let modelPickerOpener: ((sessionId?: string) => Promise<void>) | null = null;
+
+export function registerModelPickerOpener(opener: (sessionId?: string) => Promise<void>): void {
+  modelPickerOpener = opener;
+}
+
+export async function openModelPicker(sessionId?: string): Promise<void> {
+  await modelPickerOpener?.(sessionId);
+}
