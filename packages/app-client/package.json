@@ -38,5 +38,19 @@
     "vitest": "4.1.4",
     "vue": "^3.5.35",
     "vue-tsc": "~3.2.0"
+  },
+  "kimi": {
+    "vitestSuites": [
+      "test/panel-tabs.test.ts",
+      "test/workspace-state.test.ts",
+      "test/workspace-boot.test.ts",
+      "test/input-history.test.ts",
+      "test/panel-tabs-agent.test.ts",
+      "test/goal-store.test.ts",
+      "test/composer-draft.test.ts",
+      "test/session-actions.test.ts",
+      "test/usePageTitle.test.ts",
+      "test/useUpdateStatus.test.ts"
+    ]
   }
 }

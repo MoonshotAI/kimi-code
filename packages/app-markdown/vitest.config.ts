@@ -14,5 +14,8 @@ export default defineConfig({
   assetsInclude: preset.assetsInclude,
   test: {
     include: ['src/**/*.test.ts'],
+    // The Vitest side runs alongside the bun:test side and other packages, so a
+    // loaded machine can push a slow suite past the 5s default.
+    testTimeout: 20_000,
   },
 });

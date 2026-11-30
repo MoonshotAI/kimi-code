@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { parseModelSwitchConfirmConfig } from '@moonshot-ai/app-core/lib';
 
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
@@ -96,7 +97,9 @@ async function freshGate(options: { config?: unknown } = {}) {
   const client = useKimiWebClient();
   const msc = modelSwitchConfirmStore();
   msc.resetForTest();
-  msc.config = ('config' in options ? options.config : CLOUD_CONFIG) as never;
+  // The store holds the parsed config, and a parsed rule always carries
+  // session_type, which the matcher needs to decide whether the rule applies.
+  msc.config = parseModelSwitchConfirmConfig('config' in options ? options.config : CLOUD_CONFIG);
   modelsStore().setModels(MODELS as never);
   configStore().config = { models: CONFIG_MODELS } as never;
   clientApiMock.updateSession = vi.fn(async () => ({}));
@@ -155,7 +158,14 @@ describe('model switch confirm gate', () => {
   });
 
   it('switches directly when the session has never seen a prompt', async () => {
-    const gate = await freshGate();
+    // A rule without session_type parses to 'all' and gates new sessions too,
+    // so the direct-switch path needs a rule scoped to old sessions.
+    const gate = await freshGate({
+      config: {
+        enable: true,
+        rules: [{ ...CLOUD_CONFIG.rules[0], session_type: 'old' }],
+      },
+    });
     activateSession(gate, { lastPrompt: undefined });
 
     await gate.client.selectModel('kimi-code/k3-256k');
