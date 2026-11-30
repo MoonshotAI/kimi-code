@@ -111,7 +111,7 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
   async function send(ops: ReturnType<typeof uiPreferences.takeQueued>): Promise<void> {
     try {
       const result = await getClientApi().patchUiPreferences(ops, clientId);
-      if (uiPreferences.settle(ops, result.changed)) void refresh();
+      if (uiPreferences.settle(ops, result)) void refresh();
     } catch (error) {
       if (isUnreachable(error)) {
         uiPreferences.requeue(ops);

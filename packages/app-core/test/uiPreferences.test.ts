@@ -141,7 +141,7 @@ describe('UI preference sync', () => {
 
     expect(loadPinnedSessions()).toEqual(['a', 'mine']);
     expect(loadSidebarViewMode()).toBe('flat');
-    expect(uiPreferences.settle(ops, { [PINNED]: ['a', 'theirs', 'mine'] })).toBe(false);
+    expect(uiPreferences.settle(ops, { revision: 5, changed: { [PINNED]: ['a', 'theirs', 'mine'] } })).toBe(false);
     expect(loadPinnedSessions()).toEqual(['a', 'theirs', 'mine']);
   });
 
@@ -151,7 +151,17 @@ describe('UI preference sync', () => {
     const ops = uiPreferences.takeQueued();
     uiPreferences.applyEvent(4, { [PINNED]: ['a', 'theirs'] });
 
-    expect(uiPreferences.settle(ops, {})).toBe(true);
+    expect(uiPreferences.settle(ops, { revision: 5, changed: {} })).toBe(true);
+  });
+
+  it('keeps a newer change from another client when the response to an earlier write of the same key arrives after it', () => {
+    serverMode({ [PINNED]: ['a'] }, 3);
+    savePinnedSessions(['a', 'mine']);
+    const ops = uiPreferences.takeQueued();
+    uiPreferences.applyEvent(5, { [PINNED]: ['a', 'mine', 'theirs'] });
+
+    expect(uiPreferences.settle(ops, { revision: 4, changed: { [PINNED]: ['a', 'mine'] } })).toBe(true);
+    expect(loadPinnedSessions()).toEqual(['a', 'mine']);
   });
 
   it('does not apply events that are not newer than the snapshot and reports an older one as behind', () => {

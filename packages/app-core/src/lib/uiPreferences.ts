@@ -19,6 +19,11 @@ export interface UiPreferencesSnapshot {
   readonly values: Readonly<Record<string, unknown>>;
 }
 
+export interface UiPreferencesWriteResult {
+  readonly revision: number;
+  readonly changed: Readonly<Record<string, unknown>>;
+}
+
 type ChangeListener = (keys: readonly string[]) => void;
 
 const CACHE_PREFIX = 'kimi-web.ui-preferences:';
@@ -110,7 +115,7 @@ export class UiPreferencesState {
   private queued: UiPreferenceOperation[] = [];
   private unconfirmed: UiPreferenceOperation[] = [];
   private readonly inflight = new Map<string, number>();
-  private readonly skippedWhilePending = new Set<string>();
+  private readonly skippedWhilePending = new Map<string, number>();
   private readonly changeListeners = new Set<ChangeListener>();
   private readonly queueListeners = new Set<() => void>();
 
@@ -180,21 +185,22 @@ export class UiPreferencesState {
     return ops;
   }
 
-  settle(ops: readonly UiPreferenceOperation[], changed: Readonly<Record<string, unknown>> | undefined): boolean {
+  settle(ops: readonly UiPreferenceOperation[], result: UiPreferencesWriteResult | undefined): boolean {
     this.release(ops);
     const settled = new Set(ops);
     this.unconfirmed = this.unconfirmed.filter((op) => !settled.has(op));
     this.saveOutbox();
-    if (changed === undefined) return false;
+    if (result === undefined) return false;
     const values = { ...this.values };
-    for (const [key, value] of Object.entries(changed)) {
+    for (const [key, value] of Object.entries(result.changed)) {
       if (this.isPending(key)) continue;
+      if ((this.skippedWhilePending.get(key) ?? -1) > result.revision) continue;
       this.skippedWhilePending.delete(key);
       if (value === null) delete values[key];
       else values[key] = value;
     }
     this.replace(values);
-    const stale = [...this.skippedWhilePending].filter((key) => !this.isPending(key));
+    const stale = [...this.skippedWhilePending.keys()].filter((key) => !this.isPending(key));
     for (const key of stale) this.skippedWhilePending.delete(key);
     return stale.length > 0;
   }
@@ -220,7 +226,7 @@ export class UiPreferencesState {
     const values = { ...this.values };
     for (const [key, value] of Object.entries(changed)) {
       if (this.isPending(key)) {
-        this.skippedWhilePending.add(key);
+        this.skippedWhilePending.set(key, Math.max(this.skippedWhilePending.get(key) ?? -1, revision));
         continue;
       }
       if (value === null) delete values[key];
