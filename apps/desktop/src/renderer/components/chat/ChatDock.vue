@@ -861,6 +861,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);
 }
+.dock-workbar ~ :deep(.composer:has(.composer-tip)) {
+  padding-top: var(--space-2);
+}
 .dock-workbar :deep(.ui-pill) {
   position: relative;
   gap: var(--space-1-5);
