@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   ErrorCodes,
@@ -13,6 +14,10 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import {
+  createProxyDispatcher,
+  isProxyConfigured,
+} from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
   uploadArchive,
   UploadPartHttpError,
@@ -27,6 +32,7 @@ import {
   kimiCodeFeedbackUrl,
   OAuthUnauthorizedError,
   resolveKimiCodeRuntimeAuth,
+  type FetchSubmitFeedbackError,
   type ManagedKimiOAuthRef,
   type SubmitFeedbackBody,
 } from '@moonshot-ai/kimi-code-oauth';
@@ -41,10 +47,16 @@ type UpdateFeedback = z.infer<typeof updateFeedbackSchema>;
 type FeedbackFile = { filename: string; path: string; size: number; sha256: string };
 
 export class FeedbackError extends Error {
-  constructor(readonly code: FeedbackErrorCode, message: string, readonly status?: number) {
-    super(message);
+  constructor(readonly code: FeedbackErrorCode, message: string, readonly status?: number, options?: ErrorOptions) {
+    super(message, options);
   }
 }
+
+export type FeedbackProxyResolver = (url: string) => Promise<string | undefined>;
+
+export const FEEDBACK_PART_TIMEOUT_MS = 5 * 60_000;
+const FEEDBACK_COMPLETE_MAX_RETRIES = 2;
+const FEEDBACK_COMPLETE_RETRY_DELAY_MS = 1_000;
 
 export type FeedbackUploadStage = 'presign' | 'upload' | 'complete';
 
@@ -80,11 +92,18 @@ export function isFeedbackSessionMissingError(error: unknown): boolean {
 
 export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailure {
   if (error instanceof FeedbackError) {
-    return {
-      error_class: feedbackErrorClasses[error.code] ?? 'internal',
+    const mapped = feedbackErrorClasses[error.code] ?? 'internal';
+    const base = {
       error_code: String(error.code),
       ...(error.status === undefined ? {} : { http_status: error.status }),
     };
+    if (mapped === 'internal' && error.status === undefined && error.cause !== undefined) {
+      const nested = classifyFeedbackUploadError(error.cause);
+      if (nested.error_class === 'timeout' || nested.error_class === 'network' || nested.error_class === 'aborted') {
+        return { ...base, ...nested };
+      }
+    }
+    return { error_class: mapped, ...base };
   }
   if (error instanceof UploadPartHttpError) {
     return { error_class: 'http', http_status: error.status };
@@ -134,7 +153,7 @@ export async function requireFeedbackToken(core: Scope, oauthRef?: ManagedKimiOA
   }
 }
 
-export async function openFeedbackGateway(core: Scope): Promise<FeedbackGateway> {
+export async function openFeedbackGateway(core: Scope, resolveProxy?: FeedbackProxyResolver): Promise<FeedbackGateway> {
   const provider = core.accessor.get(IProviderCatalogService).getProviderConfig(KIMI_CODE_PROVIDER_NAME);
   const auth = resolveKimiCodeRuntimeAuth({
     configuredBaseUrl: provider?.baseUrl,
@@ -142,11 +161,42 @@ export async function openFeedbackGateway(core: Scope): Promise<FeedbackGateway>
   });
   const override = core.accessor.get(IBootstrapService).getEnv('KIMI_CODE_FEEDBACK_BASE_URL');
   const url = feedbackUrl(override ?? auth.baseUrl);
-  return new FeedbackGateway(url, await requireFeedbackToken(core, auth.oauthRef));
+  return new FeedbackGateway(url, await requireFeedbackToken(core, auth.oauthRef), resolveProxy, isProxyConfigured(process.env));
 }
 
 export class FeedbackGateway {
-  constructor(private readonly url: URL, private readonly token: string) {}
+  private readonly dispatchers = new Map<string, ReturnType<typeof createProxyDispatcher>>();
+  private proxyUsedValue: boolean;
+  private partRetriesValue = 0;
+
+  constructor(
+    private readonly url: URL,
+    private readonly token: string,
+    private readonly resolveProxy?: FeedbackProxyResolver,
+    envProxy = false,
+  ) {
+    this.proxyUsedValue = envProxy;
+  }
+
+  get proxyUsed(): boolean {
+    return this.proxyUsedValue;
+  }
+
+  get partRetries(): number {
+    return this.partRetriesValue;
+  }
+
+  private async dispatcherFor(target: string): Promise<ReturnType<typeof createProxyDispatcher>> {
+    if (this.resolveProxy === undefined) return undefined;
+    const proxy = await this.resolveProxy(target);
+    if (proxy === undefined) return undefined;
+    if (!this.dispatchers.has(proxy)) {
+      this.dispatchers.set(proxy, createProxyDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy }));
+    }
+    const dispatcher = this.dispatchers.get(proxy);
+    if (dispatcher !== undefined) this.proxyUsedValue = true;
+    return dispatcher;
+  }
 
   async create(input: CreateFeedback, client: { kind: 'desktop' | 'web'; version: string; os: string }, conversations: ConversationService): Promise<number> {
     const info: Record<string, unknown> = input.kind === 'global'
@@ -179,18 +229,23 @@ export class FeedbackGateway {
       model,
       info,
     };
-    const result = await fetchSubmitFeedback(this.url.href, this.token, body, { redirect: 'error' });
-    if (result.kind === 'error') throw gatewayError(result.status);
+    const dispatcher = await this.dispatcherFor(this.url.href);
+    const result = await fetchSubmitFeedback(this.url.href, this.token, body, {
+      redirect: 'error',
+      ...(dispatcher === undefined ? {} : { dispatcher }),
+    });
+    if (result.kind === 'error') throw gatewayError(result);
     return result.feedbackId;
   }
 
   async update(feedbackId: number, input: UpdateFeedback): Promise<void> {
+    const dispatcher = await this.dispatcherFor(this.url.href);
     const result = await fetchUpdateFeedback(this.url.href, this.token, {
       feedback_id: feedbackId,
       content: input.kind === 'details' ? input.content : undefined,
       info: input.kind === 'details' ? { reasons: input.reasons, upload_session: input.upload_session } : { cancel: true },
-    });
-    if (result.kind === 'error') throw gatewayError(result.status);
+    }, dispatcher === undefined ? {} : { dispatcher });
+    if (result.kind === 'error') throw gatewayError(result);
   }
 
   async upload(
@@ -199,7 +254,13 @@ export class FeedbackGateway {
     signal?: AbortSignal,
     onStage?: (stage: FeedbackUploadStage, partCount?: number) => void,
   ): Promise<number> {
-    const options = { feedbackUrl: this.url.href, redirect: 'error', signal } as const;
+    const dispatcher = await this.dispatcherFor(this.url.href);
+    const options = {
+      feedbackUrl: this.url.href,
+      redirect: 'error',
+      signal,
+      ...(dispatcher === undefined ? {} : { dispatcher }),
+    } as const;
     onStage?.('presign');
     return uploadArchive({
       createUploadUrl: async (input) => {
@@ -209,7 +270,7 @@ export class FeedbackGateway {
           file_size: input.size,
           feedback_id: input.feedbackId,
         }, options);
-        if (result.kind === 'error') throw gatewayError(result.status);
+        if (result.kind === 'error') throw gatewayError(result);
         const parts = result.parts.map((part) => ({
           partNumber: part.part_number,
           method: part.method,
@@ -221,13 +282,27 @@ export class FeedbackGateway {
       },
       completeUpload: async (input) => {
         onStage?.('complete');
-        const result = await fetchCompleteFeedbackUpload(this.token, {
+        const body = {
           upload_id: input.uploadId,
           parts: input.parts.map((part) => ({ part_number: part.partNumber, etag: part.etag })),
-        }, options);
-        if (result.kind === 'error') throw gatewayError(result.status);
+        };
+        for (let attempt = 0; ; attempt += 1) {
+          signal?.throwIfAborted();
+          const result = await fetchCompleteFeedbackUpload(this.token, body, options);
+          if (result.kind === 'ok') return;
+          const retryable = result.status === undefined || result.status >= 500 || result.status === 408 || result.status === 429;
+          if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || !retryable) throw gatewayError(result);
+          await delay(FEEDBACK_COMPLETE_RETRY_DELAY_MS * 2 ** attempt, undefined, { signal });
+        }
       },
-    }, file, feedbackId, { filename: file.filename, signal, redirect: 'error', timeoutMs: Infinity });
+    }, file, feedbackId, {
+      filename: file.filename,
+      signal,
+      redirect: 'error',
+      timeoutMs: FEEDBACK_PART_TIMEOUT_MS,
+      resolveDispatcher: (partUrl) => this.dispatcherFor(partUrl),
+      onPartRetry: () => { this.partRetriesValue += 1; },
+    });
   }
 
   private uploadUrl(raw: string, method: string): string {
@@ -260,21 +335,23 @@ function feedbackUrl(base?: string): URL {
   return url;
 }
 
-function gatewayError(status?: number): FeedbackError {
+function gatewayError(result: FetchSubmitFeedbackError): FeedbackError {
+  const status = result.status;
+  const options = result.cause === undefined ? undefined : { cause: result.cause };
   switch (status ?? 0) {
     case 400:
     case 422:
-      return new FeedbackError(ErrorCode.VALIDATION_FAILED, 'The feedback service rejected the submitted data.', status);
+      return new FeedbackError(ErrorCode.VALIDATION_FAILED, 'The feedback service rejected the submitted data.', status, options);
     case 401:
     case 403:
-      return new FeedbackError(ErrorCode.AUTH_TOKEN_UNAUTHORIZED, 'The feedback service did not authorize this operation.', status);
+      return new FeedbackError(ErrorCode.AUTH_TOKEN_UNAUTHORIZED, 'The feedback service did not authorize this operation.', status, options);
     case 404:
     case 409:
-      return new FeedbackError(ErrorCode.FEEDBACK_REJECTED, 'The feedback is unavailable or can no longer be changed.', status);
+      return new FeedbackError(ErrorCode.FEEDBACK_REJECTED, 'The feedback is unavailable or can no longer be changed.', status, options);
     case 413:
-      return new FeedbackError(ErrorCode.FILE_TOO_LARGE, 'The feedback attachment is too large.', status);
+      return new FeedbackError(ErrorCode.FILE_TOO_LARGE, 'The feedback attachment is too large.', status, options);
     default:
-      return new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', status);
+      return new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', status, options);
   }
 }
 

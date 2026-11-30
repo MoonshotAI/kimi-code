@@ -586,6 +586,165 @@ describe('sessionExport', () => {
     await expect(readdir(tmp)).resolves.toEqual([]);
   });
 
+  it('retries transient file locks during wire scan and session packaging', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_transient_lock');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+    const mediaPath = join(sessionDir, 'media', 'image.png');
+    const outputPath = join(tmp, 'transient-lock.zip');
+    await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
+    await mkdir(join(sessionDir, 'media'), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(wirePath, `${JSON.stringify({ type: 'metadata', time: 1_700_000_000_000 })}\n`, 'utf8');
+    await writeFile(mediaPath, 'png-bytes', 'utf8');
+
+    const failed = new Set<string>();
+    fsOpenHook.afterOpen = async (path, handle) => {
+      const code = path === wirePath ? 'EBUSY' : path === mediaPath ? 'EPERM' : undefined;
+      if (code === undefined || failed.has(path)) return;
+      failed.add(path);
+      await handle.close();
+      throw Object.assign(new Error('transient lock'), { code, path });
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = exportSessionDirectory({
+        request: { sessionId: 'ses_transient_lock', outputPath, version: '1.0.0-test' },
+        summary: { id: 'ses_transient_lock', sessionDir },
+      });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'media/image.png', 'state.json']);
+      expect(result.lockRetries).toBe(2);
+      expect(result.skippedFiles).toBeUndefined();
+      await expect(readZipEntry(outputPath, 'media/image.png')).resolves.toEqual(Buffer.from('png-bytes'));
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('skips persistently locked non-critical files and optional logs after bounded retries', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_locked_extras');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+    const lockedPaths = new Set([
+      join(sessionDir, 'logs', 'kimi-code.log'),
+      join(sessionDir, 'media', 'locked.png'),
+      join(sessionDir, 'state.json.tmp-1'),
+    ]);
+    const outputPath = join(tmp, 'locked-extras.zip');
+    await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
+    await mkdir(join(sessionDir, 'logs'), { recursive: true });
+    await mkdir(join(sessionDir, 'media'), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(wirePath, `${JSON.stringify({ type: 'turn_begin', time: 1_700_000_000_000, userInput: 'hello' })}\n`, 'utf8');
+    for (const locked of lockedPaths) await writeFile(locked, 'locked\n', 'utf8');
+
+    fsOpenHook.afterOpen = async (path, handle) => {
+      if (!lockedPaths.has(path)) return;
+      await handle.close();
+      throw Object.assign(new Error('persistently locked'), { code: 'EACCES', path });
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = exportSessionDirectory({
+        request: { sessionId: 'ses_locked_extras', outputPath, version: '1.0.0-test' },
+        summary: { id: 'ses_locked_extras', sessionDir },
+      });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'state.json']);
+      expect(result.skippedFiles).toBe(3);
+      expect(result.lockRetries).toBe(9);
+      expect(result.manifest.skippedFiles).toBe(3);
+      expect(result.manifest.sessionLogPath).toBeUndefined();
+      expect(result.manifest.sessionFirstActivity).toBe('2023-11-14T22:13:20.000Z');
+      const archivedManifest = JSON.parse((await readZipEntry(outputPath, 'manifest.json')).toString('utf8')) as Record<string, unknown>;
+      expect(archivedManifest['skippedFiles']).toBe(3);
+      await expect(readZipEntry(outputPath, 'agents/main/wire.jsonl')).resolves.toEqual(
+        Buffer.from(`${JSON.stringify({ type: 'turn_begin', time: 1_700_000_000_000, userInput: 'hello' })}\n`),
+      );
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { rel: 'agents/main/wire.jsonl', code: 'EPERM' },
+    { rel: 'state.json', code: 'EBUSY' },
+  ])('still fails when core file $rel remains locked with $code after retries', async ({ rel, code }) => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_locked_core');
+    const outputPath = join(tmp, 'locked-core.zip');
+    const corePath = join(sessionDir, rel);
+    await mkdir(dirname(corePath), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
+    await writeFile(join(sessionDir, 'agents', 'main', 'wire.jsonl'), '{}\n', 'utf8');
+
+    fsOpenHook.afterOpen = async (path, handle) => {
+      if (path !== corePath) return;
+      await handle.close();
+      throw Object.assign(new Error('core locked'), { code, path });
+    };
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = exportSessionDirectory({
+        request: { sessionId: 'ses_locked_core', outputPath, version: '1.0.0-test' },
+        summary: { id: 'ses_locked_core', sessionDir },
+      });
+      const rejection = expect(pending).rejects.toMatchObject({ code });
+      await vi.runAllTimersAsync();
+      await rejection;
+      await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      vi.useRealTimers();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('skips a non-critical collected file that vanishes before lazy packaging', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_demo', 'ses_vanished_tmp');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+    const scratchPath = join(sessionDir, 'scratch.tmp');
+    const outputPath = join(tmp, 'vanished-tmp.zip');
+    await mkdir(join(sessionDir, 'agents', 'main'), { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf8');
+    await writeFile(wirePath, '{}\n', 'utf8');
+    await writeFile(scratchPath, 'temporary\n', 'utf8');
+
+    let removed = false;
+    fsOpenHook.afterOpen = async (path) => {
+      if (removed || path !== wirePath) return;
+      removed = true;
+      await unlink(scratchPath);
+    };
+
+    try {
+      const result = await exportSessionDirectory({
+        request: { sessionId: 'ses_vanished_tmp', outputPath, version: '1.0.0-test' },
+        summary: { id: 'ses_vanished_tmp', sessionDir },
+      });
+      expect(removed).toBe(true);
+      expect(result.entries).toEqual(['manifest.json', 'agents/main/wire.jsonl', 'state.json']);
+      expect(result.skippedFiles).toBe(1);
+    } finally {
+      fsOpenHook.afterOpen = undefined;
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('archives the opened file size when the source is appended during compression', async () => {
     const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
     const livePath = join(tmp, 'live.log');

@@ -44,6 +44,7 @@ export interface ExportSessionManifest {
   readonly desktopVersion?: string;
   readonly installSource?: string | undefined;
   readonly shellEnv?: ShellEnvironment | undefined;
+  readonly skippedFiles?: number;
 }
 
 export interface ExportSessionResult {
@@ -51,6 +52,8 @@ export interface ExportSessionResult {
   readonly entries: readonly string[];
   readonly sessionDir: string;
   readonly manifest: ExportSessionManifest;
+  readonly skippedFiles?: number;
+  readonly lockRetries?: number;
 }
 
 export interface ExportSessionOptions {

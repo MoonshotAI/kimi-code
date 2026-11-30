@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 const {
   startServerMock,
   installProxyMock,
+  resolveProxyMock,
   createKimiDeviceIdMock,
   wireDesktopTelemetryMock,
   startDesktopBrowserMcpMock,
@@ -15,6 +16,7 @@ const {
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
+  resolveProxyMock: vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT'),
   createKimiDeviceIdMock: vi.fn(() => 'device-1'),
   wireDesktopTelemetryMock: vi.fn(),
   startDesktopBrowserMcpMock: vi.fn(),
@@ -27,6 +29,7 @@ const {
 
 vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '1.2.3') },
+  session: { defaultSession: { resolveProxy: resolveProxyMock } },
 }));
 vi.mock('@moonshot-ai/kap-server/search-worker-runtime', () => ({
   configureSearchWorkerRuntime: configureSearchWorkerRuntimeMock,
@@ -79,6 +82,7 @@ describe('startDesktopServer', () => {
     registrationDisposeMock.mockReset();
     startServerMock.mockReset();
     installProxyMock.mockReset();
+    resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
     browserMcpCloseMock.mockReset().mockResolvedValue(undefined);
@@ -158,6 +162,37 @@ describe('startDesktopServer', () => {
     expect(close).toHaveBeenCalledOnce();
     expect(registrationDisposeMock).toHaveBeenCalledOnce();
     expect(browserMcpCloseMock).toHaveBeenCalledOnce();
+  });
+
+  it('uses the Electron system proxy resolver for feedback only when no env proxy is installed', async () => {
+    installProxyMock.mockReturnValue(false);
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await startDesktopServer({});
+
+    const feedbackProxy = startServerMock.mock.calls[0]![0].feedbackProxy;
+    expect(typeof feedbackProxy).toBe('function');
+    await expect(feedbackProxy('https://api.example.test/feedback')).resolves.toBe('http://127.0.0.1:7890');
+    expect(resolveProxyMock).toHaveBeenCalledWith('https://api.example.test/feedback');
+  });
+
+  it('does not pass a feedback proxy resolver when an env proxy dispatcher is installed', async () => {
+    installProxyMock.mockReturnValue(true);
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await startDesktopServer({});
+
+    expect(startServerMock.mock.calls[0]![0].feedbackProxy).toBeUndefined();
   });
 
   it('passes the minted device id to telemetry', async () => {

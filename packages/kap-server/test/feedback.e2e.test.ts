@@ -12,7 +12,7 @@ import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/serv
 import { afterAll, afterEach, assert, beforeAll, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
-import { FeedbackGateway, readFeedbackFile } from '../src/services/feedback/feedbackService';
+import { FEEDBACK_PART_TIMEOUT_MS, FeedbackGateway, readFeedbackFile } from '../src/services/feedback/feedbackService';
 import type { HostSession } from '../src/services/hosts/hostSession';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
@@ -53,6 +53,122 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
   expect(kimi.requests().map((request) => request.endpoint)).toEqual(['feedback']);
   kimi.verify();
   network.assertNoViolations();
+});
+
+it('wires feedbackProxy and export lock counters through upload telemetry and classifies presign timeouts', async ({ onTestFinished }) => {
+  const kimi = await startKimiServices({ accessToken: token });
+  onTestFinished(() => kimi.close());
+  const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-proxy-'));
+  onTestFinished(() => rm(home, { recursive: true, force: true }));
+  const oauth: IOAuthService = {
+    _serviceBrand: undefined,
+    startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
+    getFlow: () => undefined,
+    cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
+    logout: async () => { throw new Error('Unexpected OAuth logout.'); },
+    status: async () => ({ loggedIn: true }),
+    refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
+    getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    resolveTokenProvider: () => ({ getAccessToken: async () => token }),
+    getCachedAccessToken: async () => token,
+    getRegion: () => 'mainland-cn',
+    getRegionAsync: async () => 'mainland-cn',
+  };
+  const events: Array<Record<string, unknown>> = [];
+  const server = await startServer({
+    hostIdentity: TEST_HOST_IDENTITY,
+    host: '127.0.0.1',
+    port: 0,
+    homeDir: home,
+    logLevel: 'silent',
+    skipInstanceRegistry: true,
+    env: {
+      ...process.env,
+      KIMI_CODE_FEEDBACK_BASE_URL: `${kimi.baseUrl}/`,
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    },
+    seeds: [[IOAuthService, oauth]],
+    feedbackProxy: async () => 'http://127.0.0.1:3128',
+  });
+  onTestFinished(() => server.close());
+  server.core.accessor.get(ITelemetryService).addAppender({
+    track: (record) => {
+      if (record.event === 'feedback_attachment_upload') events.push({ ...record.properties });
+    },
+  });
+
+  const createdSession = await server.app.inject({
+    method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
+  });
+  const { id: sessionId } = createdSession.json<{ data: { id: string } }>().data;
+  const createdFeedback = await server.app.inject({
+    method: 'POST', url: '/api/v1/feedback', headers: authHeaders(server),
+    payload: { kind: 'global', source: 'sidebar', category: 'bug', content: 'Proxy telemetry', upload_session: true },
+  });
+  const { feedback_id: feedbackId } = createdFeedback.json<{ data: { feedback_id: number } }>().data;
+
+  const exportService = server.core.accessor.get(ISessionExportService);
+  const realExport = exportService.export.bind(exportService);
+  const exportSpy = vi.spyOn(exportService, 'export').mockImplementationOnce(async (input, options) => ({
+    ...(await realExport(input, options)),
+    skippedFiles: 2,
+    lockRetries: 3,
+  }));
+  onTestFinished(() => exportSpy.mockRestore());
+
+  let storageAttempts = 0;
+  const realFetch = globalThis.fetch;
+  const seenDispatchers: unknown[] = [];
+  vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
+    seenDispatchers.push(dispatcher);
+    if (url.includes('/storage/')) {
+      storageAttempts += 1;
+      if (storageAttempts === 1) return Promise.resolve(new Response('busy', { status: 503 }));
+    }
+    return realFetch(input, rest);
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const attached = server.app.inject({
+    method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+    payload: { session_id: sessionId },
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  const succeeded = await attached;
+
+  expect(succeeded.json()).toMatchObject({ code: 0, data: { upload_id: 1 } });
+  expect(seenDispatchers.length).toBeGreaterThanOrEqual(4);
+  for (const dispatcher of seenDispatchers) expect(dispatcher).toBeDefined();
+  expect(events.at(-1)).toMatchObject({
+    emitter: 'server', attachment_kind: 'session', stage: 'complete', outcome: 'succeeded',
+    proxy_used: true, part_retries: 1, skipped_files: 2, lock_retries: 3,
+  });
+
+  seenDispatchers.length = 0;
+  const realTimeout = AbortSignal.timeout;
+  const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => realTimeout(ms === 30_000 ? 10 : ms));
+  onTestFinished(() => timeoutSpy.mockRestore());
+  const presignHold = kimi.holdNext('upload-url');
+  const failed = await server.app.inject({
+    method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
+    payload: { session_id: sessionId },
+  });
+  expect(presignHold.isReached).toBe(true);
+  expect(timeoutSpy).toHaveBeenCalledWith(30_000);
+  expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+  expect(seenDispatchers[0]).toBeDefined();
+  expect(events.at(-1)).toMatchObject({
+    emitter: 'server', attachment_kind: 'session', stage: 'presign', outcome: 'failed',
+    proxy_used: true, error_class: 'timeout', error_code: String(ErrorCode.INTERNAL_ERROR),
+  });
+  expect(JSON.stringify(events)).not.toContain('3128');
+  kimi.verify();
 });
 
 function withRequestId(id: string, step: ReplyStep): ReplyStep {
@@ -308,6 +424,106 @@ default_model = "alternate"
     expect(new TextDecoder().decode(stored?.bytes)).toBe('session');
     expect(stored?.completion).toEqual({ upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }] });
     slow.verify();
+  });
+
+  it('times out a half-dead storage part after five minutes and recovers on retry', async ({ onTestFinished }) => {
+    const path = join(home, 'half-dead-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const slow = createKimiServices({ accessToken: token });
+    vi.stubGlobal('fetch', slow.fetch);
+    onTestFinished(async () => {
+      vi.unstubAllGlobals();
+      await slow.close();
+    });
+    const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'stalled upload', version: '1.0.0', os: 'win32', model: null });
+    assert(submitted.kind === 'ok');
+    const feedback = new FeedbackGateway(new URL(`${slow.baseUrl}/feedback`), token);
+    const stalled = slow.holdNext('storage');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const caller = new AbortController();
+    onTestFinished(() => caller.abort());
+    const upload = feedback.upload(submitted.feedbackId, file, caller.signal);
+    try {
+      await stalled.reached();
+      await vi.advanceTimersByTimeAsync(FEEDBACK_PART_TIMEOUT_MS - 1_000);
+      expect(feedback.partRetries).toBe(0);
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(feedback.partRetries).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(upload).resolves.toBe(1);
+    } finally {
+      caller.abort();
+      stalled.release();
+      await upload.catch(() => {});
+    }
+    expect(slow.requests('storage')).toHaveLength(2);
+    expect(slow.feedback()[0]?.uploads[0]?.completion).toEqual({ upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }] });
+    slow.verify();
+  });
+
+  it('retries a timed-out upload completion and finishes without re-uploading storage parts', async ({ onTestFinished }) => {
+    const path = join(home, 'complete-retry-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const slow = createKimiServices({ accessToken: token });
+    vi.stubGlobal('fetch', slow.fetch);
+    onTestFinished(async () => {
+      vi.unstubAllGlobals();
+      await slow.close();
+    });
+    const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'complete retry', version: '1.0.0', os: 'win32', model: null });
+    assert(submitted.kind === 'ok');
+    const feedback = new FeedbackGateway(new URL(`${slow.baseUrl}/feedback`), token);
+    const realTimeout = AbortSignal.timeout;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => realTimeout(ms === 60_000 ? 10 : ms));
+    onTestFinished(() => timeoutSpy.mockRestore());
+    const firstComplete = slow.holdNext('upload-complete');
+
+    const upload = feedback.upload(submitted.feedbackId, file);
+    await firstComplete.reached();
+    await expect(upload).resolves.toBe(1);
+
+    expect(timeoutSpy).toHaveBeenCalledWith(60_000);
+    expect(slow.requests('upload-complete')).toHaveLength(2);
+    expect(slow.requests('storage')).toHaveLength(1);
+    expect(slow.feedback()[0]?.uploads[0]?.completion).toEqual({ upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }] });
+    slow.verify();
+  });
+
+  it('resolves a per-url proxy dispatcher for storage parts and caches it across uploads', async ({ onTestFinished }) => {
+    const path = join(home, 'proxied-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = createKimiServices({ accessToken: token });
+    const seen: Array<{ url: string; dispatcher?: unknown }> = [];
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seen.push({ url: String(input instanceof Request ? input.url : input), dispatcher: (init as RequestInit & { dispatcher?: unknown } | undefined)?.dispatcher });
+      return backend.fetch(input, init);
+    });
+    onTestFinished(async () => {
+      vi.unstubAllGlobals();
+      await backend.close();
+    });
+    const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'proxied upload', version: '1.0.0', os: 'win32', model: null });
+    assert(submitted.kind === 'ok');
+    const resolveProxy = vi.fn(async (url: string) => url.includes('/storage/') ? 'http://127.0.0.1:3128' : undefined);
+    const feedback = new FeedbackGateway(new URL(`${backend.baseUrl}/feedback`), token, resolveProxy);
+    expect(feedback.proxyUsed).toBe(false);
+
+    await feedback.upload(submitted.feedbackId, file);
+    await feedback.upload(submitted.feedbackId, file);
+
+    expect(feedback.proxyUsed).toBe(true);
+    const storageDispatchers = seen.filter((entry) => entry.url.includes('/storage/')).map((entry) => entry.dispatcher);
+    expect(storageDispatchers).toHaveLength(2);
+    expect(storageDispatchers[0]).toBeDefined();
+    expect(storageDispatchers[1]).toBe(storageDispatchers[0]);
+    for (const entry of seen.filter((item) => !item.url.includes('/storage/'))) {
+      expect(entry.dispatcher).toBeUndefined();
+    }
+    backend.verify();
   });
 
   async function connectRemoteFeedbackHost({ onTestFinished }: TestContext) {

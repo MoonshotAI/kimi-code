@@ -57,6 +57,8 @@ export interface UploadArchiveOptions {
   readonly onProgress?: (uploadedBytes: number, totalBytes: number) => void;
   readonly signal?: AbortSignal;
   readonly redirect?: 'error';
+  readonly resolveDispatcher?: (url: string) => Promise<unknown>;
+  readonly onPartRetry?: (partNumber: number, attempt: number) => void;
 }
 
 export async function uploadArchive(
@@ -163,6 +165,7 @@ async function uploadOnePartWithRetry(
       lastError = error;
       options.signal?.throwIfAborted();
       if (attempt === maxRetries || !isRetryable(error)) break;
+      options.onPartRetry?.(layout.part.partNumber, attempt + 1);
       await delay(RETRY_BASE_DELAY_MS * 2 ** attempt, undefined, { signal: options.signal });
     }
   }
@@ -181,6 +184,7 @@ async function uploadOnePart(
   const signal = options.signal === undefined ? timeout.signal : AbortSignal.any([timeout.signal, options.signal]);
   const stream = createReadStream(filePath, { start, end: start + part.size - 1 });
   try {
+    const dispatcher = await options.resolveDispatcher?.(part.url);
     const res = await fetch(part.url, {
       method: part.method,
       body: Readable.toWeb(stream),
@@ -188,6 +192,7 @@ async function uploadOnePart(
       headers: { 'Content-Length': String(part.size) },
       duplex: 'half',
       signal,
+      ...(dispatcher === undefined ? {} : { dispatcher }),
     } as RequestInit);
     if (!res.ok) {
       const text = await res.text().catch(() => '');

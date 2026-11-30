@@ -33,6 +33,7 @@ export interface FetchFeedbackUploadError {
   readonly kind: 'error';
   readonly status?: number;
   readonly message: string;
+  readonly cause?: unknown;
 }
 
 export interface FetchCompleteFeedbackUploadOk {
@@ -54,6 +55,8 @@ export function kimiCodeFeedbackUploadUrl(baseUrl?: string): string {
 export function kimiCodeFeedbackUploadCompleteUrl(baseUrl?: string): string {
   return `${kimiCodeFeedbackUrl(baseUrl)}/upload_complete`;
 }
+
+const DEFAULT_UPLOAD_COMPLETE_TIMEOUT_MS = 60_000;
 
 export async function fetchCreateFeedbackUploadUrl(
   accessToken: string,
@@ -82,7 +85,7 @@ export async function fetchCompleteFeedbackUpload(
     opts.feedbackUrl === undefined
       ? kimiCodeFeedbackUploadCompleteUrl(opts.baseUrl)
       : `${opts.feedbackUrl.replace(/\/+$/, '')}/upload_complete`;
-  const result = await postFeedbackJson(url, accessToken, body, opts, 'upload');
+  const result = await postFeedbackJson(url, accessToken, body, { timeoutMs: DEFAULT_UPLOAD_COMPLETE_TIMEOUT_MS, ...opts }, 'upload');
   if (result.kind === 'error') return result;
   return { kind: 'ok' };
 }

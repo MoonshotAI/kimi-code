@@ -212,6 +212,54 @@ describe('uploadArchive', () => {
       await rm(workRoot, { recursive: true, force: true });
     }
   });
+
+  it('reports part retries and resolves a per-part dispatcher', async () => {
+    const workRoot = await mkdtemp(join(tmpdir(), 'feedback-upload-dispatcher-'));
+    const archivePath = join(workRoot, 'session.zip');
+    await writeFile(archivePath, 'hello');
+
+    const dispatcher = { id: 'system-proxy-dispatcher' };
+    let attempt = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      await new Response(init?.body as ReadableStream).text();
+      attempt += 1;
+      if (attempt === 1) return new Response('server error', { status: 503 });
+      return new Response('', { status: 200, headers: { ETag: '"etag-1"' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const resolveDispatcher = vi.fn(async (_url: string) => dispatcher);
+    const onPartRetry = vi.fn();
+    const api = {
+      createUploadUrl: vi.fn(async () => ({
+        uploadId: 28,
+        parts: [{ partNumber: 1, url: 'https://example.test/part1', method: 'PUT', size: 5 }],
+      })),
+      completeUpload: vi.fn(async () => {}),
+    };
+
+    vi.useFakeTimers();
+    try {
+      const upload = uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
+        filename: 'session.zip',
+        timeoutMs: 10_000,
+        resolveDispatcher,
+        onPartRetry,
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await upload;
+
+      expect(resolveDispatcher).toHaveBeenCalledTimes(2);
+      expect(resolveDispatcher).toHaveBeenCalledWith('https://example.test/part1');
+      expect(onPartRetry).toHaveBeenCalledOnce();
+      expect(onPartRetry).toHaveBeenCalledWith(1, 1);
+      for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit & { dispatcher?: unknown }][]) {
+        expect(init.dispatcher).toBe(dispatcher);
+      }
+    } finally {
+      vi.useRealTimers();
+      await rm(workRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('packageCodebase', () => {

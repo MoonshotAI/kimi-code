@@ -32,7 +32,12 @@ import {
   collectFilesRecursive,
   writeExportZip,
 } from './zip';
-import { openZipSource, type ZipSource } from './file-source';
+import {
+  exportErrnoCode,
+  isTransientExportLockError,
+  openZipSource,
+  type ZipSource,
+} from './file-source';
 import { SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
 
@@ -219,13 +224,25 @@ export async function exportSessionDirectory(input: {
   let desktopSource: ZipSource | undefined;
   let desktopSourceTransferred = false;
 
+  let skippedFiles = 0;
+  let lockRetries = 0;
+  const onLockRetry = (): void => {
+    lockRetries += 1;
+  };
+  const optionalLockPolicy = {
+    onRetry: onLockRetry,
+    onSkip: () => {
+      skippedFiles += 1;
+    },
+  };
+
   try {
-    sessionLogSource = await openOptionalZipSource(sessionLogPath, input.signal);
+    sessionLogSource = await openOptionalZipSource(sessionLogPath, input.signal, optionalLockPolicy);
     if (input.request.includeGlobalLog === true && input.globalLogPath !== undefined) {
-      globalSource = await openOptionalZipSource(input.globalLogPath, input.signal);
+      globalSource = await openOptionalZipSource(input.globalLogPath, input.signal, optionalLockPolicy);
     }
     if (input.desktopLogPath !== undefined) {
-      desktopSource = await openOptionalZipSource(input.desktopLogPath, input.signal);
+      desktopSource = await openOptionalZipSource(input.desktopLogPath, input.signal, optionalLockPolicy);
     }
     const sessionFiles = await collectFilesRecursive(sessionDir, EXCLUDED_SESSION_DIRS);
     if (
@@ -240,7 +257,7 @@ export async function exportSessionDirectory(input: {
       );
     }
 
-    const sessionScan = await scanSessionWire(sessionDir, input.signal);
+    const sessionScan = await scanSessionWire(sessionDir, input.signal, { onRetry: onLockRetry });
     const stableSessionLog = sessionLogSource;
     const selectedSessionFiles: SessionZipEntry[] = sessionFiles.filter(
       (file) =>
@@ -282,31 +299,46 @@ export async function exportSessionDirectory(input: {
     if (desktopSource !== undefined) {
       extras.push({ source: desktopSource, target: DESKTOP_LOG_REL });
     }
-    const manifest = {
-      ...baseManifest,
-      globalLogPath: globalSource === undefined ? undefined : GLOBAL_LOG_REL,
-      desktopLogPath: desktopSource === undefined ? undefined : DESKTOP_LOG_REL,
-    };
-
-    const writing = writeExportZip({
-      outputPath,
-      manifest,
-      sessionDir,
-      sessionFiles: selectedSessionFiles,
-      extraEntries: extras,
-      signal: input.signal,
-    });
-    sessionLogSourceTransferred = sessionLogSource !== undefined;
-    globalSourceTransferred = globalSource !== undefined;
-    desktopSourceTransferred = desktopSource !== undefined;
-    const entries = await writing;
-
-    return {
-      zipPath: outputPath,
-      entries,
-      sessionDir,
-      manifest,
-    };
+    const omitted = new Set<string>();
+    for (;;) {
+      const manifest = {
+        ...baseManifest,
+        globalLogPath: globalSource === undefined ? undefined : GLOBAL_LOG_REL,
+        desktopLogPath: desktopSource === undefined ? undefined : DESKTOP_LOG_REL,
+        ...(skippedFiles === 0 ? {} : { skippedFiles }),
+      };
+      const writing = writeExportZip({
+        outputPath,
+        manifest,
+        sessionDir,
+        sessionFiles: selectedSessionFiles.filter((entry) => !omitted.has(sessionZipEntryPath(entry))),
+        extraEntries: extras,
+        signal: input.signal,
+        lockRetry: { onRetry: onLockRetry },
+      });
+      sessionLogSourceTransferred = sessionLogSource !== undefined;
+      globalSourceTransferred = globalSource !== undefined;
+      desktopSourceTransferred = desktopSource !== undefined;
+      try {
+        const entries = await writing;
+        return {
+          zipPath: outputPath,
+          entries,
+          sessionDir,
+          manifest,
+          ...(skippedFiles === 0 ? {} : { skippedFiles }),
+          ...(lockRetries === 0 ? {} : { lockRetries }),
+        };
+      } catch (error) {
+        input.signal?.throwIfAborted();
+        const failed = omitted.size < MAX_SKIPPED_SESSION_FILES
+          ? skippableFailedSessionFile(sessionDir, selectedSessionFiles, omitted, error)
+          : undefined;
+        if (failed === undefined) throw error;
+        omitted.add(failed);
+        skippedFiles += 1;
+      }
+    }
   } finally {
     if (sessionLogSource !== undefined && !sessionLogSourceTransferred) {
       await sessionLogSource.close().catch(() => {});
@@ -330,26 +362,54 @@ function sessionZipEntryPath(entry: SessionZipEntry): string {
   return typeof entry === 'string' ? entry : entry.path;
 }
 
+const MAX_SKIPPED_SESSION_FILES = 8;
+
+function skippableFailedSessionFile(
+  sessionDir: string,
+  candidates: readonly SessionZipEntry[],
+  omitted: ReadonlySet<string>,
+  error: unknown,
+): string | undefined {
+  const code = exportErrnoCode(error);
+  if (code !== 'ENOENT' && !isTransientExportLockError(error)) return undefined;
+  if (!(error instanceof Error)) return undefined;
+  const failedPath = (error as NodeJS.ErrnoException).path;
+  if (typeof failedPath !== 'string') return undefined;
+  const resolvedFailure = resolve(failedPath);
+  const match = candidates.find(
+    (entry): entry is string =>
+      typeof entry === 'string' && !omitted.has(entry) && resolve(entry) === resolvedFailure,
+  );
+  if (match === undefined) return undefined;
+  const rel = relative(sessionDir, match).split(/[\\/]/).join('/');
+  return isCoreSessionEntry(rel) ? undefined : match;
+}
+
+function isCoreSessionEntry(relativePath: string): boolean {
+  return (
+    relativePath === 'wire.jsonl' ||
+    relativePath === 'state.json' ||
+    relativePath.startsWith('session-meta/') ||
+    (relativePath.startsWith('agents/') && relativePath.endsWith('/wire.jsonl'))
+  );
+}
+
 async function openOptionalZipSource(
   path: string,
   signal: AbortSignal | undefined,
+  lock: { onRetry: () => void; onSkip: () => void },
 ): Promise<ZipSource | undefined> {
   try {
-    return await openZipSource(path, signal);
+    return await openZipSource(path, signal, { onRetry: lock.onRetry });
   } catch (error) {
     signal?.throwIfAborted();
-    if (isMissingPath(error)) return undefined;
+    if (exportErrnoCode(error) === 'ENOENT') return undefined;
+    if (isTransientExportLockError(error)) {
+      lock.onSkip();
+      return undefined;
+    }
     throw error;
   }
-}
-
-function isMissingPath(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as NodeJS.ErrnoException).code === 'ENOENT'
-  );
 }
 
 registerScopedService(
