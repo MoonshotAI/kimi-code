@@ -14,7 +14,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 import type { Command } from 'commander';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 
@@ -122,7 +122,7 @@ function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): ForkDeps & {
     harness ??= createKimiHarness({
       homeDir: currentTelemetryBootstrap.homeDir,
       identity,
-      clientKind: 'cli',
+      clientKind: CLI_CLIENT_KIND,
       telemetry: telemetryClient,
     });
     return harness;

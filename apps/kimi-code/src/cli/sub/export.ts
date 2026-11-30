@@ -17,7 +17,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 import type { Command } from 'commander';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from '#/cli/telemetry';
 import { detectInstallSource } from '#/cli/update/source';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
@@ -148,7 +148,7 @@ function createDefaultExportDeps(overrides: Partial<ExportDeps> = {}): ExportDep
     harness ??= createKimiHarness({
       homeDir: currentTelemetryBootstrap.homeDir,
       identity,
-      clientKind: 'cli',
+      clientKind: CLI_CLIENT_KIND,
       telemetry: telemetryClient,
     });
     return harness;

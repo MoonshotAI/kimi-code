@@ -76,6 +76,7 @@ import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { relative } from 'pathe';
 
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
@@ -142,7 +143,7 @@ export async function runV2Print(
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
-    clientKind: 'cli',
+    clientKind: CLI_CLIENT_KIND,
     nonInteractive: true,
     ...launchPaths,
   });
