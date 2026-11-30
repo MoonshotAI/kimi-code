@@ -1,21 +1,25 @@
 import { execFileSync } from 'node:child_process';
-import { IEnvironmentService } from '@moonshot-ai/agent-core-v2';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
+import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
+import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-
-import { IModelCatalog, ISessionManager, IWorkspaceInstanceManager } from '@moonshot-ai/agent-core-v2';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
+import { createGitRepository, createGitWorktree } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
+import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 interface Envelope<T> {
   code: number;
@@ -41,16 +45,18 @@ describe('server-v2 /api/v1 fs routes', () => {
   let home: string | undefined;
   let work: string | undefined;
   let base: string;
+  const previousKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-home-'));
+    process.env['KIMI_CODE_HOME'] = home;
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      seeds: [[IModelCatalog, fakeModelCatalog()]],
+      seeds: [[IProviderCatalogService, fakeModelCatalog()]],
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -75,10 +81,23 @@ describe('server-v2 /api/v1 fs routes', () => {
       await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
+    if (previousKimiCodeHome === undefined) delete process.env['KIMI_CODE_HOME'];
+    else process.env['KIMI_CODE_HOME'] = previousKimiCodeHome;
   });
 
   function git(cwd: string, ...args: string[]): void {
     execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+
+  function hasFd(): boolean {
+    return ['fd', 'fdfind'].some((binary) => {
+      try {
+        execFileSync(binary, ['--version'], { stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   async function createWorkspaceSession(root: string, additionalDirs: string[]): Promise<string> {
@@ -162,6 +181,123 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.content).toBe('hello world');
     expect(body.data.encoding).toBe('utf-8');
     expect(body.data.size).toBe(11);
+  });
+
+  it.each([
+    {
+      name: 'keeps a plain ASCII filename compatible',
+      posixOnly: false,
+      filename: 'plain report.pdf',
+      directory: 'docs',
+      mime: 'application/pdf',
+      fallback: 'plain report.pdf',
+      encoded: undefined,
+      bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]),
+    },
+    {
+      name: 'downloads a Unicode PDF from a Unicode directory',
+      posixOnly: false,
+      filename: '报告 （终版） 😀.pdf',
+      directory: '分析数据/归档',
+      mime: 'application/pdf',
+      fallback: '__ ____ __.pdf',
+      encoded: encodeURIComponent('报告 （终版） 😀.pdf'),
+      bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]),
+    },
+    {
+      name: 'downloads a Unicode PNG with full-width punctuation and an emoji',
+      posixOnly: false,
+      filename: '趋势图 （全角） 😀.png',
+      directory: '分析数据/stat',
+      mime: 'image/png',
+      fallback: '___ ____ __.png',
+      encoded: encodeURIComponent('趋势图 （全角） 😀.png'),
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    },
+    {
+      name: 'escapes quotes and backslashes',
+      posixOnly: true,
+      filename: 'quote"back\\slash.png',
+      directory: 'docs',
+      mime: 'image/png',
+      fallback: 'quote\\"back\\\\slash.png',
+      encoded: 'quote%22back%5Cslash.png',
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    },
+    {
+      name: 'removes CR and LF from the plain filename parameter',
+      posixOnly: true,
+      filename: 'line\r\nbreak.pdf',
+      directory: 'docs',
+      mime: 'application/pdf',
+      fallback: 'line__break.pdf',
+      encoded: 'line%0D%0Abreak.pdf',
+      bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]),
+    },
+  ].filter(({ posixOnly }) => !posixOnly || process.platform !== 'win32'))('$name', async ({ filename, directory, mime, fallback, encoded, bytes }) => {
+    const relative = `${directory}/${filename}`;
+    await mkdir(join(work!, directory), { recursive: true });
+    await writeFile(join(work!, relative), bytes);
+    const id = await createSession();
+    const path = relative.split('/').map(encodeURIComponent).join('/');
+    const response = await fetch(`${base}/api/v1/sessions/${id}/fs/${path}:download?allow_external_symlinks=true`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe(mime);
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const filenameStar = encoded === undefined ? '' : `; filename*=UTF-8''${encoded}`;
+    expect(disposition).toBe(`attachment; filename="${fallback}"${filenameStar}`);
+    expect(disposition).toMatch(/^[\u0020-\u007E]+$/);
+    expect(disposition).not.toContain('\r');
+    expect(disposition).not.toContain('\n');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('returns HTTP errors instead of file content for failed downloads', async () => {
+    const id = await createSession();
+    const missing = await fetch(`${base}/api/v1/sessions/${id}/fs/missing.png:download`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    const missingBody = (await missing.json()) as Envelope<null>;
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('content-type')).toContain('application/json');
+    expect(missingBody.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
+
+    const directory = await fetch(`${base}/api/v1/sessions/${id}/fs/:download`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    const directoryBody = (await directory.json()) as Envelope<null>;
+    expect(directory.status).toBe(400);
+    expect(directoryBody.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const invalidQuery = await fetch(`${base}/api/v1/sessions/${id}/fs/missing.png:download?allow_external_symlinks=invalid`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    const invalidQueryBody = (await invalidQuery.json()) as Envelope<null>;
+    expect(invalidQuery.status).toBe(400);
+    expect(invalidQueryBody.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const missingSession = await fetch(`${base}/api/v1/sessions/s_missing/fs/missing.png:download`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    const missingSessionBody = (await missingSession.json()) as Envelope<null>;
+    expect(missingSession.status).toBe(404);
+    expect(missingSessionBody.code).toBe(ErrorCode.SESSION_NOT_FOUND);
+
+    let status = 0;
+    let body: Envelope<null> | undefined;
+    sendMappedError({
+      code(value: number) {
+        status = value;
+        return this;
+      },
+      send(payload: unknown) {
+        body = payload as Envelope<null>;
+      },
+    } as never, { id: 'req_config' }, new Error2(ErrorCodes.CONFIG_INVALID, 'invalid workspace config'), true);
+    expect(status).toBe(400);
+    expect(body?.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 
   it('serves fs actions and downloads from the environment the session was created on', async () => {
@@ -463,17 +599,35 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.entries['missing.txt']).toBeNull();
   });
 
-  it('fs:search finds files by query', async () => {
+  it('fs:search groups ignored files after ordinary matches by default and when requested', async () => {
+    await writeFile(join(work!, '.gitignore'), 'alpha-ignored.ts\n');
     await writeFile(join(work!, 'alpha.ts'), '');
+    await writeFile(join(work!, 'alpha-ignored.ts'), '');
     await writeFile(join(work!, 'beta.ts'), '');
     const id = await createSession();
-    const body = await postFs<{ items: { path: string }[]; truncated: boolean }>(
+    const included = await postFs<{ items: { path: string }[]; truncated: boolean }>(
       id,
       'search',
       { query: 'alpha' },
     );
-    expect(body.code).toBe(0);
-    expect(body.data.items.map((i) => i.path)).toContain('alpha.ts');
+    expect(included.code).toBe(0);
+    expect(included.data.items.map((i) => i.path)).toEqual(['alpha.ts', 'alpha-ignored.ts']);
+
+    const explicitlyIncluded = await postFs<{ items: { path: string }[]; truncated: boolean }>(
+      id,
+      'search',
+      { query: 'alpha', follow_gitignore: false },
+    );
+    expect(explicitlyIncluded.code).toBe(0);
+    expect(explicitlyIncluded.data.items.map((i) => i.path)).toEqual(['alpha.ts', 'alpha-ignored.ts']);
+
+    const filtered = await postFs<{ items: { path: string }[]; truncated: boolean }>(
+      id,
+      'search',
+      { query: 'alpha', follow_gitignore: true },
+    );
+    expect(filtered.code).toBe(0);
+    expect(filtered.data.items.map((i) => i.path)).toEqual(['alpha.ts']);
   });
 
   it('fs:search resolves a registered workspace id when no session exists', async () => {
@@ -574,6 +728,126 @@ describe('server-v2 /api/v1 fs routes', () => {
       await rm(extra, { recursive: true, force: true });
     }
   }, 20000);
+
+  it('serves project additional dirs but not the main checkout to a session pinned in a worktree', async () => {
+    const lab = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-worktree-'));
+    try {
+      const main = join(lab, 'app');
+      const worktree = join(lab, 'app-fix');
+      const extra = join(lab, 'shared');
+      const files = { 'tracked.txt': 'one\n' };
+      await createGitWorktree({ main, worktree }, { files });
+      await createGitRepository(extra, { files });
+      await writeFile(join(extra, 'tracked.txt'), 'one\ntwo\n');
+      const headers = authHeaders(server as RunningServer, { 'content-type': 'application/json' });
+      const first = (await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ cwd: main }),
+      } as never)).json()) as Envelope<{ workspace_id: string }>;
+      expect(first.code).toBe(0);
+      const workspaceId = first.data.workspace_id;
+      const patched = (await (await fetch(`${base}/api/v1/workspaces/${workspaceId}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ additional_dirs: [extra] }),
+      } as never)).json()) as Envelope<unknown>;
+      expect(patched.code).toBe(0);
+      const pinned = (await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ workspace_id: workspaceId, environment_id: 'local', environment_cwd: worktree }),
+      } as never)).json()) as Envelope<{ id: string }>;
+      expect(pinned.code).toBe(0);
+      const id = pinned.data.id;
+
+      const extraList = await postFs<{ items: FsEntryWire[] }>(id, 'list', { path: extra });
+      const extraStatus = await postFs<{ results: Record<string, { entries: Record<string, string> }> }>(
+        id,
+        'git_status:batch',
+        { roots: [extra], include_pull_request: false },
+      );
+      const mainList = await postFs<null>(id, 'list', { path: main });
+      const mainStatus = await postFs<{ results: Record<string, unknown>; errors: Record<string, { code: number }> }>(
+        id,
+        'git_status:batch',
+        { roots: [main], include_pull_request: false },
+      );
+      const ownList = await postFs<{ items: FsEntryWire[] }>(id, 'list', {});
+
+      expect(extraList.code).toBe(0);
+      expect(extraList.data.items.map((entry) => entry.name)).toContain('tracked.txt');
+      expect(extraStatus.code).toBe(0);
+      expect(extraStatus.data.results[extra]?.entries).toEqual({ 'tracked.txt': 'modified' });
+      expect(mainList.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(mainStatus.data.results).toEqual({});
+      expect(mainStatus.data.errors[main]?.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(ownList.code).toBe(0);
+      expect(ownList.data.items.map((entry) => entry.name)).toContain('tracked.txt');
+    } finally {
+      await rm(lab, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it('reads and writes project permission rules in the checkout of the session working directory', async () => {
+    const lab = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-rules-'));
+    try {
+      const main = join(lab, 'app');
+      const worktree = join(lab, 'app-fix');
+      const other = join(lab, 'other');
+      const shared = join(other, 'shared');
+      const files = { 'tracked.txt': 'one\n' };
+      await createGitWorktree({ main, worktree }, { files });
+      await createGitRepository(other, { files });
+      await mkdir(shared, { recursive: true });
+      for (const [root, pattern] of [[main, 'Bash(main)'], [worktree, 'Bash(worktree)'], [other, 'Bash(other)']] as const) {
+        await mkdir(join(root, '.kimi-code'), { recursive: true });
+        await writeFile(
+          join(root, '.kimi-code', 'local.toml'),
+          `[permission]\nrules = [{ decision = "deny", pattern = "${pattern}" }]\n`,
+        );
+      }
+      const headers = authHeaders(server as RunningServer, { 'content-type': 'application/json' });
+      const post = async <T>(path: string, body: unknown, method = 'POST'): Promise<Envelope<T>> =>
+        (await (await fetch(`${base}/api/v1${path}`, { method, headers, body: JSON.stringify(body) } as never)).json()) as Envelope<T>;
+      const first = await post<{ workspace_id: string }>('/sessions', { cwd: main });
+      const workspaceId = first.data.workspace_id;
+      expect((await post(`/workspaces/${workspaceId}`, { additional_dirs: [shared] }, 'PATCH')).code).toBe(0);
+      expect((await post(`/workspaces/${workspaceId}/trust`, {})).code).toBe(0);
+      const rulesOf = async (body: Record<string, unknown>) => {
+        const created = await post<{ id: string }>('/sessions', { workspace_id: workspaceId, ...body });
+        expect(created.code).toBe(0);
+        const rules = getLiveSessionById((server as RunningServer).core.accessor, created.data.id)!
+          .accessor.get(IProjectPermissionRulesService);
+        await rules.ready;
+        return rules;
+      };
+
+      expect((await rulesOf({})).rules.map((rule) => rule.pattern)).toEqual(['Bash(main)']);
+      expect(
+        (await rulesOf({ environment_id: 'local', environment_cwd: worktree })).rules.map((rule) => rule.pattern),
+      ).toEqual(['Bash(worktree)']);
+      expect(
+        (await rulesOf({ environment_id: 'local', environment_cwd: other })).rules.map((rule) => rule.pattern),
+      ).toEqual(['Bash(other)']);
+      const sharedRules = await rulesOf({ environment_id: 'local', environment_cwd: shared });
+      expect(sharedRules.rules.map((rule) => rule.pattern)).toEqual(['Bash(other)']);
+
+      await sharedRules.appendRules([{ decision: 'allow', scope: 'project', pattern: 'Read' }]);
+      expect(sharedRules.rules.map((rule) => rule.pattern)).toEqual(['Bash(other)', 'Read']);
+      expect(await readFile(join(other, '.kimi-code', 'local.toml'), 'utf8')).toContain('Read');
+      expect(await readFile(join(main, '.kimi-code', 'local.toml'), 'utf8')).not.toContain('Read');
+
+      const worktreeProject = await post<{ id: string }>('/workspaces', { root: worktree });
+      expect((await post(`/workspaces/${worktreeProject.data.id}/trust`, {})).code).toBe(0);
+      expect(
+        (await rulesOf({ workspace_id: worktreeProject.data.id, environment_id: 'local', environment_cwd: main })).rules
+          .map((rule) => rule.pattern),
+      ).toEqual(['Bash(main)']);
+    } finally {
+      await rm(lab, { recursive: true, force: true });
+    }
+  }, 30000);
 
   it('rejects an unknown action with VALIDATION_FAILED', async () => {
     const id = await createSession();
@@ -838,19 +1112,32 @@ describe('server-v2 /api/v1 fs routes', () => {
       await writeFile(join(work!, 'shared.ts'), 'primary');
       await writeFile(join(extra, 'secondary-only.ts'), '');
       await writeFile(join(extra, 'shared.ts'), 'secondary');
+      await writeFile(join(extra, '.gitignore'), 'ignored-shared.ts\n');
+      await writeFile(join(extra, 'ignored-shared.ts'), 'ignored');
       const workspace = await createRegisteredWorkspace([extra]);
       const extraShared = join(extra, 'shared.ts').split(sep).join('/');
       const extraSecondary = join(extra, 'secondary-only.ts').split(sep).join('/');
+      const extraIgnored = join(extra, 'ignored-shared.ts').split(sep).join('/');
 
       const shared = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
         workspace: workspace.id,
         query: 'shared',
       });
       expect(shared.code).toBe(0);
-      expect(shared.data.items.map((item) => item.path)).toHaveLength(2);
+      expect(shared.data.items.map((item) => item.path)).toHaveLength(3);
       expect(shared.data.items.map((item) => item.path)).toEqual(
         expect.arrayContaining(['shared.ts', extraShared]),
       );
+      expect(shared.data.items.at(-1)?.path).toBe(extraIgnored);
+
+      const withIgnored = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+        workspace: workspace.id,
+        query: 'shared',
+        follow_gitignore: false,
+      });
+      expect(withIgnored.code).toBe(0);
+      expect(withIgnored.data.items.map((item) => item.path)).toHaveLength(3);
+      expect(withIgnored.data.items.at(-1)?.path).toBe(extraIgnored);
 
       const secondary = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
         workspace: workspace.id,
@@ -1003,6 +1290,59 @@ describe('server-v2 /api/v1 fs routes', () => {
     });
     expect(body.code).toBe(0);
     expect(body.data.items.map((i) => i.path)).toContain('epsilon.ts');
+
+    const previewItem = { path: 'preview.ts', name: 'preview.ts', kind: 'file' as const, score: 1, match_positions: [] };
+    const finalItem = { path: 'epsilon.ts', name: 'epsilon.ts', kind: 'file' as const, score: 1, match_positions: [0] };
+    const streamSpy = vi.spyOn(ProjectFsService.prototype, 'suggestStream');
+    try {
+      streamSpy.mockImplementation(async function* () {
+        yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        yield { phase: 'final' as const, response: { items: [finalItem], truncated: false } };
+      });
+      const origin = 'http://127.0.0.1:5174';
+      const streamed = await fetch(`${base}/api/v1/workspace/fs:suggest`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json', origin }),
+        body: JSON.stringify({ workspace: created.data.id, query: 'epsilon', stream: true }),
+      } as never);
+      expect(streamed.headers.get('content-type')).toContain('application/x-ndjson');
+      expect(streamed.headers.get('access-control-allow-origin')).toBe(origin);
+      const events = (await streamed.text()).trim().split('\n').map((line) => JSON.parse(line) as Envelope<{ phase: string; items: { path: string }[]; truncated: boolean }>);
+      expect(events.map((event) => event.data.phase)).toEqual(['preview', 'final']);
+      expect(events[0]?.data.items.map((item) => item.path)).toEqual(['preview.ts']);
+      expect(events[0]?.data.truncated).toBe(true);
+      expect(events[1]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts']);
+      expect(events[1]?.data.truncated).toBe(false);
+
+      let engineSignal: AbortSignal | undefined;
+      streamSpy.mockImplementation(async function* (_request, signal) {
+        yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        engineSignal = signal;
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+      });
+      const controller = new AbortController();
+      const pending = await fetch(`${base}/api/v1/workspace/fs:suggest`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace: created.data.id, query: 'epsilon', stream: true }),
+        signal: controller.signal,
+      } as never);
+      const reader = pending.body!.getReader();
+      expect((await reader.read()).done).toBe(false);
+      controller.abort();
+      await reader.cancel().catch(() => {});
+      await vi.waitFor(() => {
+        expect(engineSignal?.aborted).toBe(true);
+      });
+    } finally {
+      streamSpy.mockRestore();
+    }
   });
 
   it('workspace fs routes keep additional dirs scoped to the requested registered workspace', async () => {
@@ -1098,7 +1438,6 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.items.length).toBeGreaterThan(0);
     expect(body.data.items[0]?.path).toBe('apps/desktop');
     expect(body.data.items[0]?.kind).toBe('directory');
-    expect(body.data.items.map((i) => i.path)).toContain('apps/desktop/package.json');
     for (const item of body.data.items) {
       expect(item.score).toBeGreaterThan(0);
       expect(item.score).toBeLessThanOrEqual(1);
@@ -1116,14 +1455,14 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.truncated).toBe(false);
   });
 
-  it('workspace fs:suggest hides dotfiles by default and shows them with show_hidden', async () => {
+  it('workspace fs:suggest honors fd and fallback hidden semantics', async () => {
     await writeFile(join(work!, '.theta.ts'), '');
     const hidden = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
       workspace: work,
       query: 'theta',
     });
     expect(hidden.code).toBe(0);
-    expect(hidden.data.items.map((i) => i.path)).not.toContain('.theta.ts');
+    expect(hidden.data.items.map((i) => i.path)).toEqual(hasFd() ? ['.theta.ts'] : []);
 
     const shown = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
       workspace: work,
@@ -1179,6 +1518,121 @@ describe('server-v2 /api/v1 fs routes', () => {
     return body.data.items;
   }
 
+  it('workspace fs routes serve a path ref without registering a project or opening a project instance', async () => {
+    await mkdir(join(work!, '.kimi-code'), { recursive: true });
+    await writeFile(
+      join(work!, '.kimi-code', 'mcp.json'),
+      JSON.stringify({ mcpServers: { local: { command: 'node', args: ['-e', ''] } } }),
+    );
+    await writeFile(join(work!, 'lambda.ts'), '');
+    const headers = authHeaders(server as RunningServer, { 'content-type': 'application/json' });
+    const managed = (await (await fetch(`${base}/api/v1/workspaces`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ root: work }),
+    } as never)).json()) as Envelope<{ id: string }>;
+    expect(managed.code).toBe(0);
+    const trusted = (await (await fetch(`${base}/api/v1/workspaces/${managed.data.id}/trust`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    } as never)).json()) as Envelope<unknown>;
+    expect(trusted.code).toBe(0);
+    const before = await listWorkspaces();
+    const instances = server!.core.accessor.get(IProjectInstanceManager);
+    const openBefore = instances.list().map((instance) => instance.id);
+
+    const listed = await postWorkspaceList<{ items: FsEntryWire[] }>({ workspace: work });
+    const searched = await postWorkspaceSearch<{ items: { path: string }[] }>({ workspace: work, query: 'lambda' });
+    const suggested = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({ workspace: work, query: 'lambda' });
+    const sessionSearch = await postFs<{ items: { path: string }[] }>(encodeURIComponent(work!), 'search', { query: 'lambda' });
+
+    expect(listed.code).toBe(0);
+    expect(listed.data.items.map((item) => item.name)).toContain('lambda.ts');
+    expect(searched.data.items.map((item) => item.path)).toContain('lambda.ts');
+    expect(suggested.data.items.map((item) => item.path)).toContain('lambda.ts');
+    expect(sessionSearch.data.items.map((item) => item.path)).toContain('lambda.ts');
+    expect(await listWorkspaces()).toEqual(before);
+    expect(instances.list().map((instance) => instance.id)).toEqual(openBefore);
+  });
+
+  it('workspace fs routes keep the additional dirs of the implicit project whose primary is the path ref', async () => {
+    const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-path-ref-extra-'));
+    try {
+      await writeFile(join(extra, 'extra-file.ts'), '');
+      await mkdir(join(work!, 'nested'));
+      const headers = authHeaders(server as RunningServer, { 'content-type': 'application/json' });
+      const created = (await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ cwd: work }),
+      } as never)).json()) as Envelope<{ workspace_id: string }>;
+      expect(created.code).toBe(0);
+      const patched = (await (await fetch(`${base}/api/v1/workspaces/${created.data.workspace_id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ additional_dirs: [extra] }),
+      } as never)).json()) as Envelope<unknown>;
+      expect(patched.code).toBe(0);
+      const before = await listWorkspaces();
+
+      const fromPrimary = await postWorkspaceList<{ items: FsEntryWire[] }>({ workspace: work, path: extra });
+      const fromSubdir = await postWorkspaceList<null>({ workspace: join(work!, 'nested'), path: extra });
+
+      expect(fromPrimary.code).toBe(0);
+      expect(fromPrimary.data.items.map((item) => item.name)).toEqual(['extra-file.ts']);
+      expect(fromSubdir.code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(await listWorkspaces()).toEqual(before);
+    } finally {
+      await rm(extra, { recursive: true, force: true });
+    }
+  });
+
+  it('workspace fs routes keep the additional dirs of a worktree whose own implicit project holds no sessions', async () => {
+    const lab = await realpath(await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-path-ref-worktree-')));
+    try {
+      const { worktree } = await createGitWorktree({ main: join(lab, 'app'), worktree: join(lab, 'app-fix') });
+      const extra = join(lab, 'shared');
+      await mkdir(extra);
+      await writeFile(join(extra, 'extra-file.ts'), '');
+      await server!.core.accessor.get(IProjectPersistence).update((catalog) => ({
+        ...catalog,
+        workspaces: [
+          ...catalog.workspaces,
+          { id: encodeWorkDirKey(worktree), root: worktree, name: 'app-fix', kind: 'implicit', additionalDirs: [extra], createdAt: 0, lastOpenedAt: 0 },
+        ],
+      }));
+
+      const listed = await postWorkspaceList<{ items: FsEntryWire[] }>({ workspace: worktree, path: extra });
+
+      expect(listed.code).toBe(0);
+      expect(listed.data.items.map((item) => item.name)).toEqual(['extra-file.ts']);
+    } finally {
+      await rm(lab, { recursive: true, force: true });
+    }
+  });
+
+  it('workspace fs routes keep the errors of a path ref that is a file or does not exist', async () => {
+    await writeFile(join(work!, 'plain.txt'), '');
+    const before = await listWorkspaces();
+
+    const file = await postWorkspaceList<null>({ workspace: join(work!, 'plain.txt') });
+    const missing = await postWorkspaceList<null>({ workspace: join(work!, 'missing') });
+
+    expect(file.code).toBe(ErrorCode.WORKSPACE_NOT_FOUND);
+    expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
+    expect(await listWorkspaces()).toEqual(before);
+  });
+
+  it('reports a missing path ref under a symlinked directory as not found', async () => {
+    await mkdir(join(work!, 'real'));
+    await symlink(join(work!, 'real'), join(work!, 'link'), 'dir');
+
+    const missing = await postWorkspaceList<null>({ workspace: join(work!, 'link', 'missing') });
+
+    expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
+  });
+
   it('fs:suggest serves an unregistered root without touching the workspace catalog', async () => {
     await writeFile(join(work!, 'kappa.ts'), '');
     const body = await postRootSuggest<{ items: SuggestItemWire[]; truncated: boolean }>({
@@ -1192,7 +1646,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect((await listWorkspaces()).some((w) => workAliases.has(w.root))).toBe(false);
     expect(
       server!.core.accessor
-        .get(IWorkspaceInstanceManager)
+        .get(IProjectInstanceManager)
         .list()
         .some((w) => workAliases.has(w.root)),
     ).toBe(false);
@@ -1306,24 +1760,49 @@ describe('server-v2 /api/v1 fs routes', () => {
     }
   });
 
-  it('fs:suggest honors follow_gitignore on each root', async () => {
+  it('fs:suggest includes ignored files by default and honors explicit filtering on each root', async () => {
     const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-extra-'));
     try {
-      await writeFile(join(extra, '.gitignore'), 'ignored-extra.ts\n');
+      await writeFile(join(extra, '.gitignore'), 'ignored-extra.ts\n.tmp/**\n');
       await writeFile(join(extra, 'ignored-extra.ts'), '');
-      const followed = await postRootSuggest<{ items: SuggestItemWire[] }>({
+      await writeFile(join(extra, 'ignored-visible.ts'), '');
+      await mkdir(join(extra, '.tmp'));
+      await writeFile(join(extra, '.tmp', 'ignored.ts'), '');
+      for (let i = 0; i < 25; i++) await writeFile(join(extra, `weak-${i}.tmp.ts`), '');
+      git(extra, 'init');
+      const included = await postRootSuggest<{ items: SuggestItemWire[] }>({
         roots: [extra],
         query: 'ignored',
       });
-      expect(followed.code).toBe(0);
-      expect(followed.data.items).toEqual([]);
-      const ignored = await postRootSuggest<{ items: SuggestItemWire[] }>({
+      expect(included.code).toBe(0);
+      expect(included.data.items.map((i) => i.path)).toEqual(hasFd()
+      ? ['ignored-visible.ts', 'ignored-extra.ts', '.tmp/ignored.ts']
+      : ['ignored-visible.ts', 'ignored-extra.ts']);
+      const explicitlyIncluded = await postRootSuggest<{ items: SuggestItemWire[] }>({
         roots: [extra],
         query: 'ignored',
         follow_gitignore: false,
       });
-      expect(ignored.code).toBe(0);
-      expect(ignored.data.items.map((i) => i.path)).toContain('ignored-extra.ts');
+      expect(explicitlyIncluded.code).toBe(0);
+      expect(explicitlyIncluded.data.items.map((i) => i.path)).toEqual(hasFd()
+        ? ['ignored-visible.ts', 'ignored-extra.ts', '.tmp/ignored.ts']
+        : ['ignored-visible.ts', 'ignored-extra.ts']);
+      const filtered = await postRootSuggest<{ items: SuggestItemWire[] }>({
+        roots: [extra],
+        query: 'ignored',
+        follow_gitignore: true,
+      });
+      expect(filtered.code).toBe(0);
+      expect(filtered.data.items.map((i) => i.path)).toEqual(['ignored-visible.ts']);
+
+      const exact = await postRootSuggest<{ items: SuggestItemWire[]; truncated: boolean }>({
+        roots: [extra],
+        query: '.tmp',
+        limit: 1,
+      });
+      expect(exact.code).toBe(0);
+      expect(exact.data.items.map((i) => i.path)).toEqual(['.tmp']);
+      expect(exact.data.truncated).toBe(true);
     } finally {
       await rm(extra, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }

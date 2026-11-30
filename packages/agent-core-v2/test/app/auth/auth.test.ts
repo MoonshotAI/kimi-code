@@ -34,15 +34,15 @@ import { IRegionService } from '#/app/region/region';
 import { RegionService } from '#/app/region/regionService';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
+import { type ModelRecord } from '#/provider-catalog/model/model';
 import { MODELS_SECTION } from '#/app/kosongConfig/configSection';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IProviderService, type ProviderConfig, type ProvidersChangedEvent } from '#/llm-adapter/provider/provider';
-
+import { type ProviderConfig, type ProvidersChangedEvent } from '#/provider-catalog/provider/provider';
 
 import { registerBootstrapServices } from '../bootstrap/stubs';
 import { registerTelemetryServices } from '../telemetry/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';
 const NON_OAUTH_PROVIDER = 'openai-main';
@@ -170,12 +170,12 @@ describe('OAuthService', () => {
     ix = createServices(disposables, {
       base: [registerBootstrapServices, registerTelemetryServices],
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
+        reg.definePartialInstance(IProviderCatalogService, {
           ready: Promise.resolve(),
-          get: ((name: string) => providers[name]) as IProviderService['get'],
-          list: (() => providers) as IProviderService['list'],
-          set: providerSet as unknown as IProviderService['set'],
-          onDidChangeProviders: providerChangedEmitter.event as IProviderService['onDidChangeProviders'],
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          listProviderConfigs: (() => providers) as IProviderCatalogService['listProviderConfigs'],
+          setProviderConfig: providerSet as unknown as IProviderCatalogService['setProviderConfig'],
+          onDidChangeProviders: providerChangedEmitter.event as IProviderCatalogService['onDidChangeProviders'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => configBacking()[domain]) as IConfigService['get'],
@@ -346,6 +346,23 @@ describe('OAuthService', () => {
     );
   });
 
+  it('keeps the provider display name a user set when login provisions the managed provider again', async () => {
+    providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com', displayName: 'Work Kimi' };
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+    await svc.startLogin(OAUTH_PROVIDER);
+    await flush();
+
+    expect(providerSet).toHaveBeenCalledWith(
+      OAUTH_PROVIDER,
+      expect.objectContaining({ type: 'kimi', apiKey: '', displayName: 'Work Kimi' }),
+    );
+  });
+
   it('startLogin resolves an env-scoped oauth ref for the managed provider without oauth config', async () => {
     providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com' };
     stubManagedModelsFetch();
@@ -504,7 +521,7 @@ describe('OAuthService', () => {
       expect(await createService().getRegionAsync()).toBe('global');
 
       vi.stubEnv('KIMI_CODE_REGION_MARKER', 'off');
-      const offRegions = new RegionService(ix.get(IProviderService), ix.get(IBootstrapService));
+      const offRegions = new RegionService(ix.get(IProviderCatalogService), ix.get(IBootstrapService));
       try {
         expect(await offRegions.getRegionAsync()).toBe('mainland-cn');
       } finally {
@@ -1216,20 +1233,29 @@ describe('WebSearchProviderService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let providers: Record<string, ProviderConfig>;
+  let defaultProvider: string | undefined;
+  let models: Record<string, ModelRecord>;
+  let defaultModel: string | undefined;
   let servicesConfig: ServicesConfig | undefined;
   let resolveTokenProvider: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     providers = {};
+    defaultProvider = undefined;
+    models = {};
+    defaultModel = undefined;
     servicesConfig = undefined;
     resolveTokenProvider = vi
       .fn()
       .mockReturnValue({ getAccessToken: async () => 'access-token' });
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
-          get: ((name: string) => providers[name]) as IProviderService['get'],
+        reg.definePartialInstance(IProviderCatalogService, {
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
+          getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+          getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
         });
         reg.definePartialInstance(IOAuthService, {
           resolveTokenProvider:
@@ -1334,7 +1360,10 @@ describe('WebSearchProviderService', () => {
     expect(headers['User-Agent']).toBe('kimi-code-cli/test');
     expect(headers['X-Msh-Device-Id']).toBe('device-test');
     expect(headers['X-Custom']).toBe('yes');
-    expect(JSON.parse(init.body as string)).toEqual({ text_query: 'hello' });
+    expect(JSON.parse(init.body as string)).toEqual({
+      text_query: 'hello',
+      search_mode: 'links',
+    });
   });
 
   it('builds a search provider from the services.moonshot_search api_key config', async () => {
@@ -1441,7 +1470,11 @@ describe('WebSearchProviderService', () => {
       moonshotSearch: { baseUrl: 'https://search.example.com/search', apiKey: 'k' },
     };
     const svc = new WebSearchProviderService(
-      { get: ((name: string) => providers[name]) as IProviderService['get'] } as IProviderService,
+      {
+        getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+        getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+        getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+      } as unknown as IProviderCatalogService,
       {
         resolveTokenProvider:
           resolveTokenProvider as unknown as IOAuthService['resolveTokenProvider'],
@@ -1469,6 +1502,114 @@ describe('WebSearchProviderService', () => {
       },
     };
     expect(svc.hasWebSearchProvider()).toBe(true);
+  });
+
+  it('prefers active model provider searchUrl over OAuth moonshot_search while honoring explicit non-OAuth overrides', async () => {
+    providers = {
+      'registry-kimi': {
+        type: 'kimi',
+        baseUrl: 'https://registry.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://registry.example.test/v1/search',
+        customHeaders: { 'X-Registry': '1' },
+      },
+      'registry-plain': {
+        type: 'openai_responses',
+        baseUrl: 'https://registry.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+      },
+      [OAUTH_PROVIDER]: {
+        type: 'kimi',
+        baseUrl: 'https://managed.example.test/v1',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+    models = {
+      'registry-kimi/k3': { provider: 'registry-kimi', model: 'k3', maxContextSize: 131072 },
+      'registry-plain/gpt': { provider: 'registry-plain', model: 'gpt', maxContextSize: 131072 },
+    };
+    servicesConfig = {
+      moonshotSearch: {
+        baseUrl: 'https://managed.example.test/v1/search',
+        apiKey: '',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({ search_results: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const svc = createService();
+    expect(svc.hasWebSearchProvider('registry-kimi/k3')).toBe(true);
+    await svc.getWebSearchProvider('registry-kimi/k3')!.search('q1');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
+    expect(
+      ((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Record<string, string>)[
+        'Authorization'
+      ],
+    ).toBe('Bearer YOUR_API_KEY');
+    expect(
+      ((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Record<string, string>)[
+        'X-Registry'
+      ],
+    ).toBe('1');
+
+    await svc.getWebSearchProvider('registry-plain/gpt')!.search('q2');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://managed.example.test/v1/search');
+
+    servicesConfig = {
+      moonshotSearch: {
+        baseUrl: 'https://override.example.test/search',
+        apiKey: 'override-key',
+      },
+    };
+    await svc.getWebSearchProvider('registry-kimi/k3')!.search('q3');
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('https://override.example.test/search');
+  });
+
+  it('honors defaultProvider fallback and providerId precedence over provider', async () => {
+    defaultModel = 'default-k3';
+    defaultProvider = 'fallback-provider';
+    providers = {
+      'fallback-provider': {
+        type: 'kimi',
+        baseUrl: 'https://fallback.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://fallback.example.test/v1/search',
+      },
+      'primary-provider': {
+        type: 'kimi',
+        baseUrl: 'https://primary.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://primary.example.test/v1/search',
+      },
+    };
+    models = {
+      'default-k3': { model: 'k3', maxContextSize: 131072 },
+      'dual-k3': {
+        providerId: 'primary-provider',
+        provider: 'fallback-provider',
+        model: 'k3',
+        maxContextSize: 131072,
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({ search_results: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const svc = createService();
+    expect(svc.hasWebSearchProvider()).toBe(true);
+    await svc.getWebSearchProvider()!.search('q1');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://fallback.example.test/v1/search');
+
+    await svc.getWebSearchProvider('dual-k3')!.search('q2');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://primary.example.test/v1/search');
   });
 });
 
@@ -1613,15 +1754,13 @@ describe('AuthSummaryService', () => {
     reload = vi.fn().mockResolvedValue(undefined);
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
-          get: ((name: string) => providers[name]) as IProviderService['get'],
-          list: (() => providers) as IProviderService['list'],
-          getDefaultProvider: (() => defaultProvider) as IProviderService['getDefaultProvider'],
-        });
-        reg.definePartialInstance(IModelService, {
-          get: ((id: string) => models[id]) as IModelService['get'],
-          list: (() => models) as IModelService['list'],
-          getDefaultModel: (() => defaultModel) as IModelService['getDefaultModel'],
+        reg.definePartialInstance(IProviderCatalogService, {
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          listProviderConfigs: (() => providers) as IProviderCatalogService['listProviderConfigs'],
+          getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
+          getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+          listModelRecords: (() => models) as IProviderCatalogService['listModelRecords'],
+          getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => {
@@ -1740,8 +1879,31 @@ describe('AuthSummaryService', () => {
     });
   });
 
-  it('ensureReady accepts provider api keys', async () => {
+  it('ensureReady accepts provider api keys and ambient AWS credentials', async () => {
+    providers['bedrock-main'] = { type: 'bedrock', env: { AWS_REGION: 'us-east-1' } };
+    models['bedrock'] = {
+      provider: 'bedrock-main',
+      model: 'global.moonshotai.kimi-k3.1',
+      maxContextSize: 128000,
+    };
     await expect(createSummary().ensureReady('openai')).resolves.toBeUndefined();
+    await expect(createSummary().ensureReady('bedrock')).resolves.toBeUndefined();
+    expect(getCachedAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('ensureReady accepts Vertex AI ADC without an API key', async () => {
+    providers['vertex-main'] = {
+      type: 'vertexai',
+      env: { GOOGLE_CLOUD_PROJECT: 'test-project', GOOGLE_CLOUD_LOCATION: 'global' },
+    };
+    models['vertex'] = {
+      provider: 'vertex-main',
+      model: 'gemini-test',
+      protocol: 'google-genai',
+      maxContextSize: 128000,
+    };
+
+    await expect(createSummary().ensureReady('vertex')).resolves.toBeUndefined();
     expect(getCachedAccessToken).not.toHaveBeenCalled();
   });
 

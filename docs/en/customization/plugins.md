@@ -11,11 +11,14 @@ Run `/plugins` in the TUI to open the plugin manager. It is a single panel with 
 - **Curated**: Third-party plugins from Kimi partners in the default marketplace
 - **Custom**: Install from a URL
 
+The panel keeps its dimensions while you scroll or switch tabs. Use `↑` / `↓` to move through long catalogs one plugin at a time. Marketplace entries show up to three lines of description and omit the ID, category, and keyword metadata row.
+
 Common keys:
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
 | `M` | Manage MCP servers for the selected plugin (Installed tab) |
@@ -74,6 +77,10 @@ Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, o
   ]
 }
 ```
+
+Marketplace entries can also declare `clients` (`desktop`, `cli`, or both) and `platforms` (`macos`, `windows`, `linux`, or `cloud`). `clients` selects the product host, while `platforms` selects the server operating system; both constraints must match. If `clients` is omitted, the entry is available to both hosts. Web and Remote Control follow the host of the connected server, not the browser's operating system.
+
+Installations remain shared under `$KIMI_CODE_HOME`. An entry hidden on one host is also excluded from that host's installed list and runtime capabilities. The last successful availability configuration is cached in `$KIMI_CODE_HOME/plugins/availability.json`; after the catalog changes, a successful refresh hides or restores the existing installation without reinstalling or deleting its files.
 
 ## Official Plugins
 

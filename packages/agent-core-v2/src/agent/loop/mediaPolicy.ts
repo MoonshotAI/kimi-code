@@ -1,17 +1,9 @@
-import {
-  countMediaParts,
-  createMediaDegradeRecovery,
-  forkMediaRecovery,
-  type MediaReplacement,
-} from '#human/llm/builtin/policy/media-degrade';
-import type { Message, ToolMessage, UserMessage } from '#human/llm/message';
-import type { LlmRecovery, LlmRecoveryLedger } from '#human/llm/policy/recovery';
-import type { LlmResolver } from '#human/llm/policy/resolver';
-import { mediaUrlOf } from '#human/llm/protocol/kit/media';
-import type { Model } from '#/llm-adapter/model/catalog';
-import type { InitializedLlmRequester } from '#/llm-adapter/model/generate';
+import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import type { Message, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
+import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { buildMediaPathTag, matchMediaPathTags, mediaKindOfPart, type MediaPathTag } from '#/agent/media/mediaRef';
+import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 
 function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {
@@ -46,96 +38,98 @@ function hideReadMediaFile(messages: readonly Message[]): readonly Message[] {
     const tag = mediaTagOf(message);
     if (tag !== undefined) mediaTags.set(message.toolCallId, tag);
   }
-  const out: Message[] = [];
-  for (const message of messages) {
+  return messages.flatMap((message): Message | Message[] => {
     if (message.role === 'tool') {
-      if (!readMediaCallIds.has(message.toolCallId)) {
-        out.push(message);
-        continue;
-      }
+      if (!readMediaCallIds.has(message.toolCallId)) return message;
       const tag = mediaTags.get(message.toolCallId);
-      if (tag !== undefined) out.push(omittedReadMediaResult(tag));
-      continue;
+      return tag === undefined ? [] : omittedReadMediaResult(tag);
     }
-    if (message.role !== 'assistant') {
-      out.push(message);
-      continue;
-    }
+    if (message.role !== 'assistant') return message;
     const toolCalls = message.toolCalls.filter((call) => call.name !== READ_MEDIA_FILE_TOOL_NAME);
-    if (toolCalls.length === message.toolCalls.length) {
-      out.push(message);
-      continue;
-    }
-    if (toolCalls.length > 0 || message.content.length > 0) out.push({ ...message, toolCalls });
+    if (toolCalls.length === message.toolCalls.length) return message;
+    if (toolCalls.length > 0 || message.content.length > 0) return { ...message, toolCalls };
+    return [];
+  });
+}
+
+export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
+  return policy.addResolver({
+    id: 'agent-media-tools',
+    recoveryRequest: 'resolved',
+    resolve: async (current) => {
+      const capability = current.model.spec.capability;
+      if (capability?.image_in === true || capability?.video_in === true) {
+        return current;
+      }
+      const messages = hideReadMediaFile(current.content.messages);
+      return {
+        ...current,
+        profile:
+          current.profile === undefined
+            ? undefined
+            : {
+                ...current.profile,
+                tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
+              },
+        content: { ...current.content, messages },
+      };
+    },
+  });
+}
+
+const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
+
+function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
+  if (error.kind !== 'status' || error.statusCode !== 400) return false;
+  if (/failed to validate image_url content:\s*blob ID \S+ does not exist\b/i.test(error.message)) {
+    return true;
   }
-  return out;
+  if (error.message.trim() !== 'Invalid request Error') return false;
+  if (typeof rawError !== 'object' || rawError === null) return false;
+  const body = (rawError as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) return false;
+  const { type, error: nested } = body as { type?: unknown; error?: { type?: unknown } };
+  return (nested?.type ?? type) === 'invalid_request_error';
 }
 
-export interface AgentMediaPolicy {
-  readonly toolResolver: LlmResolver;
-  readonly resolver: LlmResolver;
-  readonly recovery: LlmRecovery;
-  readonly refreshRecovery: (
-    ledger: LlmRecoveryLedger,
-    messages: readonly Message[],
-  ) => Promise<LlmRecoveryLedger>;
-}
-
-export type AgentMediaPolicyFactory = (
-  model: Model,
-  request: InitializedLlmRequester,
-) => AgentMediaPolicy;
-
-export function createAgentMediaPolicy(
+export function registerAgentMediaPolicy(
+  policy: PolicyRegistry,
   service: IAgentMediaResolverService,
-  model: Model,
-  request: InitializedLlmRequester,
-): AgentMediaPolicy {
-  let mediaPaths: ReadonlyMap<string, string> = new Map();
-  const replacement: MediaReplacement = (part) => {
-    const path = mediaPaths.get(mediaUrlOf(part));
-    if (path === undefined) return undefined;
-    const kind = mediaKindOfPart(part);
-    if (kind === undefined) return undefined;
-    return { type: 'text', text: buildMediaPathTag(kind, path) };
-  };
-  return {
-    toolResolver: {
-      id: 'agent-media-tools',
-      recoveryRequest: 'resolved',
-      resolve: async (current) => {
-        if (model.capabilities.image_in || model.capabilities.video_in) return current;
-        const messages = hideReadMediaFile(current.content.messages);
-        return {
-          ...current,
-          profile:
-            current.profile === undefined
-              ? undefined
-              : {
-                  ...current.profile,
-                  tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
-                },
-          content: { ...current.content, messages },
-        };
-      },
+): () => void {
+  const degradeRecovery = createMediaDegradeRecovery();
+  const checkedUploadRuns = new WeakSet<AbortSignal>();
+  const removeResolver = policy.addResolver({
+    id: 'agent-media',
+    resolve: async (current, control) => {
+      const messages = await service.resolve(
+        current.content.messages,
+        current,
+        control.signal,
+      );
+      return messages === current.content.messages
+        ? current
+        : { ...current, content: { ...current.content, messages } };
     },
-    resolver: {
-      id: 'agent-media',
-      resolve: async (current, control) => {
-        mediaPaths =
-          countMediaParts(current.content.messages) === 0
-            ? new Map()
-            : await service.displayPaths(current.content.messages);
-        const messages = await service.resolve(current.content.messages, model, request, control.signal);
-        return messages === current.content.messages
-          ? current
-          : { ...current, content: { ...current.content, messages } };
-      },
+  });
+  const removeRecovery = policy.addRecovery({
+    propose: async (ctx) => {
+      const alreadyChecked = ctx.signal !== undefined && checkedUploadRuns.has(ctx.signal);
+      if (
+        !alreadyChecked &&
+        !ctx.appliedRecoveries.some(({ strategy }) => strategy === MEDIA_UPLOAD_FAILED) &&
+        ctx.resolvedRequest !== undefined &&
+        isUploadedMediaRequestError(ctx.error, ctx.rawError)
+      ) {
+        if (ctx.signal !== undefined) checkedUploadRuns.add(ctx.signal);
+        if (await service.recoverFailedUploads(ctx.resolvedRequest.content.messages, ctx.resolvedRequest, ctx.signal)) {
+          return { strategy: MEDIA_UPLOAD_FAILED, action: 'retry' };
+        }
+      }
+      return degradeRecovery.propose(ctx);
     },
-    recovery: createMediaDegradeRecovery(replacement),
-    refreshRecovery: async (ledger, messages) => {
-      mediaPaths = await service.displayPaths(messages);
-      return forkMediaRecovery(ledger, replacement);
-    },
+  });
+  return () => {
+    removeResolver();
+    removeRecovery();
   };
 }

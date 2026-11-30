@@ -54,6 +54,7 @@ async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
     firstStepOfTurn: true,
     signal: new AbortController().signal,
   });
+  ctx.get(IAgentLoopService).flushReminders();
 }
 
 describe('AgentPluginService plugin session-start wiring', () => {
@@ -148,6 +149,9 @@ describe('AgentPluginService plugin session-start wiring', () => {
       { replace: true },
     );
     await plugins.refreshSessionStart();
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    await runInjectionBoundary(ctx);
 
     const messages = findPluginSessionStartEventMessages(ctx);
     expect(messages).toHaveLength(2);
@@ -310,6 +314,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second prompt' }] });
     await ctx.untilTurnEnd();
 
+    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.undoHistory(1);
     ctx.mockNextResponse({ type: 'text', text: 'third answer' });
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'third prompt' }] });
@@ -356,6 +361,8 @@ describe('AgentPluginService plugin-change reminder', () => {
       errors: [],
       mutation: { kind: 'enable', id: 'demo' },
     });
+    await ctx.restorePersisted();
+    ctx.get(IAgentLoopService).flushReminders();
 
     const messages = findPluginChangeMessages(ctx);
     expect(messages).toHaveLength(1);
@@ -471,6 +478,8 @@ describe('AgentPluginService plugin-change reminder', () => {
     sinkChange.fire('plugin');
     sinkChange.fire('plugin');
     await new Promise((resolve) => setTimeout(resolve, 0));
+    await ctx.restorePersisted();
+    ctx.get(IAgentLoopService).flushReminders();
 
     expect(findPluginChangeMessages(ctx)).toHaveLength(2);
     expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);

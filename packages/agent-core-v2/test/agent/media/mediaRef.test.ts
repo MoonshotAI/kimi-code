@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import {
   AUDIO_MIME_BY_SUFFIX,
   IMAGE_MIME_BY_SUFFIX,
@@ -150,6 +150,22 @@ describe('media path tags', () => {
   it('ignores lookalikes without a path attribute', () => {
     expect(matchMediaPathTags('<image src="/a.png">')).toEqual([]);
     expect(matchMediaPathTags('path="/a.png"')).toEqual([]);
+  });
+
+  it('builds open labels and closed name and path tags', async () => {
+    const { buildMediaOpenTag, buildMediaTag } = await import('#/agent/media/mediaRef');
+    expect(buildMediaTag('image', {})).toBeUndefined();
+    expect(buildMediaOpenTag('image', { name: 'paste-1.png' })).toBe('<image name="paste-1.png">');
+    expect(buildMediaOpenTag('image', { path: '/s/media/f_1.png' })).toBe('<image path="/s/media/f_1.png">');
+    expect(buildMediaOpenTag('image', { name: 'a & "b".png', path: '/s/media/f_1.png' })).toBe(
+      '<image name="a &amp; &quot;b&quot;.png" path="/s/media/f_1.png">',
+    );
+    expect(buildMediaTag('video', { name: 'clip.mp4' })).toBe('<video name="clip.mp4"></video>');
+    const namedTag = buildMediaTag('image', { name: 'shot.png', path: '/s/media/f_1.png' })!;
+    expect(namedTag).toBe('<image name="shot.png" path="/s/media/f_1.png"></image>');
+    expect(matchMediaPathTags(namedTag)).toEqual([
+      { kind: 'image', path: '/s/media/f_1.png', index: 0, text: namedTag },
+    ]);
   });
 });
 

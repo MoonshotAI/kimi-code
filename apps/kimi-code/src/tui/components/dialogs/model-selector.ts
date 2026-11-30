@@ -1,17 +1,32 @@
 import { effectiveModelAlias, type ModelAlias, type ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
   type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '#/constant/app';
+import {
+  DockSection,
+  finishDialogLines,
+  type DockLayout,
+  type DockPart,
+} from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import {
+  focusOnUnfocusedMouse,
+  handleSearchableListMouse,
+  handleSearchableListWheel,
+  handleSegmentedMouse,
+  type MouseColRegion,
+  type MouseRowRegion,
+} from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
 import type { ChoiceOption } from './choice-picker';
@@ -21,19 +36,13 @@ type ThinkingAvailability = 'toggle' | 'always-on' | 'unsupported';
 interface ModelChoice {
   readonly alias: string;
   readonly model: ModelAlias;
-  /** Model display name (left column). */
   readonly name: string;
-  /** Provider display name (right column). */
   readonly provider: string;
-  /** Combined text the fuzzy filter matches against (name + provider). */
   readonly label: string;
 }
 
 export interface ModelSelection {
   readonly alias: string;
-  /** Chosen thinking effort: 'off', or a concrete effort such as 'low' /
-   * 'high' / 'max'. Boolean 'on' is normalized to the model's default effort
-   * before the selection is committed (see commitEffort). */
   readonly thinking: ThinkingEffort;
 }
 
@@ -42,7 +51,11 @@ export function modelDisplayName(alias: string, model: ModelAlias | undefined): 
   return effective?.displayName ?? effective?.model ?? alias;
 }
 
-export function providerDisplayName(provider: string): string {
+export type ProviderNames = Readonly<Record<string, { readonly displayName?: string }>>;
+
+export function providerDisplayName(provider: string, providers?: ProviderNames): string {
+  const displayName = providers?.[provider]?.displayName;
+  if (displayName !== undefined && displayName !== '') return displayName;
   if (provider === DEFAULT_OAUTH_PROVIDER_NAME) return PRODUCT_NAME;
   if (provider.startsWith('managed:')) return provider.slice('managed:'.length);
   return provider;
@@ -50,52 +63,42 @@ export function providerDisplayName(provider: string): string {
 
 export function createModelChoiceOptions(
   models: Record<string, ModelAlias>,
+  providers?: ProviderNames,
 ): readonly ChoiceOption[] {
   return Object.entries(models).map(([alias, cfg]) => {
     const effective = effectiveModelAlias(cfg);
     return {
       value: alias,
-      label: `${modelDisplayName(alias, effective)} (${providerDisplayName(effective.provider)})`,
+      label: `${modelDisplayName(alias, effective)} (${providerDisplayName(effective.provider, providers)})`,
     };
   });
 }
 
 export interface ModelSelectorOptions {
   readonly models: Record<string, ModelAlias>;
+  readonly providers?: ProviderNames;
   readonly currentValue: string;
   readonly selectedValue?: string;
-  /** Live thinking effort of the currently active model (e.g. 'off', 'on',
-   * 'high'). Used to highlight the active segment for the current model. */
   readonly currentThinkingEffort: ThinkingEffort;
-  /** Overrides the default ' Select a model' title line. */
   readonly title?: string;
-  /** When true, typed characters filter the list (fuzzy) and a search line is shown. */
   readonly searchable?: boolean;
-  /** Items per page. Lists longer than this paginate (PgUp/PgDn). */
   readonly pageSize?: number;
-  /** When true, the hint line mentions the Tab provider switch — set by
-   * TabbedModelSelectorComponent so the inner list advertises the tab keys. */
+  readonly layout?: DockLayout;
+  readonly minBodyRows?: number;
   readonly providerSwitchHint?: boolean;
-  /** When set, rendered as warning-colored lines directly below the key-hint
-   * line; wraps instead of truncating when it exceeds the width (e.g. the
-   * mid-conversation switch cost notice). */
   readonly warning?: string;
-  /** Set to false to hide the Thinking footer and disable ←/→ effort
-   * switching — for pickers whose selection carries no thinking level. */
   readonly thinkingControl?: boolean;
   readonly effortDescriptions?: Readonly<Record<string, string>>;
   readonly onSelect: (selection: ModelSelection) => void;
-  /** When provided, Alt+S invokes this instead of onSelect — used to apply the
-   * choice to the current session only, without persisting it as the default. */
   readonly onSessionOnlySelect?: (selection: ModelSelection) => void;
   readonly onCancel: () => void;
 }
 
-function createModelChoices(models: Record<string, ModelAlias>): readonly ModelChoice[] {
+function createModelChoices(models: Record<string, ModelAlias>, providers?: ProviderNames): readonly ModelChoice[] {
   return Object.entries(models).map(([alias, cfg]) => {
     const effective = effectiveModelAlias(cfg);
     const name = modelDisplayName(alias, effective);
-    const provider = providerDisplayName(effective.provider);
+    const provider = providerDisplayName(effective.provider, providers);
     return { alias, model: effective, name, provider, label: `${name} (${provider})` };
   });
 }
@@ -111,12 +114,6 @@ export function effortsOf(model: ModelAlias): readonly string[] {
   return model.supportEfforts ?? [];
 }
 
-/**
- * Ordered list of selectable thinking efforts for a model. Effort-capable models
- * expose their declared efforts (with an 'off' entry when the model is not
- * always-on); legacy boolean models expose 'on'/'off'; single-segment lists
- * mean the control is effectively locked.
- */
 export function segmentsFor(model: ModelAlias): readonly string[] {
   const efforts = effortsOf(model);
   const availability = thinkingAvailability(model);
@@ -133,11 +130,6 @@ export function effortLabel(effort: string): string {
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
-/**
- * Default thinking effort for a model: declared `default_effort`, else the
- * middle `support_efforts` entry, else `'on'` for boolean models, `'off'` when
- * thinking is unsupported.
- */
 export function defaultThinkingEffortFor(model: ModelAlias): ThinkingEffort {
   if (thinkingAvailability(model) === 'unsupported') return 'off';
   const efforts = effortsOf(model);
@@ -147,60 +139,56 @@ export function defaultThinkingEffortFor(model: ModelAlias): ThinkingEffort {
   return 'on';
 }
 
-/**
- * Normalize a draft effort before committing a selection. A boolean `'on'`
- * never leaks past the UI boundary — it becomes the model's default effort
- * (a concrete effort for effort-capable models, `'on'` only for genuine
- * boolean models).
- */
 function commitEffort(choice: ModelChoice, draft: ThinkingEffort): ThinkingEffort {
   if (draft === 'on') return defaultThinkingEffortFor(choice.model);
   return draft;
 }
 
-/**
- * Flat, searchable single-list model picker.
- *
- * One navigation axis: ↑/↓ move the cursor (PgUp/PgDn page), typing fuzzy-filters
- * across every provider (provider name included), and ←/→ toggle the thinking
- * draft for models that support it. There are no provider tabs — filtering by
- * typing a provider name replaces them. See .agents/skills/write-tui/DESIGN.md.
- */
-export class ModelSelectorComponent extends Container implements Focusable {
+export class ModelSelectorComponent extends DockSection implements Focusable {
   focused = false;
   private readonly opts: ModelSelectorOptions;
   private readonly list: SearchableList<ModelChoice>;
-  /** Per-model thinking-effort override set by ←/→; absent → the default. */
   private readonly thinkingOverrides = new Map<string, string>();
+  private readonly minBodyRows: number;
+  private readonly shownAt = Date.now();
+  private choiceRegions: readonly MouseRowRegion[] = [];
+  private thinkingRow = -1;
+  private thinkingRegions: readonly MouseColRegion[] = [];
 
   constructor(opts: ModelSelectorOptions) {
-    super();
+    super(opts.layout);
     this.opts = opts;
-    const choices = createModelChoices(opts.models);
+    const choices = createModelChoices(opts.models, opts.providers);
+    this.minBodyRows =
+      opts.minBodyRows ??
+      (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, choices.length) : 0);
     const selectedValue = opts.selectedValue ?? opts.currentValue;
     const selectedIdx = choices.findIndex((choice) => choice.alias === selectedValue);
+    const initialIndex = Math.max(selectedIdx, 0);
     this.list = new SearchableList({
       items: choices,
       toSearchText: (choice) => choice.label,
       pageSize: opts.pageSize,
-      initialIndex: Math.max(selectedIdx, 0),
+      initialIndex,
       searchable: opts.searchable === true,
     });
+    this.ensureBodyVisible(initialIndex, initialIndex + 1);
   }
 
-  /**
-   * Thinking effort for a model: an explicit ←/→ override when set, otherwise
-   * the live effort for the active model, otherwise the model's default effort
-   * (effort-capable) or 'on' (other thinking-capable models).
-   */
+  selectedRowIndex(): number {
+    return this.list.view().selectedIndex;
+  }
+
+  hasSearchQuery(): boolean {
+    return this.opts.searchable === true && this.list.view().query.length > 0;
+  }
+
   private draftFor(choice: ModelChoice): string {
     const override = this.thinkingOverrides.get(choice.alias);
     if (override !== undefined) return override;
     if (choice.alias === this.opts.currentValue) return this.opts.currentThinkingEffort;
     const efforts = effortsOf(choice.model);
     if (efforts.length > 0) {
-      // A model with support_efforts but no default_effort defaults to the
-      // middle entry of its supported efforts.
       const def = choice.model.defaultEffort ?? efforts[Math.floor(efforts.length / 2)];
       if (def !== undefined && efforts.includes(def)) return def;
       return efforts[0]!;
@@ -208,8 +196,6 @@ export class ModelSelectorComponent extends Container implements Focusable {
     return thinkingAvailability(choice.model) !== 'unsupported' ? 'on' : 'off';
   }
 
-  /** Draft coerced onto the model's segment list so rendering/selection never
-   * reference a effort the model cannot actually select. */
   private effectiveEffort(choice: ModelChoice): string {
     const draft = this.draftFor(choice);
     const segments = segmentsFor(choice.model);
@@ -218,17 +204,21 @@ export class ModelSelectorComponent extends Container implements Focusable {
 
   handleInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
-      if (this.list.clearQuery()) return;
+      if (this.list.clearQuery()) {
+        const idx = this.selectedRowIndex();
+        this.ensureBodyVisible(idx, idx + 1);
+        return;
+      }
       this.opts.onCancel();
       return;
     }
 
-    // ↑/↓, PgUp/PgDn, and — when searchable — typing + Backspace.
     if (this.list.handleKey(data)) {
+      const idx = this.selectedRowIndex();
+      this.ensureBodyVisible(idx, idx + 1);
       return;
     }
 
-    // Left/Right move the active thinking effort within the model's segments.
     if (
       this.opts.thinkingControl !== false &&
       (matchesKey(data, Key.left) || matchesKey(data, Key.right))
@@ -239,8 +229,6 @@ export class ModelSelectorComponent extends Container implements Focusable {
         if (segments.length > 1) {
           const current = this.effectiveEffort(selected);
           const idx = segments.indexOf(current);
-          // The two-segment case is the legacy boolean On/Off control: both
-          // arrows flip it. With more segments (efforts), ←/→ step.
           let next: number;
           if (segments.length === 2) {
             next = idx === 0 ? 1 : 0;
@@ -259,35 +247,105 @@ export class ModelSelectorComponent extends Container implements Focusable {
     if (matchesKey(data, Key.enter)) {
       const selected = this.selectedChoice();
       if (selected === undefined) return;
-      this.opts.onSelect({
-        alias: selected.alias,
-        thinking: commitEffort(selected, this.effectiveEffort(selected)),
-      });
+      this.commitChoice(selected, false);
       return;
     }
 
     if (matchesKey(data, Key.alt('s')) && this.opts.onSessionOnlySelect !== undefined) {
       const selected = this.selectedChoice();
       if (selected === undefined) return;
-      this.opts.onSessionOnlySelect({
-        alias: selected.alias,
-        thinking: commitEffort(selected, this.effectiveEffort(selected)),
-      });
+      this.commitChoice(selected, true);
     }
   }
 
-  override render(width: number): string[] {
+  protected override handlePartMouse(
+    part: DockPart,
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (this.layout === undefined && event.type === 'wheel') {
+      return this.handleWheelPaging(event);
+    }
+    if (part === 'body') {
+      return this.handleBodyMouse(event, this.focused, this.shownAt);
+    }
+    if (part === 'foot') {
+      return this.handleFootMouse(event, this.focused, this.shownAt);
+    }
+    return undefined;
+  }
+
+  handleWheelPaging(event: TuiMouseEvent): TuiMouseEventResult {
+    return handleSearchableListWheel(this.list, event);
+  }
+
+  handleBodyMouse(
+    event: TuiMouseEvent,
+    focused: boolean,
+    shownAt: number,
+  ): TuiMouseEventResult | undefined {
+    return handleSearchableListMouse(this.list, {
+      event,
+      focused,
+      shownAt,
+      regions: this.choiceRegions,
+      activate: (choice, clickEvent) => {
+        this.commitChoice(choice, clickEvent.alt);
+      },
+    });
+  }
+
+  handleFootMouse(
+    event: TuiMouseEvent,
+    focused: boolean,
+    shownAt: number,
+  ): TuiMouseEventResult | undefined {
+    if (this.opts.thinkingControl === false || this.thinkingRegions.length === 0) {
+      return undefined;
+    }
+    const selected = this.selectedChoice();
+    if (selected === undefined) return undefined;
+    const segments = segmentsFor(selected.model);
+    if (segments.length <= 1) return undefined;
+
+    return handleSegmentedMouse({
+      event,
+      focused,
+      shownAt,
+      row: this.thinkingRow,
+      regions: this.thinkingRegions,
+      select: (index) => {
+        const target = segments[index];
+        if (target === undefined) return false;
+        const previous = this.effectiveEffort(selected);
+        if (previous === target) return false;
+        this.thinkingOverrides.set(selected.alias, target);
+        return true;
+      },
+    });
+  }
+
+  protected renderPart(part: DockPart, width: number): string[] {
+    const unpaged = this.layout !== undefined;
+    switch (part) {
+      case 'head':
+        return this.renderHeadLines(width);
+      case 'body':
+        return this.renderBodyLines(width, unpaged);
+      case 'foot':
+        return this.renderFootLines(width, unpaged);
+    }
+  }
+
+  renderHeadLines(width: number, extraBelowHeader?: readonly string[]): string[] {
     const searchable = this.opts.searchable === true;
     const view = this.list.view();
-    const totalCount = Object.keys(this.opts.models).length;
 
     const titleSuffix =
       searchable && view.query.length === 0
         ? currentTheme.fg('textMuted', '  (type to search)')
         : '';
 
-    // "type to search" already lives in the title suffix, so the hint only
-    // surfaces the backspace shortcut once a query is active.
     const hintParts: string[] = [];
     if (this.opts.providerSwitchHint) hintParts.push('Tab toggle provider');
     hintParts.push('↑↓ navigate');
@@ -307,49 +365,78 @@ export class ModelSelectorComponent extends Container implements Focusable {
       }
     }
     lines.push('');
-
+    if (extraBelowHeader !== undefined) {
+      lines.push(...extraBelowHeader);
+    }
     if (searchable && view.query.length > 0) {
       lines.push(currentTheme.fg('primary', ' Search: ') + currentTheme.fg('text', view.query));
     }
+    return finishDialogLines(lines, width, this.focused);
+  }
 
+  renderBodyLines(width: number, unpaged: boolean): string[] {
+    const view = this.list.view();
     if (view.items.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '   No matches'));
-    } else {
-      // Column width for model names so the provider column lines up. Capped so
-      // the provider + "← current" marker still fit on normal terminal widths.
-      const nameCap = Math.max(8, Math.floor(width * 0.5));
-      let nameWidth = 0;
-      for (let i = view.page.start; i < view.page.end; i++) {
-        const choice = view.items[i];
-        if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+      this.choiceRegions = [];
+      const emptyLines = [currentTheme.fg('textMuted', '   No matches')];
+      if (unpaged) {
+        while (emptyLines.length < this.minBodyRows) emptyLines.push('');
       }
-      nameWidth = Math.min(nameWidth, nameCap);
-
-      for (let i = view.page.start; i < view.page.end; i++) {
-        const choice = view.items[i];
-        if (choice === undefined) continue;
-        const isSelected = i === view.selectedIndex;
-        const isCurrent = choice.alias === this.opts.currentValue;
-        const pointer = isSelected ? SELECT_POINTER : ' ';
-        const truncatedName = truncateToWidth(choice.name, nameWidth, '…');
-        const namePad = ' '.repeat(Math.max(0, nameWidth - visibleWidth(truncatedName)));
-        let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
-        line += (isSelected ? currentTheme.boldFg('primary', truncatedName) : currentTheme.fg('text', truncatedName)) + namePad;
-        line += '  ' + currentTheme.fg('textMuted', choice.provider);
-        if (isCurrent) {
-          line += ' ' + currentTheme.fg('success', CURRENT_MARK);
-        }
-        lines.push(line);
-      }
+      return finishDialogLines(emptyLines, width, this.focused);
     }
 
-    // Scroll / match indicator.
+    const start = unpaged ? 0 : view.page.start;
+    const end = unpaged ? view.items.length : view.page.end;
+
+    const nameCap = Math.max(8, Math.floor(width * 0.5));
+    let nameWidth = 0;
+    for (let i = start; i < end; i++) {
+      const choice = view.items[i];
+      if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+    }
+    nameWidth = Math.min(nameWidth, nameCap);
+
+    const lines: string[] = [];
+    const regions: MouseRowRegion[] = [];
+    for (let i = start; i < end; i++) {
+      const choice = view.items[i];
+      if (choice === undefined) continue;
+      const row = lines.length;
+      const isSelected = i === view.selectedIndex;
+      const isCurrent = choice.alias === this.opts.currentValue;
+      const pointer = isSelected ? SELECT_POINTER : ' ';
+      const truncatedName = truncateToWidth(choice.name, nameWidth, '…');
+      const namePad = ' '.repeat(Math.max(0, nameWidth - visibleWidth(truncatedName)));
+      let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
+      line +=
+        (isSelected
+          ? currentTheme.boldFg('primary', truncatedName)
+          : currentTheme.fg('text', truncatedName)) + namePad;
+      line += '  ' + currentTheme.fg('textMuted', choice.provider);
+      if (isCurrent) {
+        line += ' ' + currentTheme.fg('success', CURRENT_MARK);
+      }
+      lines.push(line);
+      regions.push({ start: row, end: lines.length, index: i });
+    }
+    this.choiceRegions = regions;
+    if (unpaged) {
+      while (lines.length < this.minBodyRows) lines.push('');
+    }
+    return finishDialogLines(lines, width, this.focused);
+  }
+
+  renderFootLines(width: number, unpaged: boolean): string[] {
+    const view = this.list.view();
+    const totalCount = Object.keys(this.opts.models).length;
+    const lines: string[] = [];
+
     if (view.query.length > 0) {
       lines.push('');
       lines.push(
         currentTheme.fg('textMuted', ` ${String(view.items.length)} / ${String(totalCount)}`),
       );
-    } else {
+    } else if (!unpaged) {
       const below = view.items.length - view.page.end;
       if (below > 0) {
         lines.push('');
@@ -363,46 +450,86 @@ export class ModelSelectorComponent extends Container implements Focusable {
       const canSwitch = segmentsFor(selected.model).length > 1;
       const thinkingHeader = canSwitch ? ' Thinking  (←→ to switch)' : ' Thinking';
       lines.push(currentTheme.fg('textMuted', thinkingHeader));
-      lines.push(this.renderThinkingControl(selected));
-      const description =
-        selected.model.provider === DEFAULT_OAUTH_PROVIDER_NAME
-          ? this.opts.effortDescriptions?.[this.effectiveEffort(selected)]
-          : undefined;
-      if (description !== undefined) lines.push(currentTheme.fg('textMuted', ` ${description}`));
+      const { line: controlLine, regions } = this.renderThinkingControl(selected);
+      this.thinkingRow = canSwitch ? lines.length : -1;
+      this.thinkingRegions = canSwitch ? regions : [];
+      lines.push(controlLine);
+      if (this.hasEffortDescriptions()) {
+        const description =
+          selected.model.provider === DEFAULT_OAUTH_PROVIDER_NAME
+            ? this.opts.effortDescriptions?.[this.effectiveEffort(selected)]
+            : undefined;
+        lines.push(
+          description !== undefined && description.length > 0
+            ? currentTheme.fg('textMuted', ` ${description}`)
+            : '',
+        );
+      }
       lines.push('');
+    } else {
+      this.thinkingRow = -1;
+      this.thinkingRegions = [];
     }
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-    return lines.map((line) => truncateToWidth(line, width));
+    return finishDialogLines(lines, width, this.focused);
+  }
+
+  private hasEffortDescriptions(): boolean {
+    return (
+      this.opts.effortDescriptions !== undefined &&
+      Object.keys(this.opts.effortDescriptions).length > 0
+    );
+  }
+
+  private commitChoice(choice: ModelChoice, sessionOnly: boolean): void {
+    const payload: ModelSelection = {
+      alias: choice.alias,
+      thinking: commitEffort(choice, this.effectiveEffort(choice)),
+    };
+    if (sessionOnly && this.opts.onSessionOnlySelect !== undefined) {
+      this.opts.onSessionOnlySelect(payload);
+      return;
+    }
+    this.opts.onSelect(payload);
   }
 
   private selectedChoice(): ModelChoice | undefined {
     return this.list.selected();
   }
 
-  private renderThinkingControl(choice: ModelChoice): string {
+  private renderThinkingControl(choice: ModelChoice): {
+    readonly line: string;
+    readonly regions: readonly MouseColRegion[];
+  } {
     const segment = (label: string, active: boolean): string =>
       active
         ? currentTheme.boldFg('primary', `[ ${label} ]`)
         : currentTheme.fg('text', `  ${label}  `);
-    // The whole segment is muted, suffix included, so the disabled side reads
-    // as a single greyed-out control rather than a selectable option.
     const unavailable = (label: string): string =>
       currentTheme.fg('textMuted', `  ${label} (Unsupported)  `);
 
-    // Non-effort always-on / unsupported models keep the original On/Off layout
-    // so the control never shifts while moving across legacy models.
     const efforts = effortsOf(choice.model);
     const availability = thinkingAvailability(choice.model);
     if (efforts.length === 0 && availability === 'always-on') {
-      return `  ${segment('On', true)} ${unavailable('Off')}`;
+      return { line: `  ${segment('On', true)} ${unavailable('Off')}`, regions: [] };
     }
     if (efforts.length === 0 && availability === 'unsupported') {
-      return `  ${unavailable('On')} ${segment('Off', true)}`;
+      return { line: `  ${unavailable('On')} ${segment('Off', true)}`, regions: [] };
     }
 
     const segments = segmentsFor(choice.model);
     const active = this.effectiveEffort(choice);
-    const rendered = segments.map((effort) => segment(effortLabel(effort), effort === active));
-    return `  ${rendered.join('  ')}`;
+    const regions: MouseColRegion[] = [];
+    let col = 2;
+    const rendered = segments.map((effort, index) => {
+      const label = effortLabel(effort);
+      const isActive = effort === active;
+      const rawText = isActive ? `[ ${label} ]` : `  ${label}  `;
+      const segWidth = visibleWidth(rawText);
+      regions.push({ start: col, end: col + segWidth, index });
+      col += segWidth + 2;
+      return segment(label, isActive);
+    });
+    return { line: `  ${rendered.join('  ')}`, regions };
   }
 }

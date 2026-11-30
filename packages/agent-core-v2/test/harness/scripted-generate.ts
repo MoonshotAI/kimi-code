@@ -1,58 +1,60 @@
-import { performance, type EventLoopUtilization } from 'node:perf_hooks';
-
-import { type FinishReason } from '#human/llm-requester/finish-reason';
-import type { ThinkingRequestOptions } from '#human/llm-requester/thinking';
 import {
   isContentPart,
   isToolCall,
   isToolCallPart,
+  type AssistantMessage,
+  type Message,
   type StreamedMessagePart,
-} from '#human/llm/message';
-import type {
-  ExtraParams,
-  LlmRequestConfig,
-  LlmRequestContent,
-  LlmRequestControl,
-  LlmRequester,
-} from '#human/llm-requester/requester';
-import type { AssistantMessage, Message, ToolDescription as Tool } from '#human/llm/message';
+} from '@moonshot-ai/core/llm/message';
+import { anthropicProtocol } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
+import { openAIResponsesProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
 import {
-  errorDiagnostics,
-  isAbortError,
-  isImageFormatError,
-  isRecoverableRequestStructureError,
-  llmMessageFromError,
-} from '#/llm-adapter/contract/errors';
-import { unwrapErrorCause } from '#/errors';
-import { estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
-import type { TokenUsage } from '#human/llm-requester/usage';
-import type {
-  InitializedLlmRequester,
-  ModelRequestEvent,
-  ModelRequestInput,
-  ModelRequestParams,
-  ModelRequestTiming,
-  SamplingOptions,
-} from '#/llm-adapter/model/generate';
-import type { Model } from '#/llm-adapter/model/catalog';
-import { translateProviderError } from '#/llm-adapter/protocol/errors';
-import { toLlmErrorMessage } from '#human/llm-requester/errors';
-import { resolveEndpoint } from '#human/llm/endpoint';
-import type { LlmRequestPart } from '#human/llm/requester';
-import { runLlmRequest } from '#human/llm/policy/policy';
-import type { LlmSettleControl } from '#human/llm/policy/settle';
+  kimiAnthropicProtocol,
+  kimiResponsesProtocol,
+} from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
+import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
+import { googleGenAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
+import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import {
   contentsOf,
   createRequester,
-  mergeFields,
   requesterContents,
-} from '#human/llm/requester';
-import type { FinishInfo, LlmOutcome, LlmTiming } from '#human/llm/response';
-import { createMessageAccumulator } from '#human/llm/message';
-import { mergeUsagePatch } from '#human/llm-requester/usage';
-import { emptyResponseError } from '#human/llm-requester/empty-response';
-import { NO_FINISH } from '#human/llm-requester/finish-reason';
-import { UNKNOWN_CAPABILITY } from '#/llm-adapter/contract/capability';
+  type InitializedLlmRequester,
+  type LlmRequestPart,
+} from '@moonshot-ai/core/llm/requester';
+import type { FinishReason } from '@moonshot-ai/core/llm/response';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  call,
+  createFakeModel,
+  disconnect,
+  finishWith,
+  held,
+  httpError,
+  networkError,
+  reply,
+  say,
+  streamError,
+  think,
+  thinkSigned,
+  unitsOf,
+  withResponseId,
+  withUsage,
+  type CacheBreakOptions,
+  type FakeModel,
+  type Hold,
+  type PromptCacheEntry,
+  type HttpErrorOptions,
+  type Lane,
+  type ReplyStep,
+  type ScriptedStep,
+} from '@moonshot-ai/testkit/model';
+import { afterEach } from 'vitest';
+
+import { isError2 } from '#/_base/errors/errors';
+import { estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { errorFromLlmMessage, llmMessageFromError } from '#/provider-catalog/errors';
 
 import {
   generateInputSnapshot,
@@ -61,233 +63,228 @@ import {
   type GenerateCall,
 } from './snapshots';
 
-export interface LegacyGenerateResult {
-  readonly id: string | null;
-  readonly message: AssistantMessage;
-  readonly usage: TokenUsage | null;
-  readonly finishReason: FinishReason | null;
-  readonly rawFinishReason: string | null;
+export interface MockProviderHttpError {
+  readonly statusCode: number;
+  readonly message: string;
   readonly requestId?: string | null;
+  readonly traceId?: string | null;
+  readonly retryAfterMs?: number | null;
+  readonly code?: string;
 }
 
-export type LegacyGenerateFn = (
-  provider: { readonly name: string; readonly modelName: string },
-  systemPrompt: string,
-  tools: readonly Tool[],
-  history: Message[],
-  callbacks?: { onMessagePart?: (part: StreamedMessagePart) => void | Promise<void> },
-  options?: {
-    readonly signal?: AbortSignal;
-    readonly auth?: { readonly apiKey?: string };
-    readonly cacheKey?: string;
-    readonly sampling?: SamplingOptions;
-    readonly thinking?: ThinkingRequestOptions;
-    readonly maxCompletionTokens?: number;
-    readonly maxContextTokens?: number;
-    readonly usedContextTokens?: number;
-  },
-) => Promise<LegacyGenerateResult>;
-
-function samplingFromExtraParams(extra: ExtraParams | undefined): SamplingOptions | undefined {
-  if (extra === undefined) return undefined;
-  const temperature =
-    extra.openai?.temperature ??
-    extra.responses?.temperature ??
-    extra.anthropic?.temperature ??
-    extra.googleGenai?.temperature;
-  const topP =
-    extra.openai?.top_p ?? extra.responses?.top_p ?? extra.anthropic?.top_p ?? extra.googleGenai?.topP;
-  if (temperature === undefined && topP === undefined) return undefined;
-  return { temperature, topP };
+export interface MockProviderResponse {
+  readonly id?: string | null;
+  readonly message?: AssistantMessage;
+  readonly parts?: readonly StreamedMessagePart[];
+  readonly usage?: Partial<TokenUsage> | null;
+  readonly finishReason?: FinishReason | null;
+  readonly rawFinishReason?: string | null;
+  readonly requestId?: string | null;
+  readonly httpError?: MockProviderHttpError;
+  readonly error?: unknown;
+  readonly step?: ScriptedStep;
 }
 
-export function generateCallOf(config: LlmRequestConfig, content: LlmRequestContent): GenerateCall {
+export type MockProviderHandler = (
+  request: LlmRequest,
+  signal: AbortSignal,
+) => MockProviderResponse | Promise<MockProviderResponse>;
+
+export interface MockProviderOptions {
+  readonly checkMessages?: boolean;
+  readonly checkCalls?: boolean;
+  readonly checkPromptCache?: boolean;
+}
+
+interface PreparedAttempt {
+  readonly request: LlmRequest;
+  readonly signal?: AbortSignal;
+  readonly step?: ScriptedStep;
+  readonly fault?: unknown;
+}
+
+export interface MockProvider {
+  respond(request: LlmRequest, signal: AbortSignal): PreparedAttempt | Promise<PreparedAttempt>;
+  readonly fetch: typeof fetch;
+}
+
+export interface ScriptedMockProvider extends MockProvider {
+  hold(name: string): Hold;
+  expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
+  promptCache(): readonly PromptCacheEntry[];
+}
+
+const UNSCRIPTED = Symbol('unscripted');
+
+class ScriptTranslationError extends Error {}
+
+type ScriptedHandler = (
+  request: LlmRequest,
+  signal: AbortSignal,
+) => MockProviderResponse | typeof UNSCRIPTED | Promise<MockProviderResponse | typeof UNSCRIPTED>;
+
+type ScriptedCheck = () => readonly string[];
+
+const scriptedChecks = new Set<ScriptedCheck>();
+const retiredProblems: string[] = [];
+
+export function takeScriptedModelProblems(): string[] {
+  return [...retiredProblems.splice(0), ...[...scriptedChecks].flatMap((check) => check())];
+}
+
+function retireChecks(checks: readonly ScriptedCheck[]): void {
+  for (const check of checks) {
+    retiredProblems.push(...check());
+    scriptedChecks.delete(check);
+  }
+}
+
+afterEach(() => {
+  const problems = takeScriptedModelProblems();
+  if (problems.length > 0) {
+    throw new Error(`The scripted model found ${String(problems.length)} problem(s):\n- ${problems.join('\n- ')}`);
+  }
+});
+
+export function generateCallOf(request: LlmRequest): GenerateCall {
   return normalizeGenerateInput({
-    systemPrompt: config.systemPrompt ?? '',
-    tools: (config.tools ?? []).map(({ name, description, parameters }) => ({
+    systemPrompt: request.profile?.systemPrompt ?? '',
+    tools: (request.profile?.tools ?? []).filter((tool) => tool.deferred !== true).map(({ name, description, parameters }) => ({
       name,
       description,
       parameters,
     })),
-    history: structuredClone([...content.messages]),
+    history: structuredClone(
+      request.content.messages.map(({ attributes: _attributes, ...message }) => message),
+    ),
   });
 }
 
-export function requesterFromGenerateFn(fn: LegacyGenerateFn): LlmRequester {
-  return {
-    async generate(config, content, control) {
-      const emit = control.onEvent;
-      const parts: StreamedMessagePart[] = [];
-      let result: LegacyGenerateResult;
-      try {
-        result = await fn(
-          { name: config.model.provider, modelName: config.model.model },
-          config.systemPrompt ?? '',
-          [...(config.tools ?? [])],
-          [...content.messages],
-          {
-            onMessagePart: (part) => {
-              parts.push(structuredClone(part));
-            },
-          },
-          {
-            signal: control.signal,
-            auth: config.model.apiKey === undefined ? undefined : { apiKey: config.model.apiKey },
-            cacheKey: config.cacheKey,
-            sampling: samplingFromExtraParams(config.extraParams),
-            thinking: config.thinking,
-            maxCompletionTokens: config.maxCompletionTokens,
-            maxContextTokens: config.maxContextTokens,
-            usedContextTokens: content.usedContextTokens,
-          },
-        );
-      } catch (error) {
-        for (const part of normalizeProviderStreamParts(parts)) {
-          emit?.({ type: 'llm.streaming.part', part: structuredClone(part) });
-        }
-        throw error;
-      }
+export function createMockProvider(handler: MockProviderHandler, options: MockProviderOptions = {}): ScriptedMockProvider {
+  return createModelProvider(handler, options);
+}
 
-      emit?.({
-        type: 'llm.streaming.headers',
-        headers:
-          result.requestId !== undefined && result.requestId !== null
-            ? { 'x-trace-id': result.requestId }
-            : {},
-      });
-      const streamed =
-        parts.length > 0
-          ? normalizeProviderStreamParts(parts)
-          : partsFromGeneratedMessage(result.message);
-      for (const part of streamed) {
-        emit?.({ type: 'llm.streaming.part', part: structuredClone(part) });
-        await Promise.resolve();
-        control.signal.throwIfAborted();
-      }
-      if (result.usage !== null) {
-        emit?.({ type: 'llm.streaming.usage', usage: result.usage });
-      }
-      emit?.({
-        type: 'llm.streaming.finish',
-        finish: { finishReason: result.finishReason, rawFinishReason: result.rawFinishReason },
-      });
-      if (result.id !== null) {
-        emit?.({ type: 'llm.streaming.message_id', messageId: result.id });
-      }
-      emit?.({ type: 'llm.done' });
+interface CheckedProvider extends ScriptedMockProvider {
+  readonly check: ScriptedCheck;
+}
+
+function createModelProvider(handler: ScriptedHandler, options: MockProviderOptions): CheckedProvider {
+  const model = createFakeModel({
+    checkMessages: options.checkMessages ?? true,
+    checkCalls: options.checkCalls ?? false,
+    checkPromptCache: options.checkPromptCache,
+  });
+  const lane = model.route('scripted', () => true);
+  const handlerProblems: string[] = [];
+  const pending: Promise<PreparedAttempt>[] = [];
+  const reportedCacheProblems = new Set<string>();
+  let index = 0;
+  let reported = 0;
+  const check = (): readonly string[] => {
+    const all = [...handlerProblems, ...model.problems()];
+    const fresh = all.slice(reported);
+    reported = all.length;
+    const cacheProblems = model.promptCacheProblems().filter((problem) => !reportedCacheProblems.has(problem));
+    for (const problem of cacheProblems) reportedCacheProblems.add(problem);
+    return [...fresh, ...cacheProblems];
+  };
+  scriptedChecks.add(check);
+  return {
+    check,
+    hold: (name) => model.hold(name),
+    expectCacheBreak: (reason, breakOptions) => model.expectCacheBreak(reason, breakOptions),
+    promptCache: () => model.promptCache(),
+    respond: (request, signal) => {
+      const attempt = (async (): Promise<PreparedAttempt> => {
+        const current = index++;
+        try {
+          const response = await handler(request, signal);
+          if (response === UNSCRIPTED) return { request, signal };
+          return { ...attemptOf(request, response, current), signal };
+        } catch (error) {
+          if (error instanceof ScriptTranslationError) {
+            handlerProblems.push(`the reply for request #${String(current)} could not be prepared: ${error.message}`);
+            return { request, step: networkError() };
+          }
+          return { request, fault: error };
+        }
+      })();
+      pending.push(attempt);
+      return attempt;
     },
+    fetch: modelFetch(pending, lane, model),
   };
 }
 
-interface ScriptedResponse {
-  readonly parts?: readonly StreamedMessagePart[] | undefined;
-  readonly finishReason?: FinishReason | null | undefined;
-  readonly rawFinishReason?: string | null | undefined;
-  readonly requestId?: string | null | undefined;
-  readonly error?: Error | undefined;
+export function fetchBackedProvider(fetchImpl: typeof fetch): MockProvider {
+  return {
+    respond: (request) => ({ request }),
+    fetch: fetchImpl,
+  };
 }
 
-export function createScriptedGenerate() {
+export function providerHttpError(
+  statusCode: number,
+  message: string,
+  options: Omit<MockProviderHttpError, 'statusCode' | 'message'> = {},
+): MockProviderResponse {
+  return { httpError: { statusCode, message, ...options } };
+}
+
+export function createMockProviderRequester(
+  input: MockProviderHandler | readonly MockProviderResponse[],
+): InitializedLlmRequester {
+  const responses = typeof input === 'function' ? undefined : [...input];
+  if (responses !== undefined) scriptedChecks.add(() => leftoverProblems(responses));
+  const provider = createModelProvider(
+    (request, signal) => {
+      if (responses === undefined) return (input as MockProviderHandler)(request, signal);
+      return responses.shift() ?? UNSCRIPTED;
+    },
+    {},
+  );
+  return withMockProvider(
+    createRequester().with({
+      protocol: { base: openAIProtocol },
+      model: { spec: { provider: 'mock', name: 'mock-model' } },
+      policy: { retry: { maxAttemptsPerStep: 1 } },
+      endpoint: {
+        baseUrl: 'https://provider.example.test/v1',
+        credentials: { resolve: () => ({ apiKey: 'test-key' }) },
+      },
+    }),
+    provider,
+  );
+}
+
+export function createScriptedGenerate(options: MockProviderOptions = {}) {
   const calls: GenerateCall[] = [];
-  const responses: ScriptedResponse[] = [];
+  const responses: MockProviderResponse[] = [];
   let assertedCallCount = 0;
+  const leftovers = (): readonly string[] => leftoverProblems(responses);
+  scriptedChecks.add(leftovers);
 
   function mockNextResponse(...response: StreamedMessagePart[]) {
     responses.push({ parts: structuredClone(response) });
   }
 
-  function mockNextProviderResponse(input: {
-    readonly parts?: readonly StreamedMessagePart[] | undefined;
-    readonly finishReason?: FinishReason | null | undefined;
-    readonly rawFinishReason?: string | null | undefined;
-    readonly requestId?: string | null | undefined;
-    readonly error?: Error | undefined;
-  }) {
+  function mockNextProviderResponse(input: MockProviderResponse) {
     responses.push({
-      ...(input.parts !== undefined ? { parts: structuredClone(input.parts) } : {}),
-      ...(input.finishReason !== undefined ? { finishReason: input.finishReason } : {}),
-      ...(input.rawFinishReason !== undefined ? { rawFinishReason: input.rawFinishReason } : {}),
-      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
-      ...(input.error !== undefined ? { error: input.error } : {}),
+      ...input,
+      parts: input.parts === undefined ? undefined : structuredClone(input.parts),
+      usage: input.usage === undefined ? undefined : structuredClone(input.usage),
     });
   }
 
-  async function generate(
-    config: LlmRequestConfig,
-    content: LlmRequestContent,
-    control: LlmRequestControl,
-  ): Promise<void> {
-    control.signal.throwIfAborted();
-
+  const provider = createModelProvider((request) => {
     const response = responses.shift();
-    if (response === undefined) {
-      throw new Error(`Unexpected generate call #${String(calls.length + 1)}`);
-    }
-
-    const input = generateCallOf(config, content);
-    calls.push(input);
-
-    const emit = control.onEvent;
-    emit?.({
-      type: 'llm.streaming.headers',
-      headers:
-        response.requestId !== undefined && response.requestId !== null
-          ? { 'x-trace-id': response.requestId }
-          : {},
-    });
-
-    const scriptedParts = response.parts ?? [];
-    const contentParts = scriptedParts.filter((part) => isContentPart(part));
-    const toolCalls = scriptedParts.filter((part) => isToolCall(part));
-    const message: AssistantMessage = {
-      role: 'assistant',
-      content: structuredClone(contentParts),
-      toolCalls: structuredClone(toolCalls),
-    };
-    const streamed =
-      scriptedParts.length > 0
-        ? normalizeProviderStreamParts(scriptedParts)
-        : partsFromGeneratedMessage(message);
-
-    for (const part of streamed) {
-      emit?.({ type: 'llm.streaming.part', part: structuredClone(part) });
-      await Promise.resolve();
-      control.signal.throwIfAborted();
-    }
-    if (response.error !== undefined) {
-      if (isAbortError(response.error)) throw response.error;
-      throw translateProviderError(response.error);
-    }
-
-    const inferredFinishReason: FinishReason = toolCalls.length > 0 ? 'tool_calls' : 'completed';
-    const finishReason = response.finishReason === undefined ? inferredFinishReason : response.finishReason;
-    emit?.({
-      type: 'llm.streaming.usage',
-      usage: {
-        inputOther: estimateTokensForMessages(normalizeMessagesForTokenEstimates(input.history)),
-        output: estimateTokensForMessages(normalizeMessagesForTokenEstimates([message])),
-        inputCacheRead: 0,
-        inputCacheCreation: 0,
-      },
-    });
-    emit?.({
-      type: 'llm.streaming.finish',
-      finish: {
-        finishReason,
-        rawFinishReason:
-          response.rawFinishReason === undefined
-            ? defaultRawFinishReason(finishReason)
-            : response.rawFinishReason,
-      },
-    });
-    emit?.({ type: 'llm.streaming.message_id', messageId: `mock-${String(calls.length)}` });
-    emit?.({ type: 'llm.done' });
-  }
-
-  const requester: LlmRequester = { generate };
+    if (response === undefined) return UNSCRIPTED;
+    calls.push(generateCallOf(request));
+    return response;
+  }, options);
 
   return {
-    requester,
+    provider,
     calls,
     lastInput() {
       const pendingCount = calls.length - assertedCallCount;
@@ -300,7 +297,6 @@ export function createScriptedGenerate() {
             'Call ctx.lastLlmInput() after each LLM call.',
         );
       }
-
       assertedCallCount = calls.length;
       return generateInputSnapshot(calls.at(-1)!, calls.at(-2));
     },
@@ -309,7 +305,6 @@ export function createScriptedGenerate() {
       if (pendingCount === 0) {
         throw new Error('No unasserted LLM inputs. Call ctx.llmInputs() after LLM calls.');
       }
-
       const pending = calls.slice(assertedCallCount);
       const previous = calls[assertedCallCount - 1];
       assertedCallCount = calls.length;
@@ -317,7 +312,304 @@ export function createScriptedGenerate() {
     },
     mockNextResponse,
     mockNextProviderResponse,
+    retire: () => retireChecks([leftovers, provider.check]),
   };
+}
+
+function mockAttemptResolver(provider: MockProvider): LlmResolver {
+  return {
+    id: 'mock-provider',
+    resolve: async (request, control) => {
+      void Promise.resolve(provider.respond(request, control.signal));
+      return request;
+    },
+  };
+}
+
+export function withMockProvider(
+  initial: InitializedLlmRequester,
+  provider: MockProvider,
+): InitializedLlmRequester {
+  return {
+    [requesterContents]: contentsOf(initial),
+    with: ((part: LlmRequestPart) =>
+      withMockProvider(initial.with(part as never), provider)) as InitializedLlmRequester['with'],
+    request: (rest): LlmRequest => {
+      const request = initial.with({ endpoint: { fetch: provider.fetch } }).request(rest);
+      const previous = request.policy?.resolvers;
+      return {
+        ...request,
+        policy: {
+          ...request.policy,
+          resolvers: () => [
+            ...(typeof previous === 'function' ? previous() : (previous ?? [])),
+            mockAttemptResolver(provider),
+          ],
+        },
+      };
+    },
+    generate: async (rest, control) => {
+      let directError: Error | undefined;
+      const directAbort = new AbortController();
+      const signal = AbortSignal.any([control.signal, directAbort.signal]);
+      const interceptFetch: typeof fetch = async (input, init) => {
+        try {
+          return await provider.fetch(input, init);
+        } catch (error) {
+          if (isError2(error)) {
+            directError = error;
+            directAbort.abort(error);
+          }
+          throw error;
+        }
+      };
+      const outcome = await initial.with(rest).with({ endpoint: { fetch: interceptFetch } }).generate({}, {
+        ...control,
+        signal,
+        onEvent: (event) => {
+          if (directError !== undefined && event.type === 'llm.ended') return;
+          control.onEvent?.(event);
+        },
+        onAttempt: (request, context) => {
+          control.onAttempt?.(request, context);
+          void Promise.resolve(provider.respond(request, control.signal));
+        },
+      });
+      if (directError !== undefined) throw directError;
+      return outcome;
+    },
+  };
+}
+
+function modelFetch(pending: Promise<PreparedAttempt>[], lane: Lane, model: FakeModel): typeof fetch {
+  return async (input, init) => {
+    let next = pending.shift();
+    if (next === undefined) {
+      throw new Error('mock provider received an unscheduled fetch');
+    }
+    let attempt = await next;
+    while (attempt.signal?.aborted === true && pending.length > 0) {
+      next = pending.shift()!;
+      attempt = await next;
+    }
+    if (attempt.fault !== undefined && attempt.step === undefined) throw providerFault(attempt.fault);
+    if (attempt.step !== undefined) lane.script(attempt.step);
+    const response = await model.fetch(input, init);
+    return attempt.fault === undefined ? response : failingAfterBody(response, providerFault(attempt.fault));
+  };
+}
+
+function providerFault(error: unknown): Error {
+  const message = llmMessageFromError(error);
+  if (message !== undefined) return errorFromLlmMessage(message);
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function failingAfterBody(response: Response, fault: Error): Response {
+  const reader = response.body?.getReader();
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const chunk = await reader?.read();
+          if (chunk === undefined || chunk.done) {
+            controller.error(fault);
+            return;
+          }
+          controller.enqueue(chunk.value);
+        } catch {
+          controller.error(fault);
+        }
+      },
+      cancel: (reason) => reader?.cancel(reason),
+    }),
+    { status: response.status, headers: response.headers },
+  );
+}
+
+function leftoverProblems(responses: MockProviderResponse[]): string[] {
+  if (responses.length === 0) return [];
+  const leftovers = responses.splice(0).map(responseSummary);
+  const count = leftovers.length;
+  return [`${String(count)} scripted repl${count === 1 ? 'y was' : 'ies were'} never requested: ${leftovers.join(', ')}`];
+}
+
+function responseSummary(response: MockProviderResponse): string {
+  const shown = response.step?.label ?? JSON.stringify(response.httpError ?? response.parts ?? response.message?.content ?? null);
+  return shown.length > 80 ? `${shown.slice(0, 77)}...` : shown;
+}
+
+function attemptOf(request: LlmRequest, response: MockProviderResponse, index: number): PreparedAttempt {
+  if (response.error instanceof Promise) response.error.catch(() => undefined);
+  const faults = response.error !== undefined && !(response.error instanceof Promise) && response.httpError === undefined;
+  if (!faults) return { request, ...stepOf(request, response, index) };
+  const { step } = stepOf(request, { ...response, error: undefined }, index);
+  if (step.kind !== 'reply' || step.parts.length === 0) return { request, fault: response.error };
+  return { request, step: disconnect(step, { afterUsage: response.usage !== null }), fault: response.error };
+}
+
+function stepOf(request: LlmRequest, response: MockProviderResponse, index: number): { readonly step: ScriptedStep } {
+  const base = response.step === undefined
+    ? replyOf(request, response, index)
+    : response.step.kind === 'reply' && response.step.responseId === undefined
+      ? withResponseId(`mock-${String(index + 1)}`, response.step)
+      : response.step;
+  const step = base.kind === 'reply' ? withRequestId(response.requestId, base) : base;
+  const failed = failureOf(response, step);
+  if (!(response.error instanceof Promise) || failed.kind !== 'reply') return { step: failed };
+  return { step: held(`reply-${String(index)}`, failed, unitsOf(failed)) };
+}
+
+function replyOf(request: LlmRequest, response: MockProviderResponse, index: number): ReplyStep {
+  const parts = normalizeProviderStreamParts(
+    response.parts ?? (response.message === undefined ? [] : partsFromGeneratedMessage(response.message)),
+  );
+  const message = response.message ?? {
+    role: 'assistant' as const,
+    content: parts.filter(isContentPart),
+    toolCalls: parts.filter(isToolCall),
+  };
+  const finishReason = response.finishReason === undefined
+    ? message.toolCalls.length > 0
+      ? 'tool_calls'
+      : 'completed'
+    : response.finishReason;
+  const rawFinishReason = response.rawFinishReason === undefined
+    ? defaultRawFinishReason(finishReason, protocolKind(request))
+    : response.rawFinishReason;
+  const usage = response.usage === undefined
+    ? {
+        inputOther: estimateTokensForMessages(normalizeMessagesForTokenEstimates(request.content.messages)),
+        output: estimateTokensForMessages(normalizeMessagesForTokenEstimates([message])),
+        inputCacheRead: 0,
+        inputCacheCreation: 0,
+      }
+    : response.usage;
+  let step = replyFromParts(parts);
+  step = withUsage(
+    usage === null
+      ? null
+      : { input: usage.inputOther ?? 0, output: usage.output ?? 0, cacheRead: usage.inputCacheRead ?? 0, cacheWrite: usage.inputCacheCreation ?? 0 },
+    step,
+  );
+  step = finishWith(rawFinishReason === null ? null : { raw: rawFinishReason }, step);
+  const id = response.id === undefined ? `mock-${String(index + 1)}` : response.id;
+  return id === null ? step : withResponseId(id, step);
+}
+
+function withRequestId(requestId: string | null | undefined, step: ReplyStep): ReplyStep {
+  if (requestId === undefined || requestId === null) return step;
+  return { ...step, headers: { ...step.headers, 'x-request-id': requestId, 'x-trace-id': requestId } };
+}
+
+function failureOf(response: MockProviderResponse, step: ScriptedStep): ScriptedStep {
+  if (response.httpError !== undefined) {
+    const failure = response.httpError;
+    const options: HttpErrorOptions = {
+      message: failure.message,
+      type: 'provider_error',
+      code: failure.code ?? failure.statusCode,
+      requestId: failure.requestId ?? undefined,
+      traceId: failure.traceId ?? failure.requestId ?? undefined,
+      retryAfterMs: failure.retryAfterMs ?? undefined,
+      body: {
+        error: {
+          message: failure.message,
+          type: 'provider_error',
+          code: failure.code ?? failure.statusCode,
+          status: googleErrorStatus(failure.statusCode),
+          requestId: failure.requestId,
+        },
+      },
+    };
+    if (step.kind === 'reply' && step.parts.length > 0) return streamError(step, { ...options, status: failure.statusCode });
+    return httpError(failure.statusCode, options);
+  }
+  return step;
+}
+
+function replyFromParts(parts: readonly StreamedMessagePart[]): ReplyStep {
+  interface PendingCall {
+    readonly kind: 'call';
+    readonly name: string;
+    readonly id: string;
+    readonly streamIndex?: number | string;
+    readonly extras?: Readonly<Record<string, unknown>>;
+    raw: string;
+    chunks: number;
+  }
+  const entries: Array<ReplyStep | PendingCall> = [];
+  for (const part of parts) {
+    if (part.type === 'text') {
+      entries.push(say(part.text));
+    } else if (part.type === 'think') {
+      entries.push(part.encrypted === undefined ? think(part.think) : thinkSigned(part.think, part.encrypted));
+    } else if (part.type === 'function') {
+      entries.push({
+        kind: 'call',
+        name: part.name,
+        id: part.id,
+        streamIndex: part._streamIndex,
+        extras: part.extras,
+        raw: part.arguments ?? '',
+        chunks: 1,
+      });
+    } else if (part.type === 'tool_call_part') {
+      const calls = entries.filter((entry): entry is PendingCall => entry.kind === 'call');
+      const target = calls.find((entry) => part.index !== undefined && entry.streamIndex === part.index) ?? calls.at(-1);
+      if (target === undefined) throw new ScriptTranslationError('a tool_call_part arrived before any tool call');
+      target.raw += part.argumentsPart ?? '';
+      target.chunks += 1;
+    } else {
+      throw new ScriptTranslationError(`the testkit model cannot send a ${part.type} part in a reply`);
+    }
+  }
+  return reply(...entries.map((entry) => (entry.kind === 'call' ? callStep(entry) : entry)));
+}
+
+function callStep(entry: { readonly name: string; readonly id: string; readonly raw: string; readonly chunks: number; readonly extras?: Readonly<Record<string, unknown>> }): ReplyStep {
+  let args: Record<string, unknown> = {};
+  let invalid = false;
+  try {
+    const parsed: unknown = JSON.parse(entry.raw);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+    else invalid = true;
+  } catch {
+    invalid = true;
+  }
+  return call(entry.name, args, {
+    id: entry.id,
+    rawArguments: entry.raw,
+    argumentChunks: Math.max(1, Math.min(entry.chunks, Array.from(entry.raw).length)),
+    invalid,
+    extras: entry.extras,
+  });
+}
+
+function googleErrorStatus(statusCode: number): string {
+  switch (statusCode) {
+    case 401:
+      return 'UNAUTHENTICATED';
+    case 403:
+      return 'PERMISSION_DENIED';
+    case 413:
+    case 429:
+      return 'RESOURCE_EXHAUSTED';
+    case 529:
+      return 'OVERLOADED';
+    case 503:
+      return 'UNAVAILABLE';
+    default:
+      return 'INVALID_ARGUMENT';
+  }
+}
+
+function protocolKind(request: LlmRequest): 'openai' | 'anthropic' | 'responses' | 'google' {
+  const base = request.protocol.base;
+  if (base.client === anthropicProtocol.client || base.client === kimiAnthropicProtocol.client) return 'anthropic';
+  if (base.client === openAIResponsesProtocol.client || base.client === kimiResponsesProtocol.client) return 'responses';
+  if (base.client === googleGenAIProtocol.client) return 'google';
+  return 'openai';
 }
 
 function partsFromGeneratedMessage(message: AssistantMessage): StreamedMessagePart[] {
@@ -376,334 +668,55 @@ function normalizeMessagesForTokenEstimates(messages: readonly Message[]): Messa
   }));
 }
 
-function defaultRawFinishReason(finishReason: FinishReason | null): string | null {
+function defaultRawFinishReason(
+  finishReason: FinishReason | null,
+  kind: 'openai' | 'anthropic' | 'responses' | 'google',
+): string | null {
   if (finishReason === null) return null;
+  if (kind === 'google') {
+    switch (finishReason) {
+      case 'completed':
+      case 'tool_calls':
+        return 'STOP';
+      case 'truncated':
+        return 'MAX_TOKENS';
+      case 'filtered':
+        return 'SAFETY';
+      default:
+        return 'OTHER';
+    }
+  }
+  if (kind === 'anthropic') {
+    switch (finishReason) {
+      case 'completed':
+        return 'end_turn';
+      case 'tool_calls':
+        return 'tool_use';
+      case 'truncated':
+        return 'max_tokens';
+      case 'filtered':
+        return 'refusal';
+      case 'paused':
+        return 'pause_turn';
+      default:
+        return 'other';
+    }
+  }
+  if (kind === 'responses') {
+    switch (finishReason) {
+      case 'completed':
+      case 'tool_calls':
+        return 'completed';
+      case 'truncated':
+        return 'max_output_tokens';
+      case 'filtered':
+        return 'content_filter';
+      case 'paused':
+      case 'other':
+        return 'incomplete';
+    }
+  }
+  if (finishReason === 'filtered') return 'content_filter';
   if (finishReason === 'completed') return 'stop';
   return finishReason;
-}
-
-
-export function coreRequesterFromA(
-  initial: InitializedLlmRequester,
-  requester: LlmRequester,
-): InitializedLlmRequester {
-  return {
-    [requesterContents]: contentsOf(initial),
-    with: ((part: LlmRequestPart) => {
-      const merged = mergeFields(contentsOf(initial), contentsOf(part)) as LlmRequestPart;
-      return coreRequesterFromA(createRequester().with(merged as never) as InitializedLlmRequester, requester);
-    }) as InitializedLlmRequester['with'],
-    request: (rest) => initial.with(rest).request({}),
-    generate: (rest, control) =>
-      runLlmRequest(initial.with(rest).request({}), control, (request, settleControl) =>
-        runLegacyRequester(request, requester, settleControl),
-      ),
-  };
-}
-
-async function runLegacyRequester(
-  request: ReturnType<InitializedLlmRequester['request']>,
-  requester: LlmRequester,
-  control: LlmSettleControl,
-): Promise<LlmOutcome> {
-  const endpoint = await resolveEndpoint(request.endpoint);
-  const options = request.protocol.options as { readonly extras?: unknown } | undefined;
-  const config: LlmRequestConfig = {
-    model: {
-      provider: request.model.spec.provider,
-      model: request.model.spec.name,
-      capability: legacyCapability(request.model.spec),
-      maxContextSize: request.model.spec.maxContextSize,
-      maxInputSize: request.model.spec.maxInputSize,
-      baseUrl: endpoint.baseUrl,
-      defaultHeaders: endpoint.headers,
-      apiKey: endpoint.apiKey,
-    },
-    systemPrompt: request.profile?.systemPrompt,
-    tools: request.profile?.tools?.filter((tool) => tool.deferred !== true),
-    cacheKey: request.model.cacheKey,
-    thinking: request.model.thinking,
-    responseFormat: request.model.responseFormat,
-    maxCompletionTokens:
-      request.model.maxOutputTokens === 'none' ? 0 : request.model.maxOutputTokens,
-    maxContextTokens: request.model.spec.maxContextSize,
-    extraParams:
-      options?.extras === undefined
-        ? undefined
-        : ({ openai: options.extras } as LlmRequestConfig['extraParams']),
-    stream: request.protocol.stream,
-  };
-  const content: LlmRequestContent = {
-    messages: request.content.messages,
-    usedContextTokens: request.content.usedTokens,
-  };
-  let requestStartedAt = Date.now();
-  let requestSentAt: number | undefined;
-  let firstChunkAt: number | undefined;
-  let serverDecodeMs = 0;
-  let clientConsumeMs = 0;
-  let lastResumeAt = 0;
-  let decodeEluStart: EventLoopUtilization | undefined;
-  let decodeEluEnd: EventLoopUtilization | undefined;
-  let headers: Record<string, string> | undefined;
-  let requestId: string | undefined;
-  let usage: Parameters<typeof mergeUsagePatch>[0];
-  let finish: FinishInfo | undefined;
-  let messageId: string | undefined;
-  let failure: { readonly error: import('#human/llm/response').LlmErrorMessage; readonly rawError?: unknown } | undefined;
-  const failed = (
-    current: { error: import('#human/llm/response').LlmErrorMessage; rawError?: unknown },
-  ): LlmOutcome => ({
-    type: 'failed',
-    ...current,
-    diagnostics:
-      errorDiagnostics(current.rawError) ??
-      request.protocol.base.diagnoseError?.({
-        error: current.error,
-        rawError: current.rawError,
-        headers,
-      }),
-  });
-  const accumulator = createMessageAccumulator();
-  try {
-    await requester.generate(config, content, {
-      signal: control.signal,
-      onEvent: (event) => {
-        switch (event.type) {
-          case 'llm.sent':
-            if (requestSentAt !== undefined) requestStartedAt = Date.now();
-            requestSentAt = Date.now();
-            control.onEvent?.(event);
-            return;
-          case 'llm.streaming.headers':
-            headers = event.headers;
-            requestId = request.protocol.base.requestId?.(event.headers);
-            control.onEvent?.(event);
-            return;
-          case 'llm.streaming.part': {
-            const arrivedAt = Date.now();
-            if (firstChunkAt === undefined) {
-              firstChunkAt = arrivedAt;
-              decodeEluStart = performance.eventLoopUtilization();
-            } else {
-              serverDecodeMs += arrivedAt - lastResumeAt;
-            }
-            accumulator.push(event.part);
-            control.onEvent?.(event);
-            lastResumeAt = Date.now();
-            clientConsumeMs += lastResumeAt - arrivedAt;
-            return;
-          }
-          case 'llm.streaming.usage':
-            usage = mergeUsagePatch(usage, event.usage);
-            return;
-          case 'llm.streaming.finish':
-            finish = event.finish;
-            return;
-          case 'llm.streaming.message_id':
-            messageId = event.messageId;
-            return;
-          case 'llm.failed.syntax':
-          case 'llm.failed.remote':
-            failure = { error: event.error, rawError: 'rawError' in event ? event.rawError : undefined };
-            return;
-          case 'llm.request.retrying':
-            return;
-          case 'llm.done':
-            return;
-        }
-      },
-    });
-  } catch (error) {
-    if (control.signal.aborted || isAbortError(error)) {
-      return { type: 'aborted', message: null, reason: error };
-    }
-    const raw = unwrapErrorCause(error);
-    const classified = llmMessageFromError(raw);
-    const normalized =
-      classified?.kind === 'status' && isImageFormatError(raw)
-        ? { ...classified, kind: 'image_format' as const }
-        : classified?.kind === 'status' && isRecoverableRequestStructureError(raw)
-          ? { ...classified, kind: 'request_structure' as const }
-          : classified;
-    return failed({ error: normalized ?? toLlmErrorMessage(raw), rawError: error });
-  }
-  if (failure !== undefined) {
-    return failed(failure);
-  }
-  const message = accumulator.finish();
-  const empty = emptyResponseError(message, config.model, finish ?? NO_FINISH);
-  if (empty !== null) return failed({ error: empty });
-  const streamEndedAt = Date.now();
-  if (firstChunkAt !== undefined) {
-    serverDecodeMs += streamEndedAt - lastResumeAt;
-    if (decodeEluStart !== undefined) decodeEluEnd = performance.eventLoopUtilization(decodeEluStart);
-  }
-  return {
-    type: 'done',
-    message,
-    usage,
-    headers,
-    requestId,
-    finish,
-    messageId,
-    timing:
-      firstChunkAt === undefined
-        ? undefined
-        : buildStreamTiming(
-            requestStartedAt,
-            requestSentAt,
-            firstChunkAt,
-            streamEndedAt,
-            finalizeDecodeStats(decodeEluEnd, { serverDecodeMs, clientConsumeMs }),
-          ) as LlmTiming,
-  };
-}
-
-
-function legacyCapability(
-  spec: ReturnType<InitializedLlmRequester['request']>['model']['spec'],
-): LlmRequestConfig['model']['capability'] {
-  const capability = spec.capability;
-  if (capability === undefined) return UNKNOWN_CAPABILITY;
-  return {
-    image_in: capability.image_in === true,
-    video_in: capability.video_in === true,
-    audio_in: capability.audio_in === true,
-    thinking: capability.thinking === true,
-    tool_use: capability.tool_use ?? true,
-    dynamically_loaded_tools: capability.dynamically_loaded_tools === true,
-  };
-}
-
-
-export interface ModelEventRequester {
-  readonly model: Model;
-  request(
-    input: ModelRequestInput,
-    signal?: AbortSignal,
-    params?: ModelRequestParams,
-  ): AsyncIterable<ModelRequestEvent>;
-}
-
-export function aRequesterFromModelEvents(requester: ModelEventRequester): LlmRequester {
-  return {
-    async generate(config, content, control) {
-      const input: ModelRequestInput = {
-        systemPrompt: config.systemPrompt ?? '',
-        tools: config.tools ?? [],
-        messages: content.messages,
-        responseFormat: config.responseFormat,
-      };
-      const params: ModelRequestParams = {
-        cacheKey: config.cacheKey,
-        sampling: samplingFromExtraParams(config.extraParams),
-        thinkingEffort: config.thinking?.effort,
-        thinkingKeep: config.thinking?.keep,
-        maxCompletionTokens: config.maxCompletionTokens,
-        usedContextTokens: content.usedContextTokens,
-        maxContextTokens: config.maxContextTokens,
-        stream: config.stream,
-        onRequestId: (requestId) => {
-          control.onEvent?.({
-            type: 'llm.streaming.headers',
-            headers:
-              requestId === undefined
-                ? {}
-                : { 'x-request-id': requestId, 'x-trace-id': requestId },
-          });
-        },
-      };
-      let sawPart = false;
-      for await (const event of requester.request(input, control.signal, params)) {
-        switch (event.type) {
-          case 'part':
-            sawPart = true;
-            control.onEvent?.({ type: 'llm.streaming.part', part: event.part });
-            break;
-          case 'usage':
-            control.onEvent?.({
-              type: 'llm.streaming.usage',
-              usage: event.usage,
-            });
-            break;
-          case 'finish': {
-            if (!sawPart) {
-              for (const part of partsFromGeneratedMessage(event.message)) {
-                control.onEvent?.({ type: 'llm.streaming.part', part });
-              }
-            }
-            if (event.requestId !== undefined) {
-              control.onEvent?.({
-                type: 'llm.streaming.headers',
-                headers: { 'x-request-id': event.requestId, 'x-trace-id': event.requestId },
-              });
-            }
-            control.onEvent?.({
-              type: 'llm.streaming.finish',
-              finish: {
-                finishReason: event.providerFinishReason ?? null,
-                rawFinishReason: event.rawFinishReason ?? null,
-              },
-            });
-            if (event.id !== undefined) {
-              control.onEvent?.({ type: 'llm.streaming.message_id', messageId: event.id });
-            }
-            break;
-          }
-          case 'timing':
-            break;
-        }
-      }
-      control.onEvent?.({ type: 'llm.done' });
-    },
-  };
-}
-
-
-interface StreamDecodeStats {
-  readonly serverDecodeMs: number;
-  readonly clientConsumeMs: number;
-  readonly clientBlockedMs?: number;
-}
-
-function finalizeDecodeStats(
-  elu: EventLoopUtilization | undefined,
-  raw: StreamDecodeStats,
-): StreamDecodeStats {
-  if (elu === undefined) return raw;
-  return {
-    serverDecodeMs: raw.serverDecodeMs,
-    clientConsumeMs: raw.clientConsumeMs,
-    clientBlockedMs: Math.max(0, Math.round(elu.active) - raw.clientConsumeMs),
-  };
-}
-
-type MutableModelRequestTiming = { -readonly [K in keyof ModelRequestTiming]: ModelRequestTiming[K] };
-
-export function buildStreamTiming(
-  requestStartedAt: number,
-  requestSentAt: number | undefined,
-  firstChunkAt: number,
-  streamEndedAt: number | undefined,
-  decodeStats: StreamDecodeStats | undefined,
-): ModelRequestTiming {
-  const outputEndedAt = streamEndedAt ?? Date.now();
-  const timing: MutableModelRequestTiming = {
-    firstTokenLatencyMs: Math.max(0, firstChunkAt - requestStartedAt),
-    streamDurationMs: Math.max(0, outputEndedAt - firstChunkAt),
-  };
-  if (requestSentAt !== undefined) {
-    const sentAt = Math.min(Math.max(requestSentAt, requestStartedAt), firstChunkAt);
-    timing.requestBuildMs = sentAt - requestStartedAt;
-    timing.serverFirstTokenMs = firstChunkAt - sentAt;
-  }
-  if (decodeStats !== undefined) {
-    timing.serverDecodeMs = Math.max(0, decodeStats.serverDecodeMs);
-    timing.clientConsumeMs = Math.max(0, decodeStats.clientConsumeMs);
-    if (decodeStats.clientBlockedMs !== undefined) {
-      timing.clientBlockedMs = Math.max(0, decodeStats.clientBlockedMs);
-    }
-  }
-  return timing;
 }

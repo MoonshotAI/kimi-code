@@ -1,3 +1,4 @@
+import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
@@ -16,6 +17,7 @@ import type {
   AgentCommandInfo,
   AgentEnvironmentBinding,
   BackgroundTaskInfo,
+  CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
   CreateGoalInput,
@@ -72,7 +74,7 @@ export interface SessionOptions {
 interface CapabilityRpcSurface {
   listCapabilities(): Promise<readonly CapabilityStatus[]>;
   getCapability(id: string): Promise<CapabilityStatus>;
-  installCapability(id: string): Promise<CapabilityStatus>;
+  installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus>;
 }
 
 export function capabilityRpc(rpc: SDKRpcClientBase): CapabilityRpcSurface {
@@ -89,21 +91,26 @@ export function capabilityRpc(rpc: SDKRpcClientBase): CapabilityRpcSurface {
 
 export class Session {
   readonly id: string;
-  readonly workDir: string;
+  private _workDir: string;
   summary?: SessionSummary | undefined;
   private resumeState: ResumedSessionState | undefined;
 
   private readonly rpc: SDKRpcClientBase;
   private readonly onClose?: (() => void | Promise<void>) | undefined;
+  private staleReloadHandler: StaleReloadHandler | undefined;
   private closed = false;
 
   constructor(options: SessionOptions) {
     this.id = options.id;
-    this.workDir = options.workDir;
+    this._workDir = options.workDir;
     this.summary = options.summary;
     this.resumeState = options.resumeState ?? resumeStateFromSummary(options.summary);
     this.rpc = options.rpc;
     this.onClose = options.onClose;
+  }
+
+  get workDir(): string {
+    return this._workDir;
   }
 
   /** True once {@link close} began — the session may still be closing in the engine. */
@@ -122,6 +129,19 @@ export class Session {
       sessionId: this.id,
       forcePluginSessionStartReminder: options?.forcePluginSessionStartReminder,
     });
+    this._workDir = summary.workDir;
+    this.summary = summary;
+    this.resumeState = resumeStateFromSummary(summary);
+    return summary;
+  }
+
+  async moveSession(workDir: string): Promise<ResumedSessionSummary> {
+    this.ensureOpen();
+    const summary = await this.rpc.moveSession({
+      sessionId: this.id,
+      workDir,
+    });
+    this._workDir = summary.workDir;
     this.summary = summary;
     this.resumeState = resumeStateFromSummary(summary);
     return summary;
@@ -154,14 +174,12 @@ export class Session {
    */
   setStaleReloadHandler(handler: StaleReloadHandler | undefined): void {
     this.ensureOpen();
-    if (handler === undefined) {
-      this.rpc.setStaleReloadHandler(this.id, undefined);
-      return;
-    }
+    this.staleReloadHandler = handler;
     this.rpc.setStaleReloadHandler(this.id, async (summary) => {
+      this._workDir = summary.workDir;
       this.summary = summary;
       this.resumeState = resumeStateFromSummary(summary);
-      await handler();
+      await this.staleReloadHandler?.();
     });
   }
 
@@ -180,14 +198,18 @@ export class Session {
   async promptWithSkills(
     input: string | PromptInput,
     skills: readonly PromptSkillActivation[],
-    options?: { readonly steerIfActive?: boolean },
+    options?: { readonly steerIfActive?: boolean; readonly promptId?: string },
   ): Promise<PromptSubmissionResult> {
     this.ensureOpen();
+    if (options?.promptId !== undefined && options.promptId.length === 0) {
+      throw new TypeError('promptId must not be empty');
+    }
     return this.rpc.promptWithSkills({
       sessionId: this.id,
       input: normalizePromptInput(input),
       skills,
       steerIfActive: options?.steerIfActive,
+      promptId: options?.promptId,
     });
   }
 
@@ -212,11 +234,18 @@ export class Session {
     return this.rpc.cancelShellCommand({ sessionId: this.id, commandId });
   }
 
-  async steer(input: string | PromptInput): Promise<PromptSubmissionResult> {
+  async steer(
+    input: string | PromptInput,
+    options?: { promptId?: string },
+  ): Promise<PromptSubmissionResult> {
     this.ensureOpen();
+    if (options?.promptId !== undefined && options.promptId.length === 0) {
+      throw new TypeError('promptId must not be empty');
+    }
     return this.rpc.steer({
       sessionId: this.id,
       input: normalizePromptInput(input),
+      promptId: options?.promptId,
     });
   }
 
@@ -262,6 +291,22 @@ export class Session {
     return this.rpc.startBtw({ sessionId: this.id });
   }
 
+  async predictNextPrompt(input: {
+    predictionId: string;
+    expectedTurnId: number;
+  }): Promise<string | null> {
+    this.ensureOpen();
+    return this.rpc.predictNextPrompt({ sessionId: this.id, ...input });
+  }
+
+  async cancelPromptPrediction(
+    predictionId: string,
+    reason?: PromptPredictionCancelReason,
+  ): Promise<boolean> {
+    this.ensureOpen();
+    return this.rpc.cancelPromptPrediction({ sessionId: this.id, predictionId, reason });
+  }
+
   async cancel(): Promise<void> {
     this.ensureOpen();
     await this.rpc.cancel({ sessionId: this.id });
@@ -275,6 +320,9 @@ export class Session {
       ErrorCodes.SESSION_MODEL_EMPTY,
     );
     await this.rpc.setModel({ sessionId: this.id, model: normalized });
+    if (this.resumeState?.warning !== undefined) {
+      this.resumeState = { ...this.resumeState, warning: undefined };
+    }
   }
 
   async attachFile(data: Uint8Array, options: Pick<UploadFileOptions, 'name' | 'mimeType'>): Promise<string> {
@@ -596,12 +644,6 @@ export class Session {
     return this.rpc.handlePrintMainTurnCompleted({ sessionId: this.id });
   }
 
-  // --- Goal lifecycle ---------------------------------------------------
-  // Deterministic user/host control surface. There is intentionally no
-  // `updateGoal`: the goal's terminal status is decided by the model via the
-  // in-conversation UpdateGoal tool (or the goal driver on budget/error), not
-  // by the host.
-
   async createGoal(input: CreateGoalInput): Promise<GoalSnapshot> {
     this.ensureOpen();
     return this.rpc.createGoal({ sessionId: this.id, ...input });
@@ -712,9 +754,9 @@ export class Session {
    * Start an idempotent capability install (binary runtime + wiring) in the
    * background; poll `getCapability` for progress.
    */
-  async installCapability(id: string): Promise<CapabilityStatus> {
+  async installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus> {
     this.ensureOpen();
-    return capabilityRpc(this.rpc).installCapability(id);
+    return capabilityRpc(this.rpc).installCapability(id, options);
   }
 
   async setPluginMcpServerEnabled(
@@ -741,7 +783,11 @@ export class Session {
     return this.rpc.getPluginInfo(id);
   }
 
-  async activateSkill(name: string, args?: string | undefined): Promise<void> {
+  async activateSkill(
+    name: string,
+    args?: string,
+    options?: { readonly path?: string },
+  ): Promise<void> {
     this.ensureOpen();
     const skillName = normalizeRequiredString(
       name,
@@ -752,6 +798,7 @@ export class Session {
     await this.rpc.activateSkill({
       sessionId: this.id,
       name: skillName,
+      path: options?.path,
       ...(skillArgs !== undefined ? { args: skillArgs } : {}),
     });
   }
@@ -759,7 +806,7 @@ export class Session {
   async activatePluginCommand(
     pluginId: string,
     commandName: string,
-    args?: string | undefined,
+    args?: string,
   ): Promise<void> {
     this.ensureOpen();
     const normalizedPluginId = pluginId.trim();

@@ -5,7 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/provider-catalog/model/catalog';
 import {
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
@@ -14,6 +14,7 @@ import { ISessionSubagentModelsValidationService } from '#/session/subagent/suba
 import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
 
 import { StubConfigService } from '../../stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 describe('SessionSubagentModelsValidationService', () => {
   let disposables: DisposableStore;
@@ -33,7 +34,7 @@ describe('SessionSubagentModelsValidationService', () => {
 
   function setup(configValues: Record<string, unknown>): void {
     ix.stub(IConfigService, new StubConfigService(configValues));
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: (id: string) => {
         if (!modelIds.has(id)) {
@@ -43,9 +44,33 @@ describe('SessionSubagentModelsValidationService', () => {
             { details: { model: id } },
           );
         }
-        return { id, ...modelMeta.get(id) } as Model;
+        const {
+          capabilities,
+          supportEfforts,
+          defaultEffort,
+          offEffort,
+          alwaysThinking,
+          adaptiveThinking,
+          ...rest
+        } = modelMeta.get(id) ?? {};
+        return {
+          ...rest,
+          id,
+          spec: {
+            provider: 'stub',
+            name: id,
+            capability: capabilities,
+            thinking: {
+              supportEfforts,
+              defaultEffort,
+              offEffort,
+              alwaysThinking,
+              adaptiveThinking,
+            },
+          },
+        } as Model;
       },
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.set(
       ISessionSubagentModelsValidationService,
       new SyncDescriptor(SessionSubagentModelsValidationService),
@@ -158,20 +183,15 @@ describe('SessionSubagentModelsValidationService', () => {
     );
   });
 
-  it('fails session creation when a pool key uses the reserved "primary" alias', () => {
+  it('accepts "primary" as an ordinary pool alias', () => {
     modelIds.add('primary').add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        models: { primary: 'looks like a model', 'provider/fast': 'fast and cheap' },
+        defaultModel: 'primary',
+        models: { primary: 'ordinary alias', 'provider/fast': 'fast and cheap' },
       },
     });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] key "primary" is reserved',
-    );
+    expect(resolve()).toBeUndefined();
   });
 
   it('fails session creation when a pool key does not resolve, naming the key', () => {

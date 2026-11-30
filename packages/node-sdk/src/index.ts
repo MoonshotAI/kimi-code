@@ -1,4 +1,3 @@
-import type { KimiHarnessEnvironmentOptions } from '#/kimi-harness';
 export { KimiHarness } from '#/kimi-harness';
 export type { KimiHarnessEnvironmentOptions, KimiHarnessRuntimeOptions } from '#/kimi-harness';
 export { Session } from '#/session';
@@ -71,12 +70,19 @@ export {
   isTrustedPluginMarketplaceUrl,
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
   parsePluginMarketplace,
+  marketplaceEntryInstallableOnHost,
+  marketplaceEntrySupportsClient,
+  marketplaceEntryVisibleOnHost,
+  pluginClientForIdentity,
   PLUGIN_MARKETPLACE_CLASSIFICATIONS,
+  PLUGIN_MARKETPLACE_CLIENTS,
   PLUGIN_MARKETPLACE_TIERS,
   readPluginMarketplace,
   withLatestVersions,
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
+export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
 export { resolveKimiHome } from '@moonshot-ai/agent-core-v2';
+export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
 export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
@@ -84,7 +90,6 @@ export { resolveConfigPath } from '@moonshot-ai/agent-core-v2';
 export { limitAgentReplayByTurns } from '#/replay';
 export { parseAgentFileText, resolveAgentPath } from '@moonshot-ai/agent-core-v2';
 export { SECONDARY_DERIVED_MODEL_ALIAS } from '#/config/index';
-export { PRIMARY_SUBAGENT_MODEL_CHOICE } from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 
 export { installGlobalProxyDispatcher } from '#/proxy';
 
@@ -109,15 +114,37 @@ export type {
   ImageCompressionTelemetry,
 } from '#/image';
 
+export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '#/flag';
 export type {
+  BetaMasterSwitchSource,
+  BetaMasterSwitchState,
+  ExperimentalBucketConfig,
+  ExperimentalEffectTiming,
   ExperimentalFeatureState,
   ExperimentalFlagMap,
   ExperimentalFlagSource,
+  ExperimentalProfile,
+  ExperimentalStage,
+  ExperimentalSurface,
   FlagDefinition,
   FlagDefinitionInput,
   FlagId,
   FlagSurface,
 } from '#/flag';
+
+export type {
+  CreatedWorktree,
+  CreateWorktreeInput,
+  CreateWorktreeOptions,
+  InspectWorktreeRemovalInput,
+  KimiWorktree,
+  RemoveWorktreeInput,
+  WorkLocation,
+  WorktreeCreateEvent,
+  WorktreeCreateStep,
+  WorktreeListing,
+  WorktreeRemovalCheck,
+} from '#/worktree';
 
 export {
   buildDaemonFileUrl,
@@ -132,16 +159,13 @@ export type {
 } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 
 export type {
-  KimiAuthCompleteFeedbackUploadInput,
-  KimiAuthCompleteFeedbackUploadPart,
-  KimiAuthCreateFeedbackUploadUrlInput,
-  KimiAuthCreateFeedbackUploadUrlOk,
-  KimiAuthCreateFeedbackUploadUrlResult,
-  KimiAuthFeedbackUploadPart,
-  KimiAuthLoginResult,
-  KimiAuthLogoutResult,
-  KimiAuthSubmitFeedbackInput,
-} from '#/auth';
+  FeedbackAttachmentLevel,
+  FeedbackAvailability,
+  FeedbackSessionPreview,
+  FeedbackSubmitInput,
+  FeedbackSubmitResult,
+} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+export type { KimiAuthLoginResult, KimiAuthLogoutResult } from '#/auth';
 
 export * from '#/events';
 export type * from '#/types';

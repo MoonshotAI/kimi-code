@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (31 sections · 2 overlay(s))
+# Index (32 sections · 2 overlay(s))
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -17,9 +17,10 @@
 #   defaultPlanMode          src/features/plan/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
-#   extraAgentDirs           src/workspace/workspaceAgentProfileLoader/configSection.ts
+#   extraAgentDirs           src/project/projectAgentProfileLoader/configSection.ts
 #   extraSkillDirs           src/features/skill/catalog/configSection.ts
 #   hooks                    src/features/externalHooks/configSection.ts
+#   hosts                    src/app/hostsConfig/configSection.ts
 #   identity                 src/app/agentIdentity/configSection.ts
 #   image                    src/agent/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
@@ -39,7 +40,7 @@
 #   tokenCounting            src/agent/tokenCounting/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
 #   watch                    src/app/watch/configSection.ts
-#   workspace                src/workspace/workspaceTrust/configSection.ts
+#   workspace                src/project/projectTrust/configSection.ts
 #   (overlay) servicesCredentialEnvOverlay  src/app/auth/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/app/kosongConfig/envOverlay.ts
 
@@ -50,7 +51,6 @@
 #   hooks: stripEnv
 #   env:
 #     keep_alive_on_exit <- KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT (custom parse)
-#     max_running_tasks <- KIMI_CODE_BACKGROUND_MAX_RUNNING_TASKS (custom parse)
 #     bash_task_timeout_s <- KIMI_CODE_BACKGROUND_BASH_TASK_TIMEOUT_S (custom parse)
 #     print_wait_ceiling_s <- KIMI_CODE_BACKGROUND_PRINT_WAIT_CEILING_S (custom parse)
 #     print_background_mode <- KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE (custom parse)
@@ -58,7 +58,6 @@
 # ##########################################################################
 
 [background]
-# max_running_tasks: integer
 # keep_alive_on_exit: boolean
 # bash_auto_background_on_timeout: boolean
 # bash_task_timeout_s: integer
@@ -154,11 +153,12 @@ default_plan_mode = false
 # ##########################################################################
 
 [experimental]
-# <name>: boolean
+# cli: record<string, boolean>
+# desktop: record<string, boolean>
 
 # ##########################################################################
 # extraAgentDirs (config.toml: extra_agent_dirs)
-#   owner: src/workspace/workspaceAgentProfileLoader/configSection.ts
+#   owner: src/project/projectAgentProfileLoader/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -185,6 +185,23 @@ extra_skill_dirs = []
   # matcher: string
   # command: string
   # timeout: integer
+
+# ##########################################################################
+# hosts
+#   owner: src/app/hostsConfig/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[hosts]
+
+# one [hosts."<name>"] table per entry:
+# [hosts."<name>"]
+  # host: string
+  # name: string
+  # enabled: boolean
+  # identity_file: string
+  # remote_bin: string
 
 # ##########################################################################
 # identity
@@ -242,6 +259,7 @@ extra_skill_dirs = []
 #   hooks: stripEnv
 #   env:
 #     startup_timeout_ms <- KIMI_MCP_STARTUP_TIMEOUT_MS (custom parse)
+#     startup_wait_ms <- KIMI_MCP_STARTUP_WAIT_MS (custom parse)
 #     tool_timeout_ms <- KIMI_MCP_TOOL_TIMEOUT_MS (custom parse)
 #     reconnect_initial_delay_ms <- KIMI_MCP_RECONNECT_INITIAL_DELAY_MS (custom parse)
 #     reconnect_max_delay_ms <- KIMI_MCP_RECONNECT_MAX_DELAY_MS (custom parse)
@@ -249,6 +267,7 @@ extra_skill_dirs = []
 
 [mcp]
 # startup_timeout_ms: integer
+# startup_wait_ms: integer
 # tool_timeout_ms: integer
 # default_deferred: boolean
 # reconnect_initial_delay_ms: integer
@@ -354,8 +373,11 @@ merge_all_available_skills = true
 
 # one [providers."<name>"] table per entry:
 # [providers."<name>"]
+  # display_name: string
   # model_source: "static" | "discover" | "oauth-catalog"
   # base_url: string
+  # search_url: string
+  # feedback_url: string
   # custom_headers: record<string, string>
   # default_model: string
   # type: string
@@ -453,7 +475,6 @@ timeout_ms = 7200000
 #   hooks: stripEnv
 #   env:
 #     keep_alive_on_exit <- KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT (custom parse)
-#     max_running_tasks <- KIMI_CODE_BACKGROUND_MAX_RUNNING_TASKS (custom parse)
 #     bash_task_timeout_s <- KIMI_CODE_BACKGROUND_BASH_TASK_TIMEOUT_S (custom parse)
 #     print_wait_ceiling_s <- KIMI_CODE_BACKGROUND_PRINT_WAIT_CEILING_S (custom parse)
 #     print_background_mode <- KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE (custom parse)
@@ -461,7 +482,6 @@ timeout_ms = 7200000
 # ##########################################################################
 
 [task]
-# max_running_tasks: integer
 # keep_alive_on_exit: boolean
 # bash_auto_background_on_timeout: boolean
 # bash_task_timeout_s: integer
@@ -521,7 +541,7 @@ strategy = "measured+estimated"
 
 # ##########################################################################
 # workspace
-#   owner: src/workspace/workspaceTrust/configSection.ts
+#   owner: src/project/projectTrust/configSection.ts
 #   scope: core
 # ##########################################################################
 

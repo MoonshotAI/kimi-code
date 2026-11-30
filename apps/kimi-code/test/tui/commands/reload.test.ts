@@ -2,7 +2,9 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Text, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   handleReloadCommand,
@@ -26,6 +28,10 @@ const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
 beforeEach(() => {
   vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
+  vi.stubEnv('TERM', 'xterm-256color');
+  vi.stubEnv('TERMUX_VERSION', '');
+  vi.stubEnv('TMUX', '');
 });
 
 afterEach(async () => {
@@ -114,8 +120,6 @@ auto_install = false
     };
 
     let themeWhenTracked: string | undefined;
-    // Theme application resolves on a later microtask, mirroring the real
-    // async palette load; tracking must observe the *new* theme.
     mutable.applyTheme = vi.fn(async (theme: string) => {
       await Promise.resolve();
       mutable.state.appState.theme = theme;
@@ -133,9 +137,6 @@ auto_install = false
     await writeTuiConfig('render_latex = false\n');
     const host = makeHost();
 
-    // applyTheme invalidates transcript components, which rebuild their
-    // Markdown children by copying the shared options — the reloaded value
-    // must already be live at that point.
     let latexWhenThemeApplied: boolean | undefined;
     const mutable = host as unknown as { applyTheme: unknown };
     mutable.applyTheme = vi.fn(() => {
@@ -188,7 +189,6 @@ auto_install = false
     expect(refreshSkillCommands).toHaveBeenCalledOnce();
     expect(refreshPluginCommands).toHaveBeenCalledOnce();
     expect(hydrateLazyConfigDefaults).toHaveBeenCalledOnce();
-    // Autocomplete must rebuild after the command maps are refreshed.
     expect(refreshSkillCommands.mock.invocationCallOrder[0]).toBeLessThan(
       host.refreshSlashCommandAutocomplete.mock.invocationCallOrder[0]!,
     );
@@ -196,6 +196,25 @@ auto_install = false
       'Environment and TUI config reloaded; no active session.',
       'success',
     );
+  });
+
+  it('applies follow_up_behavior from tui.toml', async () => {
+    await writeTuiConfig('follow_up_behavior = "steer"\n');
+    const host = makeHost();
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.state.appState.followUpBehavior).toBe('steer');
+  });
+
+  it('returns follow_up_behavior to unset when the key is removed from tui.toml', async () => {
+    await writeTuiConfig('theme = "dark"\n');
+    const host = makeHost();
+    host.state.appState.followUpBehavior = 'steer';
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.state.appState.followUpBehavior).toBeUndefined();
   });
 
   it('notices a required restart when tui_mode differs from the running UI mode', async () => {
@@ -220,6 +239,124 @@ auto_install = false
 
     expect(host.showNotice).not.toHaveBeenCalled();
   });
+
+  it('does not notice when tui_mode is unset and experimental flag keeps fullscreen active', async () => {
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+    await writeTuiConfig('theme = "dark"\n');
+    const host = makeHost();
+    (host.state as { ui: { mode: string } }).ui.mode = 'fullscreen';
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  async function attachFullscreenRenderer(host: ReturnType<typeof makeHost>) {
+    const vt = new VirtualTerminal(40, 12);
+    const ui = new TuiAltScreen(vt, undefined, undefined, { wheelScrollLines: 'auto' });
+    ui.addChild(
+      new Text(Array.from({ length: 60 }, (_, index) => `line ${String(index + 1)}`).join('\n'), 0, 0),
+    );
+    ui.start();
+    onTestFinished(() => {
+      ui.stop();
+    });
+    await vt.waitForRender();
+    Object.assign(host.state, { ui });
+    return { ui, vt };
+  }
+
+  it('hot-reloads wheel_scroll_lines on /reload-tui and updates live TuiAltScreen scrolling', async () => {
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+    const host = makeHost();
+    const { ui, vt } = await attachFullscreenRenderer(host);
+
+    await handleReloadTuiCommand(host);
+
+    expect(host.state.appState.wheelScrollLines).toBe(4);
+    const before = ui.viewportTop;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    expect(before - ui.viewportTop).toBe(4);
+  });
+
+  it('hot-reloads wheel_scroll_lines on /reload and updates live TuiAltScreen scrolling', async () => {
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 5\n');
+    const session = { id: 'ses-1', reloadSession: vi.fn(async () => ({})) };
+    const host = makeHost({ session });
+    const { ui, vt } = await attachFullscreenRenderer(host);
+
+    await handleReloadCommand(host);
+
+    expect(host.state.appState.wheelScrollLines).toBe(5);
+    const before = ui.viewportTop;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    expect(before - ui.viewportTop).toBe(5);
+  });
+
+  it('reverts live TuiAltScreen wheel scrolling to auto when wheel_scroll_lines is removed on /reload-tui', async () => {
+    vi.stubEnv('SSH_CONNECTION', '1');
+    let now = 1_000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    onTestFinished(() => {
+      nowSpy.mockRestore();
+    });
+
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+    const host = makeHost();
+    const { ui, vt } = await attachFullscreenRenderer(host);
+    await handleReloadTuiCommand(host);
+    expect(host.state.appState.wheelScrollLines).toBe(4);
+
+    await writeTuiConfig('tui_mode = "fullscreen"\n');
+    await handleReloadTuiCommand(host);
+
+    expect(host.state.appState.wheelScrollLines).toBeUndefined();
+    const start = ui.viewportTop;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    const afterFirst = ui.viewportTop;
+    expect(start - afterFirst).toBe(1);
+
+    now += 25;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    expect(afterFirst - ui.viewportTop).toBeGreaterThan(1);
+  });
+
+  it('warns and falls back to auto when wheel_scroll_lines is invalid on /reload-tui', async () => {
+    vi.stubEnv('SSH_CONNECTION', '1');
+    let now = 2_000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    onTestFinished(() => {
+      nowSpy.mockRestore();
+    });
+
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+    const host = makeHost();
+    const { ui, vt } = await attachFullscreenRenderer(host);
+    await handleReloadTuiCommand(host);
+
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = "3"\n');
+    await handleReloadTuiCommand(host);
+
+    expect(host.state.appState.wheelScrollLines).toBeUndefined();
+    expect(host.showStatus).toHaveBeenCalledWith(
+      '[tui.toml] ignoring invalid wheel_scroll_lines value: "3" (expected "auto" or a positive integer)',
+      'warning',
+    );
+    const start = ui.viewportTop;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    const afterFirst = ui.viewportTop;
+    expect(start - afterFirst).toBe(1);
+
+    now += 25;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    expect(afterFirst - ui.viewportTop).toBeGreaterThan(1);
+  });
 });
 
 async function writeTuiConfig(text: string): Promise<void> {
@@ -243,7 +380,9 @@ function makeHost({
       upgrade: { autoInstall: true },
       availableModels: {},
       availableProviders: {},
+      transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     },
+    transcriptContainer: { setPresentationOptions: vi.fn() },
     editor: {
       setDisablePasteBurst: vi.fn(),
     },
