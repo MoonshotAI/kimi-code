@@ -27,7 +27,7 @@ import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persis
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
-import { IWireService, type WireRestoreChains } from './wire';
+import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
 import { WireError, WireErrors } from './errors';
 import { HUMAN_AGENT_DOMAIN, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
 import {
@@ -76,6 +76,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private readonly wireScope: string;
   private lines = 0;
   private appendCount = 0;
+  private taskAppendCount = 0;
   private lastClearLine: number | undefined;
   private readonly agentId: string;
   private persistQueue: Promise<void> | undefined;
@@ -86,6 +87,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private persistError: Error | undefined;
   private treeSnapshot: WireTree | undefined;
   private writeGeneration = 0;
+  private taskRestoreCache:
+    | { readonly generation: number; readonly taskAppends: number; readonly chains: WireTaskRestore }
+    | undefined;
   private lastReadLineCount = 0;
   private modeTwoEntries: WireLine[] = [];
   private modeTwoProfileEntries: WireLine[] = [];
@@ -222,6 +226,44 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       restorable: normalizeLegacyTurnSteerRecords(restorableChain(entries, tree).map(({ record }) => record)),
       journal: entries.map(({ record }) => record),
     };
+  }
+
+  async readTaskRestore(): Promise<WireTaskRestore> {
+    const cached = this.taskRestoreCache;
+    if (
+      cached !== undefined &&
+      cached.generation === this.writeGeneration &&
+      cached.taskAppends === this.taskAppendCount &&
+      !this.externallyModified()
+    ) {
+      return cached.chains;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const generation = this.writeGeneration;
+      const taskAppends = this.taskAppendCount;
+      const entries: WireLine[] = [];
+      const tolerate = { onTruncate: () => {} };
+      let line = 0;
+      for await (const candidate of this.log.read<WireRecord>(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
+        line++;
+        if (!isWireRecord(candidate)) continue;
+        if (candidate.type !== AGENT_SWITCHED_TYPE && !candidate.type.startsWith('task.')) continue;
+        entries.push({ record: candidate, line });
+      }
+      if (this.writeGeneration !== generation || this.taskAppendCount !== taskAppends) continue;
+      const tree = parseTree(entries, line);
+      const chains: WireTaskRestore = {
+        restorable: restorableChain(entries, tree).map(({ record }) => record),
+        journal: entries.flatMap(({ record }) => (record.type === AGENT_SWITCHED_TYPE ? [] : [record])),
+      };
+      this.taskRestoreCache = { generation, taskAppends, chains };
+      return chains;
+    }
+    throw new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal kept changing while reading task records',
+      { details: { scope: this.wireScope } },
+    );
   }
 
   async switchBranch(input: SwitchBranchInput): Promise<SwitchedBranch> {
@@ -693,6 +735,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     });
     this.lines += 1;
     this.appendCount += 1;
+    if (record.type === AGENT_SWITCHED_TYPE || record.type.startsWith('task.')) this.taskAppendCount += 1;
     if (isHumanRecordType(record.type)) {
       this.modeTwoEntries.push({ record, line: this.lines });
     } else if (isLoopProfileRecordType(record.type)) {
