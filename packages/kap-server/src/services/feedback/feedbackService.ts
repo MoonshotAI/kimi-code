@@ -16,6 +16,7 @@ import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-cat
 import {
   uploadArchive,
   UploadPartHttpError,
+  UploadPartMissingEtagError,
   UploadPartTimeoutError,
 } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
 import {
@@ -91,6 +92,9 @@ export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailu
   }
   if (error instanceof UploadPartHttpError) {
     return { error_class: 'http', http_status: error.status };
+  }
+  if (error instanceof UploadPartMissingEtagError) {
+    return { error_class: 'http', error_code: error.code, http_status: error.status };
   }
   if (error instanceof UploadPartTimeoutError) {
     return { error_class: 'timeout' };

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -445,6 +446,72 @@ default_model = "alternate"
         feedback_id: data.feedback_id, error_class: 'aborted',
       },
     }));
+  });
+
+  it('aborts before export and upload when the client disconnects while opening the feedback gateway', async ({ onTestFinished }) => {
+    const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });
+    const { data } = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global', source: 'sidebar', category: 'other', content: 'Disconnect during token refresh', upload_session: true,
+    });
+    let markTokenRequested!: () => void;
+    let releaseToken!: (accessToken: string) => void;
+    const tokenRequested = new Promise<void>((resolve) => { markTokenRequested = resolve; });
+    const pendingToken = new Promise<string>((resolve) => { releaseToken = resolve; });
+    const oauth = server.core.accessor.get(IOAuthService);
+    const resolveTokenProvider = vi.spyOn(oauth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: () => {
+        markTokenRequested();
+        return pendingToken;
+      },
+    });
+    const exportSpy = vi.spyOn(server.core.accessor.get(ISessionExportService), 'export');
+    onTestFinished(() => {
+      releaseToken(token);
+      resolveTokenProvider.mockRestore();
+      exportSpy.mockRestore();
+    });
+
+    let attachmentResponse!: ServerResponse;
+    const seenByServer = new Promise<void>((resolve) => {
+      const onRequest = (req: IncomingMessage, res: ServerResponse) => {
+        if (!req.url?.includes('/attachments/session')) return;
+        server.app.server.off('request', onRequest);
+        attachmentResponse = res;
+        resolve();
+      };
+      server.app.server.prependListener('request', onRequest);
+      onTestFinished(() => { server.app.server.off('request', onRequest); });
+    });
+
+    const previousUploads = uploads().length;
+    const previousRequests = kimi.requests().length;
+    const client = new AbortController();
+    onTestFinished(() => client.abort());
+    const response = fetch(`http://127.0.0.1:${server.port}/api/v1/feedback/${data.feedback_id}/attachments/session`, {
+      method: 'POST', headers: authHeaders(server, { 'content-type': 'application/json' }), signal: client.signal,
+      body: JSON.stringify({ session_id: session.id }),
+    });
+    await seenByServer;
+    await Promise.race([
+      tokenRequested,
+      response.then(async result => { throw new Error(await result.text()); }),
+    ]);
+    const serverClosed = once(attachmentResponse, 'close');
+    client.abort();
+    await expect(response).rejects.toMatchObject({ name: 'AbortError' });
+    await serverClosed;
+    releaseToken(token);
+
+    await vi.waitFor(() => expect(lastUploadEvent()).toMatchObject({
+      context: { session_id: session.id },
+      properties: {
+        emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'export', outcome: 'aborted',
+        feedback_id: data.feedback_id, error_class: 'aborted',
+      },
+    }));
+    expect(exportSpy).not.toHaveBeenCalled();
+    expect(uploads().length).toBe(previousUploads);
+    expect(kimi.requests().length).toBe(previousRequests);
   });
 
   it('records export and storage failure stages without leaking file paths or response bodies', async ({ onTestFinished }) => {
