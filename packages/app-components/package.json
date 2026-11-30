@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --preload ../../scripts/test/bun-vitest-compat.ts --path-ignore-patterns='**/composerMenuViewportClamp.test.ts' --path-ignore-patterns='**/composerRunningSendMode.test.ts' --path-ignore-patterns='**/composerUndoDraft.test.ts' && vitest run --environment jsdom test/composerMenuViewportClamp.test.ts test/composerRunningSendMode.test.ts test/composerUndoDraft.test.ts",
+    "test": "bun ../../scripts/run-split-suite.mjs",
     "test:vitest": "vitest run --environment jsdom test/composerMenuViewportClamp.test.ts test/composerRunningSendMode.test.ts test/composerUndoDraft.test.ts"
   },
   "exports": {
@@ -36,5 +36,16 @@
     "typescript": "6.0.2",
     "vue": "^3.5.35",
     "vue-tsc": "~3.2.0"
+  },
+  "kimi": {
+    "vitestEnvironment": "jsdom",
+    "vitestSuites": [
+      "test/composerMenuViewportClamp.test.ts",
+      "test/composerRunningSendMode.test.ts",
+      "test/composerUndoDraft.test.ts",
+      "test/selectionActionBubble.test.ts",
+      "test/hostsPanel.test.ts",
+      "test/browserReceipts.test.ts"
+    ]
   }
 }

@@ -235,10 +235,15 @@ describe('submitWithNetworkRetry', () => {
   ])('does not resend after %s', async (_label, err) => {
     const send = vi.fn().mockRejectedValue(err);
 
-    const settled = expect(submitWithNetworkRetry(send)).rejects.toBe(err);
+    // Bun spins inside `expect(promise).rejects` until that promise settles, so
+    // the matcher cannot be captured before the retry timers advance.
+    const settled = submitWithNetworkRetry(send).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
     await vi.advanceTimersByTimeAsync(2_000);
 
-    await settled;
+    expect(await settled).toBe(err);
     expect(send).toHaveBeenCalledOnce();
   });
 });

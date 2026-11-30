@@ -296,95 +296,57 @@ function accessorDescriptor(target: object, property: string): PropertyDescripto
   return undefined;
 }
 
+// Bun's spyOn rejects accessor properties and cannot wrap some built-in
+// methods, and a hand-rolled spy is not a Bun mock, so `expect(spy)` matchers
+// reject it. Flattening the property to a data property and installing Bun's
+// own spy keeps the spy a real mock; the original descriptor goes back when
+// the spy is restored.
+const bunSpyOn = bunVi['spyOn'] as (target: unknown, property: unknown, ...rest: unknown[]) => unknown;
+const deferredRestores: Array<() => void> = [];
+
+function installFlattenedSpy(target: object, property: string, value: unknown): unknown {
+  const ownDescriptor = Object.getOwnPropertyDescriptor(target, property);
+  Object.defineProperty(target, property, {
+    value,
+    writable: true,
+    configurable: true,
+    enumerable: ownDescriptor?.enumerable ?? true,
+  });
+  const spy = bunSpyOn(target, property) as { mockRestore?: () => void };
+  const restoreDescriptor = (): void => {
+    if (ownDescriptor !== undefined) Object.defineProperty(target, property, ownDescriptor);
+    else delete (target as Record<string, unknown>)[property];
+  };
+  const bunRestore = typeof spy.mockRestore === 'function' ? spy.mockRestore.bind(spy) : undefined;
+  deferredRestores.push(restoreDescriptor);
+  // Bun's spy exposes mockRestore as a read-only property, so the descriptor
+  // restore rides on a proxy that forwards everything else to the real mock.
+  return new Proxy(spy, {
+    get(source, key, receiver) {
+      if (key === 'mockRestore') {
+        return (): void => {
+          bunRestore?.();
+          restoreDescriptor();
+        };
+      }
+      const member = Reflect.get(source, key, receiver);
+      return typeof member === 'function' ? member.bind(source) : member;
+    },
+  });
+}
+
 function spyOnAccessor(target: object, property: string): unknown {
   const descriptor = accessorDescriptor(target, property);
   if (descriptor === undefined) {
     throw new Error(`Cannot spy on property "${property}" because it is not defined`);
   }
-  const originalGet = descriptor.get;
-  const originalSet = descriptor.set;
-  const calls: unknown[][] = [];
-  const spy = {
-    mock: { calls, results: [] as unknown[] },
-    mockClear: () => {
-      calls.length = 0;
-    },
-    mockReset: () => {
-      calls.length = 0;
-    },
-    mockRestore: () => {
-      Object.defineProperty(target, property, descriptor);
-    },
-  };
-  Object.defineProperty(target, property, {
-    configurable: true,
-    enumerable: descriptor.enumerable,
-    get(this: unknown) {
-      const value = originalGet?.call(this);
-      calls.push([]);
-      return value;
-    },
-    set(this: unknown, value: unknown) {
-      calls.push([value]);
-      originalSet?.call(this, value);
-    },
-  });
-  return spy;
+  return installFlattenedSpy(target, property, descriptor.get?.call(target));
 }
-
-const manualSpies: { restore(): void }[] = [];
 
 function spyOnMethod(target: object, property: string): unknown {
-  const descriptor = accessorDescriptor(target, property);
-  const original = (target as Record<string, unknown>)[property] as (...args: unknown[]) => unknown;
-  let implementation: ((...args: unknown[]) => unknown) | undefined;
-  const calls: unknown[][] = [];
-  const results: { type: 'return' | 'throw'; value: unknown }[] = [];
-  const spy = function (this: unknown, ...args: unknown[]): unknown {
-    calls.push(args);
-    try {
-      const value = Reflect.apply(implementation ?? original, this, args);
-      results.push({ type: 'return', value });
-      return value;
-    } catch (error) {
-      results.push({ type: 'throw', value: error });
-      throw error;
-    }
-  } as unknown as Record<string, unknown> & ((...args: unknown[]) => unknown);
-  spy['mock'] = { calls, results };
-  spy['mockImplementation'] = (next: (...args: unknown[]) => unknown) => {
-    implementation = next;
-    return spy;
-  };
-  spy['mockReturnValue'] = (value: unknown) => {
-    implementation = () => value;
-    return spy;
-  };
-  spy['mockClear'] = () => {
-    calls.length = 0;
-    results.length = 0;
-  };
-  spy['mockReset'] = () => {
-    calls.length = 0;
-    results.length = 0;
-    implementation = undefined;
-  };
-  const restore = (): void => {
-    if (descriptor === undefined) delete (target as Record<string, unknown>)[property];
-    else Object.defineProperty(target, property, descriptor);
-  };
-  spy['mockRestore'] = restore;
-  manualSpies.push({ restore });
-  Object.defineProperty(target, property, {
-    value: spy,
-    configurable: true,
-    writable: true,
-    enumerable: descriptor?.enumerable ?? false,
-  });
-  return spy;
+  return installFlattenedSpy(target, property, (target as Record<string, unknown>)[property]);
 }
 
-const bunSpyOn = bunVi['spyOn'];
 bunVi['spyOn'] = (target: unknown, property: unknown, ...rest: unknown[]): unknown => {
   if (typeof target === 'object' && target !== null && typeof property === 'string') {
     const descriptor = accessorDescriptor(target, property);
@@ -410,8 +372,9 @@ bunVi['mock'] = (id: unknown, factory?: unknown): unknown => {
 };
 const bunRestoreAllMocks = bunVi['restoreAllMocks'];
 bunVi['restoreAllMocks'] = (): unknown => {
-  for (const spy of manualSpies.splice(0).reverse()) spy.restore();
-  return (bunRestoreAllMocks as () => unknown)();
+  const result = (bunRestoreAllMocks as () => unknown)();
+  for (const restore of deferredRestores.splice(0).reverse()) restore();
+  return result;
 };
 
 interface WaitOptions {
@@ -443,19 +406,42 @@ async function waitUntil(
 }
 
 async function settleMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await new Promise<void>((resolve) => process.nextTick(resolve));
+  for (let round = 0; round < 3; round += 1) {
+    await Promise.resolve();
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+  }
 }
 
+// Vitest advances the fake clock timer by timer and yields to the microtask
+// queue in between, so a timer a promise continuation schedules still fires
+// inside the requested window. One `advanceTimersByTime` call cannot do that:
+// the continuation only runs after the synchronous advance, so the timer it
+// schedules lands past the window and the chain stalls. Stepping keeps the
+// continuation on the fake clock time its timer fired at.
+const MAX_TIMER_STEPS = 500_000;
+
 async function advanceTimersByTimeAsync(milliseconds: number): Promise<typeof vi> {
-  jest.advanceTimersByTime(milliseconds);
-  await settleMicrotasks();
-  return vi;
+  const target = jest.now() + milliseconds;
+  for (let step = 0; step < MAX_TIMER_STEPS; step += 1) {
+    await settleMicrotasks();
+    const now = jest.now();
+    if (now >= target) return vi;
+    const remaining = target - now;
+    if (jest.getTimerCount() === 0) {
+      jest.advanceTimersByTime(remaining);
+      continue;
+    }
+    jest.advanceTimersByTime(Math.min(1, remaining));
+  }
+  throw new Error(`advanceTimersByTimeAsync(${milliseconds}) did not settle within ${MAX_TIMER_STEPS} steps`);
 }
 
 async function runAllTimersAsync(): Promise<typeof vi> {
-  jest.runAllTimers();
-  await settleMicrotasks();
+  for (let step = 0; step < MAX_TIMER_STEPS; step += 1) {
+    if (jest.getTimerCount() === 0) break;
+    jest.runOnlyPendingTimers();
+    await settleMicrotasks();
+  }
   return vi;
 }
 

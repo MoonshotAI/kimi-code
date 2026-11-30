@@ -37,6 +37,7 @@ import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 const apiMock = {
   abortPrompt: vi.fn(),
   cancelSession: vi.fn(),
+  getSessionWarnings: vi.fn(async () => []),
   addWorkspace: vi.fn(),
   archiveSession: vi.fn(),
   updateWorkspace: vi.fn(),
@@ -5874,7 +5875,7 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
     expect(sid).toEqual({ sessionId: 'sess_new', promptRejected: false });
     expect(persistSessionProfile).toHaveBeenCalledWith({ towerMode: true }, 'sess_new');
     expect(persistSessionProfile.mock.invocationCallOrder[0]).toBeLessThan(
-      apiMock.submitPrompt.mock.invocationCallOrder[0]!,
+      apiMock.submitPrompt.mock.invocationCallOrder[0],
     );
     expect(state.towerModeBySession['sess_new']).toBe(true);
     expect(state.pendingTowerBySession['sess_new']).toBeDefined();

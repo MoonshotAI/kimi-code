@@ -156,6 +156,7 @@ function createWorkspaceState() {
     createSession: vi.fn(async () => createdSession('session-1')),
     getSession: vi.fn(async () => createdSession('session-1')),
     getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
+    getSessionWarnings: vi.fn(async () => []),
     updateSession: vi.fn(async (..._args: unknown[]) => ({})),
     submitPrompt: vi.fn(async (_sid: string, input: { promptId?: string }) => ({ promptId: input.promptId!, userMessageId: input.promptId! })),
   };

@@ -443,6 +443,16 @@ async function flushRequests(): Promise<void> {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 }
 
+// Bun spins inside `expect(promise).rejects` until that promise settles, so a
+// matcher captured before the rejection is triggered freezes the test. Capture
+// the outcome instead and assert once the rejection has happened.
+function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
+
 describe('DaemonHttpClient background requests', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -467,14 +477,14 @@ describe('DaemonHttpClient background requests', () => {
     const second = client.get('/second', undefined, { background: true });
     const third = client.get('/third', undefined, { background: true });
     const cancelled = client.get('/cancelled', undefined, { background: true, signal: controller.signal });
-    const cancellation = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    const cancellation = rejectionOf(cancelled);
     const fifth = client.get('/fifth', undefined, { background: true });
     await flushRequests();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(tracer.restResponse).not.toHaveBeenCalled();
 
     controller.abort();
-    await cancellation;
+    expect(await cancellation).toMatchObject({ name: 'AbortError' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     firstBody.finish('first');
     await expect(first).resolves.toBe('first');
@@ -564,13 +574,13 @@ describe('DaemonHttpClient background requests', () => {
     const tracer = { restFailure: vi.fn(), restAbort: vi.fn() };
     const client = makeClient({ tracer });
     const request = client.get('/abort', undefined, { background: true, signal: controller.signal });
-    const assertion = expect(request).rejects.toMatchObject({ name: 'AbortError' });
+    const assertion = rejectionOf(request);
     const blocked = client.get('/blocked', undefined, { background: true });
     const next = client.get('/next', undefined, { background: true });
     await flushRequests();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     controller.abort();
-    await assertion;
+    expect(await assertion).toMatchObject({ name: 'AbortError' });
     await next;
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(tracer.restFailure).not.toHaveBeenCalled();
@@ -654,11 +664,11 @@ describe('DaemonHttpClient background requests', () => {
     const second = client.get('/second', undefined, { background: true });
     const third = client.get('/third', undefined, { background: true });
     const fourth = client.get('/fourth', undefined, { background: true });
-    const assertion = expect(Promise.all([third, fourth])).rejects.toMatchObject({ name: 'AbortError' });
+    const assertion = rejectionOf(Promise.all([third, fourth]));
     await flushRequests();
     client.dispose();
     client.dispose();
-    await assertion;
+    expect(await assertion).toMatchObject({ name: 'AbortError' });
     await expect(client.get('/later', undefined, { background: true })).rejects.toMatchObject({ name: 'AbortError' });
     await expect(client.post('/later')).rejects.toMatchObject({ name: 'AbortError' });
     firstResponse.resolve(jsonResponse('first'));

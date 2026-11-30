@@ -18,9 +18,15 @@ it('recognizes the tool identity rather than text in the approval message', () =
   expect(buildApprovalBlock({ ...request, toolName: 'mcp__other__run' })).toEqual({ kind: 'generic', summary: request.action });
 });
 
-it.each([null, 'invalid', [], undefined])('handles missing or malformed browser approval arguments: %j', detail => {
-  expect(buildApprovalBlock({ ...request, display: { kind: 'generic', detail } })).toEqual({ kind: 'browser', input: {} });
-});
+// Each case is wrapped in its own tuple: Bun spreads an array row into the
+// argument list, so a bare `[]` row would arrive as zero arguments and the
+// runner would hand the test a done callback instead of the value.
+it.each([[null], ['invalid'], [[]], [undefined]])(
+  'handles missing or malformed browser approval arguments: %j',
+  detail => {
+    expect(buildApprovalBlock({ ...request, display: { kind: 'generic', detail } })).toEqual({ kind: 'browser', input: {} });
+  },
+);
 
 
 it('keeps oversized approval diffs bounded on the synchronous path', () => {

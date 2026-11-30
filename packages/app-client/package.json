@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --preload ../../scripts/test/bun-vitest-compat.ts --path-ignore-patterns='**/agentStateFrames.test.ts' && vitest run test/agentStateFrames.test.ts",
+    "test": "bun ../../scripts/run-split-suite.mjs",
     "test:vitest": "vitest run test/agentStateFrames.test.ts"
   },
   "exports": {

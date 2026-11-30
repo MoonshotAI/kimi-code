@@ -21,8 +21,14 @@ describe('parseModelSwitchConfirmConfig', () => {
     ).toEqual({
       enable: true,
       rules: [
-        { from: 'a', to: 'b', hint: { en: 'Cache lost.', zh: '缓存失效。' } },
-        { from: 'c', to: 'd' },
+        {
+          from: 'a',
+          to: 'b',
+          session_type: 'all',
+          hint: { en: 'Cache lost.', zh: '缓存失效。' },
+          warning: undefined,
+        },
+        { from: 'c', to: 'd', session_type: 'all', hint: undefined, warning: undefined },
       ],
     });
   });
@@ -45,8 +51,14 @@ describe('parseModelSwitchConfirmConfig', () => {
     ).toEqual({
       enable: true,
       rules: [
-        { from: 'a', to: 'b' },
-        { from: 'g', to: 'h', hint: { en: undefined, zh: '仅中文' } },
+        { from: 'a', to: 'b', session_type: 'all', hint: undefined, warning: undefined },
+        {
+          from: 'g',
+          to: 'h',
+          session_type: 'all',
+          hint: { en: undefined, zh: '仅中文' },
+          warning: undefined,
+        },
       ],
     });
   });
@@ -66,8 +78,8 @@ describe('parseModelSwitchConfirmConfig', () => {
     ).toEqual({
       enable: true,
       rules: [
-        { from: ['a', 'b'], to: 'c' },
-        { from: 'd', to: ['e', 'f'] },
+        { from: ['a', 'b'], to: 'c', session_type: 'all', hint: undefined, warning: undefined },
+        { from: 'd', to: ['e', 'f'], session_type: 'all', hint: undefined, warning: undefined },
       ],
     });
   });
@@ -75,7 +87,7 @@ describe('parseModelSwitchConfirmConfig', () => {
   it('falls back to disabled when enable is invalid or missing', () => {
     expect(parseModelSwitchConfirmConfig({ enable: 'yes', rules: [{ from: 'a', to: 'b' }] })).toEqual({
       enable: false,
-      rules: [{ from: 'a', to: 'b' }],
+      rules: [{ from: 'a', to: 'b', session_type: 'all', hint: undefined, warning: undefined }],
     });
     expect(parseModelSwitchConfirmConfig({ rules: [] })).toEqual({ enable: false, rules: [] });
   });
