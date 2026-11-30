@@ -729,20 +729,24 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
       });
     const storedModel = async () =>
       ((await readConfigToml())['models'] as Record<string, Record<string, unknown>>)['openai/gpt-4o'];
+    const listedName = async () =>
+      (await getJson<{ items: Array<{ model: string; display_name?: string }> }>('/api/v1/models')).body.data.items.find(
+        (m) => m.model === 'openai/gpt-4o',
+      )?.display_name;
 
     expect((await save('My 4o')).body.code).toBe(0);
     expect(await storedModel()).toMatchObject({
       display_name: 'GPT-4o',
       overrides: { max_output_size: 4096, display_name: 'My 4o' },
     });
-    const listed = await getJson<{ items: Array<{ model: string; display_name?: string }> }>('/api/v1/models');
-    expect(listed.body.data.items.find((m) => m.model === 'openai/gpt-4o')?.display_name).toBe('My 4o');
+    expect(await listedName()).toBe('My 4o');
     const config = await getJson<{ models: Record<string, Record<string, unknown>> }>('/api/v1/config');
     expect(config.body.data.models['openai/gpt-4o']).toMatchObject({ overrides: { displayName: 'My 4o' } });
 
     expect((await save('GPT-4o')).body.code).toBe(0);
     expect(await storedModel()).toMatchObject({ display_name: 'GPT-4o', overrides: { max_output_size: 4096 } });
     expect(await storedModel()).not.toHaveProperty('overrides.display_name');
+    expect(await listedName()).toBe('GPT-4o');
 
     expect((await save()).body.code).toBe(0);
     expect(await storedModel()).not.toHaveProperty('display_name');
