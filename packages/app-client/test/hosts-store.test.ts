@@ -194,8 +194,6 @@ describe('hosts store', () => {
   it('names providers from the active host, never borrowing a local name for a remote provider', async () => {
     const models = modelsStore();
     models.setProviders([{ id: 'openai', displayName: 'My Gateway', type: 'openai', hasApiKey: true, status: 'connected' }]);
-    remote.listModels.mockResolvedValue([]);
-    remote.getConfig.mockResolvedValue({});
     remote.listProviders.mockResolvedValue([
       { id: 'openai', displayName: 'Remote Gateway', type: 'openai', hasApiKey: true, status: 'connected' },
     ]);
