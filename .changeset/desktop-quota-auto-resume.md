@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Add an experimental setting to automatically continue Kimi subscription sessions after a depleted credit window resets. Turn on "Auto-continue when credits reset" under Settings → Lab to enable it, then manage "Auto-continue when limits reset" inline on usage limit error cards or under Settings → Agent & Sessions; the preference stays in sync across all sessions.
+Add an experimental "Auto-continue when credits reset" setting under Settings → Lab → Experimental features (off by default). When enabled, Kimi subscription sessions that hit a depleted credit window during a live turn automatically send a message to continue once the window resets, with at most one session resumed per reset window.

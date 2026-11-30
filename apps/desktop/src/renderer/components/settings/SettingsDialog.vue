@@ -174,16 +174,11 @@ async function onContextInspectorChange(on: boolean): Promise<void> {
   }
 }
 
-const { quotaAutoResumeEnabled, setQuotaAutoResumeEnabled, quotaAutoContinueEnabled } = useQuotaAutoResume();
+const { quotaAutoResumeEnabled, setQuotaAutoResumeEnabled } = useQuotaAutoResume();
 
 function onQuotaAutoResumeChange(on: boolean): void {
   setQuotaAutoResumeEnabled(on);
   track('settings_changed', { key: 'quota-auto-resume', value: on ? 'on' : 'off', source_panel: 'settings' });
-}
-
-function onQuotaAutoContinueChange(on: boolean): void {
-  client.setQuotaAutoContinuePreference(on);
-  track('settings_changed', { key: 'quota-auto-continue', value: on ? 'on' : 'off', source_panel: 'settings' });
 }
 
 async function onPromptPredictionChange(on: boolean): Promise<void> {
@@ -1179,22 +1174,6 @@ defineExpose({ confirmDiscard });
 
         <section v-show="activeTab === 'agent'" class="panel">
           <div v-show="!globalAgentsMdOpen">
-          <section v-if="quotaAutoResumeEnabled" class="sec">
-            <div class="settings-group">
-              <div class="row" data-testid="quota-auto-continue-setting">
-                <span class="rlabel">
-                  {{ t('settings.quotaAutoContinue') }}
-                  <span class="hint">{{ t('settings.quotaAutoContinueHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="quotaAutoContinueEnabled"
-                  :label="t('settings.quotaAutoContinue')"
-                  @update:model-value="onQuotaAutoContinueChange"
-                />
-              </div>
-            </div>
-          </section>
-
           <section class="sec">
             <div class="sec-head">
               <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>

@@ -1,4 +1,3 @@
-import { shallowRef } from 'vue';
 import { isDaemonApiError, type ManagedQuotaResult, type QuotaEntry } from '@moonshot-ai/app-core/api';
 import type { ConversationError } from '@moonshot-ai/app-core/conversation';
 import { STORAGE_KEYS, safeGetJson, safeGetString, safeRemove, safeSetJson } from '@moonshot-ai/app-core/lib';
@@ -42,7 +41,7 @@ interface PendingResume {
   readonly sessionId: string;
   readonly failedTurnId: string;
   readonly promptId: string;
-  readonly armedAt: number;
+  readonly failedAt: number;
   resetAt: string | null;
   resetAtMs: number | null;
   dueAtMs: number | null;
@@ -52,12 +51,6 @@ interface PendingResume {
   refreshing: boolean;
   cancelled: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
-}
-
-export interface QuotaAutoResumePendingView {
-  readonly sessionId: string;
-  readonly failedTurnId: string;
-  readonly resetAt: string | null;
 }
 
 export interface ManagedQuotaErrorLike {
@@ -159,21 +152,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return record;
   }
 
-  const sharedPending = shallowRef<QuotaAutoResumePendingRecord | null>(readActiveReservation());
-  const pendingView = shallowRef<QuotaAutoResumePendingView | null>(null);
-
-  function syncPendingView(): void {
-    const shared = sharedPending.value;
-    if (!host.enabled() || shared === null) {
-      pendingView.value = null;
-      return;
-    }
-    const local =
-      pending !== undefined && isSameReservation(shared, pending.sessionId, pending.failedTurnId) ? pending : undefined;
-    const resetAt = local?.resetAt ?? shared.resetAt;
-    pendingView.value =
-      resetAt === null ? null : { sessionId: shared.sessionId, failedTurnId: shared.failedTurnId, resetAt };
-  }
+  readActiveReservation();
 
   function writeStoredReservation(task: PendingResume): void {
     const record: QuotaAutoResumePendingRecord = {
@@ -183,7 +162,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       updatedAt: now(),
     };
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, record);
-    sharedPending.value = record;
   }
 
   function refreshStoredReservation(task: PendingResume): void {
@@ -197,40 +175,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
     if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId)) return;
     safeRemove(STORAGE_KEYS.quotaAutoResumePending);
-    sharedPending.value = null;
   }
 
   function claimReservation(task: PendingResume): Promise<boolean> {
     return withLock(async () => {
       if (!isCurrent(task)) return false;
       const active = readActiveReservation();
-      if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) {
-        sharedPending.value = active;
-        return false;
-      }
+      if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return false;
       writeStoredReservation(task);
       return true;
     });
-  }
-
-  function handleStorageEvent(event: StorageEvent): void {
-    if (event.key !== STORAGE_KEYS.quotaAutoResumePending) return;
-    const next = parseStoredReservation(event.newValue);
-    sharedPending.value = next !== null && !isExpiredReservation(next, now()) ? next : null;
-    const task = pending;
-    if (
-      task !== undefined &&
-      sharedPending.value !== null &&
-      !isSameReservation(sharedPending.value, task.sessionId, task.failedTurnId)
-    ) {
-      dropPending(task, { release: false });
-      return;
-    }
-    syncPendingView();
-  }
-
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('storage', handleStorageEvent);
   }
 
   function jitterMs(): number {
@@ -280,7 +234,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   function isExpired(task: PendingResume, atMs: number): boolean {
     return (
-      atMs - task.armedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+      atMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
       (task.resetAtMs !== null && atMs - task.resetAtMs > QUOTA_AUTO_RESUME_GRACE_MS)
     );
   }
@@ -311,11 +265,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (pending === task) pending = undefined;
     if (opts.release !== false) releaseStoredReservation(task);
     if (pending === undefined) stopWatchdog();
-    syncPendingView();
   }
 
   function scheduleFallbackPoll(task: PendingResume): void {
-    if (now() - task.armedAt >= QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
+    if (now() - task.failedAt >= QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
       dropPending(task);
       return;
     }
@@ -330,7 +283,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       task.timer = undefined;
       if (isCurrent(task)) void refreshSchedule(task);
     }, delay);
-    syncPendingView();
   }
 
   function scheduleAt(task: PendingResume, resetAt: string | null, resetAtMs: number | null, dueAtMs: number): void {
@@ -344,7 +296,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       task.timer = undefined;
       if (isCurrent(task)) void fire(task);
     }, Math.max(0, dueAtMs - now()));
-    syncPendingView();
   }
 
   async function refreshSchedule(task: PendingResume): Promise<void> {
@@ -382,7 +333,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       }
       const resetAtMs = Math.max(...resetTimes);
       if (
-        resetAtMs - currentNow > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+        resetAtMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
         currentNow - resetAtMs > QUOTA_AUTO_RESUME_GRACE_MS ||
         isConsumedWindow(resetAtMs)
       ) {
@@ -404,7 +355,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (delay === undefined || isExpired(task, currentNow) || isExpired(task, currentNow + delay)) {
       task.cancelled = true;
       releaseStoredReservation(task);
-      syncPendingView();
       host.onGiveUp?.(task.sessionId, error);
       return;
     }
@@ -429,17 +379,13 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     pending = undefined;
     running = task;
     stopWatchdog();
-    syncPendingView();
     let failure: { error: unknown } | undefined;
     const releaseAndStop = (): void => releaseStoredReservation(task);
     try {
       await withLock(async () => {
         if (task.cancelled || !host.enabled()) return;
         const active = readActiveReservation();
-        if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) {
-          sharedPending.value = active;
-          return;
-        }
+        if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return;
         if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) {
           releaseAndStop();
           return;
@@ -490,7 +436,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       if (!task.cancelled && host.enabled()) retryOrGiveUp(task, err);
     } finally {
       if (running === task) running = undefined;
-      syncPendingView();
     }
   }
 
@@ -522,7 +467,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       sessionId,
       failedTurnId,
       promptId: stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`),
-      armedAt: now(),
+      failedAt: now(),
       resetAt: null,
       resetAtMs: null,
       dueAtMs: null,
@@ -541,7 +486,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         return;
       }
       if (!isCurrent(task)) return;
-      syncPendingView();
       await refreshSchedule(task);
     })();
   }
@@ -551,7 +495,6 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (running?.sessionId === sessionId) {
       running.cancelled = true;
       releaseStoredReservation(running);
-      syncPendingView();
     }
   }
 
@@ -563,24 +506,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
     if (!host.enabled()) {
       safeRemove(STORAGE_KEYS.quotaAutoResumePending);
-      sharedPending.value = null;
     }
     stopWatchdog();
-    syncPendingView();
-  }
-
-  function pendingFor(sessionId: string, failedTurnId?: string): QuotaAutoResumePendingView | null {
-    const view = pendingView.value;
-    if (view === null || view.sessionId !== sessionId) return null;
-    if (failedTurnId !== undefined && view.failedTurnId !== failedTurnId) return null;
-    return view;
   }
 
   return {
     handleTurnFailed,
     cancelSession,
     clearAll,
-    pendingFor,
     hasPending: () => pending !== undefined || running !== undefined,
   };
 }

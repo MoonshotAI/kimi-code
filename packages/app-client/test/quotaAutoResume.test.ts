@@ -293,12 +293,43 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume).not.toHaveBeenCalled();
   });
 
-  it('rejects reset windows more than 24h away', async () => {
-    const resetAt = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000).toISOString();
-    const rig = controllerRig({ usages: [quotaOk({ limit7d: { usedRatio: 1, resetAt } })] });
+  it('resumes when credits reset 23h59m after the failure', async () => {
+    const within = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS - 60_000).toISOString();
+    const rig = controllerRig({ usages: [quotaOk({ limit7d: { usedRatio: 1, resetAt: within } })] });
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
     await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MAX_WAIT_MS);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips registration and polling when credits reset 24h01m after the failure', async () => {
+    const beyond = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000).toISOString();
+    const skipped = controllerRig({ usages: [quotaOk({ limit7d: { usedRatio: 1, resetAt: beyond } })] });
+    skipped.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(skipped.controller.hasPending()).toBe(false);
+    expect(skipped.getUsage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000);
+    expect(skipped.getUsage).toHaveBeenCalledTimes(1);
+    expect(skipped.submitResume).not.toHaveBeenCalled();
+  });
+
+  it('measures the 24h limit from the failure time rather than a delayed usage poll', async () => {
+    const resetAt = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS + 5 * 60_000).toISOString();
+    const rig = controllerRig({
+      usages: [{ kind: 'error', message: 'offline' }, quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await flushAsync();
+    expect(rig.getUsage).toHaveBeenCalledTimes(2);
     expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.submitResume).not.toHaveBeenCalled();
   });
 
   it('drops a missed reset after 30 minutes of sleep but fires within the grace window', async () => {
@@ -548,7 +579,6 @@ const clientApiMock: Record<string, unknown> = {};
 
 async function bootClient(opts: {
   enabled: boolean;
-  autoContinue?: boolean;
   historyFailed?: boolean;
   usage: ManagedQuotaResult;
   trusted?: boolean;
@@ -556,10 +586,7 @@ async function bootClient(opts: {
   deferTurns?: boolean;
   failSubmits?: number;
 }) {
-  stubStorage({
-    ...(opts.enabled ? { [STORAGE_KEYS.quotaAutoResume]: 'true' } : {}),
-    ...(opts.autoContinue === undefined ? {} : { [STORAGE_KEYS.quotaAutoContinue]: String(opts.autoContinue) }),
-  });
+  stubStorage(opts.enabled ? { [STORAGE_KEYS.quotaAutoResume]: 'true' } : {});
   vi.stubGlobal('WebSocket', function () {});
   vi.resetModules();
 
@@ -1105,14 +1132,12 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-429', quota429);
     await flushAsync();
 
-    const card = h.client.quotaAutoContinueFor('s1', {
-      code: quota429.code,
-      name: quota429.name,
-      message: quota429.message,
-      statusCode: quota429.status_code,
-    });
-    expect(card).toEqual({ enabled: true, resetAt });
     expect(h.getUsage).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-429',
+      resetAt,
+    });
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await flushAsync();
@@ -1143,11 +1168,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[0]);
     await flushAsync();
     expect(h.remoteGetUsage).toHaveBeenCalledTimes(1);
-    expect(h.client.quotaAutoContinueFor('s1', {
-      code: QUOTA_403.code,
-      message: QUOTA_403.message,
-      statusCode: QUOTA_403.status_code,
-    })?.resetAt).toBe(resetAt);
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!).resetAt).toBe(resetAt);
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
@@ -1184,216 +1205,13 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
   });
 });
 
-describe('quotaAutoContinue card view and preference wiring', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(BASE_MS);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    resetClientApi();
-    resetKimiClientDeps();
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  });
-
-  it('hides the inline toggle when the lab gate is off, the model is custom, or the failure is not a quota error', async () => {
-    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
-    const labOff = await bootClient({
-      enabled: false,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    labOff.startLiveTurn('s1', 't1');
-    labOff.failLiveTurn('s1', 't1');
-    await flushAsync();
-    expect(labOff.client.quotaAutoContinueFor('s1', labOff.client.activeTurnError.value)).toBeNull();
-
-    vi.resetModules();
-    const custom = await bootClient({
-      enabled: true,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    custom.modelsStore.setModels([
-      { id: 'local-custom', provider: 'custom-openai', model: 'local-custom', maxContextSize: 128000 },
-    ]);
-    custom.sessionsStore.updateSession('s1', (s) => ({ ...s, model: 'local-custom' }));
-    custom.startLiveTurn('s1', 't1');
-    custom.failLiveTurn('s1', 't1');
-    await flushAsync();
-    expect(custom.client.quotaAutoContinueFor('s1', custom.client.activeTurnError.value)).toBeNull();
-
-    vi.resetModules();
-    const nonQuota = await bootClient({
-      enabled: true,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    nonQuota.startLiveTurn('s1', 't1');
-    nonQuota.failLiveTurn('s1', 't1', { code: 'provider.api_error', status_code: 500, message: 'Internal error' });
-    await flushAsync();
-    expect(nonQuota.client.quotaAutoContinueFor('s1', nonQuota.client.activeTurnError.value)).toBeNull();
-    expect(
-      nonQuota.client.quotaAutoContinueFor('s1', {
-        code: 'provider.auth_error',
-        statusCode: 403,
-        message: QUOTA_403.message,
-        endReason: 'user_cancelled',
-      }),
-    ).toBeNull();
-  });
-
-  it('arms an already-failed quota card and shows resetAt when turned on, and cancels pending immediately when turned off', async () => {
-    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
-    const h = await bootClient({
-      enabled: true,
-      autoContinue: false,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    h.startLiveTurn('s1', 't1');
-    h.failLiveTurn('s1', 't1');
-    await flushAsync();
-    expect(h.getUsage).not.toHaveBeenCalled();
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)).toEqual({
-      enabled: false,
-      resetAt: null,
-    });
-
-    h.client.setQuotaAutoContinuePreference(true, 's1');
-    await flushAsync();
-    expect(h.getUsage).toHaveBeenCalledTimes(1);
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)).toEqual({
-      enabled: true,
-      resetAt,
-    });
-
-    h.client.setQuotaAutoContinuePreference(false, 's1');
-    await flushAsync();
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)).toEqual({
-      enabled: false,
-      resetAt: null,
-    });
-    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
-    expect(h.submitPrompt).not.toHaveBeenCalled();
-  });
-
-  it('prioritizes the session whose card enabled auto-continue under the global keep-first guard', async () => {
-    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
-    const h = await bootClient({
-      enabled: true,
-      autoContinue: false,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    h.startLiveTurn('s1', 't1');
-    h.failLiveTurn('s1', 't1');
-    await h.client.selectSession('s2');
-    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-    h.startLiveTurn('s2', 't2');
-    h.failLiveTurn('s2', 't2');
-    await flushAsync();
-
-    h.client.setQuotaAutoContinuePreference(true, 's1');
-    await flushAsync();
-    expect(h.getUsage).toHaveBeenCalledTimes(1);
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)?.resetAt).toBe(resetAt);
-    expect(h.client.quotaAutoContinueFor('s2', h.client.activeTurnError.value)?.resetAt).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
-    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
-    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
-  });
-
-  it('gives the initiating window a head start on remote opt-in without stealing its reservation', async () => {
-    const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
-    vi.stubGlobal('window', {
-      location: { search: '' },
-      addEventListener: vi.fn((type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
-        if (type === 'storage') listeners.add(listener);
-      }),
-      removeEventListener: vi.fn(),
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    });
-    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
-    const h = await bootClient({
-      enabled: true,
-      autoContinue: false,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    h.startLiveTurn('s1', 't1');
-    h.failLiveTurn('s1', 't1');
-    await flushAsync();
-    expect(h.getUsage).not.toHaveBeenCalled();
-
-    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'true');
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
-    await flushAsync();
-    expect(h.useQuotaAutoResume().quotaAutoContinueEnabled.value).toBe(true);
-    expect(h.getUsage).not.toHaveBeenCalled();
-
-    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
-      sessionId: 's2',
-      failedTurnId: 't2',
-      resetAt,
-      updatedAt: BASE_MS,
-    });
-    for (const listener of listeners) {
-      listener({ key: STORAGE_KEYS.quotaAutoResumePending, newValue: globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending) });
-    }
-    await vi.advanceTimersByTimeAsync(250);
-    await flushAsync();
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)).toEqual({
-      enabled: true,
-      resetAt: null,
-    });
-    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!).sessionId).toBe('s2');
-  });
-
-  it('arms a loaded failed session after a remote opt-in from a window without loaded failures', async () => {
-    const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
-    vi.stubGlobal('window', {
-      location: { search: '' },
-      addEventListener: vi.fn((type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
-        if (type === 'storage') listeners.add(listener);
-      }),
-      removeEventListener: vi.fn(),
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    });
-    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
-    const h = await bootClient({
-      enabled: true,
-      autoContinue: false,
-      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
-    });
-    h.startLiveTurn('s1', 't1');
-    h.failLiveTurn('s1', 't1');
-    await flushAsync();
-
-    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'true');
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
-    await vi.advanceTimersByTimeAsync(250);
-    await flushAsync();
-    expect(h.getUsage).toHaveBeenCalledTimes(1);
-    expect(h.client.quotaAutoContinueFor('s1', h.client.activeTurnError.value)?.resetAt).toBe(resetAt);
-
-    h.client.setQuotaAutoContinuePreference(false, 's1');
-    await flushAsync();
-    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'true');
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
-    await flushAsync();
-    globalThis.localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'false');
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'false' });
-    await vi.advanceTimersByTimeAsync(250);
-    await flushAsync();
-    expect(h.getUsage).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('useQuotaAutoResume auto-continue preference storage sync', () => {
+describe('useQuotaAutoResume lab gate storage sync', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
   });
 
-  it('defaults auto-continue to on and syncs cross-tab opt-out, opt-in, and key removal', async () => {
+  it('defaults to off and syncs cross-tab opt-in, opt-out, and key removal', async () => {
     stubStorage();
     const listeners = new Set<(event: { key: string | null; newValue: string | null }) => void>();
     vi.stubGlobal('window', {
@@ -1405,39 +1223,32 @@ describe('useQuotaAutoResume auto-continue preference storage sync', () => {
     });
     vi.resetModules();
     const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
-    const { quotaAutoResumeEnabled, quotaAutoContinueEnabled } = useQuotaAutoResume();
+    const { quotaAutoResumeEnabled, setQuotaAutoResumeEnabled } = useQuotaAutoResume();
     expect(quotaAutoResumeEnabled.value).toBe(false);
-    expect(quotaAutoContinueEnabled.value).toBe(true);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'false' });
-    expect(quotaAutoContinueEnabled.value).toBe(false);
+    setQuotaAutoResumeEnabled(true);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResume)).toBe('true');
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'true' });
-    expect(quotaAutoContinueEnabled.value).toBe(true);
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'false' });
+    expect(quotaAutoResumeEnabled.value).toBe(false);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'false' });
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: null });
-    expect(quotaAutoContinueEnabled.value).toBe(true);
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'true' });
+    expect(quotaAutoResumeEnabled.value).toBe(true);
 
-    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoContinue, newValue: 'not-json' });
-    expect(quotaAutoContinueEnabled.value).toBe(true);
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: null });
+    expect(quotaAutoResumeEnabled.value).toBe(false);
+
+    for (const listener of listeners) listener({ key: STORAGE_KEYS.quotaAutoResume, newValue: 'not-json' });
+    expect(quotaAutoResumeEnabled.value).toBe(false);
   });
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {
-  type WindowListener = (event: { key?: string | null; newValue?: string | null }) => void;
-  let listeners: Map<string, Set<WindowListener>>;
   let lockTail: Promise<unknown>;
 
-  function emitWindow(type: string, event: { key?: string | null; newValue?: string | null } = {}): void {
-    for (const listener of listeners.get(type) ?? []) listener(event);
-  }
-
-  function emitPendingStorage(): void {
-    emitWindow('storage', {
-      key: STORAGE_KEYS.quotaAutoResumePending,
-      newValue: globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending),
-    });
+  function storedPending(): { sessionId: string; failedTurnId: string; resetAt: string | null; updatedAt: number } | null {
+    const raw = globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending);
+    return raw === null ? null : JSON.parse(raw);
   }
 
   function windowRig(usage: () => ManagedQuotaResult) {
@@ -1472,18 +1283,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_MS);
     stubStorage();
-    listeners = new Map();
     lockTail = Promise.resolve();
-    vi.stubGlobal('window', {
-      addEventListener: (type: string, listener: WindowListener) => {
-        const set = listeners.get(type) ?? new Set<WindowListener>();
-        set.add(listener);
-        listeners.set(type, set);
-      },
-      removeEventListener: (type: string, listener: WindowListener) => {
-        listeners.get(type)?.delete(listener);
-      },
-    });
     vi.stubGlobal('navigator', {
       locks: {
         request: <T,>(_name: string, _opts: { mode: string }, fn: () => Promise<T>): Promise<T> => {
@@ -1501,7 +1301,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     vi.resetModules();
   });
 
-  it('shows the scheduled time only on the session holding the shared reservation and fires only that session', async () => {
+  it('reserves the slot for the first failed session and fires only that session', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
     const tabA = makeTab('s1', 't1');
@@ -1509,26 +1309,23 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     tabA.arm();
     await flushAsync();
-    emitPendingStorage();
     tabB.arm();
     await flushAsync();
 
-    expect(tabA.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
-    expect(tabB.controller.pendingFor('s2', 't2')).toBeNull();
-    expect(tabB.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
+    expect(tabA.controller.hasPending()).toBe(true);
+    expect(tabB.controller.hasPending()).toBe(false);
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
     expect(tabB.getUsage).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
-    emitPendingStorage();
     expect(submitResume).toHaveBeenCalledTimes(1);
     expect(submitResume.mock.calls[0]![0]).toBe('s1');
-    expect(tabA.controller.pendingFor('s1', 't1')).toBeNull();
-    expect(tabB.controller.pendingFor('s1', 't1')).toBeNull();
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(tabA.controller.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
   });
 
-  it('clears the shared record on cancel or opt-out without promoting a standby queue', async () => {
+  it('clears the shared reservation on cancel or opt-out without promoting a standby queue', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
     const tabA = makeTab('s1', 't1');
@@ -1536,33 +1333,29 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     tabA.arm();
     await flushAsync();
-    emitPendingStorage();
     tabB.arm();
     await flushAsync();
-    expect(tabA.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
-    expect(tabB.controller.pendingFor('s2', 't2')).toBeNull();
+    expect(tabA.controller.hasPending()).toBe(true);
+    expect(tabB.controller.hasPending()).toBe(false);
 
     tabA.controller.cancelSession('s1');
-    emitPendingStorage();
     await flushAsync();
-    expect(tabA.controller.pendingFor('s1', 't1')).toBeNull();
-    expect(tabB.controller.pendingFor('s2', 't2')).toBeNull();
+    expect(tabA.controller.hasPending()).toBe(false);
     expect(tabB.controller.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
 
     tabA.arm();
     await flushAsync();
-    emitPendingStorage();
-    expect(tabB.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
+    expect(storedPending()?.sessionId).toBe('s1');
     tabB.disable();
-    emitPendingStorage();
     await flushAsync();
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
-    expect(tabB.controller.pendingFor('s1', 't1')).toBeNull();
+    expect(storedPending()).toBeNull();
 
     const tabC = makeTab('s3', 't3');
     tabC.arm();
     await flushAsync();
-    expect(tabC.controller.pendingFor('s3', 't3')?.resetAt).toBe(resetAt);
+    expect(tabC.controller.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 's3', failedTurnId: 't3', resetAt });
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
@@ -1580,8 +1373,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     });
     const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
     const tabA = makeTab('s1', 't1');
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
-    expect(tabA.controller.pendingFor('s-old', 't-old')).toBeNull();
+    expect(storedPending()).toBeNull();
 
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
       sessionId: 's-far',
@@ -1589,26 +1381,25 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       resetAt: new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000).toISOString(),
       updatedAt: BASE_MS,
     });
-    const tabB = makeTab('s2', 't2');
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
-    expect(tabB.controller.pendingFor('s-far', 't-far')).toBeNull();
+    makeTab('s2', 't2');
+    expect(storedPending()).toBeNull();
 
     tabA.arm();
     await flushAsync();
-    expect(tabA.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
     expect(submitResume).toHaveBeenCalledTimes(1);
     expect(submitResume.mock.calls[0]![0]).toBe('s1');
   });
 
-  it('drops a stale local timer when another session takes over the shared reservation', async () => {
+  it('does not submit if the stored reservation was replaced before firing', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
     const tabA = makeTab('s1', 't1');
     tabA.arm();
     await flushAsync();
-    expect(tabA.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
+    expect(tabA.controller.hasPending()).toBe(true);
 
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
       sessionId: 's2',
@@ -1616,14 +1407,10 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       resetAt,
       updatedAt: BASE_MS,
     });
-    emitPendingStorage();
-    await flushAsync();
-    expect(tabA.controller.pendingFor('s1', 't1')).toBeNull();
-    expect(tabA.controller.hasPending()).toBe(false);
-
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
     expect(submitResume).not.toHaveBeenCalled();
+    expect(tabA.controller.hasPending()).toBe(false);
   });
 
   it('fires only once when two windows hold the same failed session', async () => {
@@ -1634,18 +1421,17 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     tabA1.arm();
     await flushAsync();
-    emitPendingStorage();
     tabA2.arm();
     await flushAsync();
-    expect(tabA1.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
-    expect(tabA2.controller.pendingFor('s1', 't1')?.resetAt).toBe(resetAt);
+    expect(tabA1.controller.hasPending()).toBe(true);
+    expect(tabA2.controller.hasPending()).toBe(true);
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
-    emitPendingStorage();
     expect(submitResume).toHaveBeenCalledTimes(1);
-    expect(tabA1.controller.pendingFor('s1', 't1')).toBeNull();
-    expect(tabA2.controller.pendingFor('s1', 't1')).toBeNull();
+    expect(tabA1.controller.hasPending()).toBe(false);
+    expect(tabA2.controller.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
   });
 
   it('shares the null-reset cooldown across windows so only one session fires without a resetAt', async () => {
@@ -1655,13 +1441,11 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
     tabA1.arm();
     await flushAsync();
-    emitPendingStorage();
     tabA2.arm();
     await flushAsync();
 
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     await flushAsync();
-    emitPendingStorage();
     expect(submitResume).toHaveBeenCalledTimes(1);
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeNullResetAt)).not.toBeNull();
 

@@ -43,9 +43,10 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
 });
 
 const BASE_MS = Date.parse('2026-11-27T11:00:00.000Z');
-const QUOTA_403 = {
-  code: 'provider.auth_error',
-  status_code: 403,
+const QUOTA_429 = {
+  code: 'provider.api_error',
+  name: 'APIProviderQuotaExhaustedError',
+  status_code: 429,
   message: "You've reached your 5-hour usage limit.",
 };
 
@@ -76,7 +77,7 @@ function sessionFixture(id: string): AppSession {
   };
 }
 
-describe('quota auto-continue sync across session error cards and Settings', () => {
+describe('quota auto-resume Lab gate', () => {
   let app: App | null = null;
   let host: HTMLDivElement;
 
@@ -110,10 +111,9 @@ describe('quota auto-continue sync across session error cards and Settings', () 
     localStorage.clear();
   });
 
-  it('syncs toggles across two failed sessions and Settings, cancels pending on off, and re-arms on on', async () => {
+  async function mountRig(opts: { labEnabled: boolean; failBoth: boolean }) {
     const resetAt = new Date(BASE_MS + 45 * 60 * 1000).toISOString();
-    localStorage.setItem(STORAGE_KEYS.quotaAutoResume, 'true');
-    localStorage.setItem(STORAGE_KEYS.quotaAutoContinue, 'false');
+    if (opts.labEnabled) localStorage.setItem(STORAGE_KEYS.quotaAutoResume, 'true');
 
     const sessions = [sessionFixture('s1'), sessionFixture('s2')];
     let handlers: KimiEventHandlers | undefined;
@@ -125,7 +125,7 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       outcome: 'failed',
       started_at: '2026-11-27T10:59:00.000Z',
       steps: [],
-      error: QUOTA_403,
+      error: QUOTA_429,
     };
     const connection: KimiEventConnection = {
       subscribeConversation: vi.fn((sid: string) => {
@@ -142,6 +142,7 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       reconnect: vi.fn(),
       close: vi.fn(),
     };
+    const latestTurnBySession = new Map<string, string>();
     const usage: ManagedQuotaResult = {
       kind: 'ok',
       quota: { usages: { limit5h: { usedRatio: 1, resetAt } }, extraUsage: null },
@@ -194,7 +195,10 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       cancelPromptPrediction: vi.fn(async () => true),
       getFileUrl: (fileId: string) => `file:${fileId}`,
       getUsage,
-      getAgentTurns: vi.fn(async () => ({ turns: [{ ...failedHeader, items: [] }], has_more: false })),
+      getAgentTurns: vi.fn(async (sid: string) => ({
+        turns: [{ ...failedHeader, turn_id: latestTurnBySession.get(sid) ?? 't0', items: [] }],
+        has_more: false,
+      })),
       submitPrompt,
       connectEvents: vi.fn((next: KimiEventHandlers) => {
         handlers = next;
@@ -226,6 +230,7 @@ describe('quota auto-continue sync across session error cards and Settings', () 
     await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
 
     const failSession = (sid: string, turnId: string) => {
+      latestTurnBySession.set(sid, turnId);
       handlers!.onAgentState?.(sid, 'main', agentState('running'));
       handlers!.onConversation?.(sid, 'main', {
         type: 'turn.started',
@@ -233,21 +238,21 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       });
       handlers!.onConversation?.(sid, 'main', {
         type: 'turn.ended',
-        turn: { ...failedHeader, turn_id: turnId, error: QUOTA_403 },
+        turn: { ...failedHeader, turn_id: turnId, error: QUOTA_429 },
       });
       handlers!.onAgentState?.(sid, 'main', agentState('idle'));
     };
     failSession('s1', 't1');
+    await vi.advanceTimersByTimeAsync(0);
     await client.selectSession('s2');
     await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
-    failSession('s2', 't2');
+    if (opts.failBoth) failSession('s2', 't2');
     await vi.advanceTimersByTimeAsync(0);
-    expect(getUsage).not.toHaveBeenCalled();
 
     const cardError = {
-      code: QUOTA_403.code,
-      message: QUOTA_403.message,
-      statusCode: QUOTA_403.status_code,
+      code: QUOTA_429.code,
+      message: QUOTA_429.message,
+      statusCode: QUOTA_429.status_code,
     };
     const userTurn = { id: 'u1', role: 'user', no: 1, text: 'hi', createdAt: '2026-11-27T10:59:00.000Z' } as never;
 
@@ -255,34 +260,12 @@ describe('quota auto-continue sync across session error cards and Settings', () 
       setup() {
         return () =>
           h('div', [
-            h(
-              'section',
-              { 'data-session': 's1' },
-              [
-                h(ChatPane, {
-                  turns: [userTurn],
-                  sessionId: 's1',
-                  turnFailed: true,
-                  turnError: cardError,
-                  quotaAutoContinue: client.quotaAutoContinueFor('s1', cardError),
-                  onSetQuotaAutoContinue: (on: boolean) => client.setQuotaAutoContinuePreference(on, 's1'),
-                }),
-              ],
-            ),
-            h(
-              'section',
-              { 'data-session': 's2' },
-              [
-                h(ChatPane, {
-                  turns: [userTurn],
-                  sessionId: 's2',
-                  turnFailed: true,
-                  turnError: cardError,
-                  quotaAutoContinue: client.quotaAutoContinueFor('s2', cardError),
-                  onSetQuotaAutoContinue: (on: boolean) => client.setQuotaAutoContinuePreference(on, 's2'),
-                }),
-              ],
-            ),
+            h(ChatPane, {
+              turns: [userTurn],
+              sessionId: 's1',
+              turnFailed: true,
+              turnError: cardError,
+            }),
             h(SettingsDialog, {
               colorScheme: 'light',
               fontScale: 'medium',
@@ -304,59 +287,80 @@ describe('quota auto-continue sync across session error cards and Settings', () 
     await nextTick();
     await nextTick();
 
-    const cards = () => [...host.querySelectorAll<HTMLElement>('.turn-failed')];
-    const checkboxes = () => [...host.querySelectorAll<HTMLInputElement>('.tf-auto-continue input[type="checkbox"]')];
-    const settingsSwitch = () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="quota-auto-continue-setting"] [role="switch"]')!;
+    const openSettingsTab = async (name: string) => {
+      const tab = [...document.querySelectorAll<HTMLButtonElement>('button[role="tab"]')].find((btn) =>
+        btn.textContent?.trim() === name,
+      )!;
+      tab.click();
+      await nextTick();
+    };
 
-    expect(cards()).toHaveLength(2);
-    expect(checkboxes().map((box) => box.checked)).toEqual([false, false]);
-    expect(settingsSwitch().getAttribute('aria-checked')).toBe('false');
-    const settingsRow = document.querySelector('[data-testid="quota-auto-continue-setting"]')!;
-    const settingsGroup = settingsRow.closest('.settings-group');
-    expect(settingsGroup?.querySelector('[aria-label="Plan mode by default"]')).toBeNull();
-    const settingsSection = settingsRow.closest('section.sec')!;
-    expect(settingsSection.querySelector('.sec-title')).toBeNull();
-    expect(settingsSection.textContent).toContain('synced with the toggle on error cards');
-    const agentDefaultsTitle = [...document.querySelectorAll('.sec-title')].find(
-      (el) => el.textContent?.trim() === 'Agent defaults',
-    )!;
-    expect(agentDefaultsTitle.closest('section.sec')?.contains(settingsRow)).toBe(false);
-    expect(settingsSection.compareDocumentPosition(agentDefaultsTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(host.querySelector('.tf-resume-at')).toBeNull();
+    return {
+      resetAt,
+      getUsage,
+      submitPrompt,
+      openSettingsTab,
+      cleanup: () => {
+        resetClientApi();
+        resetKimiClientDeps();
+      },
+    };
+  }
 
-    checkboxes()[0]!.click();
-    await nextTick();
-    await vi.advanceTimersByTimeAsync(0);
-    await nextTick();
+  it('keeps error cards and Agent & Sessions free of extra toggles while resuming the first failed session once', async () => {
+    const rig = await mountRig({ labEnabled: true, failBoth: true });
+    try {
+      expect(host.querySelector('.turn-failed')).not.toBeNull();
+      expect(host.querySelector('.tf-auto-continue')).toBeNull();
+      expect(host.querySelector('.tf-resume-at')).toBeNull();
+      expect(document.querySelector('[data-testid="quota-auto-continue-setting"]')).toBeNull();
 
-    expect(checkboxes().map((box) => box.checked)).toEqual([true, true]);
-    expect(settingsSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(getUsage).toHaveBeenCalledTimes(1);
-    expect(cards()[0]!.querySelector('.tf-resume-at')?.textContent?.trim()).toBe('Auto-resuming at 11:45 AM');
-    expect(cards()[1]!.querySelector('.tf-resume-at')).toBeNull();
+      const agentPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find((el) => el.style.display !== 'none')!;
+      expect(agentPanel.querySelector('.sec-title')?.textContent?.trim()).toBe('Agent defaults');
+      expect(rig.getUsage).toHaveBeenCalledTimes(1);
 
-    checkboxes()[1]!.click();
-    await nextTick();
-    await vi.advanceTimersByTimeAsync(0);
-    await nextTick();
+      await rig.openSettingsTab('Lab');
+      const gate = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto-continue when credits reset"]')!;
+      expect(gate.getAttribute('aria-checked')).toBe('true');
 
-    expect(checkboxes().map((box) => box.checked)).toEqual([false, false]);
-    expect(settingsSwitch().getAttribute('aria-checked')).toBe('false');
-    expect(host.querySelector('.tf-resume-at')).toBeNull();
-    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-    expect(submitPrompt).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(45 * 60 * 1000 + 15_000);
+      expect(rig.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(rig.submitPrompt.mock.calls[0]![0]).toBe('s1');
+      expect(rig.submitPrompt.mock.calls[0]![1].metadata?.['kimi_quota_auto_resume']).toBeDefined();
+    } finally {
+      rig.cleanup();
+    }
+  }, 60_000);
 
-    settingsSwitch().click();
-    await nextTick();
-    await vi.advanceTimersByTimeAsync(0);
-    await nextTick();
+  it('cancels the pending resume when the Lab gate is turned off', async () => {
+    const rig = await mountRig({ labEnabled: true, failBoth: false });
+    try {
+      expect(rig.getUsage).toHaveBeenCalledTimes(1);
+      await rig.openSettingsTab('Lab');
+      const gate = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto-continue when credits reset"]')!;
+      gate.click();
+      await nextTick();
+      expect(gate.getAttribute('aria-checked')).toBe('false');
 
-    expect(checkboxes().map((box) => box.checked)).toEqual([true, true]);
-    expect(settingsSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(cards()[0]!.querySelector('.tf-resume-at')).toBeNull();
-    expect(cards()[1]!.querySelector('.tf-resume-at')?.textContent?.trim()).toBe('Auto-resuming at 11:45 AM');
-    resetClientApi();
-    resetKimiClientDeps();
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(rig.submitPrompt).not.toHaveBeenCalled();
+    } finally {
+      rig.cleanup();
+    }
+  }, 60_000);
+
+  it('does not register live quota failures when the Lab gate is off', async () => {
+    const rig = await mountRig({ labEnabled: false, failBoth: false });
+    try {
+      expect(rig.getUsage).not.toHaveBeenCalled();
+      expect(host.querySelector('.tf-auto-continue')).toBeNull();
+      expect(host.querySelector('.tf-resume-at')).toBeNull();
+      expect(document.querySelector('[data-testid="quota-auto-continue-setting"]')).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(rig.submitPrompt).not.toHaveBeenCalled();
+    } finally {
+      rig.cleanup();
+    }
   }, 60_000);
 });

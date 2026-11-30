@@ -99,7 +99,7 @@ export default {
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
     towerPendingRestart: 'Restart Kimi Code to apply changes.',
     quotaAutoResume: 'Auto-continue when credits reset',
-    quotaAutoResumeHint: 'Only for Kimi subscriptions. Automatically send a message to continue an interrupted session once your credits reset. This uses credits from the new window.',
+    quotaAutoResumeHint: 'Only for Kimi subscriptions. Automatically continue sessions interrupted by usage limits if credits reset within 24 hours of the error. Sessions are not resumed after 24 hours.',
   },
   plugins: {
     localOnlyHint: 'Plugins and MCP servers apply to projects on this machine only. Projects on SSH hosts use what is set up on each host',
@@ -317,8 +317,6 @@ export default {
   noDefaultModel: 'No default model',
   defaultThinking: 'Thinking by default',
   defaultThinkingHint: 'Whether new sessions start with thinking enabled',
-  quotaAutoContinue: 'Auto-continue when limits reset',
-  quotaAutoContinueHint: 'Automatically continue interrupted sessions when your credits reset, synced with the toggle on error cards',
   secondaryModelSection: 'Subagents',
   secondaryModel: 'Subagent model',
   secondaryModelHint: 'Model and thinking effort that subagents use by default',

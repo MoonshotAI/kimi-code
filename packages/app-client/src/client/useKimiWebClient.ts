@@ -51,7 +51,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { createQuotaAutoResume, isManagedQuotaError } from './quotaAutoResume';
+import { createQuotaAutoResume } from './quotaAutoResume';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -66,7 +66,6 @@ import {
   undoableOpener,
   type CompactionItem,
   type ConversationContinuation,
-  type ConversationError,
   type ConversationLoadError,
   type ConversationNotice,
   type ConversationTurn,
@@ -781,24 +780,6 @@ async function isManagedKimiSessionOnOwningHost(sessionId: string): Promise<bool
   return isManagedKimiSessionModelLoaded(sessionId);
 }
 
-const hostCatalogRequests = new Set<string>();
-
-function ensureQuotaAutoContinueHostCatalog(sessionId: string): void {
-  if (!quotaAutoResumeEnabled.value) return;
-  const session = rawState.sessions.find((s) => s.id === sessionId);
-  if (session === undefined || session.archived) return;
-  const hostId = chatHostId(sessionId);
-  const store = modelsStore();
-  if (hostId === undefined || store.hasHostCatalog(hostId) || hostCatalogRequests.has(hostId)) return;
-  hostCatalogRequests.add(hostId);
-  void store
-    .loadHostCatalog(hostId)
-    .catch(() => {})
-    .finally(() => {
-      hostCatalogRequests.delete(hostId);
-    });
-}
-
 async function getUsageForSession(sessionId: string) {
   try {
     return await getDeviceApi(chatHostId(sessionId)).getUsage();
@@ -852,9 +833,9 @@ async function submitQuotaAutoResume(
   if (result.status === 'failed') throw new Error('Quota auto-resume prompt failed');
 }
 
-const { quotaAutoResumeEnabled, quotaAutoContinueEnabled, setQuotaAutoContinueEnabled } = useQuotaAutoResume();
+const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 const quotaAutoResumeController = createQuotaAutoResume({
-  enabled: () => quotaAutoResumeEnabled.value && quotaAutoContinueEnabled.value,
+  enabled: () => quotaAutoResumeEnabled.value,
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,
@@ -868,110 +849,9 @@ const quotaAutoResumeController = createQuotaAutoResume({
   },
 });
 
-function isQuotaFailedTurn(turn: ConversationTurn | undefined): turn is ConversationTurn & { error: ConversationError } {
-  return (
-    turn?.kind === 'agent' &&
-    turn.status === 'ended' &&
-    turn.outcome === 'failed' &&
-    turn.end_reason !== 'user_cancelled' &&
-    turn.end_reason !== 'aborted' &&
-    turn.end_reason !== 'max_steps' &&
-    turn.end_reason !== 'blocked' &&
-    turn.error !== undefined &&
-    isManagedQuotaError(turn.error)
-  );
-}
-
-function armLoadedQuotaFailures(preferredSessionId?: string): void {
-  const preferred = preferredSessionId ?? rawState.activeSessionId;
-  const candidates = [...mainConversations.entries.values()]
-    .filter(
-      (entry) =>
-        entry.agentId === MAIN_AGENT_ID &&
-        entry.loaded &&
-        isManagedKimiSessionModelLoaded(entry.sessionId) &&
-        isQuotaFailedTurn(entry.view.turns.at(-1)),
-    )
-    .toSorted((a, b) => {
-      const aPreferred = a.sessionId === preferred ? 1 : 0;
-      const bPreferred = b.sessionId === preferred ? 1 : 0;
-      if (aPreferred !== bPreferred) return bPreferred - aPreferred;
-      return b.lastTouched - a.lastTouched;
-    });
-  for (const entry of candidates) {
-    const latest = entry.view.turns.at(-1);
-    if (isQuotaFailedTurn(latest)) quotaAutoResumeController.handleTurnFailed(entry.sessionId, latest.turn_id, latest.error);
-  }
-}
-
-const REMOTE_QUOTA_OPT_IN_ARM_DELAY_MS = 200;
-let remoteQuotaOptInTimer: ReturnType<typeof setTimeout> | undefined;
-
-function cancelRemoteQuotaOptInArm(): void {
-  if (remoteQuotaOptInTimer !== undefined) clearTimeout(remoteQuotaOptInTimer);
-  remoteQuotaOptInTimer = undefined;
-}
-
-function setQuotaAutoContinuePreference(enabled: boolean, preferredSessionId?: string): void {
-  cancelRemoteQuotaOptInArm();
-  setQuotaAutoContinueEnabled(enabled);
-  if (enabled && quotaAutoResumeEnabled.value) armLoadedQuotaFailures(preferredSessionId);
-}
-
-export interface QuotaAutoContinueCardView {
-  readonly enabled: boolean;
-  readonly resetAt: string | null;
-}
-
-function quotaAutoContinueFor(
-  sessionId: string | null | undefined,
-  turnError: AppTurnError | null | undefined,
-): QuotaAutoContinueCardView | null {
-  if (!quotaAutoResumeEnabled.value || sessionId === undefined || sessionId === null || sessionId === '') return null;
-  if (!isManagedQuotaError(turnError)) return null;
-  const endReason = turnError?.endReason;
-  if (endReason === 'user_cancelled' || endReason === 'aborted' || endReason === 'max_steps' || endReason === 'blocked') {
-    return null;
-  }
-  if (!isManagedKimiSessionModelLoaded(sessionId)) return null;
-  const entry = mainConversationOf(sessionId);
-  void entry?.version.value;
-  const latest = entry?.loaded ? entry.view.turns.at(-1) : undefined;
-  const failedTurnId = latest?.status === 'ended' && latest.outcome === 'failed' ? latest.turn_id : undefined;
-  const pending = failedTurnId === undefined ? null : quotaAutoResumeController.pendingFor(sessionId, failedTurnId);
-  return {
-    enabled: quotaAutoContinueEnabled.value,
-    resetAt: pending?.resetAt ?? null,
-  };
-}
-
-watch(quotaAutoResumeEnabled, (labOn, prevLabOn) => {
-  if (!labOn) {
-    cancelRemoteQuotaOptInArm();
-    quotaAutoResumeController.clearAll();
-    return;
-  }
-  if (!prevLabOn && quotaAutoContinueEnabled.value) armLoadedQuotaFailures();
+watch(quotaAutoResumeEnabled, (on) => {
+  if (!on) quotaAutoResumeController.clearAll();
 });
-
-watch(quotaAutoContinueEnabled, (continueOn) => {
-  if (continueOn) return;
-  cancelRemoteQuotaOptInArm();
-  quotaAutoResumeController.clearAll();
-});
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('storage', (event) => {
-    if (event.key !== STORAGE_KEYS.quotaAutoContinue) return;
-    cancelRemoteQuotaOptInArm();
-    if (event.newValue === 'false') return;
-    remoteQuotaOptInTimer = setTimeout(() => {
-      remoteQuotaOptInTimer = undefined;
-      if (!quotaAutoResumeEnabled.value || !quotaAutoContinueEnabled.value || quotaAutoResumeController.hasPending()) return;
-      armLoadedQuotaFailures();
-    }, REMOTE_QUOTA_OPT_IN_ARM_DELAY_MS);
-  });
-}
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();
@@ -3884,9 +3764,6 @@ export function useKimiWebClient() {
       return promptPipeline.abortCurrentPrompt();
     },
     continueSession: promptPipeline.continueSession,
-    quotaAutoContinueFor,
-    setQuotaAutoContinuePreference,
-    ensureQuotaAutoContinueHostCatalog,
     respondApproval: approvalsStore().respondApproval,
     respondQuestion: approvalsStore().respondQuestion,
     dismissQuestion: approvalsStore().dismissQuestion,

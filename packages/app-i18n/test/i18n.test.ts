@@ -60,19 +60,17 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('tools.cron.field.cron')).toBe('Cron 表达式');
   });
 
-  it('provides auto-continue card and settings copy without banned quota terminology in en and zh', () => {
+  it('provides lab auto-continue gate and resume copy without banned quota terminology in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
-    expect(i18n.global.t('conversation.quotaAutoContinueLabel')).toBe('Auto-continue when limits reset');
-    expect(i18n.global.t('conversation.quotaAutoResumeScheduled', { time: '7:34 PM' })).toBe('Auto-resuming at 7:34 PM');
-    expect(i18n.global.t('settings.quotaAutoContinue')).toBe('Auto-continue when limits reset');
-    expect(i18n.global.t('settings.quotaAutoContinueHint')).toBe(
-      'Automatically continue interrupted sessions when your credits reset, synced with the toggle on error cards',
-    );
+    expect(i18n.global.t('settings.lab.quotaAutoResume')).toBe('Auto-continue when credits reset');
+    expect(i18n.global.t('settings.lab.quotaAutoResumeHint')).not.toMatch(/quota/i);
+    expect(i18n.global.t('settings.lab.quotaAutoResumeHint')).toContain('within 24 hours');
+    expect(i18n.global.t('conversation.quotaAutoResumeFailedTitle')).toBe('Auto-continue failed');
     i18n.global.locale.value = 'zh';
-    expect(i18n.global.t('conversation.quotaAutoContinueLabel')).toBe('额度恢复后自动继续');
-    expect(i18n.global.t('conversation.quotaAutoResumeScheduled', { time: '19:34' })).toBe('将于 19:34 自动继续');
-    expect(i18n.global.t('settings.quotaAutoContinue')).toBe('额度恢复后自动继续');
-    expect(i18n.global.t('settings.quotaAutoContinueHint')).toBe('因额度耗尽中断的会话，会在额度恢复后自动继续，与报错卡中的开关实时同步');
+    expect(i18n.global.t('settings.lab.quotaAutoResume')).toBe('额度恢复后自动继续');
+    expect(i18n.global.t('settings.lab.quotaAutoResumeHint')).toContain('24 小时内');
+    expect(i18n.global.t('conversation.quotaAutoResumePrompt')).toBe('刚才因额度限制中断，现在额度已恢复，请继续');
+    expect(i18n.global.t('conversation.quotaAutoResumeFailedTitle')).toBe('额度恢复后自动继续失败');
   });
 });
 

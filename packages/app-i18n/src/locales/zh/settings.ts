@@ -99,7 +99,7 @@ export default {
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
     towerPendingRestart: '重启 Kimi Code 后生效',
     quotaAutoResume: '额度恢复后自动继续',
-    quotaAutoResumeHint: '仅支持 Kimi 订阅：因额度耗尽中断的会话，会在额度恢复后自动发送消息继续，并消耗恢复后的额度。',
+    quotaAutoResumeHint: '仅支持 Kimi 订阅：打开后，额度用尽报错后 24 小时内恢复额度会自动继续；超过 24 小时则不再自动继续。',
   },
   plugins: {
     localOnlyHint: '插件和 MCP 服务器仅对本机项目生效，SSH 主机上的项目使用各主机自己的配置',
@@ -317,8 +317,6 @@ export default {
   noDefaultModel: '未设置默认模型',
   defaultThinking: '默认开启思考',
   defaultThinkingHint: '新会话默认是否开启思考',
-  quotaAutoContinue: '额度恢复后自动继续',
-  quotaAutoContinueHint: '因额度耗尽中断的会话，会在额度恢复后自动继续，与报错卡中的开关实时同步',
   secondaryModelSection: '子智能体',
   secondaryModel: '子智能体模型',
   secondaryModelHint: '子智能体默认使用的模型与思考强度',
