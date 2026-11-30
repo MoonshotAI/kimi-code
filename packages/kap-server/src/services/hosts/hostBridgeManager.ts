@@ -90,10 +90,10 @@ export class HostBridgeManager {
 
   recover(): void {
     if (!this.active) return;
-    this.startPending();
     const section = this.section();
     for (const [id, { bridge }] of this.records) {
-      if (section[id]?.enabled === false) continue;
+      const entry = section[id];
+      if (entry === undefined || entry.enabled === false) continue;
       bridge.recover();
     }
   }

@@ -244,7 +244,7 @@ describe('startDesktopServer', () => {
     });
 
     const handle = await startDesktopServer({});
-    handle.recoverHosts?.();
+    handle.recoverHosts();
     expect(recover).toHaveBeenCalledOnce();
   });
 

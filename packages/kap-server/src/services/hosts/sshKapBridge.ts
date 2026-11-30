@@ -62,20 +62,19 @@ const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
-const RETRYABLE: ReadonlySet<HostConnectFailure> = new Set([
-  'host_not_found',
-  'connection_refused',
-  'host_unreachable',
-  'connect_timeout',
-  'remote_busy',
-  'remote_start_failed',
-  'unknown',
-]);
-const NON_RECOVERABLE: ReadonlySet<HostConnectFailure> = new Set([
-  'host_key_changed',
-  'executor_not_found',
-  'executor_outdated',
-]);
+const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' | 'manual'>> = {
+  host_not_found: 'backoff',
+  connection_refused: 'backoff',
+  host_unreachable: 'backoff',
+  connect_timeout: 'backoff',
+  remote_busy: 'backoff',
+  remote_start_failed: 'backoff',
+  unknown: 'backoff',
+  authentication_failed: 'wake',
+  host_key_changed: 'manual',
+  executor_not_found: 'manual',
+  executor_outdated: 'manual',
+};
 const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
   version_mismatch_busy: 'remote_busy',
   lock_timeout: 'remote_start_failed',
@@ -243,9 +242,7 @@ export class SshKapBridge {
   private probing: Promise<void> | undefined;
   private readonly children = new Set<ChildProcess>();
   private disposed = false;
-  private reconnecting = false;
-  private reconnectGeneration = 0;
-  private reconnectWake: AbortController | undefined;
+  private reconnectAbort: AbortController | undefined;
   private readonly sshProgram: string;
   private readonly env: NodeJS.ProcessEnv;
 
@@ -315,11 +312,14 @@ export class SshKapBridge {
       return;
     }
     if (this.statusValue === 'ready') return;
-    if (this.failureValue !== undefined && NON_RECOVERABLE.has(this.failureValue)) return;
-    this.reconnectGeneration += 1;
-    this.reconnecting = false;
-    this.reconnectWake?.abort();
+    if (this.failureValue !== undefined && FAILURE_RECOVERY[this.failureValue] === 'manual') return;
+    this.cancelReconnect();
     this.start();
+  }
+
+  private cancelReconnect(): void {
+    this.reconnectAbort?.abort();
+    this.reconnectAbort = undefined;
   }
 
   private establishOnce(): Promise<HostSession> {
@@ -331,8 +331,7 @@ export class SshKapBridge {
 
   dispose(): void {
     this.disposed = true;
-    this.reconnectGeneration += 1;
-    this.reconnectWake?.abort();
+    this.cancelReconnect();
     const active = this.sessionValue;
     this.sessionValue = undefined;
     active?.session.close(new Error('host bridge disposed'));
@@ -372,8 +371,7 @@ export class SshKapBridge {
         throw new HostConnectError('unknown', 'host bridge disposed');
       }
       this.sessionValue = active;
-      this.reconnectGeneration += 1;
-      this.reconnecting = false;
+      this.cancelReconnect();
       this.update('ready');
       return active.session;
     } catch (error) {
@@ -385,7 +383,7 @@ export class SshKapBridge {
         this.remoteVersionValue = error.remoteVersion;
       }
       this.update('disconnected', failure, message);
-      if (RETRYABLE.has(failure)) void this.reconnect();
+      if (FAILURE_RECOVERY[failure] === 'backoff') void this.reconnect();
       throw error instanceof HostConnectError ? error : new HostConnectError(failure, message);
     }
   }
@@ -499,29 +497,26 @@ export class SshKapBridge {
   }
 
   private async reconnect(): Promise<void> {
-    if (this.reconnecting || this.disposed) return;
-    this.reconnecting = true;
-    const generation = this.reconnectGeneration;
+    if (this.reconnectAbort !== undefined || this.disposed) return;
+    const controller = new AbortController();
+    this.reconnectAbort = controller;
     try {
       for (
         let delay = 1000;
-        !this.disposed && generation === this.reconnectGeneration;
+        !this.disposed && !controller.signal.aborted;
         delay = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS)
       ) {
-        const wake = new AbortController();
-        this.reconnectWake = wake;
-        await sleep(delay, undefined, { signal: wake.signal }).catch(() => {});
-        if (this.reconnectWake === wake) this.reconnectWake = undefined;
-        if (this.disposed || generation !== this.reconnectGeneration || this.sessionValue !== undefined) return;
+        await sleep(delay, undefined, { signal: controller.signal }).catch(() => {});
+        if (this.disposed || controller.signal.aborted || this.sessionValue !== undefined) return;
         try {
           await this.establishOnce();
           return;
         } catch (error) {
-          if (error instanceof HostConnectError && !RETRYABLE.has(error.failure)) return;
+          if (error instanceof HostConnectError && FAILURE_RECOVERY[error.failure] !== 'backoff') return;
         }
       }
     } finally {
-      if (generation === this.reconnectGeneration) this.reconnecting = false;
+      if (this.reconnectAbort === controller) this.reconnectAbort = undefined;
     }
   }
 
