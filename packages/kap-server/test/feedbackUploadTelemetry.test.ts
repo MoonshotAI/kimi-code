@@ -125,18 +125,20 @@ describe('feedback upload telemetry classification', () => {
     const archivePath = join(dir, 'session.zip');
     await writeFile(archivePath, 'session');
     const file = await readFeedbackFile('session.zip', archivePath);
+    const feedbackUrl = 'https://feedback.example.test/feedback';
     const complete = vi.fn();
-    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0]) => {
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = String(input instanceof Request ? input.url : input);
-      if (url.endsWith('/upload_url')) {
-        return Promise.resolve(Response.json({
-          upload: {
-            id: 7,
-            parts: [{ part_number: 1, method: 'PUT', url: 'https://signed.example.test/part-1?token=sk-example-token', size: file.size }],
-          },
-        }));
-      }
-      if (url.endsWith('/upload_complete')) {
+      if (url.startsWith(`${feedbackUrl}/`) && init?.method === 'POST' && typeof init.body === 'string') {
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        if ('file_hash' in body) {
+          return Promise.resolve(Response.json({
+            upload: {
+              id: 7,
+              parts: [{ part_number: 1, method: 'PUT', url: 'https://signed.example.test/part-1?token=sk-example-token', size: file.size }],
+            },
+          }));
+        }
         complete();
         return Promise.resolve(Response.json({}));
       }
@@ -146,7 +148,7 @@ describe('feedback upload telemetry classification', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
 
-    const gateway = new FeedbackGateway(new URL('https://feedback.example.test/feedback'), 'sk-example-token');
+    const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
     const settled = gateway.upload(3, file).then(
       () => { throw new Error('expected missing ETag failure'); },
       (error: unknown) => classifyFeedbackUploadError(error),
