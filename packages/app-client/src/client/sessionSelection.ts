@@ -32,14 +32,14 @@ export interface SessionSelectionDeps {
 }
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
-  const sessionInfo = useSessionInfo();
+  const { refresh: refreshSessionInfo } = useSessionInfo();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
     void filesStore().loadGitStatus(sessionId, options);
-    void sessionInfo.refresh(sessionId, options);
+    void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     warningsStore().refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {

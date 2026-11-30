@@ -41,9 +41,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
-const sessionInfo = useSessionInfo();
-const rows = computed(() => sessionInfo.rows(props.sessionId));
-const contextState = computed(() => sessionInfo.contextState(props.sessionId));
+const {
+  rows: sessionInfoRows,
+  contextState: sessionInfoContextState,
+  foldersForSession,
+  observe,
+  unobserve,
+  observeContext,
+  unobserveContext,
+  refreshContext,
+} = useSessionInfo();
+const rows = computed(() => sessionInfoRows(props.sessionId));
+const contextState = computed(() => sessionInfoContextState(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => rows.value.map(row => row.state.status), (statuses) => {
@@ -60,14 +69,14 @@ onScopeDispose(() => {
   if (folderLoadingTimer !== undefined) clearTimeout(folderLoadingTimer);
 });
 const folderSignature = computed(() =>
-  JSON.stringify(sessionInfo.foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
+  JSON.stringify(foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
 );
 
 watch(
   [() => props.sessionId, folderSignature],
   ([sessionId], _previous, onCleanup) => {
-    void sessionInfo.observe(sessionId, sessionInfo.foldersForSession(sessionId));
-    onCleanup(() => sessionInfo.unobserve(sessionId));
+    void observe(sessionId, foldersForSession(sessionId));
+    onCleanup(() => unobserve(sessionId));
   },
   { immediate: true },
 );
@@ -76,8 +85,8 @@ watch(
   [() => props.sessionId, contextInspectorEnabled],
   ([sessionId, enabled], _previous, onCleanup) => {
     if (!sessionId || !enabled) return;
-    void sessionInfo.observeContext(sessionId);
-    onCleanup(() => sessionInfo.unobserveContext(sessionId));
+    void observeContext(sessionId);
+    onCleanup(() => unobserveContext(sessionId));
   },
   { immediate: true },
 );
@@ -89,7 +98,7 @@ watch(
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {
-      void sessionInfo.refreshContext(props.sessionId);
+      void refreshContext(props.sessionId);
     }
   },
 );

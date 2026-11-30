@@ -339,12 +339,12 @@ describe('sessionInfoStore $resetSession', () => {
     const getSessionContextSummary = vi.fn().mockResolvedValue(summary);
     initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
 
-    const sessionInfo = useSessionInfo();
-    const inFlight = sessionInfo.observe('s1', folders('/a'));
-    await sessionInfo.observeContext('s1');
-    sessionInfo.unobserve('s1');
-    await sessionInfo.observe('s2', folders('/b'));
-    await sessionInfo.observeContext('s2');
+    const { observe, unobserve, observeContext } = useSessionInfo();
+    const inFlight = observe('s1', folders('/a'));
+    await observeContext('s1');
+    unobserve('s1');
+    await observe('s2', folders('/b'));
+    await observeContext('s2');
 
     sessionInfoStore().$resetSession('s1');
     pendingGit.resolve(statusBatch({ '/a': gitStatus('stale') }));
@@ -380,13 +380,13 @@ describe('sessionInfoStore $resetSession', () => {
       .mockReturnValueOnce(secondContext.promise);
     initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
 
-    const sessionInfo = useSessionInfo();
-    const oldFolders = sessionInfo.observe('s1', folders('/a'));
-    const oldContext = sessionInfo.observeContext('s1');
+    const { observe, observeContext } = useSessionInfo();
+    const oldFolders = observe('s1', folders('/a'));
+    const oldContext = observeContext('s1');
 
     sessionInfoStore().$resetSession('s1');
-    const newFolders = sessionInfo.observe('s1', folders('/a'));
-    const newContext = sessionInfo.observeContext('s1');
+    const newFolders = observe('s1', folders('/a'));
+    const newContext = observeContext('s1');
 
     secondGit.resolve(statusBatch({ '/a': gitStatus('new') }));
     secondContext.resolve(summary2);
@@ -425,15 +425,15 @@ describe('sessionInfoStore $resetSession', () => {
       .mockReturnValueOnce(thirdContext.promise);
     initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
 
-    const sessionInfo = useSessionInfo();
-    const firstLoad = sessionInfo.observe('s1', folders('/a'));
-    const firstContextLoad = sessionInfo.observeContext('s1');
-    const staleQueued = sessionInfo.refresh('s1');
+    const { observe, observeContext, refresh } = useSessionInfo();
+    const firstLoad = observe('s1', folders('/a'));
+    const firstContextLoad = observeContext('s1');
+    const staleQueued = refresh('s1');
 
     sessionInfoStore().$resetSession('s1');
-    const secondLoad = sessionInfo.observe('s1', folders('/a'));
-    const secondContextLoad = sessionInfo.observeContext('s1');
-    const activeQueued = sessionInfo.refresh('s1');
+    const secondLoad = observe('s1', folders('/a'));
+    const secondContextLoad = observeContext('s1');
+    const activeQueued = refresh('s1');
 
     firstGit.resolve(statusBatch({ '/a': gitStatus('old') }));
     firstContext.resolve(summary);
