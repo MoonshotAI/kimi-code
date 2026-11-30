@@ -26,20 +26,23 @@ export interface SlashMenuToken {
   trigger: '/' | '、';
   start: number;
   end: number;
+  wordEnd: number;
   inline: boolean;
 }
 
-export function resolveSlashMenuToken(text: string, caret: number): SlashMenuToken | null {
+export function resolveSlashMenuToken(text: string, caret: number, runEnd = text.length): SlashMenuToken | null {
   const end = Math.max(0, Math.min(caret, text.length));
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1]!)) start--;
   if (start === end) return null;
   const trigger = text[start];
   if (trigger !== '/' && trigger !== '、') return null;
+  const limit = Math.max(end, Math.min(runEnd, text.length));
   let wordEnd = end;
-  while (wordEnd < text.length && !/\s/.test(text[wordEnd]!)) wordEnd++;
+  while (wordEnd < limit && !/\s/.test(text[wordEnd]!)) wordEnd++;
   const inline = start > 0 || /\S/.test(text.slice(wordEnd));
-  return { query: text.slice(start + 1, end), trigger, start, end, inline };
+  if (inline && trigger !== '/') return null;
+  return { query: text.slice(start + 1, end), trigger, start, end, wordEnd, inline };
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
@@ -77,7 +80,9 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   }
 
   function getToken(): SlashMenuToken | null {
-    return resolveSlashMenuToken(text.value, currentCaret());
+    const val = text.value;
+    const runEnd = editorRef.value?.inlineTextRunEnd?.() ?? val.length;
+    return resolveSlashMenuToken(val, currentCaret(), runEnd);
   }
 
   function syncCaret(): void {
@@ -106,7 +111,14 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     query.value = token.query;
     const all = buildSlashItems(skills(), { towerEnabled: towerEnabled?.() === true, extraBuiltins: extraBuiltins?.() });
     const candidates = token.inline ? all.filter((item) => item.isSkill === true) : all;
-    if (token.query.includes('/') && !candidates.some((item) => item.name.startsWith(`/${token.query}`))) {
+    const lowerQuery = token.query.toLowerCase();
+    if (
+      token.query.includes('/') &&
+      !candidates.some((item) =>
+        item.name.toLowerCase().startsWith(`/${lowerQuery}`) ||
+        (item.isSkill === true && stripSkillPrefix(item.name).toLowerCase().startsWith(lowerQuery)),
+      )
+    ) {
       items.value = [];
       ranges.value = [];
       active.value = 0;
@@ -156,11 +168,11 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     }
     const token = getToken();
     if (token === null) return;
-    const nextText = text.value.slice(0, token.start) + item.name + text.value.slice(token.end);
+    const nextText = text.value.slice(0, token.start) + item.name + text.value.slice(token.wordEnd);
     completed = { item, text: nextText, start: token.start };
     if (text.value === nextText) return;
     if (replaceText) {
-      replaceText(item.name, { start: token.start, end: token.end });
+      replaceText(item.name, { start: token.start, end: token.wordEnd });
       return;
     }
     text.value = nextText;

@@ -9,6 +9,7 @@ interface MockEditor {
   selectionStart: number;
   setSelectionRange: (start: number, end: number) => void;
   focus: () => void;
+  inlineTextRunEnd?: () => number | null;
 }
 
 function setup(
@@ -292,7 +293,7 @@ describe('useSlashMenu — inline skills', () => {
 
   function setupInline(
     initialText: string,
-    options: { caret?: number; withReplaceText?: boolean } = {},
+    options: { caret?: number; withReplaceText?: boolean; runEnd?: number } = {},
   ) {
     const inserted: Array<{
       entry: { kind: 'skill'; name: string; path: string };
@@ -305,6 +306,7 @@ describe('useSlashMenu — inline skills', () => {
         this.selectionStart = start;
       },
       focus: () => {},
+      ...(options.runEnd !== undefined ? { inlineTextRunEnd: () => options.runEnd! } : {}),
     };
     const text = ref(initialText);
     const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
@@ -332,9 +334,7 @@ describe('useSlashMenu — inline skills', () => {
 
   it.each([
     ['space + /', '帮我 /'],
-    ['space + 、', '帮我 、'],
     ['newline + /', '帮我检查一下\n/'],
-    ['newline + 、', '帮我检查一下\n、'],
     ['tab + /', '帮我\t/'],
   ])('opens for %s and lists only skills, never builtin commands', (_label, draft) => {
     const { slash } = setupInline(draft);
@@ -349,8 +349,47 @@ describe('useSlashMenu — inline skills', () => {
     }
   });
 
-  it('filters inline skills by prefix after 、 without surfacing builtin commands', () => {
-    const { slash } = setupInline('帮我 、re');
+  it.each([
+    ['space + 、', '帮我 、'],
+    ['space + 、xxx', '帮我 、review'],
+    ['newline + 、', '帮我检查一下\n、'],
+    ['newline + 、xxx', '帮我检查一下\n、dep'],
+    ['tab + 、', '帮我\t、'],
+    ['tab + 、xxx', '帮我\t、var'],
+    ['leading 、 before multiword draft', '、hello world', 1],
+    ['leading 、 inside token before draft', '、hello world', 4],
+  ])('treats inline 、 as plain punctuation for %s', (_label, draft, caret) => {
+    const { text, emitted, pushed, slash } = setupInline(draft, { caret });
+    slash.update();
+    expect(slash.getToken()).toBeNull();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+
+    slash.select({ name: '/clear', desc: '', noArgs: true });
+    expect(text.value).toBe(draft);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+  });
+
+  it('stays closed while continuing to type after an inline 、', () => {
+    const { text, editor, slash } = setupInline('帮我 ');
+    const type = (value: string): void => {
+      text.value = value;
+      editor.setSelectionRange(value.length, value.length);
+      slash.update();
+    };
+    for (const next of ['帮我 、', '帮我 、r', '帮我 、re', '帮我 、review']) {
+      type(next);
+      expect(slash.getToken()).toBeNull();
+      expect(slash.open.value).toBe(false);
+    }
+    type('帮我 、review /re');
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).toContain('/skill:review');
+  });
+
+  it('filters inline skills by prefix after / without surfacing builtin commands', () => {
+    const { slash } = setupInline('帮我 /re');
     slash.update();
     expect(slash.open.value).toBe(true);
     expect(slash.items.value.map((item) => item.name)).toContain('/skill:review');
@@ -440,9 +479,9 @@ describe('useSlashMenu — inline skills', () => {
     expect(slash.open.value).toBe(false);
   });
 
-  it('replaces an inline 、 token with the selected skill pill', () => {
-    const draft = '帮我 、dep 一下';
-    const { inserted, slash } = setupInline(draft, { caret: '帮我 、dep'.length });
+  it('replaces an inline / token before a suffix with the selected skill pill', () => {
+    const draft = '帮我 /dep 一下';
+    const { inserted, slash } = setupInline(draft, { caret: '帮我 /dep'.length });
     slash.update();
     slash.select(slash.items.value[0]!);
     expect(inserted).toEqual([
@@ -636,6 +675,101 @@ describe('useSlashMenu — inline skills', () => {
     mid.slash.update();
     expect(mid.slash.getToken()?.inline).toBe(false);
     expect(mid.slash.items.value.map((item) => item.name)).toContain('/plan');
+  });
+
+  it('treats a following atom bounded by inlineTextRunEnd as draft context and blocks builtins', () => {
+    const draft = '/[app.ts](src/app.ts) ';
+    const { text, emitted, pushed, inserted, slash } = setupInline(draft, { caret: 1, runEnd: 1 });
+    slash.update();
+    expect(slash.getToken()).toMatchObject({ start: 0, end: 1, wordEnd: 1, inline: true });
+    expect(slash.open.value).toBe(true);
+    const names = slash.items.value.map((item) => item.name);
+    expect(names).not.toContain('/new');
+    expect(names).not.toContain('/clear');
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+
+    slash.select({ name: '/clear', desc: '', noArgs: true });
+    expect(text.value).toBe(draft);
+    expect(emitted).toEqual([]);
+    expect(pushed).toEqual([]);
+    expect(inserted).toEqual([]);
+
+    slash.update();
+    slash.select(slash.items.value.find((item) => item.skillPath === '/skills/review/SKILL.md')!);
+    expect(inserted).toEqual([
+      {
+        entry: { kind: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+        range: { start: 0, end: 1 },
+      },
+    ]);
+  });
+
+  it.each([false, true])('completes through the slash word at an interior caret (withReplaceText=%s)', async (withReplaceText) => {
+    const leading = setupInline('/new', { caret: 2, withReplaceText });
+    leading.slash.update();
+    leading.slash.complete({ name: '/new', desc: '', noArgs: true });
+    expect(leading.text.value).toBe('/new');
+
+    const partial = setupInline('/ne', { caret: 1, withReplaceText });
+    partial.slash.update();
+    partial.slash.complete({ name: '/new', desc: '', noArgs: true });
+    expect(partial.text.value).toBe('/new');
+    await nextTick();
+    expect(partial.editor.selectionStart).toBe(4);
+
+    const inline = setupInline('ask /dep', { caret: 5, withReplaceText });
+    inline.slash.update();
+    inline.slash.complete(inline.slash.items.value.find((item) => item.skillPath === '/skills/deploy/SKILL.md')!);
+    expect(inline.text.value).toBe('ask /skill:deploy');
+    await nextTick();
+    expect(inline.editor.selectionStart).toBe('ask /skill:deploy'.length);
+  });
+
+  it.each([
+    ['/foo/bar'],
+    ['/Foo/B'],
+    ['draft /foo/bar'],
+    ['draft /Foo/B'],
+  ])('keeps the menu open for the slash-bearing skill alias %s', (draft) => {
+    const editor: MockEditor = {
+      value: draft,
+      selectionStart: draft.length,
+      setSelectionRange(start: number) { this.selectionStart = start; },
+      focus: () => {},
+    };
+    const text = ref(draft);
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => [{ name: 'foo/bar', description: 'Nested skill', path: '/skills/foo-bar/SKILL.md', source: 'project' }],
+      emitCommand: () => {},
+      historyPush: () => {},
+    });
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.map((item) => item.name)).toEqual(['/skill:foo/bar']);
+  });
+
+  it('still closes when a path extends beyond a slash-bearing skill name', () => {
+    const editor: MockEditor = {
+      value: 'draft /foo/bar/baz',
+      selectionStart: 'draft /foo/bar/baz'.length,
+      setSelectionRange(start: number) { this.selectionStart = start; },
+      focus: () => {},
+    };
+    const text = ref(editor.value);
+    const editorRef = ref(editor as unknown as TextFieldLike) as Ref<TextFieldLike | null>;
+    const slash = useSlashMenu({
+      text,
+      editorRef,
+      skills: () => [{ name: 'foo/bar', description: 'Nested skill', path: '/skills/foo-bar/SKILL.md', source: 'project' }],
+      emitCommand: () => {},
+      historyPush: () => {},
+    });
+    slash.update();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
   });
 });
 

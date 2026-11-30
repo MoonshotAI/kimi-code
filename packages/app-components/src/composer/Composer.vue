@@ -1028,8 +1028,7 @@ const slashSheetQuery = computed<string>({
   set: (v) => {
     const token = getSlashToken();
     if (token !== null && editor) {
-      const value = token.inline ? `${token.trigger}${v}` : `/${v}`;
-      editor.replaceTextRange({ start: token.start, end: token.end }, value);
+      editor.replaceTextRange({ start: token.start, end: token.end }, `/${v}`);
       slashSearchRef.value?.focus();
       return;
     }
@@ -1115,7 +1114,7 @@ watch(() => scopeId.value, () => {
 });
 
 function handleEditorBlur(): void {
-  if (isMobile.value) return;
+  if (isMobile.value && (slashOpen.value || mentionOpen.value)) return;
   closeSlashMenu();
   closeMentionMenu();
 }

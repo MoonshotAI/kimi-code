@@ -166,10 +166,10 @@ afterEach(() => {
 });
 
 describe('Composer inline slash menu', () => {
-  it('opens a skills-only menu after a Chinese draft and 、 and inserts the pill mid-draft', async () => {
+  it('opens a skills-only menu after a Chinese draft and / and inserts the pill mid-draft', async () => {
     const ed = editorApi();
     ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查一下');
-    ed.insertTextAt(ed.getText().length, ' 、');
+    ed.insertTextAt(ed.getText().length, ' /');
     await nextTick();
 
     const menu = slashMenuEl();
@@ -185,8 +185,8 @@ describe('Composer inline slash menu', () => {
     await nextTick();
     expect(slashMenuEl()).toBeNull();
 
-    ed.setSelectionRange('帮我检查一下 、'.length, '帮我检查一下 、'.length);
-    ed.insertTextAt('帮我检查一下 、'.length, 'rev');
+    ed.setSelectionRange('帮我检查一下 /'.length, '帮我检查一下 /'.length);
+    ed.insertTextAt('帮我检查一下 /'.length, 'rev');
     await nextTick();
     expect(optionNames()[0]).toBe('review');
 
@@ -200,6 +200,27 @@ describe('Composer inline slash menu', () => {
     expect(ed.getSkillMentions()).toEqual([{ name: 'review', path: '/skills/review/SKILL.md' }]);
     expect(ed.getText()).toContain('这段代码');
     expect(ed.getText()).toContain('帮我检查一下 ');
+  });
+
+  it('keeps inline 、 as plain punctuation after spaces and newlines and lets Enter submit', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查一下');
+    ed.insertTextAt(ed.getText().length, ' 、');
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+
+    ed.insertTextAt(ed.getText().length, 'review');
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+
+    ed.insertTextAt(ed.getText().length, '\n、dep');
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+
+    pressKey('Enter');
+    await nextTick();
+    expect(submitted).toEqual(['帮我检查一下 、review\n、dep']);
+    expect(ed.getSkillMentions()).toEqual([]);
   });
 
   it('keeps existing mention pills intact when completing an inline skill with Tab', async () => {
@@ -249,9 +270,9 @@ describe('Composer inline slash menu', () => {
     expect(submitted).toEqual(['帮我 /notaskill']);
   });
 
-  it('keeps leading / listing builtin commands alongside skills', async () => {
+  it.each(['/', '、'])('keeps leading %s listing builtin commands alongside skills', async (trigger) => {
     const ed = editorApi();
-    ed.replaceTextRange({ start: 0, end: 0 }, '/');
+    ed.replaceTextRange({ start: 0, end: 0 }, trigger);
     await nextTick();
     const names = optionNames();
     expect(names).toContain('clear');
@@ -259,6 +280,50 @@ describe('Composer inline slash menu', () => {
     expect(names).toContain('status');
     expect(names).toContain('review');
     expect(names).toContain('release-notes');
+  });
+
+  it('treats / typed before an existing one-word mention pill as inline and preserves the pill', async () => {
+    const ed = editorApi();
+    ed.insertMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' }, { start: 0, end: 0 });
+    ed.setSelectionRange(0, 0);
+    ed.insertTextAt(0, '/');
+    await nextTick();
+
+    const names = optionNames();
+    expect(names).toEqual(['review', 'release-notes']);
+    expect(names).not.toContain('new');
+    expect(names).not.toContain('clear');
+
+    pressKey('Enter');
+    await nextTick();
+
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.getAttribute('data-mention-name')).toBe('review');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.getAttribute('data-mention-name')).toBe('app.ts');
+    expect(ed.getText()).toContain('[app.ts](src/app.ts)');
+    expect(submitted).toEqual([]);
+  });
+
+  it('completes through the slash word when Tab is pressed at an interior caret', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '/new');
+    ed.setSelectionRange(2, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+    await nextTick();
+    expect(optionNames()).toContain('new');
+
+    pressKey('Tab');
+    await nextTick();
+    expect(ed.getText()).toBe('/new');
+
+    ed.replaceTextRange({ start: 0, end: ed.getText().length }, 'ask /rev');
+    ed.setSelectionRange('ask /re'.length, 'ask /re'.length);
+    document.dispatchEvent(new Event('selectionchange'));
+    await nextTick();
+    expect(optionNames()[0]).toBe('review');
+
+    pressKey('Tab');
+    await nextTick();
+    expect(ed.getText()).toBe('ask /skill:review');
   });
 
   it('preserves the draft when priming / from the mobile Add menu', async () => {
@@ -405,6 +470,30 @@ describe('Composer inline slash menu', () => {
       ...SKILLS,
       { name: 'deploy', description: 'Deploy', path: '/skills/deploy/SKILL.md', source: 'plugin' },
     ];
+    await nextTick();
+    await nextTick();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
+    expect(ed.getText()).toBe('已有草稿 /');
+  });
+
+  it('does not open the mobile slash sheet when skills arrive after a pending inline / blurs', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    clientState.skills!.value = [];
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '已有草稿 /');
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+    expect(document.querySelector('.sheet-root')).toBeNull();
+
+    inputEl().dispatchEvent(new FocusEvent('blur'));
+    await nextTick();
+
+    clientState.skills!.value = [...SKILLS];
     await nextTick();
     await nextTick();
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');

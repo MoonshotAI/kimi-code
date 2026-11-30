@@ -5,7 +5,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
-import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
+import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
 import { isLongPastedText, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
 import { orderedDocAttachments } from '../features/attachment/registry';
@@ -535,6 +535,10 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
 
     inlineTextRunStart(): number | null {
       return inlineRunStartOffset(view.state.doc, view.state.selection.$from);
+    },
+
+    inlineTextRunEnd(): number | null {
+      return inlineRunEndOffset(view.state.doc, view.state.selection.$from);
     },
 
     setSelectionRange(start: number, end: number): void {
