@@ -1,8 +1,9 @@
+import { getClientApi } from './api';
 import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t } from './deps';
+import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
 import { filesStore } from '../stores/files';
@@ -48,7 +49,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
   async function fetchSessionIntoList(sessionId: string, options?: ReadRequestOptions): Promise<'ok' | 'not-found' | 'error'> {
     if (options?.signal?.aborted) return 'error';
     try {
-      const session = await getKimiWebApi().getSession(sessionId, options);
+      const session = await getClientApi().getSession(sessionId, options);
       if (options?.signal?.aborted) return 'error';
       if (sessionListStore().hasDeletedTombstone(sessionId)) return 'not-found';
       if (!session.archived && sessionListStore().hasArchiveTombstone(sessionId)) return 'not-found';
@@ -65,7 +66,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
 
   async function backfillPinnedSession(sessionId: string, options?: ReadRequestOptions): Promise<'ok' | 'stale' | 'retry'> {
     try {
-      const session = await getKimiWebApi().getSession(sessionId, { ...options, background: true });
+      const session = await getClientApi().getSession(sessionId, { ...options, background: true });
       if (options?.signal?.aborted) return 'retry';
       if (session.archived) return 'stale';
       if (sessionListStore().hasDeletedTombstone(sessionId)) return 'stale';

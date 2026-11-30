@@ -5,7 +5,7 @@ import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
 import i18n from './i18n';
-import { setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 import { clientPinia } from '@moonshot-ai/app-client/stores';
@@ -31,7 +31,7 @@ import { setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { productTracker } from './lib/track';
 import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
-import { getKimiWebApi } from './api';
+import { getKimiWebApi as getDaemonApi } from './api';
 import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNativeTerminal';
 import { handlePluginsShelfEvent } from '@moonshot-ai/app-client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
@@ -58,8 +58,9 @@ if (desktopVariant) {
   setComposerKeymapResolver(desktopComposerKeymapResolver);
 }
 
+initClientApi(getDaemonApi());
+
 setKimiClientDeps({
-  api: getKimiWebApi,
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
   traceClientEvent,
   traceKeyEvent: (event, info) => traceKeyEvent(event as never, info),

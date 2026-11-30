@@ -1,3 +1,4 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 
@@ -8,7 +9,6 @@ import {
   type SessionContextSummary,
 } from '@moonshot-ai/app-core/api';
 import { workspaceFolders, type WorkspaceFolder } from '@moonshot-ai/app-core/client';
-import { getKimiWebApi } from '../client/deps';
 import { sessionsStore } from './sessions';
 import { workspacesStore } from './workspaces';
 import { clientPinia } from './pinia';
@@ -83,7 +83,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     const folders = observedBySession.value[sessionId] ?? [];
     const promise = (async () => {
       if (folders.length === 0) return;
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const roots = folders.map(folder => folder.path);
       try {
         const batch = await api.getGitStatusBatch(sessionId, { roots, includePullRequest: false }, options);
@@ -210,7 +210,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
       if (!sessionId) return;
       let getSummary: KimiContextSummaryGetter | undefined;
       try {
-        const api = getKimiWebApi() as { getSessionContextSummary?: KimiContextSummaryGetter };
+        const api = getClientApi() as { getSessionContextSummary?: KimiContextSummaryGetter };
         if (typeof api.getSessionContextSummary === 'function') {
           getSummary = api.getSessionContextSummary.bind(api);
         }
