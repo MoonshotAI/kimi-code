@@ -72,4 +72,30 @@ describe('cancelTask', () => {
       'WebSocket is not connected',
     ]);
   });
+
+  it('keeps a post-reset cancel pending when the pre-reset cancel settles', async () => {
+    tasksStore().upsertTask('s1', 'main', { taskId: 'bash-1', kind: 'shell', state: 'running', detached: true });
+    let resolveFirst!: (value: TaskCommandResult) => void;
+    let resolveSecond!: (value: TaskCommandResult) => void;
+    connection.stopTask
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
+    const actions = useTaskActions();
+
+    const first = actions.cancelTask('bash-1');
+    tasksStore().$resetSession('s1');
+    tasksStore().upsertTask('s1', 'main', { taskId: 'bash-1', kind: 'shell', state: 'running', detached: true });
+    const second = actions.cancelTask('bash-1');
+
+    resolveFirst({ code: 0 });
+    await first;
+
+    expect(tasksStore().pendingTaskCancellations['bash-1']).toBe(true);
+    await actions.cancelTask('bash-1');
+    expect(connection.stopTask).toHaveBeenCalledTimes(2);
+
+    resolveSecond({ code: 0 });
+    await second;
+    expect(tasksStore().pendingTaskCancellations['bash-1']).toBeUndefined();
+  });
 });
