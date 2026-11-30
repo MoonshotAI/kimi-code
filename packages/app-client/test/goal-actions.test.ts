@@ -174,9 +174,9 @@ describe('useGoalActions editGoalObjective', () => {
 
   it('blocks empty and too-long objectives before writing', async () => {
     sessionsStore().setActiveSessionId('s1');
-    const actions = useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() });
-    expect(await actions.editGoalObjective('   ')).toBe(false);
-    expect(await actions.editGoalObjective('x'.repeat(4001))).toBe(false);
+    const { editGoalObjective } = useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() });
+    expect(await editGoalObjective('   ')).toBe(false);
+    expect(await editGoalObjective('x'.repeat(4001))).toBe(false);
     expect(apiMock.updateSession).not.toHaveBeenCalled();
   });
 
@@ -258,10 +258,10 @@ describe('goal confirmation dialog', () => {
 
   it('creates the goal in the confirmed workspace', async () => {
     const promptPipeline = makePromptPipeline();
-    const actions = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
     expect(workspacesStore().activeWorkspaceId).toBe('a');
 
-    const pending = actions.createGoal('improve coverage');
+    const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).toMatchObject({
       title: 'workspace.goalStartTitle',
       message: 'workspace.goalStartConfirm',
@@ -277,10 +277,10 @@ describe('goal confirmation dialog', () => {
 
   it('aborts goal creation when the active workspace changes while confirming', async () => {
     const promptPipeline = makePromptPipeline();
-    const actions = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
     expect(workspacesStore().activeWorkspaceId).toBe('a');
 
-    const pending = actions.createGoal('improve coverage');
+    const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).not.toBeNull();
     workspacesStore().upsertWorkspacePreserveOrder({
       id: 'b', root: '/b', name: 'B', sessionCount: 0, lastOpenedAt: '2026-10-20T03:00:00Z',
@@ -297,9 +297,9 @@ describe('goal confirmation dialog', () => {
 
   it('aborts without creating a session when the user cancels confirmation', async () => {
     const promptPipeline = makePromptPipeline();
-    const actions = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
 
-    const pending = actions.createGoal('improve coverage');
+    const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).not.toBeNull();
     useConfirmDialog().settle(false);
 

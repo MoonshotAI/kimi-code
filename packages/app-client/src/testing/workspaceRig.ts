@@ -113,7 +113,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     sessionSelection,
   });
   configureWorkspaceHooks(deps.persistSessionProfile);
-  const goalActions = useGoalActions({ t, promptPipeline });
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
@@ -172,7 +172,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     refreshSessionWarnings: warningsStore().refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
     ...workspaceModeActions(sendTowerPrompt),
-    ...goalActions,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     setPermission: permissionsStore().setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,

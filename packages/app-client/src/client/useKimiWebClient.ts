@@ -2997,7 +2997,7 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 
 const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
-const goalActions = useGoalActions({ t, promptPipeline });
+const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
@@ -3654,7 +3654,10 @@ export function useKimiWebClient() {
     setPermission: permissionsStore().setPermission,
     setThinking,
     ...workspaceModeActions(sendTowerPrompt),
-    ...goalActions,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
