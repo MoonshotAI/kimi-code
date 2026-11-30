@@ -12,6 +12,7 @@ import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/env
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
+import { sessionRetentionHolds } from '#/app/sessionManager/sessionRetention';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { normalizeRemoteCwd } from '#/environment/environmentDefaults';
 import { Error2, ErrorCodes, isError2, SessionErrors, unwrapErrorCause } from '#/errors';
@@ -483,6 +484,7 @@ export class SessionManager implements ISessionManager {
   }
 
   private async retained(handle: ISessionScopeHandle): Promise<boolean> {
+    if (sessionRetentionHolds(handle)) return true;
     const agents = handle.accessor.get(IAgentLifecycleService);
     const hasCron = agents
       .list()
