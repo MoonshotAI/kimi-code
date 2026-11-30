@@ -590,6 +590,92 @@ default_model = "alternate"
     slow.verify();
   });
 
+  it('retries transient proxy resolution failures during upload completion without re-uploading parts', async ({ onTestFinished }) => {
+    const path = join(home, 'complete-proxy-retry-attachment.zip');
+    await writeFile(path, 'session');
+    const file = await readFeedbackFile('session.zip', path);
+    const backend = await startKimiServices({ accessToken: token });
+    onTestFinished(() => backend.close());
+    const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'complete proxy retry', version: '1.0.0', os: 'darwin', model: null });
+    assert(submitted.kind === 'ok');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const endpoint = new URL(`${backend.baseUrl}/feedback`);
+
+    for (const mode of ['reject', 'timeout'] as const) {
+      let stage = 'presign';
+      let completeAttempts = 0;
+      let notifyFirstComplete!: () => void;
+      const firstComplete = new Promise<void>((resolve) => { notifyFirstComplete = resolve; });
+      const resolveProxy = vi.fn(async () => {
+        if (stage !== 'complete') return undefined;
+        completeAttempts += 1;
+        if (completeAttempts > 1) return undefined;
+        notifyFirstComplete();
+        if (mode === 'reject') {
+          throw Object.assign(new Error('transient PAC failure'), { code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
+        }
+        return new Promise<undefined>(() => {});
+      });
+      const gateway = new FeedbackGateway(endpoint, token, resolveProxy);
+      const beforeCompletes = backend.requests('upload-complete').length;
+      const beforeParts = backend.requests('storage').length;
+
+      const upload = gateway.upload(submitted.feedbackId, file, undefined, (nextStage) => { stage = nextStage; });
+      await firstComplete;
+      expect(completeAttempts).toBe(1);
+      if (mode === 'timeout') {
+        await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
+      }
+
+      const uploadId = await upload;
+      expect(uploadId).toBeGreaterThan(0);
+      expect(completeAttempts).toBe(2);
+      expect(backend.requests('upload-complete')).toHaveLength(beforeCompletes + 1);
+      expect(backend.requests('storage')).toHaveLength(beforeParts + 1);
+    }
+
+    const persistentError = Object.assign(new Error('mandatory PAC unavailable'), { code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
+    let persistentStage = 'presign';
+    let persistentAttempts = 0;
+    const persistentGateway = new FeedbackGateway(endpoint, token, async () => {
+      if (persistentStage !== 'complete') return undefined;
+      persistentAttempts += 1;
+      throw persistentError;
+    });
+    const beforeCompletes = backend.requests('upload-complete').length;
+    const beforeParts = backend.requests('storage').length;
+    const failed = persistentGateway.upload(submitted.feedbackId, file, undefined, (nextStage) => { persistentStage = nextStage; });
+    await expect(failed).rejects.toBe(persistentError);
+    expect(classifyFeedbackUploadError(persistentError)).toEqual({
+      error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+    });
+    expect(persistentAttempts).toBe(3);
+    expect(backend.requests('upload-complete')).toHaveLength(beforeCompletes);
+    expect(backend.requests('storage')).toHaveLength(beforeParts + 1);
+
+    let abortStage = 'presign';
+    let abortAttempts = 0;
+    let notifyAbortAttempt!: () => void;
+    const firstAbortAttempt = new Promise<void>((resolve) => { notifyAbortAttempt = resolve; });
+    const caller = new AbortController();
+    const abortGateway = new FeedbackGateway(endpoint, token, async () => {
+      if (abortStage !== 'complete') return undefined;
+      abortAttempts += 1;
+      notifyAbortAttempt();
+      throw persistentError;
+    });
+    const aborted = abortGateway.upload(submitted.feedbackId, file, caller.signal, (nextStage) => { abortStage = nextStage; });
+    void aborted.catch(() => {});
+    await firstAbortAttempt;
+    expect(abortAttempts).toBe(1);
+    caller.abort();
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(abortAttempts).toBe(1);
+    backend.verify();
+  });
+
   it('resolves a per-url proxy dispatcher for storage parts and caches it across uploads', async ({ onTestFinished }) => {
     const path = join(home, 'proxied-attachment.zip');
     await writeFile(path, 'session');
@@ -689,16 +775,32 @@ default_model = "alternate"
     expect(backend.requests().map((request) => request.endpoint)).toEqual(['feedback']);
 
     let stage = 'presign';
-    let notifyCompleteResolving!: () => void;
-    const completeResolving = new Promise<void>((resolve) => { notifyCompleteResolving = resolve; });
+    let completeResolutions = 0;
+    let notifyFirstComplete!: () => void;
+    let notifySecondComplete!: () => void;
+    let notifyThirdComplete!: () => void;
+    const firstComplete = new Promise<void>((resolve) => { notifyFirstComplete = resolve; });
+    const secondComplete = new Promise<void>((resolve) => { notifySecondComplete = resolve; });
+    const thirdComplete = new Promise<void>((resolve) => { notifyThirdComplete = resolve; });
     const completeGateway = new FeedbackGateway(endpoint, token, async () => {
       if (stage !== 'complete') return undefined;
-      notifyCompleteResolving();
+      completeResolutions += 1;
+      if (completeResolutions === 1) notifyFirstComplete();
+      else if (completeResolutions === 2) notifySecondComplete();
+      else if (completeResolutions === 3) notifyThirdComplete();
       return never();
     });
     const complete = completeGateway.upload(submitted.feedbackId, file, undefined, (nextStage) => { stage = nextStage; });
     void complete.catch(() => {});
-    await completeResolving;
+    await firstComplete;
+    await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
+    expect(completeResolutions).toBe(1);
+    await secondComplete;
+    expect(completeResolutions).toBe(2);
+    await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
+    expect(completeResolutions).toBe(2);
+    await thirdComplete;
+    expect(completeResolutions).toBe(3);
     await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
     await expect(complete).rejects.toMatchObject({ name: 'TimeoutError' });
     const completeError = await complete.catch((error: unknown) => error);

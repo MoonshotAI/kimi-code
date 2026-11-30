@@ -375,14 +375,24 @@ export class FeedbackGateway {
           };
           for (let attempt = 0; ; attempt += 1) {
             signal?.throwIfAborted();
-            const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_COMPLETE_TIMEOUT_MS, signal);
-            track(dispatcher);
-            const result = await fetchCompleteFeedbackUpload(this.token, body, {
-              feedbackUrl: this.url.href,
-              redirect: 'error',
-              signal,
-              ...(dispatcher === undefined ? {} : { dispatcher }),
-            });
+            let result: Awaited<ReturnType<typeof fetchCompleteFeedbackUpload>>;
+            try {
+              const dispatcher = await this.dispatcherFor(this.url.href, FEEDBACK_COMPLETE_TIMEOUT_MS, signal);
+              track(dispatcher);
+              result = await fetchCompleteFeedbackUpload(this.token, body, {
+                feedbackUrl: this.url.href,
+                redirect: 'error',
+                signal,
+                ...(dispatcher === undefined ? {} : { dispatcher }),
+              });
+            } catch (error) {
+              signal?.throwIfAborted();
+              if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || (error instanceof Error && error.name === 'AbortError')) {
+                throw error;
+              }
+              await delay(FEEDBACK_COMPLETE_RETRY_DELAY_MS * 2 ** attempt, undefined, { signal });
+              continue;
+            }
             if (result.kind === 'ok') return;
             const retryable = result.status === undefined || result.status >= 500 || result.status === 408 || result.status === 429;
             if (attempt >= FEEDBACK_COMPLETE_MAX_RETRIES || !retryable) throw gatewayError(result);

@@ -26,7 +26,7 @@ export function proxyChainFromPacResult(pac: string): readonly (string | undefin
     }
     const authority = match[2]?.trim();
     if (authority === undefined || authority === '' || kind === 'QUIC' || /[/?#\s]/.test(authority)) continue;
-    const scheme = kind === 'PROXY' ? 'http' : kind === 'HTTPS' ? 'https' : kind === 'SOCKS4' ? 'socks4' : 'socks5';
+    const scheme = kind === 'PROXY' ? 'http' : kind === 'HTTPS' ? 'https' : kind === 'SOCKS5' ? 'socks5' : 'socks4';
     const candidate = `${scheme}://${authority}`;
     try {
       const parsed = new URL(candidate);
@@ -58,8 +58,12 @@ export function createDesktopFeedbackProxyResolver(
       throw new FeedbackProxyResolutionError({ cause: error });
     }
     if (!dispatchers.has(pac)) {
+      const chain = proxyChainFromPacResult(pac);
+      if (chain.length === 0) {
+        throw new FeedbackProxyResolutionError();
+      }
       if (dispatchers.size >= MAX_CACHED_PAC_DISPATCHERS) dispatchers.clear();
-      dispatchers.set(pac, createPacProxyDispatcher(proxyChainFromPacResult(pac)));
+      dispatchers.set(pac, createPacProxyDispatcher(chain));
     }
     return dispatchers.get(pac);
   };

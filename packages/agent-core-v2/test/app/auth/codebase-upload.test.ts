@@ -323,7 +323,9 @@ describe('uploadArchive', () => {
     const resolveDispatcher = vi.fn((_url: string, signal?: AbortSignal) => {
       resolverSignal = signal;
       return new Promise<never>((_resolve, reject) => {
-        signal?.addEventListener('abort', () => { reject(signal.reason); }, { once: true });
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        }, { once: true });
       });
     });
 

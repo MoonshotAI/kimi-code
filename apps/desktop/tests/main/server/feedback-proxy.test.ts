@@ -43,6 +43,18 @@ describe('proxyChainFromPacResult', () => {
     expect(proxyChainFromPacResult('')).toEqual([]);
     expect(proxyChainFromPacResult('QUIC proxy.example.test:443; DIRECT')).toEqual([undefined]);
   });
+
+  it('maps bare SOCKS and SOCKS4 to socks4 while reserving socks5 for SOCKS5', () => {
+    expect(
+      proxyChainFromPacResult('SOCKS 127.0.0.1:1080; socks4 127.0.0.1:1081; Socks5 127.0.0.1:1082; socks 127.0.0.1:1083; DIRECT'),
+    ).toEqual([
+      'socks4://127.0.0.1:1080',
+      'socks4://127.0.0.1:1081',
+      'socks5://127.0.0.1:1082',
+      'socks4://127.0.0.1:1083',
+      undefined,
+    ]);
+  });
 });
 
 describe('proxyUrlFromPacResult', () => {
@@ -56,7 +68,7 @@ describe('proxyUrlFromPacResult', () => {
     expect(proxyUrlFromPacResult('PROXY 127.0.0.1:7890; DIRECT')).toBe('http://127.0.0.1:7890');
     expect(proxyUrlFromPacResult('HTTPS proxy.example.test:8443; PROXY 127.0.0.1:7890')).toBe('https://proxy.example.test:8443');
     expect(proxyUrlFromPacResult('SOCKS5 127.0.0.1:1080; DIRECT')).toBe('socks5://127.0.0.1:1080');
-    expect(proxyUrlFromPacResult('SOCKS 127.0.0.1:1080')).toBe('socks5://127.0.0.1:1080');
+    expect(proxyUrlFromPacResult('SOCKS 127.0.0.1:1080')).toBe('socks4://127.0.0.1:1080');
     expect(proxyUrlFromPacResult('SOCKS4 127.0.0.1:1080')).toBe('socks4://127.0.0.1:1080');
   });
 
@@ -94,6 +106,42 @@ describe('createDesktopFeedbackProxyResolver', () => {
   it('resolves DIRECT-only PAC results to undefined', async () => {
     const direct = createDesktopFeedbackProxyResolver(vi.fn(async () => 'DIRECT'));
     await expect(direct('https://api.example.test/feedback')).resolves.toBeUndefined();
+    expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(1);
+
+    const quicThenDirect = createDesktopFeedbackProxyResolver(vi.fn(async () => 'QUIC proxy.example.test:443; DIRECT'));
+    await expect(quicThenDirect('https://api.example.test/feedback')).resolves.toBeUndefined();
+    expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed without caching when a PAC result has no usable proxy or explicit DIRECT', async () => {
+    const resolveProxy = vi.fn(async () => 'QUIC proxy.example.test:443');
+    const resolver = createDesktopFeedbackProxyResolver(resolveProxy);
+
+    for (const pac of [
+      'QUIC proxy.example.test:443',
+      'PROXY user:pass@127.0.0.1:7890; PROXY http://:bad',
+      'PROXY ;',
+      '',
+    ]) {
+      resolveProxy.mockResolvedValueOnce(pac);
+      await expect(resolver('https://api.example.test/feedback')).rejects.toMatchObject({
+        name: 'FeedbackProxyResolutionError',
+        code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+      });
+    }
+    expect(proxyMocks.createPacProxyDispatcher).not.toHaveBeenCalled();
+
+    await expect(resolver('https://api.example.test/feedback')).rejects.toMatchObject({
+      name: 'FeedbackProxyResolutionError',
+      code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+    });
+    expect(resolveProxy).toHaveBeenCalledTimes(5);
+
+    resolveProxy.mockResolvedValueOnce('SOCKS 127.0.0.1:1080; DIRECT');
+    await expect(resolver('https://api.example.test/feedback')).resolves.toEqual({
+      kind: 'pac-dispatcher',
+      chain: ['socks4://127.0.0.1:1080', undefined],
+    });
     expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(1);
   });
 
