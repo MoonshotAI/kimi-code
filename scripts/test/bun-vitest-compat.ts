@@ -319,20 +319,20 @@ function installFlattenedSpy(target: object, property: string, value: unknown): 
   };
   const bunRestore = typeof spy.mockRestore === 'function' ? spy.mockRestore.bind(spy) : undefined;
   deferredRestores.push(restoreDescriptor);
-  // Bun's spy exposes mockRestore as a read-only property, so the descriptor
-  // restore rides on a proxy that forwards everything else to the real mock.
-  return new Proxy(spy, {
-    get(source, key, receiver) {
-      if (key === 'mockRestore') {
-        return (): void => {
-          bunRestore?.();
-          restoreDescriptor();
-        };
-      }
-      const member = Reflect.get(source, key, receiver);
-      return typeof member === 'function' ? member.bind(source) : member;
-    },
-  });
+  try {
+    Object.defineProperty(spy, 'mockRestore', {
+      value: (): void => {
+        bunRestore?.();
+        restoreDescriptor();
+      },
+      configurable: true,
+      writable: true,
+    });
+  } catch {
+    // Bun exposes mockRestore as a non-configurable property; the descriptor
+    // then goes back on restoreAllMocks only.
+  }
+  return spy;
 }
 
 function spyOnAccessor(target: object, property: string): unknown {
@@ -445,6 +445,12 @@ async function runAllTimersAsync(): Promise<typeof vi> {
   return vi;
 }
 
+async function runOnlyPendingTimersAsync(): Promise<typeof vi> {
+  jest.runOnlyPendingTimers();
+  await settleMicrotasks();
+  return vi;
+}
+
 Object.assign(bunVi, {
   stubGlobal,
   unstubAllGlobals,
@@ -458,6 +464,7 @@ Object.assign(bunVi, {
   doMock: bunVi['mock'],
   advanceTimersByTimeAsync,
   runAllTimersAsync,
+  runOnlyPendingTimersAsync,
   waitFor,
   waitUntil,
 });

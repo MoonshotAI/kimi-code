@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --preload ../../scripts/test/bun-vitest-compat.ts"
+    "test": "bun ../../scripts/run-split-suite.mjs"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -36,5 +36,11 @@
     "vue": "^3.5.35",
     "vue-i18n": "^11.4.5",
     "vue-tsc": "~3.2.0"
+  },
+  "kimi": {
+    "vitestSuites": [
+      "src/MarkdownAsyncHeight.test.ts",
+      "src/MarkdownCodeWrap.test.ts"
+    ]
   }
 }

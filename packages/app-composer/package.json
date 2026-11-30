@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --preload ../../scripts/test/bun-vitest-compat.ts"
+    "test": "bun ../../scripts/run-split-suite.mjs"
   },
   "exports": {
     ".": "./src/public.ts",
