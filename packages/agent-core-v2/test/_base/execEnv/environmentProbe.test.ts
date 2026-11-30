@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  locateWindowsGitBash,
   probeHostEnvironment,
   probeHostEnvironmentFromNode,
   ProbeShellNotFoundError,
@@ -33,6 +34,26 @@ function execFileKey(file: string, args: readonly string[]): string {
 }
 
 describe('probeHostEnvironment', () => {
+  it('continues to another Git installation when the host rejects the first shell', async () => {
+    const portableGit = 'D:\\PortableGit\\cmd\\git.exe';
+    const portableBash = 'D:\\PortableGit\\bin\\bash.exe';
+    const installedBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const host = stubDeps({
+      platform: 'win32',
+      env: { PATH: 'D:\\PortableGit\\cmd' },
+      existingPaths: [portableGit, portableBash, installedBash],
+      execFileResults: { [execFileKey(portableGit, ['--exec-path'])]: 'D:/PortableGit/mingw64/libexec/git-core' },
+    });
+    const probed: string[] = [];
+    const selected = await locateWindowsGitBash(host, async shell => {
+      probed.push(shell);
+      return shell === installedBash;
+    });
+    expect(selected).toBe(installedBash);
+    expect(probed).toEqual([portableBash, installedBash]);
+    await expect(probeHostEnvironment(host)).resolves.toMatchObject({ shellPath: portableBash });
+  });
+
   it('can select Bash for a single Windows host without changing user shell discovery', async () => {
     const system = 'C:\\Program Files\\Git\\bin\\bash.exe';
     const bundled = 'D:\\Desktop\\usr\\bin\\bash.exe';

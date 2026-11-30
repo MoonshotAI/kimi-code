@@ -36,7 +36,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > Before starting Kimi Code CLI on Windows, install [Git for Windows](https://gitforwindows.org/). The CLI uses Git Bash as its shell; if Git Bash is installed in a custom location, set `KIMI_SHELL_PATH` to the absolute path of `bash.exe`.
 >
-> The Windows desktop app uses its bundled Bash and Unix tools by default. To run Git commands, make sure `git.exe` is on the Windows `PATH` and restart the app. If Git is available only inside Git Bash, you can keep using that environment by setting `KIMI_SHELL_PATH` to its `bash.exe` before starting the app. External servers use their own shell.
+> At startup, the Windows desktop app checks that your Git Bash can run common Unix tools and access the expected temporary directory. It uses its bundled Bash if the check fails or if you use a custom Windows temporary directory. To select a specific Bash installation, set `KIMI_SHELL_PATH`. The bundled shell uses Git from your Windows `PATH`, or from a standard Git for Windows installation if Git is missing from `PATH`. Restart the app after installing Git for Windows. External servers use their own shell.
 
 The script automatically downloads the latest release, verifies the checksum, and places the `kimi` executable on your `PATH`.
 

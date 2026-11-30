@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
 import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
@@ -16,7 +17,7 @@ import {
 } from '../../shared/identity';
 import { resolveDesktopHostIdentity } from '../app/identity';
 import { log } from '../diagnostics/log';
-import { resolveWindowsBashEnv } from './windows-bash-runtime';
+import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from './windows-bash-runtime';
 import { createDesktopServerLogger } from './server-log';
 import { createDesktopAuthTokenService } from './server-auth';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
@@ -44,7 +45,6 @@ export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
   const bashEnv = await resolveWindowsBashEnv();
-  if (bashEnv !== undefined) log.info(`[kimi-desktop] Using bundled Windows Bash: ${bashEnv.KIMI_SHELL_PATH}`);
   configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
   installGlobalProxyDispatcher();
   const homeDir = resolveKimiHome();
@@ -100,6 +100,14 @@ export async function startDesktopServer(
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };
   try {
+    if (process.platform === 'win32') {
+      const environment = handle.core.accessor.get(IHostEnvironment);
+      void environment.ready.then(() => Promise.all([
+        logWindowsBashSelection(environment.shellPath),
+        pruneUnusedWindowsBashRuntimes(environment.shellPath),
+      ]))
+        .catch((error: unknown) => log.warn(`[kimi-desktop] Could not determine Windows Bash selection: ${error instanceof Error ? error.message : String(error)}`));
+    }
     browserRegistration = registerDesktopBrowserMcp(handle.core, browserMcp.config, browserAccess);
     dialogReminder = registerDesktopBrowserDialogReminder(handle.core, { collect: collectBrowserDialogReminder, forgetSession: forgetSessionBrowserDialogs });
     telemetry = await wireDesktopTelemetry(handle.core, { deviceId: host.deviceId });

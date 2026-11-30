@@ -17,6 +17,8 @@ export interface WindowsBashRuntimeEnv extends Readonly<Record<string, string>> 
 
 export function windowsBashRuntimeSeed(env: WindowsBashRuntimeEnv): ScopeSeed {
   const { KIMI_SHELL_PATH: shellPath, ...shellEnv } = env;
+  const host = [IHostEnvironment, new SyncDescriptor(HostEnvironmentService, [shellPath])] as const;
+  if (Object.keys(shellEnv).length === 0) return [host];
   const native = new HostProcessService();
   const processes: IHostProcessService = {
     _serviceBrand: undefined,
@@ -25,7 +27,7 @@ export function windowsBashRuntimeSeed(env: WindowsBashRuntimeEnv): ScopeSeed {
       : options),
   };
   return [
-    [IHostEnvironment, new SyncDescriptor(HostEnvironmentService, [shellPath])],
+    host,
     [IHostProcessService, processes],
   ];
 }

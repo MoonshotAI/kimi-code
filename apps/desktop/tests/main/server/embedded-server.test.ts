@@ -73,18 +73,22 @@ vi.mock('../../../src/main/browser/browser-mcp', () => ({
   startDesktopBrowserMcp: startDesktopBrowserMcpMock,
 }));
 vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  logWindowsBashSelection: vi.fn(),
+  pruneUnusedWindowsBashRuntimes: vi.fn(),
   resolveWindowsBashEnv: resolveWindowsBashEnvMock,
 }));
 
+import { logWindowsBashSelection } from '../../../src/main/server/windows-bash-runtime';
 import { startDesktopServer } from '../../../src/main/server/embedded-server';
 import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
   function core() {
-    return { accessor: 'CORE' };
+    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe' }) } };
   }
 
   beforeEach(() => {
+    vi.mocked(logWindowsBashSelection).mockClear();
     registerBrowserMcpMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
     registrationDisposeMock.mockReset();
     startServerMock.mockReset();
@@ -155,6 +159,8 @@ describe('startDesktopServer', () => {
       replyStyleGuide: expect.stringContaining('desktop app'),
     });
     expect(args.seeds).toBeUndefined();
+    const bashSelections = process.platform === 'win32' ? [['C:\\Git\\bin\\bash.exe']] : [];
+    expect(vi.mocked(logWindowsBashSelection).mock.calls).toEqual(bashSelections);
     expect(registerBrowserMcpMock).toHaveBeenCalledWith(appCore, {
       transport: 'http',
       url: 'http://127.0.0.1:60001/mcp',

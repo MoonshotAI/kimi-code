@@ -17,6 +17,7 @@ on:
       - 'apps/desktop/tests/main/release/windows-bash-prepare.test.ts'
       - 'apps/desktop/src/main/server/embedded-server.ts'
       - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
+      - 'tests/e2e/surfaces/desktop.ts'
       - 'packages/agent-core-v2/src/_base/execEnv/shellPathBridge.ts'
       - 'packages/agent-core-v2/src/_base/execEnv/environmentProbe.ts'
       - 'packages/agent-core-v2/src/os/backends/node-local/hostEnvironmentService.ts'
@@ -63,4 +64,36 @@ jobs:
       - name: Start the built Desktop and complete a local session
         run: pnpm --filter kimi-code-app run e2e:headless --no-build --project=smoke --grep=desktop.first-turn
       - name: Read workspace and user profile files through the Desktop Bash tool
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+        env:
+          E2E_EXPECT_WINDOWS_BASH: system
+        run: |
+          $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+      - name: Complete a Desktop Bash session without discoverable Git or Git Bash
+        shell: pwsh
+        env:
+          E2E_EXPECT_WINDOWS_BASH: fallback
+        run: |
+          $roots = @('C:\Program Files\Git', 'C:\Program Files (x86)\Git', (Join-Path $env:LOCALAPPDATA 'Programs\Git'))
+          $hidden = @()
+          try {
+            $env:Path = ($env:Path -split ';' | Where-Object { $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'git.exe')) }) -join ';'
+            foreach ($root in $roots) {
+              foreach ($relative in @('bin\bash.exe', 'usr\bin\bash.exe', 'cmd\git.exe')) {
+                $exe = Join-Path $root $relative
+                if (Test-Path -LiteralPath $exe) {
+                  Rename-Item -LiteralPath $exe -NewName ((Split-Path -Leaf $exe) + '.e2e-hidden') -ErrorAction Stop
+                  $hidden += $exe
+                }
+              }
+            }
+            Remove-Item Env:KIMI_SHELL_PATH -ErrorAction SilentlyContinue
+            $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
+            if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Expected a PATH without git.exe' }
+            pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop Bash session failed without Git' }
+          } finally {
+            foreach ($exe in $hidden) {
+              Rename-Item -LiteralPath "$exe.e2e-hidden" -NewName (Split-Path -Leaf $exe) -ErrorAction Stop
+            }
+          }
