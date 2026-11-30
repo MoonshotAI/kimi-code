@@ -70,6 +70,24 @@ function tokenMatches(actual: string, expected: string): boolean {
   return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
 }
 
+const LOOPBACK_LITERALS = new Set(['localhost', '::1', '0:0:0:0:0:0:0:1']);
+
+function isLoopbackLiteral(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+  if (LOOPBACK_LITERALS.has(host)) return true;
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (octets === null) return false;
+  return Number(octets[1]) === 127 && octets.slice(2).every((part) => Number(part) <= 255);
+}
+
+function hostHeaderIsLoopback(host: string): boolean {
+  try {
+    return isLoopbackLiteral(new URL(`http://${host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function createApp(options: CreateAppOptions = {}): Promise<Hono> {
   const app = new Hono();
 
@@ -96,6 +114,14 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono> {
     // curl / scripts send neither, so they are unaffected.
     const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
     api.use('*', async (c, next) => {
+      const host = c.req.header('host');
+      // A DNS name that resolves to 127.0.0.1 reaches this server with the
+      // attacker's own Host header (and the same Origin on writes), so a
+      // request that only checks Origin against Host is still same-origin to
+      // the browser. Require the Host itself to name a loopback literal.
+      if (host !== undefined && !hostHeaderIsLoopback(host)) {
+        return c.json({ error: 'non-loopback host blocked', code: 'FORBIDDEN' }, 403);
+      }
       if (!unsafeMethods.has(c.req.method)) {
         await next();
         return;
@@ -107,7 +133,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Hono> {
         await next();
         return;
       }
-      const expectedHost = new URL(`http://${c.req.header('host') ?? 'localhost'}`).host;
+      const expectedHost = new URL(`http://${host ?? 'localhost'}`).host;
       let allowed = false;
       if (origin !== undefined) {
         try {

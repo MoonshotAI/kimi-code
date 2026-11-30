@@ -320,3 +320,64 @@ describe('RespParser oversized requests', () => {
     expect(after[0]!.kind === 'command' && after[0].args[0]?.toString()).toBe('PING');
   });
 });
+
+// ── RespParser invalid length headers (unit level) ──────────────────────────
+
+describe('RespParser invalid length fields', () => {
+  // One bounded step into the generator: a parser that does not advance would
+  // yield forever here, so the assertion fails fast instead of hanging.
+  function firstStep(input: string): { threw: boolean; yields: number } {
+    const parser = new RespParser();
+    const iterator = parser.feed(Buffer.from(input));
+    try {
+      for (let yields = 0; yields < 100; yields += 1) {
+        if (iterator.next().done) return { threw: false, yields };
+      }
+      return { threw: false, yields: 100 };
+    } catch {
+      return { threw: true, yields: 0 };
+    }
+  }
+
+  it('rejects a negative bulk length instead of parsing in place forever', () => {
+    for (const input of ['*1\r\n$-1\r\n', '*1\r\n$-5\r\n', '*1\r\n$-999999\r\n']) {
+      expect(firstStep(input)).toEqual({ threw: true, yields: 0 });
+    }
+  });
+
+  it('rejects a non-integer bulk length', () => {
+    for (const input of ['*1\r\n$abc\r\n', '*1\r\n$1.5\r\n', '*1\r\n$Infinity\r\n']) {
+      expect(firstStep(input)).toEqual({ threw: true, yields: 0 });
+    }
+  });
+
+  it('rejects a length beyond the safe integer range without buffering it', () => {
+    expect(firstStep('*1\r\n$99999999999999999999\r\n')).toEqual({ threw: true, yields: 0 });
+  });
+
+  it('rejects an invalid array count', () => {
+    for (const input of ['*-1\r\n', '*abc\r\n', '*1.5\r\n', '*99999999999999999999\r\n']) {
+      expect(firstStep(input)).toEqual({ threw: true, yields: 0 });
+    }
+  });
+
+  it('reports the protocol error and keeps serving fresh commands', () => {
+    const p = new RespParser();
+    expect(() => p.feed(Buffer.from('*1\r\n$-1\r\n')).next()).toThrow(/invalid RESP bulk length/);
+    expect(() => p.feed(Buffer.from('*-1\r\n')).next()).toThrow(/invalid RESP array length/);
+
+    const after = [...p.feed(Buffer.from(encode('PING')))];
+    expect(after.length).toBe(1);
+    expect(after[0]!.kind === 'command' && after[0].args[0]?.toString()).toBe('PING');
+  });
+
+  it('still parses well-formed commands, including a zero-length bulk', () => {
+    const p = new RespParser();
+    const out = [...p.feed(Buffer.from('*2\r\n$4\r\nECHO\r\n$0\r\n\r\n'))];
+    expect(out.length).toBe(1);
+    expect(out[0]!.kind === 'command' && out[0].args.map((a) => a.toString())).toEqual([
+      'ECHO',
+      '',
+    ]);
+  });
+});

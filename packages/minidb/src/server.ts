@@ -75,6 +75,11 @@ export class RespParser {
     }
   }
 
+  private protocolError(message: string): never {
+    this.buf = Buffer.alloc(0);
+    throw new Error(message);
+  }
+
   private tryParse(): ParsedCommand | null {
     if (this.buf[0] !== 0x2a /* '*' */) {
       const idx = this.buf.indexOf(CRLF);
@@ -94,6 +99,9 @@ export class RespParser {
     let end = this.buf.indexOf(CRLF, pos);
     if (end === -1) return null;
     const argc = Number(this.buf.subarray(pos, end).toString());
+    if (!Number.isSafeInteger(argc) || argc < 0) {
+      this.protocolError('invalid RESP array length');
+    }
     pos = end + 2;
 
     const args: Buffer[] = [];
@@ -103,6 +111,9 @@ export class RespParser {
       end = this.buf.indexOf(CRLF, pos);
       if (end === -1) return null;
       const len = Number(this.buf.subarray(pos, end).toString());
+      if (!Number.isSafeInteger(len) || len < 0) {
+        this.protocolError('invalid RESP bulk length');
+      }
       pos = end + 2;
       if (len > this.maxBuf) {
         // Reject from the declared length alone — buffer nothing. Skip the

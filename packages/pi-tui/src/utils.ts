@@ -562,13 +562,13 @@ function ansiCodeLength(str: string, pos: number): number {
 
 	const next = str.charCodeAt(pos + 1);
 
-	// CSI sequence: ESC [ ... m/G/K/H/J
+	// CSI sequence: ESC [ parameter bytes 0x30-0x3f, intermediate bytes
+	// 0x20-0x2f, final byte 0x40-0x7e
 	if (next === 0x5b) {
 		for (let j = pos + 2; j < str.length; j++) {
 			const c = str.charCodeAt(j);
-			if (c === 0x6d || c === 0x47 || c === 0x4b || c === 0x48 || c === 0x4a) {
-				return j + 1 - pos;
-			}
+			if (c >= 0x40 && c <= 0x7e) return j + 1 - pos;
+			if (c < 0x20 || c > 0x3f) return 0;
 		}
 		return 0;
 	}

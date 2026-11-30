@@ -5,6 +5,7 @@ import { track } from '../contracts';
 import type { OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
 import type { OAuthAuthWakeDriver } from '../lib/oauthAuthWake';
 import type { OAuthRegion } from '@moonshot-ai/app-core/api';
+import { logWarn } from '@moonshot-ai/app-core/lib';
 
 export type { OAuthRegion };
 
@@ -107,10 +108,37 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
     wakeUnsubscribe = null;
   }
 
+  function failStart(message: string | null): void {
+    stopTimers();
+    dropAuthWake();
+    errorMessage.value = message;
+    step.value = 'error';
+    options.autoOpen?.settle(false);
+    track('oauth_login_step', {
+      stage: 'error',
+      ok: false,
+      method: 'oauth',
+      duration_ms: Date.now() - flowStartedAt,
+      error_class: 'start_failed',
+    });
+  }
+
+  function cancelOnDaemon(): void {
+    void options.onCancelOAuthLogin().catch((error: unknown) => {
+      logWarn('[kimi-code] cancelling the OAuth login failed', error);
+    });
+  }
+
   async function runPollOnce(intervalSec: number): Promise<void> {
     pollInFlight = true;
     try {
-      const result = await options.onPollOAuthLogin();
+      let result: Awaited<ReturnType<OAuthLoginFlowCallbacks['onPollOAuthLogin']>>;
+      try {
+        result = await options.onPollOAuthLogin();
+      } catch (error) {
+        logWarn('[kimi-code] polling the OAuth login failed', error);
+        result = null;
+      }
       if (disposed) return;
       if (flowCancelled) return;
       if (result === null) {
@@ -198,24 +226,22 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
     options.autoOpen?.onGesture?.();
     track('oauth_login_step', { stage: 'starting', method: 'oauth', duration_ms: 0 });
 
-    const result = await options.onStartOAuthLogin(activeRegion);
+    let result: OAuthLoginStartResult | OAuthLoginStartError | null;
+    try {
+      result = await options.onStartOAuthLogin(activeRegion);
+    } catch (error) {
+      if (disposed) return;
+      failStart(error instanceof Error ? error.message : String(error));
+      return;
+    }
     if (disposed) {
       if (result !== null && !('error' in result) && result.status !== 'authenticated') {
-        void options.onCancelOAuthLogin();
+        cancelOnDaemon();
       }
       return;
     }
     if (!result || 'error' in result) {
-      errorMessage.value = result !== null && 'error' in result ? result.error : null;
-      step.value = 'error';
-      options.autoOpen?.settle(false);
-      track('oauth_login_step', {
-        stage: 'error',
-        ok: false,
-        method: 'oauth',
-        duration_ms: Date.now() - flowStartedAt,
-        error_class: 'start_failed',
-      });
+      failStart(result !== null && 'error' in result ? result.error : null);
       return;
     }
 
@@ -272,7 +298,7 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
         duration_ms: Date.now() - flowStartedAt,
         error_class: 'cancelled',
       });
-      void options.onCancelOAuthLogin();
+      cancelOnDaemon();
     }
   }
 

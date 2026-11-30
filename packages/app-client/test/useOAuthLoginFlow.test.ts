@@ -289,6 +289,77 @@ describe('useOAuthLoginFlow', () => {
     await vi.advanceTimersByTimeAsync(30000);
     expect(callbacks.onPollOAuthLogin).toHaveBeenCalledTimes(1);
   });
+
+  it('leaves the starting state when the start request rejects', async () => {
+    const callbacks = makeCallbacks({
+      onStartOAuthLogin: vi.fn(() => Promise.reject(new Error('No SSH host is signing in'))),
+    });
+    const flow = scope.run(() => useOAuthLoginFlow(callbacks))!;
+
+    await expect(flow.startFlow()).resolves.toBeUndefined();
+    expect(flow.step.value).toBe('error');
+    expect(flow.pollError.value).toBe(false);
+    expect(flow.errorMessage.value).toBe('No SSH host is signing in');
+  });
+
+  it('settles autoOpen when the start request rejects', async () => {
+    const driver = {
+      onGesture: vi.fn(),
+      openUrl: vi.fn(() => true),
+      settle: vi.fn(),
+    };
+    const callbacks = makeCallbacks({
+      onStartOAuthLogin: vi.fn(() => Promise.reject(new Error('No SSH host is signing in'))),
+    });
+    const flow = scope.run(() => useOAuthLoginFlow({ ...callbacks, autoOpen: driver }))!;
+
+    await flow.startFlow();
+    expect(flow.step.value).toBe('error');
+    expect(driver.openUrl).not.toHaveBeenCalled();
+    expect(driver.settle).toHaveBeenCalledWith(false);
+  });
+
+  it('retries a rejected poll and errors out after three in a row', async () => {
+    const callbacks = makeCallbacks({
+      onPollOAuthLogin: vi.fn(() => Promise.reject(new Error('No SSH host is signing in'))),
+    });
+    const flow = scope.run(() => useOAuthLoginFlow(callbacks))!;
+
+    await flow.startFlow();
+    expect(flow.step.value).toBe('device-code');
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(callbacks.onPollOAuthLogin).toHaveBeenCalledTimes(1);
+    expect(flow.step.value).toBe('device-code');
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(callbacks.onPollOAuthLogin).toHaveBeenCalledTimes(3);
+    expect(flow.step.value).toBe('error');
+    expect(flow.pollError.value).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(callbacks.onPollOAuthLogin).toHaveBeenCalledTimes(3);
+  });
+
+  it('handles a rejected cancel request instead of leaving it unhandled', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const callbacks = makeCallbacks({
+        onCancelOAuthLogin: vi.fn(() => Promise.reject(new Error('No SSH host is signing in'))),
+      });
+      const flow = scope.run(() => useOAuthLoginFlow(callbacks))!;
+
+      await flow.startFlow();
+      expect(flow.step.value).toBe('device-code');
+
+      flow.cancelFlow();
+      expect(callbacks.onCancelOAuthLogin).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe('autoOpen driver', () => {

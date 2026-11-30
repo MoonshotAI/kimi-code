@@ -314,6 +314,7 @@ export class WebCache {
         }
         this.db = new sqlite.Database(options.dbPath);
         this.db.exec('PRAGMA journal_mode = WAL;');
+        this.db.exec('PRAGMA recursive_triggers = ON;');
         this.db.exec(SCHEMA_SQL);
       }
     }

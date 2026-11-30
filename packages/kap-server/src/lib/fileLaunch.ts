@@ -29,7 +29,11 @@ export function openFileCommandFor(
     case 'darwin':
       return { command: 'open', args: [absolutePath] };
     case 'win32':
-      return { command: 'cmd', args: ['/c', 'start', '""', absolutePath] };
+      return {
+        command: 'explorer.exe',
+        args: [explorerOpenArg(absolutePath)],
+        windowsVerbatimArguments: true,
+      };
     default:
       return { command: 'xdg-open', args: [absolutePath] };
   }
@@ -234,6 +238,11 @@ function supportsLineTarget(command: string): boolean {
 function explorerSelectArg(absolutePath: string): string {
   const trimmed = absolutePath.replace(/\\+$/, '');
   return `/select,"${trimmed}"`;
+}
+
+function explorerOpenArg(absolutePath: string): string {
+  const trimmed = absolutePath.replace(/\\+$/, '');
+  return `"${trimmed}"`;
 }
 
 function quoteShellArg(value: string, platform: NodeJS.Platform): string {
