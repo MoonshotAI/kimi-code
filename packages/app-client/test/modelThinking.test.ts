@@ -8,7 +8,7 @@ import {
   type UseModelProviderStateDeps,
 } from '../src/client/useModelProviderState';
 import { initClientApi, resetClientApi } from '../src/client/api';
-import { resetKimiClientDeps } from '../src/client/deps';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { hostsStore } from '../src/stores/hosts';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
@@ -1225,6 +1225,7 @@ describe('useModelProviderState provider refresh failures', () => {
     };
     const deviceApi = vi.fn(() => remoteApi);
     initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'ready' }]);
     modelsStore().setActiveHost('dev');
     const { provider } = createRefreshHarness();
@@ -1242,6 +1243,7 @@ describe('useModelProviderState provider refresh failures', () => {
   it('skips refreshing either catalog while the active SSH host is not ready', async () => {
     const deviceApi = vi.fn();
     initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'failed' }]);
     modelsStore().setActiveHost('dev');
     const { provider } = createRefreshHarness();
@@ -1268,6 +1270,7 @@ describe('useModelProviderState provider refresh failures', () => {
     const hostB = makeHostApi();
     const deviceApi = vi.fn((id: string) => (id === 'host-a' ? hostA : hostB));
     initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([
       { id: 'host-a', host: 'a.example.test', status: 'ready' },
       { id: 'host-b', host: 'b.example.test', status: 'ready' },
