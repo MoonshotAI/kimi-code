@@ -95,7 +95,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       selectModel: clientState.selectModel,
       setSessionModel: clientState.setSessionModel,
     }),
-    getKimiWebApi: () => ({
+    getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
         session_id: 'sess-1',
         agent_id: 'main',

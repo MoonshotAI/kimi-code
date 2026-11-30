@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppGoal, AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppGoal, AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { goalStore, setGoalHooks, goalErrorMessage } from '../src/stores/goal';
 import { modeStore } from '../src/stores/mode';
@@ -29,10 +30,12 @@ beforeEach(() => {
   sessionsStore().setActiveSessionId(undefined);
   apiMock.updateSession.mockReset();
   apiMock.updateSession.mockResolvedValue({});
-  setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(apiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   setGoalHooks(null);
 });

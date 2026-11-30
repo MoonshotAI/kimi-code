@@ -132,7 +132,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -548,7 +548,7 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
     const current = composerAttachmentStore.entry(destinationScope, entry.attId);
     return current?.key === adopted.key && current.uploading === true ? current : undefined;
   };
-  void getKimiWebApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
+  void getClientApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
     .then((blob) => {
       if (!isCurrent() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
@@ -1310,7 +1310,7 @@ function insertFileAttachment(
 const browserScreenshotRecovery = new BrowserScreenshotRecovery(composerAttachmentStore);
 
 function readRemoteBrowserScreenshot(source: { sessionId: string; fileId: string }, signal: AbortSignal): Promise<Blob> {
-  return getKimiWebApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
+  return getClientApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
 }
 
 function recoverBrowserScreenshot(attId: string, retry = false): Promise<boolean> {
@@ -1381,7 +1381,7 @@ function scheduleRemintRetry(inflightKey: string, destinationScope: string): voi
 
 function remintMediaPreviews(): void {
   if (editor === null) return;
-  const api = getKimiWebApi();
+  const api = getClientApi();
   const destinationSid = scopeId.value;
   const destinationScope = attachmentScope(destinationSid);
   const activeIds = new Set(attachmentInventoryState.value.activeIds);
@@ -1581,7 +1581,7 @@ const {
   handleDrop,
   adoptStoredDrafts,
 } = useAttachmentUpload({
-  api: getKimiWebApi(),
+  api: getClientApi(),
   uploadImage: () => uploadImage,
   sessionId: () => scopeId.value,
   windowDrop: () => !isSideChat.value,
@@ -2649,7 +2649,7 @@ async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   ctxLoading.value = true;
   ctxError.value = '';
   try {
-    const next = await getKimiWebApi().getSessionContextSummary(sid, undefined, options);
+    const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
     if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
     ctxSnapshot.value = next;
   } catch (err) {

@@ -1,9 +1,10 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppGoal } from '@moonshot-ai/app-core/api';
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
-import { getKimiWebApi, t } from '../client/deps';
+import { t } from '../client/deps';
 import type { PromptEnvelope, PromptEnvelopeContent } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { clientPinia } from './pinia';
@@ -79,7 +80,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
     try {
-      await getKimiWebApi().updateSession(sessionId, { goalObjective: objective, planMode: false });
+      await getClientApi().updateSession(sessionId, { goalObjective: objective, planMode: false });
       modeStore().planModeBySession = { ...modeStore().planModeBySession, [sessionId]: false };
     } catch (err) {
       goalHooks?.pushOperationFailure('createGoal', err, {
@@ -98,7 +99,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
   function controlGoal(action: 'pause' | 'resume' | 'cancel'): void {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    void Promise.resolve(getKimiWebApi().updateSession(sid, { goalControl: action }))
+    void Promise.resolve(getClientApi().updateSession(sid, { goalControl: action }))
       .catch((err) => {
         goalHooks?.pushOperationFailure('controlGoal', err, {
           sessionId: sid,
@@ -113,7 +114,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
     const trimmed = objective.trim();
     if (!trimmed || trimmed.length > GOAL_OBJECTIVE_MAX_LENGTH) return false;
     try {
-      await getKimiWebApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
+      await getClientApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
     } catch (err) {
       goalHooks?.pushOperationFailure('editGoal', err, {
         sessionId: sid,
