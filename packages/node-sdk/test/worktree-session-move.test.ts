@@ -151,7 +151,7 @@ describe('worktree session move & KV prefix cache', () => {
         sessionId: session.id,
         workDir: created.cwd,
         clientKind: 'cli',
-        visibility: ['cli', 'vscode', 'acp'],
+        visibility: ['cli'],
       });
     } finally {
       await harness.close();
