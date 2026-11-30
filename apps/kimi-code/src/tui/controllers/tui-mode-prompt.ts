@@ -20,7 +20,7 @@ export interface TuiModePromptOptions {
 }
 
 const TUI_MODE_PROMPT_NOTICE =
-  'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support, a tidier transcript and Ctrl-F search.';
+  'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support and a tidier transcript.';
 const DEFAULT_FULLSCREEN_NOTICE_TITLE = 'Kimi Code now starts in fullscreen by default.';
 const DEFAULT_FULLSCREEN_NOTICE_DETAIL =
   "To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.";

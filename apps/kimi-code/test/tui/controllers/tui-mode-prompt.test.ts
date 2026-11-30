@@ -251,7 +251,7 @@ describe('TuiModePromptController', () => {
     const text = stripVTControlCharacters(shownPrompt(fake).render(200).join('\n'));
     expect(text).toContain('Fullscreen mode is here');
     expect(text).toContain(
-      'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support, a tidier transcript and Ctrl-F search.',
+      'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support and a tidier transcript.',
     );
     expect(text).toContain('Switch to fullscreen');
     expect(text).toContain('Keep regular mode');
