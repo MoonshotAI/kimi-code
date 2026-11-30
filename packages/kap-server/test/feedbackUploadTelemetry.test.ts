@@ -36,6 +36,11 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new Error2(ErrorCodes.SESSION_EXPORT_TOO_LARGE, 'file too large: /tmp/private'))).toEqual({
       error_class: 'file_too_large', error_code: ErrorCodes.SESSION_EXPORT_TOO_LARGE,
     });
+    for (const code of [ErrorCodes.SESSION_NOT_FOUND, ErrorCodes.SESSION_EXPORT_NOT_FOUND, ErrorCodes.AGENT_NOT_FOUND]) {
+      expect(classifyFeedbackUploadError(new Error2(code, 'missing session: /tmp/private'))).toEqual({
+        error_class: 'session_not_found', error_code: code,
+      });
+    }
     expect(classifyFeedbackUploadError(new Error2(ErrorCodes.FS_IS_DIRECTORY, 'not a file: /tmp/private'))).toEqual({
       error_class: 'fs', error_code: ErrorCodes.FS_IS_DIRECTORY,
     });

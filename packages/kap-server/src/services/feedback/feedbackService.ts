@@ -70,6 +70,14 @@ const feedbackErrorClasses: Readonly<Partial<Record<FeedbackErrorCode, string>>>
   [ErrorCode.VALIDATION_FAILED]: 'validation_failed',
 };
 
+export function isFeedbackSessionMissingError(error: unknown): boolean {
+  return isError2(error) && (
+    error.code === ErrorCodes.SESSION_NOT_FOUND ||
+    error.code === ErrorCodes.SESSION_EXPORT_NOT_FOUND ||
+    error.code === ErrorCodes.AGENT_NOT_FOUND
+  );
+}
+
 export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailure {
   if (error instanceof FeedbackError) {
     return {
@@ -87,6 +95,9 @@ export function classifyFeedbackUploadError(error: unknown): FeedbackUploadFailu
   if (isError2(error)) {
     if (error.code === ErrorCodes.SESSION_EXPORT_TOO_LARGE) {
       return { error_class: 'file_too_large', error_code: error.code };
+    }
+    if (isFeedbackSessionMissingError(error)) {
+      return { error_class: 'session_not_found', error_code: error.code };
     }
     return { error_class: 'fs', error_code: error.code };
   }

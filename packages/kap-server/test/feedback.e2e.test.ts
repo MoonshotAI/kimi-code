@@ -244,14 +244,14 @@ default_model = "alternate"
     invalid.append('file', new Blob(['unexpected file type'], { type: 'text/plain' }), 'text.txt');
     expect((await request('POST', path, invalid)).code).toBe(ErrorCode.VALIDATION_FAILED);
     expect(lastUploadEvent()?.properties).toMatchObject({
-      emitter: 'server', attachment_kind: 'media', stage: 'export', outcome: 'failed',
+      emitter: 'server', attachment_kind: 'media', stage: 'validation', outcome: 'failed',
       error_class: 'validation_failed', error_code: String(ErrorCode.VALIDATION_FAILED),
     });
     const oversized = new FormData();
     oversized.append('file', new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: 'image/png' }), 'image.png');
     expect((await request('POST', path, oversized)).code).toBe(ErrorCode.FILE_TOO_LARGE);
     expect(lastUploadEvent()?.properties).toMatchObject({
-      emitter: 'server', attachment_kind: 'media', stage: 'export', outcome: 'failed',
+      emitter: 'server', attachment_kind: 'media', stage: 'validation', outcome: 'failed',
       error_class: 'file_too_large', error_code: String(ErrorCode.FILE_TOO_LARGE),
     });
     expect((await request('POST', '/feedback/999/attachments?kind=media', form)).code).toBe(ErrorCode.FEEDBACK_REJECTED);
@@ -465,6 +465,16 @@ default_model = "alternate"
       properties: {
         emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'export', outcome: 'failed',
         feedback_id: feedback.feedback_id, error_class: 'fs', error_code: 'EBUSY',
+      },
+    });
+
+    const missing = await request('POST', path, { session_id: 'missing-local-session' });
+    expect(missing.code).toBe(ErrorCode.SESSION_NOT_FOUND);
+    expect(lastUploadEvent()).toMatchObject({
+      context: { session_id: 'missing-local-session' },
+      properties: {
+        emitter: 'server', attachment_kind: 'session', host_kind: 'local', stage: 'export', outcome: 'failed',
+        feedback_id: feedback.feedback_id, error_class: 'session_not_found',
       },
     });
 

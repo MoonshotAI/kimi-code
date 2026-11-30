@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { ErrorCodes, type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
+import { type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
@@ -29,6 +29,7 @@ import {
   classifyFeedbackUploadError,
   FeedbackError,
   feedbackSizeBucket,
+  isFeedbackSessionMissingError,
   openFeedbackGateway,
   readFeedbackFile,
   requireFeedbackToken,
@@ -196,7 +197,7 @@ export function registerFeedbackRoutes(
 }
 
 interface AttachmentUploadTrace {
-  stage: 'export' | 'presign' | 'upload' | 'complete';
+  stage: 'validation' | 'export' | 'presign' | 'upload' | 'complete';
   sizeBytes?: number;
   partCount?: number;
   aborted: boolean;
@@ -216,7 +217,7 @@ async function uploadWithTelemetry(
   const startedAt = Date.now();
   const rootTelemetry = core.accessor.get(ITelemetryService);
   const telemetry = meta.sessionId === undefined ? rootTelemetry : rootTelemetry.withContext({ session_id: meta.sessionId });
-  const trace: AttachmentUploadTrace = { stage: 'export', aborted: false };
+  const trace: AttachmentUploadTrace = { stage: meta.kind === 'session' ? 'export' : 'validation', aborted: false };
   const properties = () => ({
     emitter: 'server' as const,
     attachment_kind: meta.kind,
@@ -230,6 +231,7 @@ async function uploadWithTelemetry(
   try {
     const gateway = await openFeedbackGateway(core);
     return await withAttachment(reply, async (scratch, signal) => {
+      trace.aborted = signal.aborted;
       signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
       const { filename, path } = await produce(scratch, signal, (size) => { trace.sizeBytes = size; });
       const file = await readFeedbackFile(filename, path, signal);
@@ -262,7 +264,7 @@ async function withFeedback(
       reply.send(errEnvelope(error.code, error.message, req.id));
       return;
     }
-    if (isError2(error) && [ErrorCodes.SESSION_NOT_FOUND, ErrorCodes.SESSION_EXPORT_NOT_FOUND, ErrorCodes.AGENT_NOT_FOUND].some((code) => error.code === code)) {
+    if (isFeedbackSessionMissingError(error)) {
       reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, 'Feedback session not found.', req.id));
       return;
     }
