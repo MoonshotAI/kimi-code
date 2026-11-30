@@ -4,15 +4,18 @@ import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { traceKeyEvent } from '../src/lib/trace';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
-const traceKeyEvent = vi.fn();
+vi.mock('../src/lib/trace', () => ({
+  traceKeyEvent: vi.fn(),
+}));
 
 beforeEach(() => {
   warningsStore().resetWarnings();
-  traceKeyEvent.mockReset();
-  setKimiClientDeps({ t: (key) => key, traceKeyEvent });
+  vi.mocked(traceKeyEvent).mockReset();
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
@@ -30,7 +33,6 @@ describe('warningsStore refreshSessionWarnings', () => {
     initClientApi({ getSessionWarnings } as never);
     setKimiClientDeps({
       t: (key) => key,
-      traceKeyEvent,
     });
   });
 

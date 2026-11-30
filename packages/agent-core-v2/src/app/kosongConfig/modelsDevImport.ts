@@ -27,6 +27,7 @@ export const PROVIDER_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\-_ ]*$/u;
 export interface ImportModelsDevProviderOptions {
   readonly catalogId: string;
   readonly id?: string;
+  readonly displayName?: string;
   readonly apiKey?: string;
   readonly baseUrl?: string;
 }

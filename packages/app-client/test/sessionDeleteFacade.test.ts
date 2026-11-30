@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
+import {
+  setSessionLifecycleHandlers,
+  type SessionLifecycleHandlers,
+} from '../src/client/sessionLifecycle';
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -14,6 +18,7 @@ beforeEach(() => {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
+  setSessionLifecycleHandlers(null);
 });
 
 function stubEventConnection(): void {
@@ -26,13 +31,15 @@ function stubEventConnection(): void {
   }));
 }
 
-async function freshFacade(overrides?: Partial<KimiClientDeps>) {
+async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle?: SessionLifecycleHandlers }) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
+  const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
   initFreshClientApi(clientApiMock as never);
-  setFreshKimiClientDeps({ t: (key) => key, ...overrides });
+  setFreshKimiClientDeps({ t: (key) => key, ...options?.deps });
+  setFreshSessionLifecycleHandlers(options?.lifecycle ?? null);
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
@@ -74,7 +81,9 @@ describe('session deletion hook', () => {
     stubEventConnection();
     clientApiMock.deleteSession = vi.fn().mockResolvedValue({ deleted: true });
     clientApiMock.archiveSession = vi.fn().mockResolvedValue(undefined);
-    const { client, sessions, confirmDialog } = await freshFacade({ onSessionDestroyed: destroyed, onSessionDeleted: deleted });
+    const { client, sessions, confirmDialog } = await freshFacade({
+      lifecycle: { onSessionDestroyed: destroyed, onSessionDeleted: deleted },
+    });
     sessions.setSessions([session('s1'), session('s2'), session('s3')]);
 
     await client.archiveSessionWithToast('s2');
@@ -267,7 +276,7 @@ describe('deleteSessionWithToast', () => {
     stubEventConnection();
     clientApiMock.deleteSession = vi.fn().mockResolvedValue({ deleted: true });
     const { client, sessions, confirmDialog } = await freshFacade({
-      t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}`,
+      deps: { t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}` },
     });
     sessions.setSessions([session('s1')]);
 
