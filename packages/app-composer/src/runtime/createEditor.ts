@@ -681,10 +681,10 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dispatch(tr.replaceSelection(parseClipboardText(text, { reviveMentions: opts?.reviveMentions ?? true })).scrollIntoView());
     },
 
-    replaceTextRange(range: { start: number; end: number }, text: string): void {
+    replaceTextRange(range: { start: number; end: number }, text: string, opts?: { focus?: boolean }): void {
       view.dispatch(buildTextRangeReplacement(view.state, text, range));
       view.dispatch(closeHistory(view.state.tr));
-      view.focus();
+      if (opts?.focus !== false) view.focus();
     },
 
     getSkillMentions(): SkillMentionRef[] {

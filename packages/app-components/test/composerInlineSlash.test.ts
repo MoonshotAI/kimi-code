@@ -598,4 +598,37 @@ describe('Composer inline slash menu', () => {
     expect(ed.getText()).toContain('world');
     expect(ed.getText()).toContain('/skill:review');
   });
+
+  it.each([
+    { trigger: '/', query: 'r', expected: '已有草稿 /r' },
+    { trigger: '@', query: 'r', expected: '已有草稿 @r' },
+  ])('keeps focus in the mobile $trigger sheet search input during IME composition updates', async ({ trigger, query, expected }) => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, `已有草稿 ${trigger}`);
+    await nextTick();
+
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    sheetInput!.focus();
+    let sheetBlurs = 0;
+    let editorFocuses = 0;
+    sheetInput!.addEventListener('blur', () => { sheetBlurs++; });
+    inputEl().addEventListener('focus', () => { editorFocuses++; });
+
+    sheetInput!.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    sheetInput!.value = query;
+    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    expect(sheetBlurs).toBe(0);
+    expect(editorFocuses).toBe(0);
+    expect(document.activeElement).toBe(sheetInput);
+    expect(ed.getText()).toBe(expected);
+    sheetInput!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+  });
 });

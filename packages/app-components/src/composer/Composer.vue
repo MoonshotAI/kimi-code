@@ -1018,7 +1018,7 @@ const {
   })),
   insertMention: insertMentionEntry,
   completeMention: (completion, range) => {
-    editor?.replaceTextRange(range, completion);
+    editor?.replaceTextRange(range, completion, { focus: !(isMobile.value && mentionOpen.value) });
     if (isMobile.value && mentionOpen.value) {
       mentionSearchRef.value?.focus();
     }
@@ -1032,8 +1032,7 @@ const slashSheetQuery = computed<string>({
   set: (v) => {
     const token = getSlashToken();
     if (token !== null && editor) {
-      editor.replaceTextRange({ start: token.start, end: token.end }, `/${v}`);
-      slashSearchRef.value?.focus();
+      editor.replaceTextRange({ start: token.start, end: token.end }, `/${v}`, { focus: false });
       return;
     }
     text.value = `/${v}`;
@@ -1045,8 +1044,7 @@ const mentionSheetQuery = computed<string>({
   set: (v) => {
     const range = getMentionToken();
     if (range !== null && editor) {
-      editor.replaceTextRange({ start: range.start, end: range.end }, `@${v}`);
-      mentionSearchRef.value?.focus();
+      editor.replaceTextRange({ start: range.start, end: range.end }, `@${v}`, { focus: false });
       return;
     }
     text.value = `@${v}`;
