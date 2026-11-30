@@ -21,7 +21,7 @@ export function proxyChainFromPacResult(pac: string): readonly (string | undefin
     if (match === null) continue;
     const kind = match[1]!.toUpperCase();
     if (kind === 'DIRECT') {
-      if (!chain.includes(undefined)) chain.push(undefined);
+      if (match[2] === undefined && !chain.includes(undefined)) chain.push(undefined);
       continue;
     }
     const authority = match[2]?.trim();

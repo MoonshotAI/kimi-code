@@ -44,6 +44,15 @@ describe('proxyChainFromPacResult', () => {
     expect(proxyChainFromPacResult('QUIC proxy.example.test:443; DIRECT')).toEqual([undefined]);
   });
 
+  it('ignores DIRECT entries that carry arguments', () => {
+    expect(proxyChainFromPacResult('DIRECT typo')).toEqual([]);
+    expect(proxyChainFromPacResult('PROXY 127.0.0.1:7890; DIRECT typo')).toEqual(['http://127.0.0.1:7890']);
+    expect(proxyChainFromPacResult('PROXY 127.0.0.1:7890; DIRECT typo; DIRECT')).toEqual([
+      'http://127.0.0.1:7890',
+      undefined,
+    ]);
+  });
+
   it('maps bare SOCKS and SOCKS4 to socks4 while reserving socks5 for SOCKS5', () => {
     expect(
       proxyChainFromPacResult('SOCKS 127.0.0.1:1080; socks4 127.0.0.1:1081; Socks5 127.0.0.1:1082; socks 127.0.0.1:1083; DIRECT'),
@@ -143,6 +152,30 @@ describe('createDesktopFeedbackProxyResolver', () => {
       chain: ['socks4://127.0.0.1:1080', undefined],
     });
     expect(proxyMocks.createPacProxyDispatcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects DIRECT entries with arguments instead of treating them as an explicit direct fallback', async () => {
+    const malformedOnly = createDesktopFeedbackProxyResolver(vi.fn(async () => 'DIRECT typo'));
+    await expect(malformedOnly('https://api.example.test/feedback')).rejects.toMatchObject({
+      name: 'FeedbackProxyResolutionError',
+      code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+    });
+
+    const proxyThenMalformedDirect = createDesktopFeedbackProxyResolver(
+      vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT typo'),
+    );
+    await expect(proxyThenMalformedDirect('https://api.example.test/feedback')).resolves.toEqual({
+      kind: 'pac-dispatcher',
+      chain: ['http://127.0.0.1:7890'],
+    });
+
+    const malformedThenValidDirect = createDesktopFeedbackProxyResolver(
+      vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT typo; DIRECT'),
+    );
+    await expect(malformedThenValidDirect('https://api.example.test/feedback')).resolves.toEqual({
+      kind: 'pac-dispatcher',
+      chain: ['http://127.0.0.1:7890', undefined],
+    });
   });
 
   it('fails closed when system proxy resolution rejects instead of falling back to direct', async () => {
