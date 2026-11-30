@@ -45,12 +45,12 @@ describe('listNetworkAddresses', () => {
           cidr: 'fe80::1/64',
         },
         {
-          address: '2409:893d::1',
-          netmask: 'ffff:ffff:ffff::',
+          address: '2001:db8::1',
+          netmask: 'ffff:ffff:ffff:ffff::',
           family: 'IPv6',
           mac: '02:00:00:00:00:01',
           internal: false,
-          cidr: '2409:893d::1/64',
+          cidr: '2001:db8::1/64',
         },
       ],
     });
@@ -58,7 +58,7 @@ describe('listNetworkAddresses', () => {
       const { listNetworkAddresses } = await import('#/cli/sub/web/networks');
       expect(listNetworkAddresses()).toEqual([
         { address: '192.168.1.5', family: 'IPv4' },
-        { address: '2409:893d::1', family: 'IPv6' },
+        { address: '2001:db8::1', family: 'IPv6' },
       ]);
     } finally {
       osState.networkInterfaces = undefined;
