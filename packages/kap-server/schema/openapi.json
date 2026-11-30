@@ -6781,6 +6781,7 @@
                       },
                       "source": {
                         "enum": [
+                          "user_menu",
                           "sidebar",
                           "command",
                           "menu"
