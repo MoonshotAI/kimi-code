@@ -23,7 +23,7 @@ import {
   type GoalSnapshot,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
-import { call, startFakeModel } from '@moonshot-ai/testkit/model';
+import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import chalk from 'chalk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -8808,6 +8808,204 @@ capabilities = ["image_in", "video_in"]
       expect(driver.state.appState.streamingPhase).toBe('idle');
       expect(driver.state.livePane.mode).toBe('idle');
       expect(driver.state.activitySpinner).toBeNull();
+      model.verify();
+    } finally {
+      driver?.state.activitySpinner?.instance.stop();
+      await driver?.closeSession('test').catch(() => {});
+      await harness?.close();
+      await model.close();
+    }
+  }, 20_000);
+
+  it('resumes a blocked or paused goal during and after live turns with the real engine', async () => {
+    const homeDir = await makeTempHome();
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-code-tui-goal-resume-'));
+    tempDirs.push(workDir);
+    const model = await startFakeModel();
+    model.script(
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked: waiting for an API token.'),
+      held('normal-turn-1', say('Token accepted, working on the feature.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked again: waiting for the design spec.'),
+      held('normal-turn-2', say('Reviewing the design spec.')),
+      held('normal-turn-3', say('Checking the remaining edge cases.')),
+      held('continuation-after-idle-resume', say('Making progress after idle resume.')),
+      call('UpdateGoal', { status: 'complete' }),
+      say('Feature shipped, goal complete.'),
+    );
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `
+default_model = "stub"
+
+[providers.stub]
+type = "kimi"
+base_url = "${model.baseUrl}"
+api_key = "test-key"
+
+[models.stub]
+provider = "stub"
+model = "stub"
+max_context_size = 262144
+`,
+      'utf-8',
+    );
+
+    let harness: ReturnType<typeof createKimiHarness> | undefined;
+    let driver: MessageDriver | undefined;
+    try {
+      harness = createKimiHarness({
+        homeDir,
+        identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
+      });
+      const startupInput = { ...makeStartupInput(), workDir };
+      startupInput.cliOptions.model = 'stub';
+      driver = new KimiTUI(harness, startupInput) as unknown as MessageDriver;
+      vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
+      vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
+      driver.persistInputHistory = vi.fn(async () => {});
+      await driver.init();
+      const session = await harness.createSession({ workDir, permission: 'auto' });
+      await driver.setSession(session);
+      await driver.syncRuntimeState(session);
+      driver.sessionEventHandler.startSubscription();
+
+      const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
+      session.onEvent((event) => {
+        if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
+      });
+      const continuationTurns = () =>
+        [...startedTurns.values()].filter(
+          (event) => event.origin?.kind === 'system_trigger' && event.origin.name === 'goal_continuation',
+        );
+      const userTurns = () =>
+        [...startedTurns.values()].filter((event) => event.origin?.kind === 'user' && event.prompt !== undefined);
+      const transcriptText = (): string => {
+        driver!.state.transcriptContainer.invalidate();
+        return renderTranscript(driver!);
+      };
+
+      driver.handleUserInput('/goal Ship feature X');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+      });
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 1 });
+      expect(model.requests('main')).toHaveLength(2);
+      expect(userTurns().map((event) => event.prompt)).toEqual(['Ship feature X']);
+      expect(continuationTurns()).toHaveLength(0);
+
+      driver.handleUserInput('I added the API token, please continue.');
+      const firstLiveRequest = await model.hold('normal-turn-1').reached();
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).not.toBe('idle');
+      });
+      expect(firstLiveRequest.remindersSinceReply.join('\n')).toContain(
+        'If the user does ask you to work on it, call UpdateGoal with `active` before resuming goal-driven work.',
+      );
+      expect(driver.state.appState.goal?.status).toBe('blocked');
+
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(renderTranscript(driver)).not.toContain('Cannot /goal while streaming');
+      expect(renderTranscript(driver)).toContain('Goal resumed by the user.');
+      expect(model.requests('main')).toHaveLength(3);
+      expect(continuationTurns()).toHaveLength(0);
+
+      model.hold('normal-turn-1').release();
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(userTurns()).toHaveLength(2);
+      expect(model.requests('main')).toHaveLength(5);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 3 });
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(
+        driver.state.transcriptEntries.some(
+          (entry) => entry.kind === 'user' && entry.content === 'Resume the active goal.',
+        ),
+      ).toBe(false);
+
+      driver.handleUserInput('Here is the design spec, take another look.');
+      await model.hold('normal-turn-2').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.state.editor.onEscape?.();
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(6);
+        expect(model.requests('main')[5]?.state).toBe('aborted');
+      });
+      expect(transcriptText()).toContain("Goal paused due to user's interruption");
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('One more check before resuming.');
+      await model.hold('normal-turn-3').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      driver.state.editor.onEscape?.();
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(7);
+        expect(model.requests('main')[6]?.state).toBe('aborted');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal resume');
+      await model.hold('continuation-after-idle-resume').reached();
+      expect(model.requests('main')[7]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(continuationTurns()).toHaveLength(2);
+      expect(userTurns()).toHaveLength(4);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'active', turnsUsed: 4 });
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal pause');
+      await vi.waitFor(async () => {
+        expect((await session.getGoal()).goal?.status).toBe('paused');
+        expect(model.requests('main')[7]?.state).toBe('aborted');
+        expect(transcriptText()).toContain('Goal paused. Use `/goal resume` to continue.');
+      });
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toBeNull();
+        expect(model.requests('main')).toHaveLength(10);
+      });
+      expect(continuationTurns()).toHaveLength(3);
+      expect(userTurns()).toHaveLength(4);
+      expect(model.requests('main')[7]?.state).toBe('aborted');
+      expect(transcriptText()).toContain('Feature shipped, goal complete.');
+      expect(
+        model
+          .requests('main')
+          .every((request) => !request.texts('user').some((text) => text.includes('Resume the active goal.'))),
+      ).toBe(true);
       model.verify();
     } finally {
       driver?.state.activitySpinner?.instance.stop();

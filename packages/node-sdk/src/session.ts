@@ -40,6 +40,7 @@ import type {
   ReloadSummary,
   ResumedSessionState,
   ResumedSessionSummary,
+  ResumeGoalInput,
   SessionPlan,
   SessionStatus,
   SessionSummary,
@@ -664,9 +665,9 @@ export class Session {
     return this.rpc.pauseGoal({ sessionId: this.id });
   }
 
-  async resumeGoal(): Promise<GoalSnapshot> {
+  async resumeGoal(input: ResumeGoalInput = {}): Promise<GoalSnapshot> {
     this.ensureOpen();
-    return this.rpc.resumeGoal({ sessionId: this.id });
+    return this.rpc.resumeGoal({ sessionId: this.id, ...input });
   }
 
   async cancelGoal(): Promise<GoalSnapshot> {

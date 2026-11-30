@@ -72,6 +72,7 @@ import type {
   PromptSkillActivation,
   PromptSubmissionResult,
   RenameSessionInput,
+  ResumeGoalInput,
   ResumeSessionInput,
   ResumedSessionSummary,
   RefreshProviderModelsOptions,
@@ -561,7 +562,7 @@ export abstract class SDKRpcClientBase {
 
   abstract pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
-  abstract resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
+  abstract resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot>;
 
   abstract cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 

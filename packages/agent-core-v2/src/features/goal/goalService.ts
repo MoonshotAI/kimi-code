@@ -207,6 +207,7 @@ interface GoalEffectState {
   readonly turnObjectiveRevisions: Map<number, number>;
   objectiveRevision: number;
   readonly exhaustedTurnBudgetGoals: Map<number, string>;
+  readonly cancelledContinuationTurns: Set<number>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
 }
@@ -401,7 +402,11 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
       await settleGoalAfterContinuationFailure(context, error, state.goalId);
       throw error;
     }
-  } else if (continuePaused && context.effects.liveTurnId !== undefined) {
+  } else if (
+    continuePaused &&
+    context.effects.liveTurnId !== undefined &&
+    context.effects.cancelledContinuationTurns.has(context.effects.liveTurnId)
+  ) {
     context.effects.resumeContinuation = { turnId: context.effects.liveTurnId, goalId: state.goalId };
   }
   return snapshot;
@@ -702,6 +707,7 @@ function clearTurnTracking(
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
+  context.effects.cancelledContinuationTurns.delete(turnId);
   return { goalId, lifecycleGoalId, starterTurn };
 }
 
@@ -812,6 +818,9 @@ function cancelPendingContinuation(context: GoalOperationContext,
   const pending = context.effects.pendingContinuation;
   if (preserveLiveContinuation && pending?.turnId === context.effects.liveTurnId) return;
   context.effects.pendingContinuation = undefined;
+  if (pending?.turnId !== undefined) {
+    context.effects.cancelledContinuationTurns.add(pending.turnId);
+  }
   const cancellation = reason ?? abortError('Goal continuation cancelled');
   const cancelled = pending?.turn?.cancel(cancellation) ?? false;
   if (pending !== undefined && !cancelled) {
@@ -1302,6 +1311,7 @@ const goalActorLogic = setup({
       turnObjectiveRevisions: new Map(),
       objectiveRevision: 0,
       exhaustedTurnBudgetGoals: new Map(),
+      cancelledContinuationTurns: new Set(),
     },
     runtime: input,
   }),
