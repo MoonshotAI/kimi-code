@@ -134,21 +134,6 @@ async function seedDefaultModelWhenUnset(config: IConfigService, alias: string):
   await config.replace(DEFAULT_MODEL_SECTION, alias);
 }
 
-function modelDisplayNameFields(
-  previous: ModelRecord | undefined,
-  displayName: string | undefined,
-): Pick<ModelRecord, 'displayName' | 'overrides'> {
-  if (previous === undefined) return { displayName, overrides: undefined };
-  const overrides = {
-    ...previous.overrides,
-    displayName: displayName === previous.displayName ? undefined : displayName,
-  };
-  return {
-    displayName: displayName === undefined ? undefined : previous.displayName,
-    overrides: Object.values(overrides).some((value) => value !== undefined) ? overrides : undefined,
-  };
-}
-
 export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Scope): void {
   const listModelsRoute = defineRoute(
     {
@@ -925,3 +910,17 @@ async function importRegistryProviderAction(ctx: ProviderCollectionActionCtx): P
   await enqueueProviderWrite(() => handleImportRegistry(ctx.req, ctx.reply, ctx.core));
 }
 
+function modelDisplayNameFields(
+  previous: ModelRecord | undefined,
+  displayName: string | undefined,
+): Pick<ModelRecord, 'displayName' | 'overrides'> {
+  if (previous === undefined) return { displayName, overrides: undefined };
+  const overrides = {
+    ...previous.overrides,
+    displayName: displayName === previous.displayName ? undefined : displayName,
+  };
+  return {
+    displayName: displayName === undefined ? undefined : previous.displayName,
+    overrides: Object.values(overrides).some((value) => value !== undefined) ? overrides : undefined,
+  };
+}
