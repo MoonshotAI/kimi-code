@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiEventConnection, SessionTask, TaskCommandResult } from '@moonshot-ai/app-core/api';
+import { useTaskActions } from '../src/composables/useTaskActions';
 import { setEventConn } from '../src/stores/connection';
 import { sessionsStore } from '../src/stores/sessions';
-import { setTasksHooks, tasksStore } from '../src/stores/tasks';
+import { tasksStore } from '../src/stores/tasks';
+import { warningsStore } from '../src/stores/warnings';
 
 const connection = {
   backgroundTask: vi.fn<KimiEventConnection['backgroundTask']>(),
 };
 
-const pushOperationFailure = vi.fn();
+const pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure');
 
 beforeEach(() => {
   connection.backgroundTask.mockReset().mockResolvedValue({ code: 0 });
   pushOperationFailure.mockReset();
   sessionsStore().setActiveSessionId('s1');
   tasksStore().resetTasks();
-  setTasksHooks({ pushOperationFailure });
   setEventConn(connection as unknown as KimiEventConnection);
 });
 
 afterEach(() => {
   setEventConn(null);
-  setTasksHooks(null);
 });
 
 function shell(taskId: string, overrides: Partial<SessionTask>): SessionTask {
@@ -35,7 +35,7 @@ describe('detachTask', () => {
       shell('bash-1', { parentToolCallId: 'call-1' }),
     ]);
 
-    await tasksStore().detachTask('call-1');
+    await useTaskActions().detachTask('call-1');
 
     expect(connection.backgroundTask).toHaveBeenCalledExactlyOnceWith('s1', 'main', 'bash-1');
     expect(tasksStore().pendingTaskDetachments['call-1']).toBeUndefined();
@@ -45,9 +45,10 @@ describe('detachTask', () => {
     tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1', state: 'completed' }));
     tasksStore().upsertTask('s1', 'main', shell('bash-3', { parentToolCallId: 'call-3', detached: true }));
 
-    await tasksStore().detachTask('call-1');
-    await tasksStore().detachTask('call-3');
-    await tasksStore().detachTask('call-unknown');
+    const actions = useTaskActions();
+    await actions.detachTask('call-1');
+    await actions.detachTask('call-3');
+    await actions.detachTask('call-unknown');
 
     expect(connection.backgroundTask).not.toHaveBeenCalled();
     expect(pushOperationFailure).not.toHaveBeenCalled();
@@ -58,8 +59,9 @@ describe('detachTask', () => {
     let resolveDetach!: (value: TaskCommandResult) => void;
     connection.backgroundTask.mockReturnValue(new Promise((resolve) => { resolveDetach = resolve; }));
 
-    const first = tasksStore().detachTask('call-1');
-    await tasksStore().detachTask('call-1');
+    const actions = useTaskActions();
+    const first = actions.detachTask('call-1');
+    await actions.detachTask('call-1');
     expect(connection.backgroundTask).toHaveBeenCalledOnce();
 
     resolveDetach({ code: 0 });
@@ -68,12 +70,13 @@ describe('detachTask', () => {
 
   it('stays silent when the task is already gone (40406) and reports other failures', async () => {
     tasksStore().upsertTask('s1', 'main', shell('bash-1', { parentToolCallId: 'call-1' }));
+    const actions = useTaskActions();
     connection.backgroundTask.mockResolvedValueOnce({ code: 40406, msg: 'task not found' });
-    await tasksStore().detachTask('call-1');
+    await actions.detachTask('call-1');
     expect(pushOperationFailure).not.toHaveBeenCalled();
 
     connection.backgroundTask.mockRejectedValueOnce(new Error('WebSocket closed'));
-    await tasksStore().detachTask('call-1');
+    await actions.detachTask('call-1');
     expect(pushOperationFailure).toHaveBeenCalledOnce();
   });
 });

@@ -1,6 +1,5 @@
 {
   "store-cross-import": {
-    "packages/app-client/src/stores/approvals.ts": 1,
     "packages/app-client/src/stores/auth.ts": 2,
     "packages/app-client/src/stores/config.ts": 1,
     "packages/app-client/src/stores/effortSwitch.ts": 1,
@@ -17,7 +16,6 @@
     "packages/app-client/src/stores/sessionRating.ts": 4,
     "packages/app-client/src/stores/sessionViews.ts": 6,
     "packages/app-client/src/stores/sessions.ts": 1,
-    "packages/app-client/src/stores/tasks.ts": 2,
     "packages/app-client/src/stores/warnings.ts": 2,
     "packages/app-client/src/stores/workspaces.ts": 6
   },

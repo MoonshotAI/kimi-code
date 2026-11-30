@@ -26,7 +26,6 @@ import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList
 import { modeStore, setModeHooks } from '../src/stores/mode';
 import { goalStore, setGoalHooks } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
-import { setApprovalsHooks } from '../src/stores/approvals';
 import { configStore } from '../src/stores/config';
 import { filesStore } from '../src/stores/files';
 import { warningsStore } from '../src/stores/warnings';
@@ -34,6 +33,7 @@ import { workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
+import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 const apiMock = {
   abortPrompt: vi.fn(),
@@ -217,7 +217,6 @@ afterEach(() => {
   setModeHooks(null);
   setGoalHooks(null);
   setPermissionsHooks(null);
-  setApprovalsHooks(null);
 });
 
 function createSession(): AppSession {
@@ -961,7 +960,7 @@ describe('workspace creation without randomUUID', () => {
   });
 });
 
-describe('kimi.approvals — respondQuestion', () => {
+describe('useApprovalActions — respondQuestion', () => {
   const response = { answers: {}, method: 'click' as const };
 
   beforeEach(() => {
@@ -976,7 +975,7 @@ describe('kimi.approvals — respondQuestion', () => {
     createState();
     approvalsStore().setSessionQuestions('sess_1', [questionRequest('q_1')]);
 
-    await approvalsStore().respondQuestion('q_1', response);
+    await useApprovalActions().respondQuestion('q_1', response);
 
     expect(apiMock.respondQuestion).toHaveBeenCalledOnce();
     expect(approvalsStore().questionsBySession['sess_1']).toEqual([]);
@@ -989,11 +988,8 @@ describe('kimi.approvals — respondQuestion', () => {
     );
     createState();
     approvalsStore().setSessionQuestions('sess_1', [questionRequest('q_1')]);
-    setApprovalsHooks({
-      pushOperationFailure: (...args) => pushFailureSpy(...args),
-    });
 
-    await approvalsStore().respondQuestion('q_1', response);
+    await useApprovalActions().respondQuestion('q_1', response);
 
     expect(approvalsStore().questionsBySession['sess_1']).toHaveLength(1);
     expect(pushFailureSpy).toHaveBeenCalledOnce();
@@ -1009,8 +1005,9 @@ describe('kimi.approvals — respondQuestion', () => {
     createState();
     approvalsStore().setSessionQuestions('sess_1', [questionRequest('q_1')]);
 
-    const first = approvalsStore().respondQuestion('q_1', response);
-    await approvalsStore().respondQuestion('q_1', response);
+    const actions = useApprovalActions();
+    const first = actions.respondQuestion('q_1', response);
+    await actions.respondQuestion('q_1', response);
 
     expect(apiMock.respondQuestion).toHaveBeenCalledOnce();
 
@@ -1020,7 +1017,7 @@ describe('kimi.approvals — respondQuestion', () => {
   });
 });
 
-describe('kimi.approvals — respondApproval', () => {
+describe('useApprovalActions — respondApproval', () => {
   beforeEach(() => {
     apiMock.respondApproval.mockReset();
     approvalsStore().clearSessionApprovals('sess_1');
@@ -1033,7 +1030,7 @@ describe('kimi.approvals — respondApproval', () => {
     createState();
     approvalsStore().setSessionApprovals('sess_1', [approvalRequest('a_1')]);
 
-    await approvalsStore().respondApproval('a_1', { decision: 'approved' });
+    await useApprovalActions().respondApproval('a_1', { decision: 'approved' });
 
     expect(apiMock.respondApproval).toHaveBeenCalledOnce();
     expect(approvalsStore().approvalsBySession['sess_1']).toEqual([]);

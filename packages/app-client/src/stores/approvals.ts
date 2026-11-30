@@ -1,32 +1,8 @@
-
-import { getClientApi } from '../client/api';
 import { ref, toRaw } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppApprovalRequest, AppQuestionRequest, ApprovalDecision, ApprovalResponse, QuestionResponse } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
 import { clientPinia } from './pinia';
-import { sessionsStore } from './sessions';
-
-const ALREADY_RESOLVED_CODE = 40902;
-
-function isAlreadyResolvedError(err: unknown): boolean {
-  return isDaemonApiError(err) && err.code === ALREADY_RESOLVED_CODE;
-}
-
-export interface ApprovalsHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
-}
-
-let approvalsHooks: ApprovalsHooks | null = null;
-
-export function setApprovalsHooks(next: ApprovalsHooks | null): void {
-  approvalsHooks = next;
-}
 
 export const useApprovalsStore = defineStore('kimi.approvals', () => {
   const approvalsBySession = ref<Record<string, AppApprovalRequest[]>>({});
@@ -78,6 +54,14 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     delete answeredApprovalsBySession.value[sid];
   }
 
+  function markApprovalAnswered(sid: string, approvalId: string): void {
+    (answeredApprovalsBySession.value[sid] ??= {})[approvalId] = true;
+  }
+
+  function clearApprovalAnswered(sid: string, approvalId: string): void {
+    delete answeredApprovalsBySession.value[sid]?.[approvalId];
+  }
+
   function isApprovalAnswered(sid: string, approvalId: string): boolean {
     return answeredApprovalsBySession.value[sid]?.[approvalId] === true;
   }
@@ -86,78 +70,17 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     delete questionsBySession.value[sid];
   }
 
-  async function respondApproval(
-    approvalId: string,
-    response: { decision: ApprovalDecision; scope?: 'session'; feedback?: string; selectedLabel?: string },
-  ): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
-    if (pendingApprovalActions.value[approvalId]) return;
-    pendingApprovalActions.value[approvalId] = true;
-    (answeredApprovalsBySession.value[sid] ??= {})[approvalId] = true;
-    try {
-      const api = getClientApi();
-      const fullResponse: ApprovalResponse = {
-        decision: response.decision,
-        scope: response.scope,
-        feedback: response.feedback,
-        selectedLabel: response.selectedLabel,
-      };
-      await api.respondApproval(sid, approvalId, fullResponse);
-      removePendingApproval(sid, approvalId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
-        removePendingApproval(sid, approvalId);
-      } else {
-        delete answeredApprovalsBySession.value[sid]?.[approvalId];
-        approvalsHooks?.pushOperationFailure('respondApproval', err, { sessionId: sid });
-      }
-    } finally {
-      delete pendingApprovalActions.value[approvalId];
+  function $resetSession(sessionId: string): void {
+    const approvalIds = new Set((approvalsBySession.value[sessionId] ?? []).map((a) => a.approvalId));
+    const questionIds = new Set((questionsBySession.value[sessionId] ?? []).map((q) => q.questionId));
+    for (const id of Object.keys(pendingApprovalActions.value)) {
+      if (approvalIds.has(id)) delete pendingApprovalActions.value[id];
     }
-  }
-
-  async function respondQuestion(
-    questionId: string,
-    response: QuestionResponse,
-  ): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
-    if (pendingQuestionActions.value[questionId]) return;
-    pendingQuestionActions.value[questionId] = 'answer';
-    try {
-      const api = getClientApi();
-      await api.respondQuestion(sid, questionId, response);
-      removePendingQuestion(sid, questionId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
-        removePendingQuestion(sid, questionId);
-      } else {
-        approvalsHooks?.pushOperationFailure('respondQuestion', err, { sessionId: sid });
-      }
-    } finally {
-      delete pendingQuestionActions.value[questionId];
+    for (const id of Object.keys(pendingQuestionActions.value)) {
+      if (questionIds.has(id)) delete pendingQuestionActions.value[id];
     }
-  }
-
-  async function dismissQuestion(questionId: string): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
-    if (pendingQuestionActions.value[questionId]) return;
-    pendingQuestionActions.value[questionId] = 'dismiss';
-    try {
-      const api = getClientApi();
-      await api.dismissQuestion(sid, questionId);
-      removePendingQuestion(sid, questionId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
-        removePendingQuestion(sid, questionId);
-      } else {
-        approvalsHooks?.pushOperationFailure('dismissQuestion', err, { sessionId: sid });
-      }
-    } finally {
-      delete pendingQuestionActions.value[questionId];
-    }
+    clearSessionApprovals(sessionId);
+    clearSessionQuestions(sessionId);
   }
 
   return {
@@ -173,10 +96,10 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     removePendingQuestion,
     clearSessionApprovals,
     clearSessionQuestions,
+    markApprovalAnswered,
+    clearApprovalAnswered,
     isApprovalAnswered,
-    respondApproval,
-    respondQuestion,
-    dismissQuestion,
+    $resetSession,
   };
 });
 

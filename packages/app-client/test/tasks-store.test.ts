@@ -46,15 +46,19 @@ describe('tasksStore task table', () => {
   });
 });
 
-describe('tasksStore forgetSessionTasks / resetTasks', () => {
-  it('clears the tasks of one session', () => {
+describe('tasksStore $resetSession / resetTasks', () => {
+  it('clears the tasks and pending flags of one session without touching others', () => {
     const store = tasksStore();
-    store.upsertTask('s1', 'main', makeTask('t1'));
-    store.upsertTask('s2', 'main', makeTask('t2'));
+    store.upsertTask('s1', 'main', makeTask('t1', { parentToolCallId: 'c1', detached: false }));
+    store.upsertTask('s2', 'main', makeTask('t2', { parentToolCallId: 'c2', detached: false }));
+    store.pendingTaskCancellations = { t1: true, t2: true, unknown: true };
+    store.pendingTaskDetachments = { c1: true, c2: true };
 
-    store.forgetSessionTasks('s1');
+    store.$resetSession('s1');
 
     expect(store.tasksOf('s1', 'main')).toEqual([]);
+    expect(store.pendingTaskCancellations).toEqual({ t2: true, unknown: true });
+    expect(store.pendingTaskDetachments).toEqual({ c2: true });
     expect(store.tasksOf('s2', 'main')).toHaveLength(1);
   });
 
