@@ -216,26 +216,11 @@ watch(
   },
 );
 
-const mobileDuplicateBusinessNames = computed(() => {
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const item of client.managedWorkspaces.value) {
-    if (item.kind !== 'business') continue;
-    if (seen.has(item.name)) duplicates.add(item.name);
-    seen.add(item.name);
-  }
-  return duplicates;
-});
-
 const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const all = client.managedWorkspaces.value;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
   if (!query) return all;
-  return all.filter(
-    (item) =>
-      item.name.toLowerCase().includes(query) ||
-      (item.kind === 'business' && item.businessId.toLowerCase().includes(query)),
-  );
+  return all.filter((item) => item.name.toLowerCase().includes(query));
 });
 
 function mobileWorkspaceInitial(label: string): string {
@@ -245,9 +230,6 @@ function mobileWorkspaceInitial(label: string): string {
 function mobileWorkspaceSublabel(item: ManagedWorkspace): string {
   if (item.kind === 'personal') return t('account.personalWorkspace');
   if (item.disabled) return t('account.workspaceDisabledHint');
-  if (mobileDuplicateBusinessNames.value.has(item.name)) {
-    return `${t('account.businessWorkspace')} · #${item.businessId.slice(-4)}`;
-  }
   return t('account.businessWorkspace');
 }
 

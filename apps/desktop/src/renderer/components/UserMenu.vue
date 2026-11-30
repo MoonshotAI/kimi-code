@@ -83,19 +83,6 @@ const activeWorkspaceSubtitle = computed(() => {
   return serverWorkspaceName || t('account.personalWorkspace');
 });
 
-const duplicateBusinessNames = computed(() => {
-  const counts = new Map<string, number>();
-  for (const ws of managedWorkspaces.value) {
-    if (ws.kind !== 'business') continue;
-    counts.set(ws.name, (counts.get(ws.name) ?? 0) + 1);
-  }
-  const duplicates = new Set<string>();
-  for (const [name, count] of counts) {
-    if (count > 1) duplicates.add(name);
-  }
-  return duplicates;
-});
-
 const primaryWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const all = managedWorkspaces.value;
   if (all.length <= INLINE_WORKSPACE_LIMIT) return all;
@@ -129,11 +116,7 @@ const workspaceSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredOverflowWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const q = workspaceQuery.value.trim().toLowerCase();
   if (!q) return overflowWorkspaces.value;
-  return overflowWorkspaces.value.filter((entry) => {
-    if (entry.name.toLowerCase().includes(q)) return true;
-    if (entry.kind === 'business' && entry.businessId.toLowerCase().includes(q)) return true;
-    return false;
-  });
+  return overflowWorkspaces.value.filter((entry) => entry.name.toLowerCase().includes(q));
 });
 
 function workspaceInitial(name: string): string {
@@ -146,9 +129,6 @@ function workspaceInitial(name: string): string {
 function workspaceSubtitle(ws: ManagedWorkspace): string {
   if (ws.kind === 'personal') return t('account.personalWorkspace');
   if (ws.disabled) return t('account.workspaceDisabledHint');
-  if (duplicateBusinessNames.value.has(ws.name)) {
-    return `${t('account.businessWorkspace')} · #${ws.businessId.slice(-4)}`;
-  }
   return t('account.businessWorkspace');
 }
 
