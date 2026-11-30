@@ -58,8 +58,41 @@ function normalizeFinishReason(raw: unknown): FinishInfo {
   return { finishReason, rawFinishReason: rawString };
 }
 
-function extractChunkParts(response: Record<string, unknown>): StreamedMessagePart[] {
-  const parts: StreamedMessagePart[] = [];
+interface PendingFunctionCall {
+  readonly id: string;
+  readonly rawId: string | undefined;
+  readonly name: string;
+  args: Record<string, unknown>;
+  extras: { thought_signature_b64: string } | undefined;
+}
+
+type ExtractedChunkItem =
+  | { readonly kind: 'delta'; readonly delta: StreamedMessagePart }
+  | { readonly kind: 'function_call'; readonly call: PendingFunctionCall }
+  | {
+      readonly kind: 'function_call_continuation';
+      readonly rawId: string | undefined;
+      readonly args: Record<string, unknown> | undefined;
+      readonly extras: { thought_signature_b64: string } | undefined;
+    };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toToolCall(pending: PendingFunctionCall): ToolCall {
+  return {
+    type: 'function',
+    id: pending.id,
+    rawId: pending.rawId,
+    name: pending.name,
+    arguments: JSON.stringify(pending.args),
+    extras: pending.extras,
+  };
+}
+
+function extractChunkItems(response: Record<string, unknown>): ExtractedChunkItem[] {
+  const items: ExtractedChunkItem[] = [];
 
   const candidates = response['candidates'] as unknown[] | undefined;
   for (const candidate of candidates ?? []) {
@@ -71,34 +104,50 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
     for (const part of contentParts) {
       const p = part as Record<string, unknown>;
       const thoughtSignature = p['thoughtSignature'] ?? p['thought_signature'];
-      const signature = typeof thoughtSignature === 'string' && thoughtSignature.length > 0
-        ? { thought_signature_b64: thoughtSignature }
-        : undefined;
+      const signature =
+        typeof thoughtSignature === 'string' && thoughtSignature.length > 0
+          ? { thought_signature_b64: thoughtSignature }
+          : undefined;
       if (p['thought'] === true && typeof p['text'] === 'string') {
-        parts.push({ type: 'think', think: p['text'], encrypted: signature?.thought_signature_b64 });
+        items.push({
+          kind: 'delta',
+          delta: { type: 'think', think: p['text'], encrypted: signature?.thought_signature_b64 },
+        });
       } else if (typeof p['text'] === 'string') {
-        parts.push({ type: 'text', text: p['text'], meta: signature });
+        items.push({ kind: 'delta', delta: { type: 'text', text: p['text'], meta: signature } });
       } else if (p['functionCall'] || p['function_call']) {
         const fc = (p['functionCall'] ?? p['function_call']) as Record<string, unknown>;
-        const name = fc['name'] as string;
-        if (!name) continue;
+        const name = typeof fc['name'] === 'string' ? fc['name'] : '';
         const rawId = typeof fc['id'] === 'string' && fc['id'].length > 0 ? fc['id'] : undefined;
+        const args = isRecord(fc['args']) ? fc['args'] : undefined;
+        if (!name) {
+          if (args !== undefined || signature !== undefined) {
+            items.push({
+              kind: 'function_call_continuation',
+              rawId,
+              args,
+              extras: signature,
+            });
+          }
+          continue;
+        }
         const id_ = rawId ?? randomUUID();
         const toolCallId = `${name}_${id_}_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-        const toolCall: ToolCall = {
-          type: 'function',
-          id: toolCallId,
-          rawId,
-          name,
-          arguments: fc['args'] ? JSON.stringify(fc['args']) : '{}',
-          extras: signature,
-        };
-        parts.push(toolCall);
+        items.push({
+          kind: 'function_call',
+          call: {
+            id: toolCallId,
+            rawId,
+            name,
+            args: args ? { ...args } : {},
+            extras: signature,
+          },
+        });
       }
     }
   }
 
-  return parts;
+  return items;
 }
 
 export function replay(response: unknown): unknown[] {
@@ -106,6 +155,16 @@ export function replay(response: unknown): unknown[] {
 }
 
 export function createDecoder(sink: DecodeSink): Decoder {
+  let pendingToolCall: PendingFunctionCall | undefined;
+
+  const flushPendingToolCall = (): void => {
+    if (pendingToolCall === undefined) return;
+    const call = toToolCall(pendingToolCall);
+    pendingToolCall = undefined;
+    sink.onDelta(call);
+    sink.onToolCallEnd();
+  };
+
   const push = (chunk: unknown): void => {
     const response = chunk as Record<string, unknown>;
     if (response === null || typeof response !== 'object') {
@@ -120,17 +179,34 @@ export function createDecoder(sink: DecodeSink): Decoder {
     if (usage !== undefined) {
       sink.onUsage(usage);
     }
-    for (const part of extractChunkParts(response)) {
-      sink.onDelta(part);
-      if (part.type === 'function') {
-        sink.onToolCallEnd();
+    for (const item of extractChunkItems(response)) {
+      if (item.kind === 'function_call_continuation') {
+        if (
+          pendingToolCall !== undefined &&
+          (item.rawId === undefined || pendingToolCall.rawId === undefined || item.rawId === pendingToolCall.rawId)
+        ) {
+          if (item.args !== undefined) {
+            pendingToolCall.args = { ...pendingToolCall.args, ...item.args };
+          }
+          if (item.extras !== undefined && pendingToolCall.extras === undefined) {
+            pendingToolCall.extras = item.extras;
+          }
+        }
+        continue;
+      }
+      flushPendingToolCall();
+      if (item.kind === 'function_call') {
+        pendingToolCall = item.call;
+      } else {
+        sink.onDelta(item.delta);
       }
     }
     if (rawFinish !== undefined && rawFinish !== null) {
+      flushPendingToolCall();
       sink.onFinish(normalizeFinishReason(rawFinish));
     }
   };
-  return { push, end: () => {} };
+  return { push, end: flushPendingToolCall };
 }
 
 function parseUsage(response: Record<string, unknown>): Partial<TokenUsage> | undefined {
