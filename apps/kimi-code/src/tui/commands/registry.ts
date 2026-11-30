@@ -373,7 +373,7 @@ export const BUILTIN_SLASH_COMMANDS = [
   {
     name: 'workspace',
     aliases: [],
-    description: 'Switch between personal and business workspaces',
+    description: 'Switch to a business or personal workspace',
     priority: 60,
   },
   {

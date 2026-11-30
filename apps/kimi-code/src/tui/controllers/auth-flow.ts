@@ -2,6 +2,7 @@ import {
   isBusinessMembershipRevokedCode,
   type KimiHarness,
   type ManagedAccountProfile,
+  type ManagedAccountProfileResult,
   type ManagedWorkspace,
   type RefreshProviderModelsOptions,
   type RefreshProviderModelsResponse,
@@ -168,7 +169,12 @@ export class AuthFlowController {
       this.host.setAppState({ managedWorkspace: null });
       return;
     }
-    const res = await this.host.harness.auth.getAccountProfile(DEFAULT_OAUTH_PROVIDER_NAME);
+    let res: ManagedAccountProfileResult;
+    try {
+      res = await this.host.harness.auth.getAccountProfile(DEFAULT_OAUTH_PROVIDER_NAME);
+    } catch {
+      return;
+    }
     if (generation !== this.workspaceRefreshGeneration) return;
     if (res.kind === 'error') {
       if (isBusinessMembershipRevokedCode(res.errorCode)) {
