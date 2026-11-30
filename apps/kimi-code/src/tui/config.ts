@@ -87,9 +87,7 @@ export function resolveTuiMode(
   if (envOverride !== undefined) {
     return { mode: envOverride ? 'fullscreen' : 'regular', config, overriddenByEnv: true };
   }
-  const preferred: TuiMode =
-    configuredMode ??
-    (parseBooleanEnvValue(env['KIMI_CODE_EXPERIMENTAL_FLAG']) === true ? 'fullscreen' : 'regular');
+  const preferred: TuiMode = configuredMode ?? 'fullscreen';
   if (preferred === 'fullscreen') {
     const fallback = detectTuiModeFallback(env, probeTmuxControlMode);
     if (fallback !== undefined) {
@@ -533,8 +531,8 @@ export function renderTuiConfig(config: TuiConfig): string {
   const followUpLine = `follow_up_behavior = "${resolveFollowUpBehavior(config.followUpBehavior)}" # "queue" | "steer"`;
   const tuiModeLine =
     config.tuiMode === undefined
-      ? '# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)'
-      : `tui_mode = "${config.tuiMode}" # "regular" | "fullscreen" ("fullscreen" is experimental)`;
+      ? '# tui_mode = "fullscreen" # "fullscreen" | "regular"'
+      : `tui_mode = "${config.tuiMode}" # "fullscreen" | "regular"`;
   const wheelScrollLinesComment =
     '# fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)';
   const wheelScrollLinesLine =
