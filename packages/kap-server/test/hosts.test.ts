@@ -625,8 +625,7 @@ describe('host auto-connect', () => {
     }
   });
 
-  it('recovers enabled hosts after a wall-clock sleep gap and deduplicates explicit recover calls', async () => {
-    vi.useFakeTimers();
+  it('recovers enabled hosts once activated and ignores recover calls while inactive', async () => {
     const recovered: string[] = [];
     const start = vi.spyOn(SshKapBridge.prototype, 'start').mockImplementation(() => {});
     const recover = vi.spyOn(SshKapBridge.prototype, 'recover').mockImplementation(function (this: SshKapBridge) {
@@ -638,27 +637,17 @@ describe('host auto-connect', () => {
     };
     const { manager } = managerWith(section);
     try {
-      manager.activate();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(recovered).toEqual([]);
-
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(recovered).toEqual([]);
-
-      vi.setSystemTime(Date.now() + 30_000);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(recovered).toEqual(['dev-box']);
-
-      vi.setSystemTime(Date.now() + 30_000);
       manager.recover();
-      expect(recovered).toEqual(['dev-box', 'dev-box']);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(recovered).toEqual(['dev-box', 'dev-box']);
+      expect(recovered).toEqual([]);
+
+      manager.activate();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+      manager.recover();
+      expect(recovered).toEqual(['dev-box']);
     } finally {
       recover.mockRestore();
       start.mockRestore();
       manager.close();
-      vi.useRealTimers();
     }
   });
 });

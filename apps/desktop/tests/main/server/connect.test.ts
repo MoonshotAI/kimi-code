@@ -700,4 +700,21 @@ describe('startup_connect_result', () => {
       expect.anything(),
     );
   });
+
+  it('forwards recoverServerHosts only while an embedded server handle is active', async () => {
+    const { connect, closeServerHandle, recoverServerHosts } = await importConnect();
+    const recoverHosts = vi.fn();
+    mocks.startDesktopServer.mockResolvedValue({ ...fakeHandle(), recoverHosts });
+
+    recoverServerHosts();
+    expect(recoverHosts).not.toHaveBeenCalled();
+
+    await connect(fakeWindow() as unknown as MainWindow);
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
+
+    await closeServerHandle();
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
+  });
 });

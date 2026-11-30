@@ -46,14 +46,9 @@ export function hostSnapshots(manager: HostBridgeManager): HostSnapshot[] {
   return manager.list().map(toHostSnapshot);
 }
 
-const WAKE_CHECK_INTERVAL_MS = 10_000;
-const WAKE_GAP_MS = 25_000;
-
 export class HostBridgeManager {
   private readonly records = new Map<string, BridgeRecord>();
   private readonly subscription: { dispose(): void };
-  private wakeTimer: ReturnType<typeof setInterval> | undefined;
-  private lastWakeTick = 0;
   private active = false;
 
   constructor(
@@ -88,14 +83,6 @@ export class HostBridgeManager {
   activate(): void {
     if (this.active) return;
     this.active = true;
-    this.lastWakeTick = Date.now();
-    this.wakeTimer = setInterval(() => {
-      const now = Date.now();
-      const elapsed = now - this.lastWakeTick;
-      this.lastWakeTick = now;
-      if (elapsed >= WAKE_GAP_MS) this.recover();
-    }, WAKE_CHECK_INTERVAL_MS);
-    this.wakeTimer.unref?.();
     void this.core.accessor.get(IConfigService).ready.then(() => {
       this.startPending();
     });
@@ -103,7 +90,6 @@ export class HostBridgeManager {
 
   recover(): void {
     if (!this.active) return;
-    this.lastWakeTick = Date.now();
     this.startPending();
     const section = this.section();
     for (const [id, { bridge }] of this.records) {
@@ -125,10 +111,6 @@ export class HostBridgeManager {
 
   close(): void {
     this.active = false;
-    if (this.wakeTimer !== undefined) {
-      clearInterval(this.wakeTimer);
-      this.wakeTimer = undefined;
-    }
     this.subscription.dispose();
     for (const { bridge } of this.records.values()) bridge.dispose();
     this.records.clear();
