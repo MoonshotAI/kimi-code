@@ -1,5 +1,6 @@
 import {
   createKimiHarness,
+  type ClientKind,
   type KimiHarness,
   type Session,
   type SessionSummary,
@@ -20,6 +21,8 @@ import {
 } from "./legacy-approval";
 import { SessionRuntime } from "./session-runtime";
 import { areSameFsPath } from "../utils/fs-path";
+
+const VSCODE_CLIENT_KIND = "vscode" satisfies ClientKind;
 
 export interface KimiRuntimeOptions {
   readonly version: string;
@@ -69,7 +72,7 @@ export class KimiRuntime {
           platform: "kimi_code_vscode",
         },
         uiMode: "vscode",
-        clientKind: "vscode",
+        clientKind: VSCODE_CLIENT_KIND,
         telemetry: {
           track,
           withContext: withTelemetryContext,

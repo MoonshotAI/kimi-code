@@ -21,6 +21,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ClientKind,
   type Scope,
   type ScopeSeed,
   sessionMediaOriginalsDir,
@@ -33,6 +34,8 @@ import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
+
+const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
 export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
   readonly homeDir?: string;
@@ -77,7 +80,7 @@ export async function runAcpServerWithStream(
         platform: 'kimi_code_cli',
       },
       args: {
-        clientKind: 'acp',
+        clientKind: ACP_CLIENT_KIND,
       },
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],

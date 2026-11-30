@@ -10,6 +10,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import {
+  DESKTOP_CLIENT_KIND,
   DESKTOP_DISPLAY_NAME,
   DESKTOP_REPLY_STYLE_GUIDE,
 } from '../../shared/identity';
@@ -66,7 +67,7 @@ export async function startDesktopServer(
       webAssetsDir: opts.webAssetsDir,
       env: { ...process.env },
       serverVersion: __KIMI_CORE_VERSION__,
-      clientKind: 'desktop',
+      clientKind: DESKTOP_CLIENT_KIND,
       hostIdentity: {
         ...host.identity,
         displayName: DESKTOP_DISPLAY_NAME,
