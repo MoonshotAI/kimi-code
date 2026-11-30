@@ -32,13 +32,16 @@ export function useTaskActions() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     if (tasks.pendingTaskCancellations[taskId]) return;
+    const generation = tasks.actionGeneration(sid);
     tasks.pendingTaskCancellations[taskId] = true;
     try {
       await runTaskCommand('cancelTask', sid, (connection) =>
         connection.stopTask(sid, MAIN_AGENT_ID, taskId),
       );
     } finally {
-      delete tasks.pendingTaskCancellations[taskId];
+      if (tasks.actionGeneration(sid) === generation) {
+        delete tasks.pendingTaskCancellations[taskId];
+      }
     }
   }
 
@@ -50,13 +53,16 @@ export function useTaskActions() {
       (task) => task.parentToolCallId === toolCallId && task.state === 'running' && !task.detached,
     );
     if (target === undefined) return;
+    const generation = tasks.actionGeneration(sid);
     tasks.pendingTaskDetachments[toolCallId] = true;
     try {
       await runTaskCommand('detachTask', sid, (connection) =>
         connection.backgroundTask(sid, MAIN_AGENT_ID, target.taskId),
       );
     } finally {
-      delete tasks.pendingTaskDetachments[toolCallId];
+      if (tasks.actionGeneration(sid) === generation) {
+        delete tasks.pendingTaskDetachments[toolCallId];
+      }
     }
   }
 

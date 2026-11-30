@@ -21,6 +21,7 @@ export function useApprovalActions() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     if (approvals.pendingApprovalActions[approvalId]) return;
+    const generation = approvals.actionGeneration(sid);
     approvals.pendingApprovalActions[approvalId] = true;
     approvals.markApprovalAnswered(sid, approvalId);
     try {
@@ -36,11 +37,15 @@ export function useApprovalActions() {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingApproval(sid, approvalId);
       } else {
-        approvals.clearApprovalAnswered(sid, approvalId);
+        if (approvals.actionGeneration(sid) === generation) {
+          approvals.clearApprovalAnswered(sid, approvalId);
+        }
         warningsStore().pushOperationFailure('respondApproval', err, { sessionId: sid });
       }
     } finally {
-      delete approvals.pendingApprovalActions[approvalId];
+      if (approvals.actionGeneration(sid) === generation) {
+        delete approvals.pendingApprovalActions[approvalId];
+      }
     }
   }
 
@@ -51,6 +56,7 @@ export function useApprovalActions() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     if (approvals.pendingQuestionActions[questionId]) return;
+    const generation = approvals.actionGeneration(sid);
     approvals.pendingQuestionActions[questionId] = 'answer';
     try {
       await getClientApi().respondQuestion(sid, questionId, response);
@@ -62,7 +68,9 @@ export function useApprovalActions() {
         warningsStore().pushOperationFailure('respondQuestion', err, { sessionId: sid });
       }
     } finally {
-      delete approvals.pendingQuestionActions[questionId];
+      if (approvals.actionGeneration(sid) === generation) {
+        delete approvals.pendingQuestionActions[questionId];
+      }
     }
   }
 
@@ -70,6 +78,7 @@ export function useApprovalActions() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     if (approvals.pendingQuestionActions[questionId]) return;
+    const generation = approvals.actionGeneration(sid);
     approvals.pendingQuestionActions[questionId] = 'dismiss';
     try {
       await getClientApi().dismissQuestion(sid, questionId);
@@ -81,7 +90,9 @@ export function useApprovalActions() {
         warningsStore().pushOperationFailure('dismissQuestion', err, { sessionId: sid });
       }
     } finally {
-      delete approvals.pendingQuestionActions[questionId];
+      if (approvals.actionGeneration(sid) === generation) {
+        delete approvals.pendingQuestionActions[questionId];
+      }
     }
   }
 
