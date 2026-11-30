@@ -300,7 +300,7 @@ describe('sanitizeMcpSchema — recursive and circular schemas', () => {
 });
 
 describe('sanitizeMcpSchema — coexisting type with unions', () => {
-  it('removes type when anyOf is present and leaves branch types intact', () => {
+  it('removes type when anyOf is present and filters incompatible branch types', () => {
     const result = sanitizeMcpSchema({
       type: 'object',
       properties: {
@@ -312,7 +312,7 @@ describe('sanitizeMcpSchema — coexisting type with unions', () => {
     });
     const valProp = prop(result, 'val');
     expect(valProp['type']).toBeUndefined();
-    expect(valProp['anyOf']).toEqual([{ type: 'string' }, { type: 'null' }]);
+    expect(valProp['anyOf']).toEqual([{ type: 'string' }]);
   });
 
   it('propagates parent type to union branches that lack type', () => {
@@ -799,6 +799,133 @@ describe('sanitizeMcpSchema — conditional and negation schemas', () => {
     const tuple = prop(result, 'tuple');
     expect(tuple['maxItems']).toBe(2);
     expect(tuple['additionalItems']).toBeUndefined();
+  });
+
+  it('resolves fragment refs against the active embedded $id resource root', () => {
+    const schema = {
+      type: 'object',
+      $defs: {
+        X: { type: 'number' },
+      },
+      properties: {
+        nested: {
+          $id: 'https://example.test/embedded',
+          type: 'object',
+          $defs: {
+            X: { type: 'string' },
+          },
+          properties: {
+            value: { $ref: '#/$defs/X' },
+          },
+        },
+      },
+    };
+    const result = sanitizeMcpSchema(schema);
+    const nested = prop(result, 'nested');
+    const value = prop(nested, 'value');
+    expect(value['type']).toBe('string');
+  });
+
+  it('intersects scalar parent type with union branches', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          anyOf: [{ type: 'string' }, { type: 'null' }],
+        },
+      },
+    };
+    const result = sanitizeMcpSchema(schema);
+    const name = prop(result, 'name');
+    expect(name['anyOf']).toEqual([{ type: 'string' }]);
+  });
+
+  it('encodes multi-type parent constraints onto typeless union branches', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        val: {
+          type: ['string', 'null'],
+          anyOf: [{ minimum: 0 }],
+        },
+      },
+    };
+    const result = sanitizeMcpSchema(schema);
+    const val = prop(result, 'val');
+    const anyOf = val['anyOf'] as Record<string, unknown>[];
+    expect(anyOf).toHaveLength(1);
+    expect(anyOf[0]?.['type']).toBeUndefined();
+    expect(anyOf[0]?.['anyOf']).toEqual([{ type: 'string' }, { type: 'null' }]);
+  });
+
+  it('keeps schema-valued additionalProperties in separate allOf conjuncts when merging $ref siblings', () => {
+    const schema = {
+      type: 'object',
+      $defs: {
+        Base: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+        },
+      },
+      properties: {
+        item: {
+          $ref: '#/$defs/Base',
+          properties: {
+            b: { type: 'number' },
+          },
+          required: ['b'],
+        },
+      },
+    };
+    const result = sanitizeMcpSchema(schema);
+    const item = prop(result, 'item');
+    expect(Array.isArray(item['allOf'])).toBe(true);
+    expect(item['allOf']).toHaveLength(2);
+  });
+
+  it('treats $ref keys inside literal const/default values as data', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        literal: {
+          type: 'object',
+          const: { $ref: '#/ordinary-data' },
+          default: { $ref: '#/default-data' },
+        },
+      },
+    };
+    const result = sanitizeMcpSchema(schema);
+    const literal = prop(result, 'literal');
+    expect(literal['const']).toEqual({ $ref: '#/ordinary-data' });
+    expect(literal['default']).toEqual({ $ref: '#/default-data' });
+  });
+
+  it('does not expand unused DAG $defs before deleting them', () => {
+    const defs: Record<string, unknown> = {
+      D0: { type: 'string' },
+    };
+    for (let i = 1; i <= 22; i++) {
+      defs[`D${i}`] = {
+        type: 'object',
+        properties: {
+          a: { $ref: `#/$defs/D${i - 1}` },
+          b: { $ref: `#/$defs/D${i - 1}` },
+        },
+      };
+    }
+    const schema = {
+      type: 'object',
+      properties: {
+        ok: { type: 'string' },
+      },
+      $defs: defs,
+    };
+    const start = Date.now();
+    const result = sanitizeMcpSchema(schema);
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(result['$defs']).toBeUndefined();
+    expect(prop(result, 'ok')['type']).toBe('string');
   });
 });
 

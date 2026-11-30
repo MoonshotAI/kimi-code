@@ -130,10 +130,18 @@ function jsonEquals(a: Json, b: Json): boolean {
   return false;
 }
 
+function hasRestrictiveAdditionalProperties(rec: JsonRecord): boolean {
+  const additional = rec['additionalProperties'];
+  return (
+    additional === false ||
+    (typeof additional === 'object' && additional !== null && !Array.isArray(additional))
+  );
+}
+
 function mergeRefSiblings(target: JsonRecord, rest: JsonRecord): JsonRecord {
   if (
-    (target['additionalProperties'] === false && ('properties' in rest || 'patternProperties' in rest)) ||
-    (rest['additionalProperties'] === false && ('properties' in target || 'patternProperties' in target))
+    (hasRestrictiveAdditionalProperties(target) && ('properties' in rest || 'patternProperties' in rest)) ||
+    (hasRestrictiveAdditionalProperties(rest) && ('properties' in target || 'patternProperties' in target))
   ) {
     return { allOf: [target, rest] };
   }
@@ -203,16 +211,20 @@ function mergeRefSiblings(target: JsonRecord, rest: JsonRecord): JsonRecord {
   return merged;
 }
 
+const LITERAL_DATA_KEYS = new Set(['const', 'enum', 'default', 'examples']);
+const DEFINITION_BUCKET_KEYS = new Set(['$defs', 'definitions']);
+
 function derefJsonSchema(schema: JsonRecord): JsonRecord {
   const root = structuredClone(schema);
+  const memo = new WeakMap<JsonRecord, Map<string, Json>>();
 
-  function resolvePointer(pointer: string): Json {
+  function resolvePointer(pointer: string, resourceRoot: JsonRecord): Json {
     if (pointer === '#') {
-      return root;
+      return resourceRoot;
     }
     const pathStr = pointer.startsWith('#/') ? pointer.slice(2) : pointer.replace(/^#/, '');
     const parts = pathStr.split('/').map(decodePointerSegment);
-    let current: Json = root;
+    let current: Json = resourceRoot;
     for (const part of parts) {
       if (Array.isArray(current)) {
         if (!/^(0|[1-9][0-9]*)$/.test(part)) {
@@ -236,19 +248,25 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
     return current;
   }
 
-  function traverse(node: Json, activeRefs: Set<string> = new Set()): Json {
+  function traverse(
+    node: Json,
+    activeRefs: Set<string> = new Set(),
+    resourceRoot: JsonRecord = root,
+  ): Json {
     if (Array.isArray(node)) {
-      return node.map((item) => traverse(item, activeRefs));
+      return node.map((item) => traverse(item, activeRefs, resourceRoot));
     }
     if (typeof node !== 'object' || node === null) {
       return node;
     }
     const record = node as JsonRecord;
+    const nextResourceRoot =
+      typeof record['$id'] === 'string' && !record['$id'].startsWith('#') ? record : resourceRoot;
     if (typeof record['$ref'] === 'string') {
       const ref = record['$ref'];
       if (ref.startsWith('#')) {
         if (activeRefs.has(ref)) {
-          const targetRaw = resolvePointer(ref);
+          const targetRaw = resolvePointer(ref, nextResourceRoot);
           if (typeof targetRaw === 'boolean') return targetRaw;
           if (typeof targetRaw === 'object' && targetRaw !== null && !Array.isArray(targetRaw)) {
             const cutoff: JsonRecord = { description: 'Circular reference' };
@@ -286,13 +304,27 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
           }
           return { type: 'object', description: 'Circular reference' };
         }
-        const nextActive = new Set(activeRefs);
-        nextActive.add(ref);
-        const target = traverse(resolvePointer(ref), nextActive);
+        let target: Json;
+        const resourceMemo = memo.get(nextResourceRoot);
+        if (activeRefs.size === 0 && resourceMemo?.has(ref)) {
+          target = structuredClone(resourceMemo.get(ref)!);
+        } else {
+          const nextActive = new Set(activeRefs);
+          nextActive.add(ref);
+          target = traverse(resolvePointer(ref, nextResourceRoot), nextActive, nextResourceRoot);
+          if (activeRefs.size === 0) {
+            const map = resourceMemo ?? new Map<string, Json>();
+            map.set(ref, structuredClone(target));
+            if (!resourceMemo) memo.set(nextResourceRoot, map);
+          }
+        }
         const { $ref: _, ...rest } = record;
         const traversedRest: JsonRecord = {};
         for (const [key, value] of Object.entries(rest)) {
-          traversedRest[key] = traverse(value, activeRefs);
+          if (DEFINITION_BUCKET_KEYS.has(key)) continue;
+          traversedRest[key] = LITERAL_DATA_KEYS.has(key)
+            ? structuredClone(value)
+            : traverse(value, activeRefs, nextResourceRoot);
         }
         if (typeof target === 'boolean') {
           if (!target) return false;
@@ -307,7 +339,10 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
     }
     const result: JsonRecord = {};
     for (const [key, value] of Object.entries(record)) {
-      result[key] = traverse(value, activeRefs);
+      if (DEFINITION_BUCKET_KEYS.has(key)) continue;
+      result[key] = LITERAL_DATA_KEYS.has(key)
+        ? structuredClone(value)
+        : traverse(value, activeRefs, nextResourceRoot);
     }
     return result;
   }
@@ -382,6 +417,48 @@ function isBranchCompatibleWithTypeSet(
   return true;
 }
 
+function intersectParentTypesWithUnions(record: JsonRecord, allowedTypes: Set<string>): void {
+  const allowedList = [...allowedTypes];
+  for (const key of ['anyOf', 'oneOf'] as const) {
+    const branches = record[key];
+    if (Array.isArray(branches)) {
+      const filteredBranches: Json[] = [];
+      for (const branch of branches) {
+        if (isBranchCompatibleWithTypeSet(branch, allowedTypes)) {
+          if (typeof branch === 'object' && branch !== null && !Array.isArray(branch)) {
+            const b = branch as JsonRecord;
+            if (Array.isArray(b['type'])) {
+              const narrowed = (b['type'] as Json[]).filter(
+                (t) =>
+                  typeof t === 'string' &&
+                  (allowedTypes.has(t) || (t === 'integer' && allowedTypes.has('number'))),
+              );
+              b['type'] = narrowed.length === 1 ? (narrowed[0] as Json) : narrowed;
+            }
+            if (Array.isArray(b['enum'])) {
+              b['enum'] = (b['enum'] as Json[]).filter((val) => {
+                const t = jsonTypeOf(val);
+                return allowedTypes.has(t) || (t === 'integer' && allowedTypes.has('number'));
+              });
+            }
+            if (
+              !('type' in b) &&
+              !('enum' in b) &&
+              !('const' in b) &&
+              !COMBINATOR_KEYS.some((k) => k in b) &&
+              allowedList.length > 0
+            ) {
+              b['type'] = allowedList.length === 1 ? allowedList[0]! : allowedList;
+            }
+          }
+          filteredBranches.push(branch);
+        }
+      }
+      record[key] = filteredBranches;
+    }
+  }
+}
+
 function normalizeProperty(node: Json): void {
   if (typeof node !== 'object' || node === null || Array.isArray(node)) return;
   const record = node as JsonRecord;
@@ -392,48 +469,7 @@ function normalizeProperty(node: Json): void {
       const allowedTypes = new Set(
         types.filter((t): t is string => typeof t === 'string'),
       );
-      for (const key of ['anyOf', 'oneOf'] as const) {
-        const branches = record[key];
-        if (Array.isArray(branches)) {
-          const filteredBranches: Json[] = [];
-          for (const branch of branches) {
-            if (isBranchCompatibleWithTypeSet(branch, allowedTypes)) {
-              if (typeof branch === 'object' && branch !== null && !Array.isArray(branch)) {
-                const b = branch as JsonRecord;
-                if (Array.isArray(b['type'])) {
-                  const narrowed = (b['type'] as Json[]).filter(
-                    (t) =>
-                      typeof t === 'string' &&
-                      (allowedTypes.has(t) || (t === 'integer' && allowedTypes.has('number'))),
-                  );
-                  if (narrowed.length === 1) {
-                    b['type'] = narrowed[0] as Json;
-                  } else {
-                    b['type'] = narrowed;
-                  }
-                }
-                if (Array.isArray(b['enum'])) {
-                  b['enum'] = (b['enum'] as Json[]).filter((val) => {
-                    const t = jsonTypeOf(val);
-                    return allowedTypes.has(t) || (t === 'integer' && allowedTypes.has('number'));
-                  });
-                }
-                if (
-                  !('type' in b) &&
-                  !('enum' in b) &&
-                  !('const' in b) &&
-                  !COMBINATOR_KEYS.some((k) => k in b) &&
-                  allowedTypes.size === 1
-                ) {
-                  b['type'] = [...allowedTypes][0]!;
-                }
-              }
-              filteredBranches.push(branch);
-            }
-          }
-          record[key] = filteredBranches;
-        }
-      }
+      intersectParentTypesWithUnions(record, allowedTypes);
       delete record['type'];
     } else if (types.length === 1) {
       record['type'] = types[0] as Json;
@@ -449,24 +485,7 @@ function normalizeProperty(node: Json): void {
     const parentType = record['type'];
     delete record['type'];
     if (typeof parentType === 'string') {
-      for (const key of ['anyOf', 'oneOf'] as const) {
-        const branches = record[key];
-        if (Array.isArray(branches)) {
-          for (const branch of branches) {
-            if (typeof branch === 'object' && branch !== null && !Array.isArray(branch)) {
-              const branchRecord = branch as JsonRecord;
-              if (
-                !('type' in branchRecord) &&
-                !('enum' in branchRecord) &&
-                !('const' in branchRecord) &&
-                !COMBINATOR_KEYS.some((k) => k in branchRecord)
-              ) {
-                branchRecord['type'] = parentType;
-              }
-            }
-          }
-        }
-      }
+      intersectParentTypesWithUnions(record, new Set([parentType]));
     }
   }
 
