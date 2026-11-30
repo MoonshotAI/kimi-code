@@ -136,6 +136,7 @@ function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashC
     surveyController: { notifyDisplaced: () => {} },
     disposeEditorReplacement() {},
     modelMigration: { retry: () => {} },
+    tuiModePrompt: { retry: () => {} },
     mountEditorReplacement(panel: Component & Focusable) {
       KimiTUI.prototype.mountEditorReplacement.call(host, panel);
     },
@@ -1392,6 +1393,7 @@ describe('fullscreen layout', () => {
       promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
+      tuiModePrompt: { retry: () => {} },
       showError: vi.fn(),
       showStatus: vi.fn(),
       showNotice: vi.fn(),
@@ -1648,6 +1650,7 @@ describe('fullscreen layout', () => {
       promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
+      tuiModePrompt: { retry: () => {} },
     } as unknown as KimiTUI;
     const notifications = new NotifyController(state);
     notifications.setEnabled(true);
