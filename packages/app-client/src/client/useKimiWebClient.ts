@@ -90,6 +90,7 @@ import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useGoalActions } from '../composables/useGoalActions';
 import { useTaskActions } from '../composables/useTaskActions';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -512,8 +513,7 @@ function forgetSession(sessionId: string): void {
   approvalsStore().$resetSession(sessionId);
   tasksStore().$resetSession(sessionId);
   agentStatesStore().$resetSession(sessionId);
-  delete rawState.goalBySession[sessionId];
-  delete rawState.goalVersionBySession[sessionId];
+  goalStore().$resetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().discard(sessionId);
@@ -3001,16 +3001,8 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 });
 
 const { confirm } = useConfirmDialog();
-configureWorkspaceHooks({
-  persistSessionProfile,
-  confirmGoalStart: (objective) =>
-    confirm({
-      title: t('workspace.goalStartTitle'),
-      message: t('workspace.goalStartConfirm', { objective }),
-      variant: 'primary',
-    }),
-  promptPipeline,
-});
+configureWorkspaceHooks(persistSessionProfile);
+const goalActions = useGoalActions({ t, promptPipeline });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load() });
@@ -3666,6 +3658,7 @@ export function useKimiWebClient() {
     setPermission: permissionsStore().setPermission,
     setThinking,
     ...workspaceModeActions(sendTowerPrompt),
+    ...goalActions,
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
