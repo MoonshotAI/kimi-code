@@ -55,7 +55,6 @@ import { AgentToolSelectService } from '#/agent/toolSelect/toolSelectService';
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
-  ToolSelectToolsLoaded,
   toolSelectKey,
 } from '#/agent/toolSelect/toolSelectOps';
 import { SelectToolsTool } from '#/agent/tools/select-tools/selectToolsTool';
@@ -454,13 +453,7 @@ function registerSharedServices(
     hooks: { onDidRestore: new OrderedHookSlot() },
     dispatch: async (event: Event2) => {
       eventBus.publish(event);
-      if (
-        !(event instanceof ToolSelectInitialized) &&
-        !(event instanceof ToolSelectToolsChanged) &&
-        !(event instanceof ToolSelectToolsLoaded)
-      ) {
-        return;
-      }
+      if (!(event instanceof ToolSelectInitialized) && !(event instanceof ToolSelectToolsChanged)) return;
       const fold = toolSelectKey.replayable.folds.get(event.constructor as Event2Class);
       if (fold === undefined) throw new Error(`Missing tool-select fold for ${event.type}`);
       const next = produce(states.agent.get(toolSelectKey), (draft) => {
@@ -1127,49 +1120,6 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
       schemas: [{ name: MCP_ALPHA, parameters: REQUIRED_PAYLOAD_PARAMETERS }],
     });
     expect(JSON.stringify(restored.contextMemory.history())).toBe(JSON.stringify(JSON.parse(persisted).messages));
-  });
-
-  it('keeps gating a schema update after compaction drops the loaded schema', async () => {
-    const h = createExecutorHarness();
-    registerMcp(h, new StubMcpTool(MCP_ALPHA));
-    registerMcp(h, new StubMcpTool(MCP_BETA));
-    await announce(h);
-    h.contextMemory.messages.push({
-      role: 'system',
-      content: [],
-      tools: [...h.sut.load([MCP_ALPHA]).schemas],
-      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
-    });
-
-    const updated = new StubMcpTool(MCP_ALPHA, 'updated ok', REQUIRED_PAYLOAD_PARAMETERS);
-    registerMcp(h, updated);
-    const unloaded = new StubMcpTool(MCP_BETA, 'beta updated ok', REQUIRED_PAYLOAD_PARAMETERS);
-    registerMcp(h, unloaded);
-    await announce(h, 2);
-    h.contextMemory.replaceHistory([historyEntryFromContext(userMessage('kept user'))], 'compaction');
-    await announceAfterCompaction(h);
-
-    const rejected = await execute(h, toolCall('call-after-compaction', MCP_ALPHA, { payload: 'value' }));
-    expect(rejected[0]?.result).toMatchObject({
-      isError: true,
-      output: `Tool "${MCP_ALPHA}" has a schema update. Use select_tools to load the updated schema before calling it again.`,
-    });
-    expect(updated.calls).toBe(0);
-
-    const neverLoaded = await execute(h, toolCall('call-never-loaded', MCP_BETA, { payload: 'value' }));
-    expect(neverLoaded[0]?.result).toMatchObject({ output: 'beta updated ok' });
-    expect(unloaded.calls).toBe(1);
-
-    h.contextMemory.messages.push({
-      role: 'system',
-      content: [],
-      tools: [...h.sut.load([MCP_ALPHA]).schemas],
-      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
-    });
-    h.contextMemory.replaceHistory([historyEntryFromContext(userMessage('kept user'))], 'compaction');
-    const accepted = await execute(h, toolCall('call-after-reload', MCP_ALPHA, { payload: 'value' }));
-    expect(accepted[0]?.result).toMatchObject({ output: 'updated ok' });
-    expect(updated.calls).toBe(1);
   });
 
   it('announces unload/load replacements and gates execution until reselection', async () => {

@@ -68,7 +68,6 @@ import type {
   TokenCountingTurnRecorded,
   ToolSelectInitialized,
   ToolSelectToolsChanged,
-  ToolSelectToolsLoaded,
   ToolsRegisterUserTool,
   ToolsUnregisterUserTool,
 } from '@moonshot-ai/agent-core-v2';
@@ -179,7 +178,6 @@ export type AgentRecord =
   | WireRecordOf<'mcp.tools_discovered', McpToolsDiscovered>
   | WireRecordOf<'tool_select.initialized', ToolSelectInitialized>
   | WireRecordOf<'tool_select.tools_changed', ToolSelectToolsChanged>
-  | WireRecordOf<'tool_select.tools_loaded', ToolSelectToolsLoaded>
   | WireRecordOf<'permission.record_approval_result', PermissionRecordApprovalResult>
   | WireRecordOf<'permission.set_mode', PermissionSetMode>
   | WireRecordOf<'plan_mode.cancel', PlanModeCancel>

@@ -1,6 +1,4 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { createHash } from 'node:crypto';
-
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
@@ -30,24 +28,12 @@ export interface ToolSelectModelState {
   readonly initial: readonly ToolSelectTool[] | undefined;
   readonly current: readonly ToolSelectTool[];
   readonly changes: readonly ToolSelectChange[];
-  readonly loaded?: Readonly<Record<string, string>>;
-}
-
-export interface ToolSelectLoadedTool {
-  readonly name: string;
-  readonly schemaHash: string;
 }
 
 export function toolSelectSchemaSignature(
   tool: Pick<ToolSelectTool, 'name' | 'description' | 'parameters'>,
 ): string {
   return toolDefinitionSchemaSignature(tool);
-}
-
-export function toolSelectSchemaHash(
-  tool: Pick<ToolSelectTool, 'name' | 'description' | 'parameters'>,
-): string {
-  return createHash('sha256').update(toolSelectSchemaSignature(tool)).digest('hex');
 }
 
 export function toolSelectVersionSignature(tool: ToolSelectTool): string {
@@ -88,21 +74,6 @@ export interface ToolSelectToolsChanged {
   readonly removed: readonly ToolSelectTool[];
 }
 
-const toolSelectToolsLoadedSchema = z.object({
-  agentId: z.string(),
-  tools: z.array(z.object({ name: z.string(), schemaHash: z.string() })).readonly(),
-});
-
-export class ToolSelectToolsLoaded extends AgentEvent2<z.infer<typeof toolSelectToolsLoadedSchema>> {
-  static override readonly type = 'tool_select.tools_loaded';
-  static override readonly durable = true;
-  static override readonly schema = toolSelectToolsLoadedSchema;
-}
-export interface ToolSelectToolsLoaded {
-  readonly agentId: string;
-  readonly tools: readonly ToolSelectLoadedTool[];
-}
-
 function byName(left: ToolSelectTool, right: ToolSelectTool): number {
   return left.name.localeCompare(right.name);
 }
@@ -127,10 +98,4 @@ export const toolSelectKey = defineState('toolSelect', (): ToolSelectModelState 
       added: e.added.map((tool) => ({ ...tool })),
       removed: e.removed.map((tool) => ({ ...tool })),
     });
-  })
-  .on(ToolSelectToolsLoaded, (s, e) => {
-    s.loaded = {
-      ...s.loaded,
-      ...Object.fromEntries(e.tools.map((tool) => [tool.name, tool.schemaHash])),
-    };
   });

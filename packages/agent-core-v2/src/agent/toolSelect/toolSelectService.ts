@@ -51,9 +51,7 @@ import {
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
-  ToolSelectToolsLoaded,
   toolSelectKey,
-  toolSelectSchemaHash,
   toolSelectVersionSignature,
   type ToolSelectChange,
   type ToolSelectModelState,
@@ -92,7 +90,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     this._register(toolExecutor.registerHook({
       validating: (context) => {
         if (!this.enabled()) return undefined;
-        if (!this.pendingSchemaUpdateNames().has(context.call.name)) {
+        if (!collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(context.call.name)) {
           return undefined;
         }
         const text = schemaUpdateReloadToolOutput(context.call.name);
@@ -269,18 +267,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       }
       if (attempts >= STOP_RETRY_THRESHOLD) escalated[name] = attempts;
     }
-    const schemas = toLoad
-      .flatMap((name) => {
-        const schema = this.schemaOf(name);
-        return schema === undefined ? [] : [schema];
-      })
-      .toSorted((a, b) => a.name.localeCompare(b.name));
-    if (schemas.length > 0) {
-      void this.dispatcher.dispatch(new ToolSelectToolsLoaded({
-        agentId: this.scopeContext.agentId,
-        tools: schemas.map((schema) => ({ name: schema.name, schemaHash: toolSelectSchemaHash(schema) })),
-      }));
-    }
     const suggestions: Record<string, readonly string[]> = {};
     const suggestionPool = [...loadable];
     for (const name of unknown) {
@@ -298,7 +284,12 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       consecutiveFailures: this.consecutiveFailures,
       suggestions,
       loadable: [...loadable].filter((name) => !loaded.has(name)),
-      schemas,
+      schemas: toLoad
+        .flatMap((name) => {
+          const schema = this.schemaOf(name);
+          return schema === undefined ? [] : [schema];
+        })
+        .toSorted((a, b) => a.name.localeCompare(b.name)),
     };
   }
 
@@ -596,10 +587,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     this.failedSelectionAttempts.clear();
   }
 
-  private pendingSchemaUpdateNames(): Set<string> {
-    return collectPendingSchemaUpdateNames(this.history(), this.currentTools(), this.modelState().loaded);
-  }
-
   private historicallyLoadedToolNames(): Set<string> {
     const names = new Set<string>();
     for (const message of this.history()) {
@@ -632,7 +619,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     if (!this.enabled()) return this.toolPolicy.isToolActive(name, info.source);
     return (
       this.toolPolicy.isToolActive(name, info.source) &&
-      !this.pendingSchemaUpdateNames().has(name) &&
+      !collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(name) &&
       (!this.isDynamicallyLoadable(info) ||
         collectCurrentDynamicTools(this.history(), this.currentTools()).has(name))
     );
@@ -772,7 +759,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private describeUnavailableTool(name: string): string | undefined {
-    if (this.enabled() && this.pendingSchemaUpdateNames().has(name)) {
+    if (this.enabled() && collectPendingSchemaUpdateNames(this.history(), this.currentTools()).has(name)) {
       return schemaUpdateReloadToolOutput(name);
     }
     if (!this.isInactiveLoadedTool(name)) return undefined;

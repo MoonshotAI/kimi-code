@@ -117,7 +117,6 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'mcp.server_failure_resolved',
   'tool_select.initialized',
   'tool_select.tools_changed',
-  'tool_select.tools_loaded',
 ]);
 
 describe('v1 wire vocabulary', () => {
