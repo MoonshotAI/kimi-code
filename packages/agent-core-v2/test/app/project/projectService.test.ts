@@ -1667,7 +1667,7 @@ describe('implicit project resolution', () => {
     expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
   });
 
-  it('widenVisibility only adds surfaces and leaves unrestricted projects untouched', async () => {
+  it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
     const cliDir = join(homeDir, 'cli-widen');
     const openDir = join(homeDir, 'open-widen');
     mkdirSync(cliDir);
@@ -1680,16 +1680,16 @@ describe('implicit project resolution', () => {
     const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
     const cliProject = await cli.resolveImplicit(cliDir);
 
-    const widened = await cli.widenVisibility(cliProject.id, ['desktop']);
-    expect(widened?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
+    const updated = await cli.addVisibleClients(cliProject.id, ['desktop']);
+    expect(updated?.visibility).toEqual(['cli', 'vscode', 'acp', 'desktop']);
 
     published = [];
-    await cli.widenVisibility(cliProject.id, ['desktop', 'cli']);
+    await cli.addVisibleClients(cliProject.id, ['desktop', 'cli']);
     expect(published).toEqual([]);
 
     currentHost?.dispose();
     const unrestricted = build();
-    await unrestricted.widenVisibility(openProject.id, ['desktop']);
+    await unrestricted.addVisibleClients(openProject.id, ['desktop']);
     expect((await unrestricted.get(openProject.id))?.visibility).toBeUndefined();
     expect(published).toEqual([]);
 

@@ -137,7 +137,7 @@ describe('memory dispatcher specifics', () => {
       const workspace = await klient.global.workspaces.get(summary!.workspaceId);
       expect(workspace).toMatchObject(expected);
 
-      await app.accessor.get(IProjectService).widenVisibility(workspace!.id, ['desktop']);
+      await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);
       expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
         clientKind: 'vscode',
         visibility: ['cli', 'vscode', 'acp', 'desktop'],

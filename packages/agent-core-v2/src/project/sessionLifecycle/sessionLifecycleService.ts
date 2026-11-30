@@ -266,7 +266,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const clientKind = this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
     try {
-      await this.widenProjectVisibility();
+      await this.addProjectVisibleClient();
       if (environment !== undefined) {
         await handle.accessor.get(ISessionMetadata).update(
           environment.environmentId === LOCAL_ENVIRONMENT_ID
@@ -959,9 +959,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
   }
 
-  private async widenProjectVisibility(): Promise<void> {
+  private async addProjectVisibleClient(): Promise<void> {
     if (this.bootstrap.clientKind === undefined) return;
-    await this.projects.widenVisibility(this.workspaceId, [this.bootstrap.clientKind]);
+    await this.projects.addVisibleClients(this.workspaceId, [this.bootstrap.clientKind]);
   }
 
   private async appendSessionIndexEntry(
@@ -1396,7 +1396,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           visibility: meta.visibility,
         }),
       );
-      await this.widenProjectVisibility();
+      await this.addProjectVisibleClient();
       await this.appendSessionIndexEntry(
         targetId,
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),

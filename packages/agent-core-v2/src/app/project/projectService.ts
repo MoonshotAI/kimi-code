@@ -355,14 +355,14 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  widenVisibility(id: string, surfaces: readonly ClientKind[]): Promise<Project | undefined> {
+  addVisibleClients(id: string, clientKinds: readonly ClientKind[]): Promise<Project | undefined> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
       let updated: Project | undefined;
       await this.store.update((catalog) => {
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined || existing.visibility === undefined) return catalog;
-        const merged = [...new Set([...existing.visibility, ...surfaces])];
+        const merged = [...new Set([...existing.visibility, ...clientKinds])];
         if (merged.length === existing.visibility.length) return catalog;
         updated = { ...existing, visibility: merged };
         return {
