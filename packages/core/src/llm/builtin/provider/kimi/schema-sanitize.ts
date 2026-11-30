@@ -214,15 +214,27 @@ function mergeRefSiblings(target: JsonRecord, rest: JsonRecord): JsonRecord {
 const LITERAL_DATA_KEYS = new Set(['const', 'enum', 'default', 'examples']);
 const DEFINITION_BUCKET_KEYS = new Set(['$defs', 'definitions']);
 
-function derefJsonSchema(schema: JsonRecord): JsonRecord {
+export function derefJsonSchema(schema: JsonRecord): JsonRecord {
   const root = structuredClone(schema);
   const memo = new WeakMap<JsonRecord, Map<string, Json>>();
+  const resourceIds = new WeakMap<JsonRecord, number>();
+  let nextResourceId = 1;
+  let hasAnchorRef = false;
+
+  function resourceIdOf(resourceRoot: JsonRecord): number {
+    let id = resourceIds.get(resourceRoot);
+    if (id === undefined) {
+      id = nextResourceId++;
+      resourceIds.set(resourceRoot, id);
+    }
+    return id;
+  }
 
   function resolvePointer(pointer: string, resourceRoot: JsonRecord): Json {
     if (pointer === '#') {
       return resourceRoot;
     }
-    const pathStr = pointer.startsWith('#/') ? pointer.slice(2) : pointer.replace(/^#/, '');
+    const pathStr = pointer.slice(2);
     const parts = pathStr.split('/').map(decodePointerSegment);
     let current: Json = resourceRoot;
     for (const part of parts) {
@@ -264,8 +276,9 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
       typeof record['$id'] === 'string' && !record['$id'].startsWith('#') ? record : resourceRoot;
     if (typeof record['$ref'] === 'string') {
       const ref = record['$ref'];
-      if (ref.startsWith('#')) {
-        if (activeRefs.has(ref)) {
+      if (ref === '#' || ref.startsWith('#/')) {
+        const activeKey = `${resourceIdOf(nextResourceRoot)}::${ref}`;
+        if (activeRefs.has(activeKey)) {
           const targetRaw = resolvePointer(ref, nextResourceRoot);
           if (typeof targetRaw === 'boolean') return targetRaw;
           if (typeof targetRaw === 'object' && targetRaw !== null && !Array.isArray(targetRaw)) {
@@ -310,7 +323,7 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
           target = structuredClone(resourceMemo.get(ref)!);
         } else {
           const nextActive = new Set(activeRefs);
-          nextActive.add(ref);
+          nextActive.add(activeKey);
           target = traverse(resolvePointer(ref, nextResourceRoot), nextActive, nextResourceRoot);
           if (activeRefs.size === 0) {
             const map = resourceMemo ?? new Map<string, Json>();
@@ -335,7 +348,10 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
         }
         return mergeRefSiblings(target as JsonRecord, traversedRest);
       }
-      return record;
+      if (ref.startsWith('#')) {
+        hasAnchorRef = true;
+      }
+      return structuredClone(record);
     }
     const result: JsonRecord = {};
     for (const [key, value] of Object.entries(record)) {
@@ -348,8 +364,17 @@ function derefJsonSchema(schema: JsonRecord): JsonRecord {
   }
 
   const resolved = traverse(root) as JsonRecord;
-  delete resolved['$defs'];
-  delete resolved['definitions'];
+  if (hasAnchorRef) {
+    if ('$defs' in root) {
+      resolved['$defs'] = structuredClone(root['$defs']);
+    }
+    if ('definitions' in root) {
+      resolved['definitions'] = structuredClone(root['definitions']);
+    }
+  } else {
+    delete resolved['$defs'];
+    delete resolved['definitions'];
+  }
   return resolved;
 }
 

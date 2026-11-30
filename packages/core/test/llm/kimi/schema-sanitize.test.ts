@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { sanitizeMcpSchema } from '#/mcpCore/schema-sanitize';
+import { openAIProtocol, type OpenAIOptions } from '#/llm/builtin/protocol/openai/index';
+import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
+import { normalizeKimiToolSchema } from '#/llm/builtin/provider/kimi/schema';
+import { sanitizeMcpSchema } from '#/llm/builtin/provider/kimi/schema-sanitize';
+import { createUserMessage } from '#/llm/message';
+
+import { TEST_MODEL, testModule } from '../harness';
 
 type Schema = Record<string, unknown>;
 
@@ -926,6 +932,57 @@ describe('sanitizeMcpSchema — conditional and negation schemas', () => {
     expect(Date.now() - start).toBeLessThan(500);
     expect(result['$defs']).toBeUndefined();
     expect(prop(result, 'ok')['type']).toBe('string');
+  });
+
+  it('distinguishes $anchor fragment refs from JSON Pointer fragments and keeps $defs', () => {
+    const schema = {
+      type: 'object',
+      $defs: {
+        Anchored: { $anchor: 'myAnchor', type: 'string' },
+      },
+      properties: {
+        field: { $ref: '#myAnchor' },
+      },
+    };
+    const result = normalizeKimiToolSchema(schema);
+    expect(prop(result, 'field')['$ref']).toBe('#myAnchor');
+    expect(result['$defs']).toEqual(schema.$defs);
+  });
+
+  it('applies MFJS schema normalization only in Kimi protocol serialization without mutating OpenAI tool schemas', () => {
+    const sharedSchema = {
+      type: 'object',
+      properties: {
+        payload: { description: 'arbitrary JSON' },
+        mode: { enum: ['auto', 0, 1] },
+      },
+    };
+    const mod = testModule<OpenAIOptions>({
+      model: TEST_MODEL,
+      profile: {
+        tools: [
+          {
+            name: 'mcp_demo_tool',
+            description: 'demo',
+            parameters: sharedSchema,
+          },
+        ],
+      },
+      messages: [createUserMessage('hi')],
+    });
+
+    const openAiReq = openAIProtocol.encode(mod);
+    const openAiTools = openAiReq.params.tools as Array<{ function: { parameters: Schema } }>;
+    expect(prop(openAiTools[0]!.function.parameters, 'payload')['type']).toBeUndefined();
+    expect(prop(openAiTools[0]!.function.parameters, 'mode')['enum']).toEqual(['auto', 0, 1]);
+
+    const kimiReq = kimiOpenAIProtocol.encode(mod);
+    const kimiTools = kimiReq.params.tools as Array<{ function: { parameters: Schema } }>;
+    expect(prop(kimiTools[0]!.function.parameters, 'payload')['type']).toBe('string');
+    expect(prop(kimiTools[0]!.function.parameters, 'mode')['anyOf']).toEqual([
+      { type: 'string', enum: ['auto'] },
+      { type: 'integer', enum: [0, 1] },
+    ]);
   });
 });
 
