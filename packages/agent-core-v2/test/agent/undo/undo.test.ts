@@ -403,7 +403,7 @@ describe('AgentConversationUndoService', () => {
     expect(ctx.agentState.get(changeNotifierSnapshotKey).subagentNames).toEqual(['default']);
   });
 
-  it('resets change-notifier beliefs on context clear', async () => {
+  it('preserves change-notifier beliefs on context clear', async () => {
     await setup();
     ctx.get(IAgentChangeNotifierService);
     const dispatcher = ctx.get(IEventDispatcher);
@@ -411,8 +411,8 @@ describe('AgentConversationUndoService', () => {
     await dispatcher.dispatch(
       new ChangeNotifierSnapshotEvent({
         agentId: 'main',
-        agentsMdHash: null,
-        skillsHash: null,
+        agentsMdHash: 'hash-a',
+        skillsHash: 'skills-a',
         subagentNames: ['default'],
       }),
     );
@@ -422,10 +422,14 @@ describe('AgentConversationUndoService', () => {
     ctx.get(IAgentLoopService).replaceHistory([], 'context.clear');
     await ctx.get(IWireService).flush();
 
-    expect(ctx.agentState.get(changeNotifierSnapshotKey)).toEqual({});
+    expect(ctx.agentState.get(changeNotifierSnapshotKey)).toEqual({
+      agentsMdHash: 'hash-a',
+      skillsHash: 'skills-a',
+      subagentNames: ['default'],
+    });
   });
 
-  it('resets change-notifier beliefs on compaction', async () => {
+  it('preserves change-notifier beliefs on compaction', async () => {
     await setup();
     ctx.get(IAgentChangeNotifierService);
     const dispatcher = ctx.get(IEventDispatcher);
@@ -433,8 +437,8 @@ describe('AgentConversationUndoService', () => {
     await dispatcher.dispatch(
       new ChangeNotifierSnapshotEvent({
         agentId: 'main',
-        agentsMdHash: null,
-        skillsHash: null,
+        agentsMdHash: 'hash-a',
+        skillsHash: 'skills-a',
         subagentNames: ['default'],
       }),
     );
@@ -450,7 +454,11 @@ describe('AgentConversationUndoService', () => {
       legacyTail: true,
     });
 
-    expect(ctx.agentState.get(changeNotifierSnapshotKey)).toEqual({});
+    expect(ctx.agentState.get(changeNotifierSnapshotKey)).toEqual({
+      agentsMdHash: 'hash-a',
+      skillsHash: 'skills-a',
+      subagentNames: ['default'],
+    });
   });
 
   it.each(['degraded', 'stripped'] as const)(
