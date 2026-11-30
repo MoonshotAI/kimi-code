@@ -1,7 +1,7 @@
 
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, KimiWebApi, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
@@ -12,6 +12,7 @@ import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { approvalsStore } from '../src/stores/approvals';
 import { authStore } from '../src/stores/auth';
@@ -183,8 +184,8 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
+  initClientApi(apiMock as never);
   setKimiClientDeps({
-    api: () => apiMock as unknown as KimiWebApi,
     t,
     traceKeyEvent: recordKeyEvent,
     sessionExportTraceToJsonl: exportTraceRecordsToJsonl,
@@ -209,6 +210,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
   setGoalHooks(null);
@@ -1379,7 +1381,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
 
     await ws.createGoal({ text, snapshot, attachments: [] });
 
-    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false });
+    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false, towerMode: false });
     const sent = apiMock.submitPrompt.mock.calls[0]?.[1] as { content: { text?: string }[] };
     expect(sent.content.map((part) => part.text ?? '').join('\n')).toContain('<browser_references version="1">');
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -1396,6 +1398,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
       'sess_new',
@@ -1417,6 +1420,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
   });
@@ -1433,6 +1437,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
     expect(promptStore().queuedBySession['sess_1']).toEqual([
@@ -1528,6 +1533,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1);
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
@@ -2472,6 +2478,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: prompt.text,
       planMode: false,
+      towerMode: false,
     });
     expect(state.goalModeBySession.sess_1).toBe(false);
     expect(saveGoalSpy).toHaveBeenCalledOnce();
