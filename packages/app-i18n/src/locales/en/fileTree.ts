@@ -8,6 +8,8 @@ export default {
   retry: 'Retry',
   copyPath: 'Copy path',
   copied: 'Copied',
+  download: 'Download',
+  downloadFailed: 'Could not download this file',
   reveal: 'Reveal in folder',
   treeShow: 'Show file tree',
   treeHide: 'Hide file tree',

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { FsEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '@moonshot-ai/app-core/lib';
 import { RevealInFolderKey, InsertPathMentionKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { filesStore, useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { Button, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { openFileContextMenu } from './chat/fileContextMenu';
@@ -151,6 +151,25 @@ async function copyRowPath(): Promise<void> {
   }, 1400);
 }
 
+async function downloadRow(): Promise<void> {
+  const entry = menuEntry.value;
+  closeMenu();
+  if (entry === null || isDirectoryEntry(entry)) return;
+  const path = props.rootPath === '.' ? entry.path : `${props.rootPath}/${entry.path}`;
+  const signed = await filesStore().getSignedFileDownloadUrl(path).catch(() => null);
+  if (signed === null) {
+    warningsStore.pushWarning({ severity: 'error', title: t('fileTree.downloadFailed') });
+    return;
+  }
+  const anchor = document.createElement('a');
+  anchor.href = signed.url;
+  anchor.download = entry.name;
+  anchor.rel = 'noreferrer';
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
 async function revealRow(): Promise<void> {
   const path = menuTargetPath();
   closeMenu();
@@ -230,6 +249,10 @@ onBeforeUnmount(() => {
         <MenuItem @click="copyRowPath">
           <Icon :name="copied ? 'check' : 'copy'" size="sm" />
           {{ copied ? t('fileTree.copied') : t('fileTree.copyPath') }}
+        </MenuItem>
+        <MenuItem v-if="menuEntry !== null && !isDirectoryEntry(menuEntry)" @click="downloadRow">
+          <Icon name="download" size="sm" />
+          {{ t('fileTree.download') }}
         </MenuItem>
         <MenuItem v-if="revealInFolder !== undefined && workspacesStore().isLocalWorkspace" @click="revealRow">
           <Icon name="folder" size="sm" />
