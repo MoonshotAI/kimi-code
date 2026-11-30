@@ -50,6 +50,12 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 <!-- Commands you actually ran and their results, scenarios covered, platforms checked.
      Anything you could not run: "Not verified" and why. -->
 
+## Development Notes
+
+<!-- Optional; delete if empty. What the diff does not show: approaches tried and dropped,
+     facts confirmed while investigating, experiment results, constraints agreed on, open questions.
+     Public repo: no local paths, internal links or names, credentials, real user data, or people's names. -->
+
 ## Checklist
 
 - [ ] I have read the [CONTRIBUTING](https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md) document.
