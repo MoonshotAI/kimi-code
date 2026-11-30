@@ -493,7 +493,7 @@ const persistedModelCount = computed(() => {
     <div class="pf-foot">
       <template v-if="props.mode === 'edit' && confirmingDelete && props.provider !== undefined">
         <span class="pf-confirm-msg">
-          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t), count: persistedModelCount }) }}
+          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
         <Button variant="secondary" size="sm" :disabled="deleting" @click="confirmingDelete = false">
