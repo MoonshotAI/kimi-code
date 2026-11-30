@@ -1,3 +1,4 @@
+import { getClientApi } from '../client/api';
 import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
@@ -19,7 +20,6 @@ import {
   safeRemove,
   safeSetString,
 } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from '../client/deps';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
 
@@ -183,7 +183,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   async function loadConfig(onError?: (error: unknown) => void): Promise<'committed' | 'superseded' | 'failed'> {
     const generation = ++configWriteGeneration;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const next = await api.getConfig();
       if (generation <= configCommittedGeneration) return 'superseded';
       configCommittedGeneration = generation;
@@ -208,7 +208,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   async function updateConfigNow(patch: Partial<AppConfig>): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const next = await api.setConfig(patch);
       if (generation > configWriteCommittedGeneration) {
         configWriteCommittedGeneration = generation;
@@ -280,7 +280,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     onError?: (error: unknown) => void,
     options?: { fromMigration?: boolean },
   ): Promise<void> {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     if (typeof api.getMeta !== 'function') return;
     const generation = ++metaRequestGeneration;
     const m = await Promise.resolve()

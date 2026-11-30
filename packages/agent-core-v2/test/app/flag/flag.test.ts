@@ -302,6 +302,7 @@ describe('FlagService', () => {
         tower: false,
       },
       desktop: {
+        wait_for: true,
         prompt_prediction: false,
         tower: false,
       },

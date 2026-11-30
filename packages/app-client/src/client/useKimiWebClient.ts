@@ -1,18 +1,10 @@
 
 import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
-import {
-  getKimiWebApi,
-  notifyPluginsShelfEvent,
-  notifySessionDeleted,
-  notifySessionDestroyed,
-  notifyWorkspaceDestroyed,
-  openArchivedSettings,
-  openModelPicker,
-  t,
-  traceClientEvent,
-  traceKeyEvent,
-} from './deps';
+import { getClientApi } from './api';
+import { t } from './deps';
+import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
+import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -24,7 +16,7 @@ import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { track } from '../contracts';
+import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { basename, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
@@ -51,11 +43,14 @@ import {
   composerSessionScope,
   draftSnapshotStorageKey,
   draftStorageKey,
+  followUiPreferences,
+  loadOnboarded,
   safeGetJson,
   safeGetString,
   safeRemove,
-  safeSetString,
+  saveOnboarded,
   STORAGE_KEYS,
+  UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
@@ -116,6 +111,7 @@ import { modeStore } from '../stores/mode';
 import { warningsStore, warningDetail } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
 import { configStore, setConfigHooks } from '../stores/config';
+import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore, setTasksHooks } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
@@ -199,8 +195,6 @@ import type {
   WorkspaceGroup,
   WorkspaceView,
 } from '@moonshot-ai/app-core/client/types';
-
-const ONBOARDED_STORAGE_KEY = STORAGE_KEYS.onboarded;
 
 export type { ColorScheme, FontScale } from '@moonshot-ai/app-core/composables';
 
@@ -660,7 +654,7 @@ async function writeSessionProfile(
 ): Promise<boolean> {
   let ok = true;
   try {
-    await getKimiWebApi().updateSession(sid, patch);
+    await getClientApi().updateSession(sid, patch);
   } catch (err) {
     ok = false;
     warningsStore().pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
@@ -685,31 +679,19 @@ async function whenSessionProfileSettled(sid: string): Promise<boolean> {
   }
 }
 
-function loadStringFromStorage(key: string): string {
-  try {
-    return safeGetString(key) ?? '';
-  } catch {
-    return '';
-  }
-}
 function readInjectedOnboarded(): boolean {
   if (typeof window === 'undefined') return false;
   return new URLSearchParams(window.location.search).get('kimi_onboarded') === '1';
 }
 const injectedOnboarded = readInjectedOnboarded();
-if (injectedOnboarded && loadStringFromStorage(ONBOARDED_STORAGE_KEY) !== '1') {
-  try {
-    safeSetString(ONBOARDED_STORAGE_KEY, '1');
-  } catch {}
-}
-const onboarded = ref<boolean>(
-  injectedOnboarded || loadStringFromStorage(ONBOARDED_STORAGE_KEY) === '1',
-);
+if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
+const onboarded = ref<boolean>(injectedOnboarded || loadOnboarded());
+followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], () => {
+  onboarded.value = injectedOnboarded || loadOnboarded();
+});
 function setOnboarded(done: boolean): void {
   onboarded.value = done;
-  try {
-    safeSetString(ONBOARDED_STORAGE_KEY, done ? '1' : '0');
-  } catch {}
+  saveOnboarded(done);
   if (done) {
     (window as { kimiDesktop?: { setOnboarded?: () => void } }).kimiDesktop?.setOnboarded?.();
   }
@@ -751,7 +733,7 @@ function canUsePromptPrediction(sessionId: string): boolean {
 }
 
 const promptPredictionController = createPromptPrediction({
-  api: getKimiWebApi,
+  api: getClientApi,
   isActiveSession: (sessionId) => sessionId === rawState.activeSessionId,
   canPredict: canUsePromptPrediction,
   hasEmptyInput: hasEmptyPromptPredictionInput,
@@ -784,7 +766,7 @@ function failConversations(sessionId: string, code: number, msg: string): void {
 }
 
 const auxiliaryConversations = createConversationPool({
-  api: getKimiWebApi,
+  api: getClientApi,
   connection: conversationConnection,
   maxParked: 6,
   listener: {
@@ -793,7 +775,7 @@ const auxiliaryConversations = createConversationPool({
 });
 
 const mainConversations = createConversationPool({
-  api: getKimiWebApi,
+  api: getClientApi,
   connection: conversationConnection,
   maxParked: 3,
   retain: (entry) => hasPendingLocalWork(entry.sessionId),
@@ -1290,6 +1272,10 @@ function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
 
 function createOnEventHandler(): KimiEventHandlers['onEvent'] {
   return (appEvent, meta) => {
+    if (appEvent.type === 'uiPreferencesChanged') {
+      if (meta.hostId === undefined) uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
+      return;
+    }
     if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
     if (appEvent.type === 'hostsChanged') {
       const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
@@ -1413,6 +1399,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       }
       warningsStore().dismissWsError();
       void configStore().refreshServerMeta();
+      void uiPreferencesStore().refresh();
       sideChat.flushPendingCloses();
       if (connectionStore().connectionGeneration > 1) {
         void workspacesStore().loadWorkspaces();
@@ -1453,7 +1440,7 @@ export function connectEventsIfNeeded(): void {
   traceKeyEvent('ws:connection', { status: 'connecting' });
   connectionStore().markConnecting();
 
-  const api = getKimiWebApi();
+  const api = getClientApi();
 
   setEventConn(
     api.connectEvents({
@@ -1525,7 +1512,7 @@ function scheduleSessionRowRefresh(sessionId: string): void {
   if (sessionRowRefreshBySession.has(sessionId)) return;
   const task = (async () => {
     try {
-      const row: Partial<AppSession> | undefined = await getKimiWebApi().getSession(sessionId);
+      const row: Partial<AppSession> | undefined = await getClientApi().getSession(sessionId);
       if (row != null) mergeSessionRowDurable(sessionId, row);
     } catch {} finally {
       sessionRowRefreshBySession.delete(sessionId);
@@ -1695,7 +1682,7 @@ const sessions = computed<Session[]>(() => {
     .map((s) => ({
       id: s.id,
       title: s.title,
-      time: formatTime(s.updatedAt),
+      time: formatTime(t, s.updatedAt),
       busy: sessionViewsStore().isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
@@ -1728,7 +1715,7 @@ const inFlight = computed<boolean>(() => {
 
 const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFirstPrompt);
 const sideChat = useSideChat(rawState, {
-  api: getKimiWebApi(),
+  api: getClientApi,
   conversations: auxiliaryConversations,
   pushOperationFailure: warningsStore().pushOperationFailure,
   nextOptimisticMsgId,
@@ -1791,9 +1778,9 @@ const activeTurnEnd = computed<Pick<ConversationTurnHeader, 'outcome' | 'end_rea
   return last?.status === 'ended' ? last : undefined;
 });
 
-const getFileUrlById = (fileId: string): string => getKimiWebApi().getFileUrl(fileId);
+const getFileUrlById = (fileId: string): string => getClientApi().getFileUrl(fileId);
 const getSessionMediaUrl = (sessionId: string, fileId: string): string =>
-  getKimiWebApi().getSessionMediaUrl(sessionId, fileId);
+  getClientApi().getSessionMediaUrl(sessionId, fileId);
 function promptIdOf(message: AppMessage): string | undefined {
   const promptId = message.metadata?.['kimiWeb.promptId'];
   return typeof promptId === 'string' ? promptId : undefined;
@@ -2090,7 +2077,7 @@ const activationBadges = computed<ActivationBadges>(() => {
 const queued = computed<QueuedPromptView[]>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return [];
-  const api = getKimiWebApi();
+  const api = getClientApi();
   return (promptStore().queuedBySession[sid] ?? []).map((q) => ({
     id: q.id ?? q.text,
     text: q.text,
@@ -2141,7 +2128,7 @@ const activity = computed<ActivityState>(() => {
 });
 
 const modelProvider = useModelProviderState(rawState, {
-  api: getKimiWebApi(),
+  api: getClientApi,
   pushOperationFailure: warningsStore().pushOperationFailure,
   persistSessionProfile,
   whenSessionProfileSettled,
@@ -2618,7 +2605,7 @@ function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionC
     activeSessionId: rawState.activeSessionId,
     activeWorkspaceId: activeWorkspaceId.value,
     workspaceName: (id) => workspacesView.value.find((workspace) => workspace.id === id)?.name,
-    formatTime,
+    formatTime: (iso) => formatTime(t, iso),
   });
 }
 
@@ -2634,7 +2621,7 @@ const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
 
 async function searchSessionMentions(query: string, options: { signal: AbortSignal }): Promise<SessionMentionCandidate[]> {
   if (!sessionMentionsAvailable.value) return [];
-  const page = await getKimiWebApi().listSessions(
+  const page = await getClientApi().listSessions(
     { query, pageSize: SESSION_MENTION_SEARCH_PAGE_SIZE, hasPrompt: true, localOnly: true },
     options,
   );
@@ -2887,7 +2874,7 @@ const doneSessionsAll = computed<Session[]>(() => {
       return {
         id: s.id,
         title: s.title,
-        time: formatTime(updatedAt),
+        time: formatTime(t, updatedAt),
         busy: live?.busy ?? s.busy,
         pendingInteraction: live?.pendingInteraction ?? s.pendingInteraction,
         lastTurnReason: live?.lastTurnReason ?? s.lastTurnReason,
@@ -3024,6 +3011,7 @@ setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setApprovalsHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setTasksHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load() });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
@@ -3759,9 +3747,9 @@ export function useKimiWebClient() {
     config,
     loadConfig: configStore().loadConfig,
     updateConfig: configStore().updateConfig,
-    loadServerHome: async () => (await getKimiWebApi().getMeta()).homeDir,
-    readHostTextFile: (path: string) => getKimiWebApi().readHostTextFile(path),
-    writeHostTextFile: (path: string, content: string, revision: string | null) => getKimiWebApi().writeHostTextFile(path, content, revision),
+    loadServerHome: async () => (await getClientApi().getMeta()).homeDir,
+    readHostTextFile: (path: string) => getClientApi().readHostTextFile(path),
+    writeHostTextFile: (path: string, content: string, revision: string | null) => getClientApi().writeHostTextFile(path, content, revision),
 
     checkAuth: () => authStore().checkAuth(),
     probeManagedMembership: () => authStore().probeMembership(),

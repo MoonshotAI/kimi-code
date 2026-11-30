@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '@moonshot-ai/app-core/api';
 
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const clientApiMock: Record<string, unknown> = {};
@@ -93,11 +94,13 @@ function makeSession(patch: Record<string, unknown> = {}): AppSession {
 }
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });
@@ -117,6 +120,8 @@ function stubEventConnection(): void {
 async function freshGate(options: { config?: unknown; effortConfig?: unknown } = {}) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(clientApiMock as never);
   stubEventConnection();
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { modelsStore } = await import('../src/stores/models');

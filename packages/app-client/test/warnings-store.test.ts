@@ -2,19 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { traceKeyEvent } from '../src/lib/trace';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
-const traceKeyEvent = vi.fn();
+vi.mock('../src/lib/trace', () => ({
+  traceKeyEvent: vi.fn(),
+}));
 
 beforeEach(() => {
   warningsStore().resetWarnings();
-  traceKeyEvent.mockReset();
-  setKimiClientDeps({ t: (key) => key, traceKeyEvent });
+  vi.mocked(traceKeyEvent).mockReset();
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -25,10 +30,9 @@ describe('warningsStore refreshSessionWarnings', () => {
     getSessionWarnings.mockReset();
     warningsStore().forgetSessionWarnings('s1');
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo' } as never]);
+    initClientApi({ getSessionWarnings } as never);
     setKimiClientDeps({
-      api: () => ({ getSessionWarnings }) as unknown as KimiWebApi,
       t: (key) => key,
-      traceKeyEvent,
     });
   });
 

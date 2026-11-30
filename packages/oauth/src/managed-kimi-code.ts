@@ -587,11 +587,14 @@ export function applyManagedKimiCodeConfig(
     preserveExisting: options.preserveDefaultModel === true,
   });
 
+  const existingProvider = config.providers[KIMI_CODE_PROVIDER_NAME];
+  const displayName = isRecord(existingProvider) ? existingProvider['displayName'] : undefined;
   config.providers[KIMI_CODE_PROVIDER_NAME] = {
     type: 'kimi',
     baseUrl,
     apiKey: '',
     oauth,
+    ...(typeof displayName === 'string' ? { displayName } : {}),
   };
 
   const upstreamKeys = new Set(options.models.map((m) => managedModelKey(m.id)));

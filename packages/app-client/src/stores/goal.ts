@@ -1,9 +1,11 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppGoal } from '@moonshot-ai/app-core/api';
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
-import { getKimiWebApi, t } from '../client/deps';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { t } from '../client/deps';
 import type { PromptEnvelope, PromptEnvelopeContent } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { clientPinia } from './pinia';
@@ -27,7 +29,7 @@ const GOAL_EDIT_ERROR_KEYS: Record<number, string> = {
   40915: 'warnings.goal.editComplete',
 };
 
-export function goalErrorMessage(err: unknown, keys: Record<number, string> = GOAL_ERROR_KEYS): string | undefined {
+export function goalErrorMessage(t: Translator, err: unknown, keys: Record<number, string> = GOAL_ERROR_KEYS): string | undefined {
   if (!isDaemonApiError(err) || err.code === undefined) return undefined;
   const key = keys[err.code];
   return key ? t(key) : undefined;
@@ -79,12 +81,20 @@ export const useGoalStore = defineStore('kimi.goal', () => {
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
     try {
-      await getKimiWebApi().updateSession(sessionId, { goalObjective: objective, planMode: false });
+      await getClientApi().updateSession(sessionId, {
+        goalObjective: objective,
+        planMode: false,
+        towerMode: false,
+      });
       modeStore().planModeBySession = { ...modeStore().planModeBySession, [sessionId]: false };
+      if (modeStore().towerModeBySession[sessionId]) {
+        modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sessionId]: false };
+        modeStore().saveTowerModeToStorage();
+      }
     } catch (err) {
       goalHooks?.pushOperationFailure('createGoal', err, {
         sessionId,
-        message: goalErrorMessage(err),
+        message: goalErrorMessage(t, err),
       });
       return false;
     }
@@ -98,11 +108,22 @@ export const useGoalStore = defineStore('kimi.goal', () => {
   function controlGoal(action: 'pause' | 'resume' | 'cancel'): void {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
-    void Promise.resolve(getKimiWebApi().updateSession(sid, { goalControl: action }))
+    void Promise.resolve(
+      getClientApi().updateSession(sid, {
+        goalControl: action,
+        ...(action === 'resume' ? { towerMode: false } : {}),
+      }),
+    )
+      .then(() => {
+        if (action === 'resume' && modeStore().towerModeBySession[sid]) {
+          modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
+          modeStore().saveTowerModeToStorage();
+        }
+      })
       .catch((err) => {
         goalHooks?.pushOperationFailure('controlGoal', err, {
           sessionId: sid,
-          message: goalErrorMessage(err),
+          message: goalErrorMessage(t, err),
         });
       });
   }
@@ -113,11 +134,11 @@ export const useGoalStore = defineStore('kimi.goal', () => {
     const trimmed = objective.trim();
     if (!trimmed || trimmed.length > GOAL_OBJECTIVE_MAX_LENGTH) return false;
     try {
-      await getKimiWebApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
+      await getClientApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
     } catch (err) {
       goalHooks?.pushOperationFailure('editGoal', err, {
         sessionId: sid,
-        message: goalErrorMessage(err, GOAL_EDIT_ERROR_KEYS),
+        message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),
       });
       return false;
     }

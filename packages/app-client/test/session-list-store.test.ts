@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppConfig, AppSession, AppWorkspace, KimiWebApi, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
+import type { AppConfig, AppSession, AppWorkspace, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
 import { connectionStore } from '../src/stores/connection';
 import { filesStore } from '../src/stores/files';
 import { workspacesStore } from '../src/stores/workspaces';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
@@ -124,7 +125,8 @@ describe('sessionListStore title domain', () => {
   const failureMock = vi.fn();
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({
       pushOperationFailure: failureMock,
       notify: notifyMock,
@@ -133,6 +135,7 @@ describe('sessionListStore title domain', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
     setSessionListHooks(null);
   });
@@ -268,12 +271,14 @@ describe('sessionListStore cancellable background reads', () => {
     sessionsStore().setActiveSessionId('active');
     connectionStore().eventCountBySession.clear();
     workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 1 }];
-    setKimiClientDeps({ api: () => ({ getSession, listSessions, listSessionGroups }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi({ getSession, listSessions, listSessionGroups } as never);
+    setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({ pushOperationFailure: failure });
   });
 
   afterEach(() => {
     sessionListStore().cancelBackgroundReads();
+    resetClientApi();
     resetKimiClientDeps();
     setSessionListHooks(null);
   });
@@ -544,7 +549,8 @@ describe('session directories after a project moves', () => {
     listDirectory.mockReset().mockResolvedValue({ items: [], truncated: false });
     getGitStatus.mockReset().mockResolvedValue({ pullRequest: null });
     setWorkspacePrimary.mockReset().mockImplementation(async (_id: string, path: string) => project(path));
-    setKimiClientDeps({ api: () => ({ listDirectory, getGitStatus, setWorkspacePrimary }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi({ listDirectory, getGitStatus, setWorkspacePrimary } as never);
+    setKimiClientDeps({ t: (key) => key });
     workspacesStore().hiddenWorkspaceIds = [];
     workspacesStore().workspaces = [project('/m1'), { ...project('/m1'), id: 'wm_other' }];
     workspacesStore().selectWorkspace('wm_m');
@@ -562,6 +568,7 @@ describe('session directories after a project moves', () => {
     sessionsStore().setActiveSessionId(undefined);
     sessionsStore().setSessions([]);
     workspacesStore().workspaces = [];
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -625,7 +632,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
   const clientApiMock: Record<string, unknown> = {};
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(clientApiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     clientApiMock.connectEvents = vi.fn(() => ({
       subscribeConversation: vi.fn(),
       unsubscribeConversation: vi.fn(),
@@ -635,11 +643,14 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
   it('facade computeds track store pagination state (read direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();
@@ -656,6 +667,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
 
   it('facade renameSession writes doneSessions through to the store (write direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();

@@ -1,5 +1,6 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 
 const apiMock = {
@@ -15,7 +16,8 @@ const apiMock = {
   installCapability: vi.fn(),
 };
 
-setKimiClientDeps({ api: () => apiMock as never, t: (key) => key });
+initClientApi(apiMock as never);
+setKimiClientDeps({ t: (key) => key });
 
 import { DaemonApiError, DaemonNetworkError, type AppCapabilityStatus } from '@moonshot-ai/app-core/api';
 import {
@@ -1855,6 +1857,8 @@ describe('usePlugins', () => {
     dismissExtensionHint();
 
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(apiMock as never);
     const reloaded = await import('../src/composables/usePlugins');
     const next = reloaded.usePlugins();
     await next.refresh();
