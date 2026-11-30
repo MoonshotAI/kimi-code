@@ -293,7 +293,7 @@ describe('useSlashMenu — inline skills', () => {
 
   function setupInline(
     initialText: string,
-    options: { caret?: number; withReplaceText?: boolean; runEnd?: number } = {},
+    options: { caret?: number; withReplaceText?: boolean; runEnd?: number; inlineSlashEnabled?: Ref<boolean> } = {},
   ) {
     const inserted: Array<{
       entry: { kind: 'skill'; name: string; path: string };
@@ -316,6 +316,7 @@ describe('useSlashMenu — inline skills', () => {
       text,
       editorRef,
       skills: () => SKILLS,
+      inlineSlashEnabled: () => options.inlineSlashEnabled?.value !== false,
       emitCommand: (cmd) => emitted.push(cmd),
       historyPush: (entry) => pushed.push(entry),
       insertSkillMention: (entry, range) => inserted.push({ entry, range }),
@@ -770,6 +771,80 @@ describe('useSlashMenu — inline skills', () => {
     slash.update();
     expect(slash.open.value).toBe(false);
     expect(slash.items.value).toEqual([]);
+  });
+
+  it.each([
+    ['space + /', '帮我 /'],
+    ['newline + /', '第一行\n/re'],
+    ['tab + /', '帮我\t/'],
+    ['leading / before draft', '/review hello', 1],
+  ])('stays closed with empty items for %s when inline slash is disabled', (_label, draft, caret) => {
+    const { slash } = setupInline(draft, { caret, inlineSlashEnabled: ref(false) });
+    slash.update();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+    expect(slash.ranges.value).toEqual([]);
+  });
+
+  it.each([
+    ['/', '/clear'],
+    ['/rev', '/reload'],
+    ['、', '/clear'],
+    ['、rev', '/reload'],
+  ])('keeps leading %s opening builtin commands and skills when inline slash is disabled', (draft, expectedBuiltin) => {
+    const { slash } = setupInline(draft, { inlineSlashEnabled: ref(false) });
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    const names = slash.items.value.map((item) => item.name);
+    expect(names).toContain('/skill:review');
+    expect(names).toContain(expectedBuiltin);
+  });
+
+  it('closes an open inline menu immediately when the setting turns off and keeps leading tokens working', async () => {
+    const inlineSlashEnabled = ref(true);
+    const { text, editor, slash } = setupInline('帮我 /rev', { inlineSlashEnabled });
+    slash.update();
+    expect(slash.open.value).toBe(true);
+
+    inlineSlashEnabled.value = false;
+    await nextTick();
+    expect(slash.open.value).toBe(false);
+    expect(slash.items.value).toEqual([]);
+    expect(text.value).toBe('帮我 /rev');
+
+    text.value = '/rev';
+    editor.setSelectionRange(text.value.length, text.value.length);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    const names = slash.items.value.map((item) => item.name);
+    expect(names).toContain('/reload');
+    expect(names).toContain('/skill:review');
+  });
+
+  it('keeps an explicitly primed inline token open when disabled without leaking to later typed tokens', () => {
+    const inlineSlashEnabled = ref(false);
+    const { text, editor, slash } = setupInline('已有草稿', { withReplaceText: true, inlineSlashEnabled });
+    slash.primeInline();
+    const start = text.value.length;
+    const prefix = ' /';
+    text.value = `${text.value}${prefix}`;
+    editor.setSelectionRange(start + prefix.length, start + prefix.length);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+
+    text.value = `${text.value}rev`;
+    editor.setSelectionRange(text.value.length, text.value.length);
+    slash.update();
+    expect(slash.open.value).toBe(true);
+    expect(slash.items.value[0]?.name).toBe('/skill:review');
+    expect(slash.items.value.every((item) => item.isSkill === true)).toBe(true);
+
+    slash.close();
+    text.value = `${text.value} /`;
+    editor.setSelectionRange(text.value.length, text.value.length);
+    slash.update();
+    expect(slash.open.value).toBe(false);
   });
 });
 

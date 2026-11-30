@@ -83,7 +83,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
@@ -928,6 +928,8 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
   );
 }
 
+const { inlineSlashTrigger } = useInlineSlashTrigger();
+
 const {
   open: slashOpen,
   items: slashItems,
@@ -938,6 +940,7 @@ const {
   syncCaret: syncSlashCaret,
   close: closeSlashMenu,
   dismiss: dismissSlashMenu,
+  primeInline: primeInlineSlashMenu,
   select: selectSlashCommand,
   complete: completeSlashCommand,
   getToken: getSlashToken,
@@ -945,6 +948,7 @@ const {
   text,
   editorRef,
   skills: () => skills.value,
+  inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
   beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
@@ -2592,6 +2596,7 @@ function primeComposerToken(token: '/' | '@'): void {
   });
 }
 function onAddSlashMenu(): void {
+  primeInlineSlashMenu();
   primeComposerToken('/');
 }
 function onAddMentionMenu(): void {

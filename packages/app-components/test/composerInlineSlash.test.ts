@@ -59,6 +59,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { useInlineSlashTrigger } from '@moonshot-ai/app-client/composables';
 import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
 
@@ -151,6 +152,7 @@ beforeEach(() => {
   clientState.activeSessionId!.value = currentSid;
   clientState.skills!.value = [...SKILLS];
   initClientApi({} as never);
+  useInlineSlashTrigger().setInlineSlashTrigger(true);
   host = document.createElement('div');
   document.body.append(host);
   mountComposer();
@@ -161,6 +163,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
+  useInlineSlashTrigger().setInlineSlashTrigger(true);
   vi.unstubAllGlobals();
   resetClientApi();
 });
@@ -499,5 +502,85 @@ describe('Composer inline slash menu', () => {
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
     expect(ed.getText()).toBe('已有草稿 /');
+  });
+
+  it('keeps inline / silent when the setting is off, submits with Enter, and preserves leading / and 、', async () => {
+    useInlineSlashTrigger().setInlineSlashTrigger(false);
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查 /rev\n/');
+    await nextTick();
+
+    expect(slashMenuEl()).toBeNull();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
+
+    pressKey('Enter');
+    await nextTick();
+    expect(submitted).toEqual(['帮我检查 /rev\n/']);
+
+    ed.replaceTextRange({ start: 0, end: ed.getText().length }, '/');
+    await nextTick();
+    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('review');
+
+    ed.replaceTextRange({ start: 0, end: ed.getText().length }, '、');
+    await nextTick();
+    expect(optionNames()).toContain('clear');
+    expect(optionNames()).toContain('review');
+  });
+
+  it('closes an open inline menu immediately when the setting turns off so Enter sends the draft', async () => {
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查 /rev');
+    await nextTick();
+    expect(slashMenuEl()).not.toBeNull();
+
+    useInlineSlashTrigger().setInlineSlashTrigger(false);
+    await nextTick();
+    expect(slashMenuEl()).toBeNull();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
+
+    pressKey('Enter');
+    await nextTick();
+    expect(submitted).toEqual(['帮我检查 /rev']);
+  });
+
+  it('keeps the explicit mobile Add menu slash entry working when the inline setting is off', async () => {
+    app?.unmount();
+    mobileViewport = true;
+    mountComposer();
+    await nextTick();
+    useInlineSlashTrigger().setInlineSlashTrigger(false);
+
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '已有草稿');
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
+    await nextTick();
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    expect(slashEntry).toBeDefined();
+    slashEntry!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(ed.getText()).toBe('已有草稿 /');
+    expect(optionNames()).toEqual(['review', 'release-notes']);
+
+    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+    expect(sheetInput).not.toBeNull();
+    sheetInput!.value = 're';
+    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(optionNames()[0]).toBe('review');
+
+    sheetInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await nextTick();
+    await nextTick();
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.getAttribute('data-mention-name')).toBe('review');
+
+    ed.insertTextAt(ed.getText().length, ' /');
+    await nextTick();
+    expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
+    expect(inputEl().getAttribute('aria-expanded')).toBe('false');
   });
 });

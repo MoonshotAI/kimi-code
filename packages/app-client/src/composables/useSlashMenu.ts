@@ -19,6 +19,7 @@ export interface SlashMenuDeps {
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
+  inlineSlashEnabled?: () => boolean;
 }
 
 export interface SlashMenuToken {
@@ -46,7 +47,7 @@ export function resolveSlashMenuToken(text: string, caret: number, runEnd = text
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins } = deps;
+  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, inlineSlashEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -57,6 +58,8 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   let dismissedStart: number | null = null;
   let completed: { item: SlashCommand; text: string; start: number } | null = null;
   let lastCaret: number | null = null;
+  let explicitInlineStart: number | null = null;
+  let explicitInlinePending = false;
 
   watch(
     text,
@@ -72,6 +75,16 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     () => {
       if (!open.value && (lastCaret === null || dismissedStart !== null)) return;
       if (getToken() !== null) update();
+    },
+  );
+
+  watch(
+    () => inlineSlashEnabled?.() !== false,
+    (enabled) => {
+      if (enabled) return;
+      explicitInlinePending = false;
+      explicitInlineStart = null;
+      if (open.value) update();
     },
   );
 
@@ -93,7 +106,25 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   function update(): void {
     lastCaret = currentCaret();
     const token = getToken();
+    const explicitPending = explicitInlinePending;
+    explicitInlinePending = false;
     if (token === null) {
+      explicitInlineStart = null;
+      dismissedStart = null;
+      completed = null;
+      query.value = '';
+      items.value = [];
+      ranges.value = [];
+      active.value = 0;
+      open.value = false;
+      return;
+    }
+    if (explicitPending && token.inline && token.trigger === '/') {
+      explicitInlineStart = token.start;
+    } else if (explicitInlineStart !== token.start) {
+      explicitInlineStart = null;
+    }
+    if (token.inline && inlineSlashEnabled?.() === false && explicitInlineStart !== token.start) {
       dismissedStart = null;
       completed = null;
       query.value = '';
@@ -136,14 +167,22 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   }
 
   function close(): void {
+    explicitInlinePending = false;
+    explicitInlineStart = null;
     dismissedStart = null;
     lastCaret = null;
     open.value = false;
   }
 
   function dismiss(): void {
+    explicitInlinePending = false;
+    explicitInlineStart = null;
     dismissedStart = getToken()?.start ?? null;
     open.value = false;
+  }
+
+  function primeInline(): void {
+    explicitInlinePending = true;
   }
 
   function replaceRange(value: string, range: { start: number; end: number }): void {
@@ -209,5 +248,5 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     emitCommand(item.name);
   }
 
-  return { open, items, ranges, active, query, update, syncCaret, close, dismiss, select, complete, getToken };
+  return { open, items, ranges, active, query, update, syncCaret, close, dismiss, primeInline, select, complete, getToken };
 }
