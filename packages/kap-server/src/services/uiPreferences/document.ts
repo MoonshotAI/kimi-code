@@ -99,8 +99,11 @@ function assertValueSize(key: string, value: unknown): void {
   }
 }
 
-function assertDocumentSize(values: Readonly<Record<string, unknown>>): void {
-  if (byteLength(values) > UI_PREFERENCES_DOCUMENT_MAX_BYTES) {
+function assertDocumentSize(
+  values: Readonly<Record<string, unknown>>,
+  origins: Readonly<Record<string, UiPreferenceOrigin>>,
+): void {
+  if (byteLength({ values, origins }) > UI_PREFERENCES_DOCUMENT_MAX_BYTES) {
     throw new UiPreferencesError(
       ErrorCode.UI_PREFERENCES_TOO_LARGE,
       `ui preferences exceed ${UI_PREFERENCES_DOCUMENT_MAX_BYTES} bytes`,
@@ -129,7 +132,7 @@ export function applyUiPreferenceOps(
     else values[op.key] = next;
     origins[op.key] = 'user';
   }
-  assertDocumentSize(values);
+  assertDocumentSize(values, origins);
   return writeResult(document, values, origins);
 }
 
@@ -196,6 +199,6 @@ export function importUiPreferences(
     origins[key] = 'import';
     imported.push(key);
   }
-  assertDocumentSize(values);
+  assertDocumentSize(values, origins);
   return { ...writeResult(document, values, origins), imported, skipped };
 }

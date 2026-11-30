@@ -55,6 +55,17 @@ describe('UI preference operations', () => {
     ).toBe(ErrorCode.UI_PREFERENCES_TOO_LARGE);
   });
 
+  it('counts the record of deleted keys toward the document limit', () => {
+    const origins = Object.fromEntries(
+      Array.from({ length: 10_000 }, (_, index) => [`sidebar.deleted_${'x'.repeat(100)}_${index}`, 'user' as const]),
+    );
+    const document = { ...EMPTY_UI_PREFERENCES, origins };
+
+    expect(
+      errorCodeOf(() => applyUiPreferenceOps(document, [{ op: 'unset', key: 'sidebar.deleted_one_more' }])),
+    ).toBe(ErrorCode.UI_PREFERENCES_TOO_LARGE);
+  });
+
   it('does not bump the revision when nothing changes', () => {
     const pinned = applyUiPreferenceOps(EMPTY_UI_PREFERENCES, [
       { op: 'add', key: 'sidebar.pinned_sessions', value: 's1' },
