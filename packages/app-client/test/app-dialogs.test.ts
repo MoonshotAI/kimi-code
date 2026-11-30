@@ -212,14 +212,11 @@ async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {
   const lib = await import('@moonshot-ai/app-core/lib');
   lib.uiPreferences.bind('http://127.0.0.1:58627');
   onboardedSource.read = () => lib.loadOnboarded();
-  const deps = await import('../src/client/deps');
-  deps.setKimiClientDeps({
-    api: () => ({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) }) as never,
-    t: (key) => key,
-  });
+  const clientApi = await import('../src/client/api');
+  clientApi.initClientApi({ getUiPreferences: async () => ({ revision: 3, values: serverValues }) } as never);
   const { useAppDialogs: freshAppDialogs } = await import('../src/composables/useAppDialogs');
   const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
-  return { dialogs: freshAppDialogs(), sync: () => uiPreferencesStore().refresh(), done: () => deps.resetKimiClientDeps() };
+  return { dialogs: freshAppDialogs(), sync: () => uiPreferencesStore().refresh(), done: () => clientApi.resetClientApi() };
 }
 
 it('does not show onboarding to a new browser when this server says it was completed elsewhere', async () => {

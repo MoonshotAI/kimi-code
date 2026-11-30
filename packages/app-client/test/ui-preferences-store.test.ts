@@ -8,7 +8,7 @@ import {
   UI_PREFERENCE_KEYS,
   uiPreferences,
 } from '@moonshot-ai/app-core/lib';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { sessionsStore } from '../src/stores/sessions';
 import { uiPreferencesStore } from '../src/stores/uiPreferences';
 
@@ -43,7 +43,7 @@ function fakeServer(initial: Record<string, unknown> = {}) {
       return { revision: state.revision, changed };
     }),
   };
-  setKimiClientDeps({ api: () => api as never, t: (key) => key });
+  initClientApi(api as never);
   return { api, state };
 }
 
@@ -66,7 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  resetKimiClientDeps();
+  resetClientApi();
 });
 
 describe('UI preferences store', () => {

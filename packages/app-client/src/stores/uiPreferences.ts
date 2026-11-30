@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
 import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
 import { legacyUiPreferenceValues, uiPreferences, type UiPreferencesMode } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from '../client/deps';
+import { getClientApi } from '../client/api';
 import { clientPinia } from './pinia';
 
 export interface UiPreferencesHooks {
@@ -44,7 +44,7 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
   uiPreferences.onQueued(() => scheduleFlush());
 
   async function fetchSnapshot(): Promise<AppUiPreferences> {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     const snapshot = await api.getUiPreferences();
     if (uiPreferences.imported && snapshot.revision > 0) return snapshot;
     const legacy = legacyUiPreferenceValues();
@@ -110,7 +110,7 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
 
   async function send(ops: ReturnType<typeof uiPreferences.takeQueued>): Promise<void> {
     try {
-      const result = await getKimiWebApi().patchUiPreferences(ops, clientId);
+      const result = await getClientApi().patchUiPreferences(ops, clientId);
       if (uiPreferences.settle(ops, result.changed)) void refresh();
     } catch (error) {
       if (isUnreachable(error)) {
