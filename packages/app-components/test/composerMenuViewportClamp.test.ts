@@ -351,6 +351,78 @@ describe('Composer recent model menu', () => {
     expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(2);
   });
 
+  it('falls back to the anchor model without committing when refresh removes the staged model', async () => {
+    await mountComposer(1200, 820);
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[1]?.click();
+    await nextTick();
+    host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')]
+      .find((row) => row.textContent?.trim() === 'Low')!
+      .click();
+    await nextTick();
+
+    clientState.models!.value = clientState.models!.value.filter((m) => m.id !== 'gpt-6-astra');
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    const checked = [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')].filter(
+      (row) => row.getAttribute('aria-checked') === 'true',
+    );
+    expect(checked.map((row) => row.querySelector('.mqm-name')?.textContent?.trim())).toEqual(['GPT-6.1 Sol']);
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('clears the staged model without committing when refresh removes it and the anchor model is unavailable', async () => {
+    await mountComposer(1200, 820);
+    const { sessionsStore } = await import('@moonshot-ai/app-client/stores');
+    sessionsStore().sessions = [
+      { id: 'sess-1', model: 'gpt-6.1-sol', cwd: '/project' },
+      { id: 'sess-bg', model: 'missing/model', cwd: '/project' },
+    ] as ReturnType<typeof sessionsStore>['sessions'];
+    let resolveRefresh!: () => void;
+    clientState.refreshAllProviders.mockImplementation(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    composerInstance?.openModelMenu?.('sess-bg');
+    await nextTick();
+    await nextTick();
+
+    [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')]
+      .find((row) => row.querySelector('.mqm-name')?.textContent?.trim() === 'GPT-6 Astra')!
+      .click();
+    await nextTick();
+
+    clientState.models!.value = clientState.models!.value.filter((m) => m.id !== 'gpt-6-astra');
+    resolveRefresh();
+    await nextTick();
+    await nextTick();
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.setSessionModel).not.toHaveBeenCalled();
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+  });
+
   it('stages model and effort clicks without applying them, freezes row order, and commits on outside click', async () => {
     await mountComposer(1200, 820);
 

@@ -19,13 +19,14 @@ import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ExtendedState, PromptAttachment } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { modelsStore } from '../stores/models';
+import { hostsStore } from '../stores/hosts';
 import type { AuthCheckResult } from '../stores/auth';
 import { promptStore } from '../stores/prompt';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
 import { submitWithNetworkRetry } from './submitRetry';
-import { t } from './deps';
+import { getDeviceApi, t } from './deps';
 
 const PROFILE_PERSIST_FAILED = new Error('profile persist failed');
 
@@ -449,6 +450,22 @@ export function useModelProviderState(
   }
 
   async function refreshAllProviders(): Promise<void> {
+    const hostId = store.activeHostId;
+    if (hostId !== undefined) {
+      if (hostsStore().hostFor(hostId)?.status !== 'ready') return;
+      try {
+        const result = await getDeviceApi(hostId).refreshAllProviders();
+        notifyProviderRefreshFailures('refreshAllProviders', result, [
+          ...result.changed.map((change) => change.providerId),
+          ...result.unchanged,
+          ...result.failed.map((failure) => failure.provider),
+        ]);
+        await Promise.all([store.loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
+      } catch (err) {
+        pushOperationFailure('refreshAllProviders', err);
+      }
+      return;
+    }
     try {
       const result = await api.refreshAllProviders();
       notifyProviderRefreshFailures('refreshAllProviders', result, [

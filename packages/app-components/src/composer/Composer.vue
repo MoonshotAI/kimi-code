@@ -3078,6 +3078,12 @@ watch(models, (catalog) => {
       orderedModelProviders(nextCatalog)[0] ||
       '';
   }
+  if (menuDraftModelId.value !== undefined && !nextCatalog.some((model) => model.id === menuDraftModelId.value)) {
+    menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
+      ? menuAnchorModelId
+      : undefined;
+    menuDraftEffortSegment.value = undefined;
+  }
   syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
 });
 
