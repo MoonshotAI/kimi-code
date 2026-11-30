@@ -52,7 +52,8 @@ import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,
-  toolSelectVersionSignature,
+  toolSelectParametersSignature,
+  toolSelectSchemaSignature,
   type ToolSelectChange,
   type ToolSelectModelState,
   type ToolSelectTool,
@@ -443,7 +444,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const replaced = active.flatMap((tool) => {
       const previous = currentByName.get(tool.name);
       if (previous === undefined) return [];
-      if (toolSelectVersionSignature(previous) === toolSelectVersionSignature(tool)) return [];
+      if (toolSelectParametersSignature(previous) === toolSelectParametersSignature(tool)) return [];
       const next = { ...tool, origin: previous.origin };
       if (!this.isDynamicallyLoadable(previous) || !this.isDynamicallyLoadable(next)) return [];
       return [{ removed: previous, added: next }];
@@ -479,16 +480,22 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const liveByName = new Map(live.map((tool) => [tool.name, tool]));
     for (const active of this.modelState().current) {
       const next = liveByName.get(active.name);
-      if (next === undefined || toolSelectVersionSignature(next) === toolSelectVersionSignature(active)) {
+      if (next === undefined || toolSelectSchemaSignature(next) === toolSelectSchemaSignature(active)) {
         continue;
       }
-      const signature = toolSelectVersionSignature(next);
+      const parametersSignature = toolSelectParametersSignature(next);
+      const parametersChanged = parametersSignature !== toolSelectParametersSignature(active);
+      const signature = parametersChanged ? parametersSignature : toolSelectSchemaSignature(next);
       if (this.notifiedUpdates.has(signature)) continue;
       signal?.throwIfAborted();
       this.notifiedUpdates.add(signature);
       this.reminder.notify(
-        `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
-          'Continue using the currently registered version.',
+        parametersChanged
+          ? `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
+              'Continue using the currently registered version.'
+          : `Tool "${active.name}" has an updated description. ` +
+              'The parameters are unchanged; continue calling it directly with the current schema.\n\n' +
+              next.description,
         { variant: 'tool_update_pending' },
       );
     }
@@ -810,7 +817,7 @@ function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChang
     const before = first.get(name);
     const after = last.get(name);
     return before !== undefined && after !== undefined &&
-      toolSelectVersionSignature(before) === toolSelectVersionSignature(after);
+      toolSelectSchemaSignature(before) === toolSelectSchemaSignature(after);
   };
   return {
     added: changes.flatMap((change) => change.added)
