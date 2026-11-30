@@ -2240,6 +2240,7 @@ function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderMo
   };
   if (model.displayName !== undefined) wire.display_name = model.displayName;
   if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
+  if (model.protocol !== undefined) wire.protocol = model.protocol;
   if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
   if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
   if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;

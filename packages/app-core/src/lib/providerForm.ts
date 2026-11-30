@@ -1,5 +1,5 @@
 
-import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppProvider, UpdateProviderInput } from '../api/types';
+import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppProvider, ProviderModelProtocol, UpdateProviderInput } from '../api/types';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../api/types';
 
 export const PROVIDER_TYPES = [
@@ -18,7 +18,11 @@ export interface ModelRow {
   capabilities: string[];
   supportEfforts: string[];
   adaptiveThinking?: boolean;
+  protocol?: ProviderModelProtocol;
+  maxOutputSize?: number;
 }
+
+const MODEL_PROTOCOLS: readonly ProviderModelProtocol[] = ['anthropic', 'openai', 'openai_responses'];
 
 export interface ProviderFormState {
   id: string;
@@ -49,6 +53,7 @@ export function providerModelRows(
     if (raw === null || typeof raw !== 'object') continue;
     const record = raw as Record<string, unknown>;
     if (record['provider'] !== provider.id) continue;
+    const protocol = MODEL_PROTOCOLS.find((candidate) => candidate === record['protocol']);
     rows.push({
       model: typeof record['model'] === 'string' ? record['model'] : '',
       maxContextSize:
@@ -63,6 +68,8 @@ export function providerModelRows(
       ...(typeof record['adaptiveThinking'] === 'boolean'
         ? { adaptiveThinking: record['adaptiveThinking'] }
         : {}),
+      ...(protocol !== undefined ? { protocol } : {}),
+      ...(typeof record['maxOutputSize'] === 'number' ? { maxOutputSize: record['maxOutputSize'] } : {}),
     });
   }
   return rows;
@@ -126,6 +133,8 @@ function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
       ...(row.capabilities.length > 0 ? { capabilities: [...row.capabilities] } : {}),
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
+      ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
+      ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),
       ...(displayName === '' ? {} : { displayName }),
     };
   });

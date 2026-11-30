@@ -238,6 +238,30 @@ describe('providerModelRows', () => {
     ]);
   });
 
+  it('keeps a model protocol and output limit through a save that only renames the provider', () => {
+    const rows = providerModelRows(provider, {
+      'mock/kimi-highspeed': {
+        provider: 'mock-anthropic',
+        model: 'mock kimi',
+        maxContextSize: 262144,
+        protocol: 'openai_responses',
+        maxOutputSize: 32000,
+      },
+      'mock/bogus': { provider: 'mock-anthropic', model: 'bogus', maxContextSize: 1000, protocol: 'unknown' },
+    });
+    expect(rows.map((row) => [row.protocol, row.maxOutputSize])).toEqual([
+      ['openai_responses', 32000],
+      [undefined, undefined],
+    ]);
+
+    const input = buildUpdateProviderInput(
+      { id: provider.id, displayName: 'Renamed', type: 'anthropic', apiKey: '', baseUrl: 'https://api.example.test/v1', models: rows },
+      provider,
+    );
+    expect(input.models[0]).toMatchObject({ model: 'mock kimi', protocol: 'openai_responses', maxOutputSize: 32000 });
+    expect(input.models[1]).not.toHaveProperty('protocol');
+  });
+
   it('ignores other providers and tolerates missing record fields', () => {
     expect(providerModelRows(provider, { 'a/b': { provider: 'other', model: 'b' } })).toEqual([]);
     expect(providerModelRows(provider, { 'a/b': { provider: 'mock-anthropic' } })).toEqual([

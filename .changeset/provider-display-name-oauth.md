@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code-oauth": patch
 ---
 
-Custom registry imports and refreshes keep the display name a user set on the provider.
+Custom registry imports and refreshes, and managed Kimi Code refreshes, keep the display name a user set on the provider.

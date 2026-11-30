@@ -405,6 +405,7 @@ export interface WireCreateProviderModel {
   max_context_size: number;
   display_name?: string;
   capabilities?: string[];
+  protocol?: 'anthropic' | 'openai' | 'openai_responses';
   max_output_size?: number;
   support_efforts?: string[];
   adaptive_thinking?: boolean;

@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-The model picker shows a provider's display name when one is set.
+The model picker and the provider manager show a provider's display name when one is set.

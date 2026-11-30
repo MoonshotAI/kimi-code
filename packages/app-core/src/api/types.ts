@@ -657,11 +657,14 @@ export interface ProviderRefreshResult {
   failed: Array<{ provider: string; reason: string }>;
 }
 
+export type ProviderModelProtocol = 'anthropic' | 'openai' | 'openai_responses';
+
 export interface AddProviderModelInput {
   model: string;
   maxContextSize: number;
   displayName?: string;
   capabilities?: string[];
+  protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
   supportEfforts?: string[];
   adaptiveThinking?: boolean;
