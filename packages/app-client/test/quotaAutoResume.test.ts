@@ -633,6 +633,7 @@ async function bootClient(opts: {
   const remoteApi = {
     listModels: remoteListModels,
     getConfig: remoteGetConfig,
+    listProviders: vi.fn(async () => []),
     getUsage: remoteGetUsage,
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(

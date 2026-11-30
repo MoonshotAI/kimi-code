@@ -2,17 +2,9 @@
 import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from './api';
-import {
-  notifyPluginsShelfEvent,
-  notifySessionDeleted,
-  notifySessionDestroyed,
-  notifyWorkspaceDestroyed,
-  openArchivedSettings,
-  openModelPicker,
-  t,
-  traceClientEvent,
-  traceKeyEvent,
-} from './deps';
+import { t } from './deps';
+import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
+import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -24,7 +16,7 @@ import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { track } from '../contracts';
+import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { basename, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
@@ -1910,7 +1902,7 @@ const sessions = computed<Session[]>(() => {
     .map((s) => ({
       id: s.id,
       title: s.title,
-      time: formatTime(s.updatedAt),
+      time: formatTime(t, s.updatedAt),
       busy: sessionViewsStore().isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
@@ -2845,7 +2837,7 @@ function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionC
     activeSessionId: rawState.activeSessionId,
     activeWorkspaceId: activeWorkspaceId.value,
     workspaceName: (id) => workspacesView.value.find((workspace) => workspace.id === id)?.name,
-    formatTime,
+    formatTime: (iso) => formatTime(t, iso),
   });
 }
 
@@ -3114,7 +3106,7 @@ const doneSessionsAll = computed<Session[]>(() => {
       return {
         id: s.id,
         title: s.title,
-        time: formatTime(updatedAt),
+        time: formatTime(t, updatedAt),
         busy: live?.busy ?? s.busy,
         pendingInteraction: live?.pendingInteraction ?? s.pendingInteraction,
         lastTurnReason: live?.lastTurnReason ?? s.lastTurnReason,

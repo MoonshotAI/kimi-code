@@ -83,6 +83,10 @@ export function embeddedServerOrigin(): string | null {
   return serverHandle?.origin ?? null;
 }
 
+export function recoverServerHosts(): void {
+  serverHandle?.recoverHosts();
+}
+
 export function readServerToken(): string | undefined {
   try {
     const token = readFileSync(serverTokenPath(resolveKimiHome()), 'utf-8').trim();
