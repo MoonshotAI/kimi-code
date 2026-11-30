@@ -26,7 +26,8 @@ import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
 import { submitWithNetworkRetry } from './submitRetry';
-import { getDeviceApi, t } from './deps';
+import { getDeviceApi } from './api';
+import { t } from './deps';
 
 const PROFILE_PERSIST_FAILED = new Error('profile persist failed');
 
@@ -434,7 +435,7 @@ export function useModelProviderState(
       pushOperationFailure(operation, reason, {
         title: t('warnings.providerRefreshFailedTitle'),
         message: t('warnings.providerRefreshFailedMessage', {
-          provider: providerDisplayName(provider, t),
+          provider: providerDisplayName(provider, t, store.providers),
           reason,
         }),
       });
