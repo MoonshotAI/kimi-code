@@ -357,4 +357,104 @@ describe('sessionInfoStore $resetSession', () => {
     expect(sessionInfoStore().rows('s2')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
     expect(sessionInfoStore().contextState('s2')).toEqual({ status: 'ready', value: summary });
   });
+
+  it('rejects pre-reset responses after the same session is re-observed', async () => {
+    const firstGit = deferred<GitStatusBatchResult>();
+    const secondGit = deferred<GitStatusBatchResult>();
+    const getGitStatusBatch = vi.fn()
+      .mockReturnValueOnce(firstGit.promise)
+      .mockReturnValueOnce(secondGit.promise);
+    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const summary1 = {
+      session_id: 's1',
+      agent_id: 'main',
+      captured_at: 1,
+      tokens: { used: 100, max: 10000 },
+      groups: [],
+    };
+    const summary2 = { ...summary1, tokens: { used: 200, max: 10000 } };
+    const firstContext = deferred<typeof summary1>();
+    const secondContext = deferred<typeof summary1>();
+    const getSessionContextSummary = vi.fn()
+      .mockReturnValueOnce(firstContext.promise)
+      .mockReturnValueOnce(secondContext.promise);
+    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+
+    const sessionInfo = useSessionInfo();
+    const oldFolders = sessionInfo.observe('s1', folders('/a'));
+    const oldContext = sessionInfo.observeContext('s1');
+
+    sessionInfoStore().$resetSession('s1');
+    const newFolders = sessionInfo.observe('s1', folders('/a'));
+    const newContext = sessionInfo.observeContext('s1');
+
+    secondGit.resolve(statusBatch({ '/a': gitStatus('new') }));
+    secondContext.resolve(summary2);
+    await Promise.all([newFolders, newContext]);
+
+    firstGit.resolve(statusBatch({ '/a': gitStatus('stale') }));
+    firstContext.resolve(summary1);
+    await Promise.all([oldFolders, oldContext]);
+
+    expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('new') });
+    expect(sessionInfoStore().contextState('s1')).toEqual({ status: 'ready', value: summary2 });
+  });
+
+  it('ignores pre-reset queued refreshes after the session is re-observed and queued again', async () => {
+    const firstGit = deferred<GitStatusBatchResult>();
+    const secondGit = deferred<GitStatusBatchResult>();
+    const thirdGit = deferred<GitStatusBatchResult>();
+    const getGitStatusBatch = vi.fn()
+      .mockReturnValueOnce(firstGit.promise)
+      .mockReturnValueOnce(secondGit.promise)
+      .mockReturnValueOnce(thirdGit.promise);
+    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const summary = {
+      session_id: 's1',
+      agent_id: 'main',
+      captured_at: 1,
+      tokens: { used: 100, max: 10000 },
+      groups: [],
+    };
+    const firstContext = deferred<typeof summary>();
+    const secondContext = deferred<typeof summary>();
+    const thirdContext = deferred<typeof summary>();
+    const getSessionContextSummary = vi.fn()
+      .mockReturnValueOnce(firstContext.promise)
+      .mockReturnValueOnce(secondContext.promise)
+      .mockReturnValueOnce(thirdContext.promise);
+    initClientApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never);
+
+    const sessionInfo = useSessionInfo();
+    const firstLoad = sessionInfo.observe('s1', folders('/a'));
+    const firstContextLoad = sessionInfo.observeContext('s1');
+    const staleQueued = sessionInfo.refresh('s1');
+
+    sessionInfoStore().$resetSession('s1');
+    const secondLoad = sessionInfo.observe('s1', folders('/a'));
+    const secondContextLoad = sessionInfo.observeContext('s1');
+    const activeQueued = sessionInfo.refresh('s1');
+
+    firstGit.resolve(statusBatch({ '/a': gitStatus('old') }));
+    firstContext.resolve(summary);
+    await Promise.all([firstLoad, firstContextLoad, staleQueued]);
+
+    expect(getGitStatusBatch).toHaveBeenCalledTimes(2);
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(2);
+    expect(sessionInfoStore().folderQueuedRefreshBySession.get('s1')).toBeDefined();
+    expect(sessionInfoStore().contextQueuedRefreshBySession.get('s1')).toBeDefined();
+
+    secondGit.resolve(statusBatch({ '/a': gitStatus('second') }));
+    secondContext.resolve(summary);
+    await Promise.all([secondLoad, secondContextLoad]);
+    expect(getGitStatusBatch).toHaveBeenCalledTimes(3);
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(3);
+
+    thirdGit.resolve(statusBatch({ '/a': gitStatus('third') }));
+    thirdContext.resolve(summary);
+    await activeQueued;
+    expect(getGitStatusBatch).toHaveBeenCalledTimes(3);
+    expect(getSessionContextSummary).toHaveBeenCalledTimes(3);
+    expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('third') });
+  });
 });

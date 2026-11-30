@@ -133,6 +133,7 @@ export function useSessionInfo() {
     const existing = store.folderInFlightBySession.get(sessionId);
     if (existing) {
       const reloadQueued = async (): Promise<void> => {
+        if (store.folderQueuedRefreshBySession.get(sessionId) !== pending) return;
         store.folderQueuedRefreshBySession.delete(sessionId);
         if (!store.observedFolders(sessionId)) return;
         await load(sessionId, store.nextFolderGeneration(sessionId), options);
@@ -210,9 +211,10 @@ export function useSessionInfo() {
     if (queued) return queued;
     const existing = store.contextInFlightBySession.get(sessionId);
     if (!existing) return reloadContext(sessionId, options);
-    const reloadQueued = (): Promise<void> => {
+    const reloadQueued = async (): Promise<void> => {
+      if (store.contextQueuedRefreshBySession.get(sessionId) !== pending) return;
       store.contextQueuedRefreshBySession.delete(sessionId);
-      return reloadContext(sessionId, options);
+      await reloadContext(sessionId, options);
     };
     const pending = existing.then(reloadQueued, reloadQueued);
     store.contextQueuedRefreshBySession.set(sessionId, pending);

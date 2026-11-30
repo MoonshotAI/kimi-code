@@ -166,9 +166,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
     unobserve(sessionId);
     unobserveContext(sessionId);
     folderQueuedRefreshBySession.delete(sessionId);
-    generationBySession.delete(sessionId);
     contextQueuedRefreshBySession.delete(sessionId);
-    contextGenerationBySession.delete(sessionId);
     delete foldersBySession.value[sessionId];
     delete stateBySession.value[sessionId];
     delete contextBySession.value[sessionId];
