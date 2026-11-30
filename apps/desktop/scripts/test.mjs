@@ -47,6 +47,10 @@ for (const file of uiFiles) {
     text.includes('vi.resetModules') ||
     text.includes('vi.useFakeTimers') ||
     text.includes('vi.advanceTimersByTime') ||
+    // Bun neither hoists vi.mock above the static imports nor hands a partial
+    // mock to the modules that were already loaded, so a suite that wraps a
+    // real module through importOriginal sees its own binding instead.
+    (text.includes('vi.mock(') && text.includes('importOriginal')) ||
     /import[^;]*\bassert\b[^;]*from 'vitest'/.test(text);
   (vitestOnly ? vitestOnlyFiles : bunFiles).push(file);
 }
