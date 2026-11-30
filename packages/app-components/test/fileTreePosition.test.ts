@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { InsertPathMentionKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { clientPinia, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -61,7 +61,7 @@ afterEach(() => {
   app = null;
   host.remove();
   window.localStorage.clear();
-  resetKimiClientDeps();
+  resetClientApi();
   closeFileContextMenu();
   insertPathMention = undefined;
   vi.useRealTimers();
@@ -289,9 +289,7 @@ describe('FileTreeSidebar search', () => {
       ],
       truncated: false,
     });
-    setKimiClientDeps({
-      api: () => ({ listDirectory, suggestFilesAtRoots }) as unknown as KimiWebApi,
-    });
+    initClientApi({ listDirectory, suggestFilesAtRoots } as unknown as KimiWebApi);
     const onSelect = vi.fn();
     const root = mount(FileTreeSidebar, {
       sessionId: 's1',

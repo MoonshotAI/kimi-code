@@ -50,6 +50,7 @@ async function setup() {
   vi.resetModules();
   vi.stubGlobal('WebSocket', class {});
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+  const { initClientApi, resetClientApi } = await import('../src/client/api');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { sessionListStore } = await import('../src/stores/sessionList');
   const { configStore } = await import('../src/stores/config');
@@ -105,7 +106,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: key => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
   workspacesStore().storedActiveWorkspaceId = 'ws1';
@@ -118,6 +120,7 @@ async function setup() {
     sessionsStore().setActiveSessionId(undefined);
     sessionListStore().cancelBackgroundReads();
     sessionViewsStore().stopSessionTimeClock();
+    resetClientApi();
     resetKimiClientDeps();
   });
   const turn = async (
