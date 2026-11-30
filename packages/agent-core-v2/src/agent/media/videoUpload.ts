@@ -1,11 +1,11 @@
 import type { VideoUploadEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
-import type { VideoUploader } from '#/llm-adapter/model/media';
+import { VideoUploadUnsupportedError } from '#/provider-catalog/errors';
+import type { VideoUploader } from '#/provider-catalog/model/media';
 import { errorStatusCode } from '@moonshot-ai/core/llm/protocol/errors';
 import type { VideoURLPart } from '@moonshot-ai/core/llm/message';
-import type { Protocol } from '#/llm-adapter/protocol/protocol';
-import { ProtocolErrors } from '#/llm-adapter/protocol/errors';
+import type { Protocol } from '#/provider-catalog/protocol/protocol';
+import { ProtocolErrors } from '#/provider-catalog/protocol/errors';
 
 export interface VideoUploadTelemetry {
   readonly client: ITelemetryService;

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -21,11 +21,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { Error2 } from '#/_base/errors/errors';
+import { currentProcessLiveness } from '#/_base/utils/processLiveness';
 import { encodeWorkDirKey, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { ILogService } from '#/_base/log/log';
-import { IFlagService } from '#/app/flag/flag';
 import { locateCheckout } from '#/app/git/workTree';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
@@ -45,8 +45,6 @@ import type { Environment } from '#/environment/environment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-
-import { stubFlag } from '../flag/stubs';
 
 const isWindows = process.platform === 'win32';
 
@@ -141,7 +139,6 @@ describe('WorktreeService', () => {
   let home: string;
   let repo: string;
   let realRepo: string;
-  let flagEnabled: boolean;
   let disposables: DisposableStore;
   let service: IWorktreeService;
   let presence: ISessionPresence;
@@ -155,7 +152,6 @@ describe('WorktreeService', () => {
     initRepo(repo);
     commitFile(repo, 'README.md', 'hello\n');
     realRepo = realpathSync(repo);
-    flagEnabled = true;
     indexed = [];
     peekImplicitError = undefined;
 
@@ -189,7 +185,6 @@ describe('WorktreeService', () => {
         reg.definePartialInstance(ISessionIndex, { listRecent: async () => ({ items: indexed }) });
         reg.definePartialInstance(ILogService, { warn: () => {} });
         reg.define(ISessionPresence, SessionPresenceService);
-        reg.defineInstance(IFlagService, stubFlag((id) => id === 'worktree' && flagEnabled));
         reg.define(IWorktreeService, WorktreeService);
       },
     });
@@ -317,13 +312,6 @@ describe('WorktreeService', () => {
       expect(error.code).toBe('worktree.invalid_name');
       expect(error.details?.['reason']).toBe('slash');
       expect(existsSync(join(home, 'worktrees'))).toBe(false);
-    });
-
-    it('is refused while the flag is off', async () => {
-      flagEnabled = false;
-      const error = await failure(create({ name: 'off' }));
-      expect(error.code).toBe('worktree.disabled');
-      expect(error.message).toContain('KIMI_CODE_EXPERIMENTAL_WORKTREE');
     });
 
     describe('refuses sources without a usable repository', () => {
@@ -831,19 +819,12 @@ describe('WorktreeService', () => {
       });
     });
 
-    it('omits worktree metadata outside Kimi worktrees or while the flag is off', async () => {
-      const created = await create({ name: 'flagged' });
+    it('omits worktree metadata outside Kimi worktrees', async () => {
       const plain = join(root, 'plain');
       mkdirSync(plain);
 
       expect(await service.locate(repo)).toEqual({ cwd: repo, projectRoot: realRepo, isGitRepo: true });
       expect(await service.locate(plain)).toEqual({ cwd: plain, projectRoot: plain, isGitRepo: false });
-      flagEnabled = false;
-      expect(await service.locate(created.worktree.path)).toEqual({
-        cwd: created.worktree.path,
-        projectRoot: realRepo,
-        isGitRepo: true,
-      });
     });
 
     it('propagates project catalog lookup failures instead of falling back to cwd', async () => {
@@ -978,15 +959,6 @@ describe('WorktreeService', () => {
 
       await service.remove(removal(wt, { discard: { uncommittedFiles: expectedCount, uniqueCommits: 0 } }));
       expect(existsSync(wt)).toBe(false);
-    });
-
-    it('refuses removal while the worktree flag is off', async () => {
-      const created = await create({ name: 'flag-off-remove' });
-      flagEnabled = false;
-
-      const error = await failure(service.remove(removal(created.worktree.path)));
-      expect(error.code).toBe('worktree.disabled');
-      expect(existsSync(created.worktree.path)).toBe(true);
     });
 
     it('rejects non-finite or negative discard thresholds instead of bypassing removal guards', async () => {
@@ -1303,6 +1275,39 @@ describe('WorktreeService', () => {
       expect(existsSync(created.worktree.path)).toBe(false);
     });
 
+    it('counts a session whose marker pid was reused as closed', async () => {
+      const created = await create({ name: 'reused-pid' });
+      const markers = join(indexSession('reused-pid', created.worktree.path), SESSION_PRESENCE_DIR);
+      const reused = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+      });
+      try {
+        await new Promise<void>((resolve) => reused.once('spawn', () => resolve()));
+        mkdirSync(markers, { recursive: true });
+        writeFileSync(
+          join(markers, `${reused.pid}-stale.json`),
+          JSON.stringify({
+            version: 1,
+            pid: reused.pid,
+            hostname: hostname(),
+            startedAt: Date.now() - 60_000,
+            liveness: 'kimi-code-live-0-00000000000000000000000000000000',
+          }),
+        );
+
+        expect(
+          await service.inspectRemoval({
+            repoRoot: realRepo,
+            path: created.worktree.path,
+            deleteBranch: false,
+          }),
+        ).toMatchObject({ openSessionIds: [], closedSessionCount: 1 });
+        expect(readdirSync(markers)).toEqual([]);
+      } finally {
+        reused.kill('SIGKILL');
+      }
+    });
+
     it('counts a session opened in this process as open even when its marker cannot be written', async () => {
       const created = await create({ name: 'unmarked' });
       const sessionDir = indexSession('unmarked', created.worktree.path);
@@ -1326,11 +1331,18 @@ describe('WorktreeService', () => {
 
       const written = readdirSync(markers);
       expect(written).toHaveLength(2);
-      expect(JSON.parse(readFileSync(join(markers, written[0]!), 'utf8'))).toMatchObject({
+      const parsedMarker = JSON.parse(readFileSync(join(markers, written[0]!), 'utf8')) as {
+        version: number;
+        pid: number;
+        hostname: string;
+        liveness?: string;
+      };
+      expect(parsedMarker).toMatchObject({
         version: 1,
         pid: process.pid,
         hostname: hostname(),
       });
+      expect(parsedMarker.liveness).toBe(currentProcessLiveness());
       first.dispose();
       expect(readdirSync(markers)).toHaveLength(1);
       second.dispose();
@@ -1356,17 +1368,15 @@ describe('WorktreeService', () => {
       own.dispose();
     });
 
-    it('persists presence markers even when the worktree flag is off so another flag-enabled client sees the open session', async () => {
-      const created = await create({ name: 'flag-off-open' });
+    it('persists presence markers on disk so inspectRemoval and remove see the open session', async () => {
+      const created = await create({ name: 'open-marker' });
       const wt = created.worktree.path;
       const sessionDir = indexSession('early', wt);
       const markers = join(sessionDir, SESSION_PRESENCE_DIR);
 
-      flagEnabled = false;
       const open = presence.markOpen(sessionDir);
       expect(readdirSync(markers)).toHaveLength(1);
 
-      flagEnabled = true;
       expect(await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).toMatchObject({
         openSessionIds: ['early'],
         closedSessionCount: 0,
@@ -1406,7 +1416,6 @@ describe('WorktreeService', () => {
           reg.definePartialInstance(ISessionIndex, { listRecent: async () => ({ items: [] }) });
           reg.definePartialInstance(ILogService, { warn: () => {} });
           reg.define(ISessionPresence, SessionPresenceService);
-          reg.defineInstance(IFlagService, stubFlag(true));
           reg.define(IWorktreeService, WorktreeService);
         },
       });

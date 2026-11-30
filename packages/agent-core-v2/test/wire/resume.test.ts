@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { call, say } from '@moonshot-ai/testkit/model';
+import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -21,6 +21,8 @@ import {
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/tools/os/read/flag';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -35,12 +37,15 @@ import {
   InMemoryWireRecordPersistence,
   execEnvServices,
   homeDirServices,
+  permissionModeServices,
+  permissionRulesServices,
   testAgent,
   testkitAgentFixtures,
+  type TestkitAgentFixtures,
 } from '../harness';
 
 const READ_MEDIA_MERGED = {
-  initialConfig: { experimental: { [READ_MEDIA_MERGED_FLAG_ID]: true } },
+  initialConfig: { experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: true } } },
 } as const;
 
 const MOCK_PROVIDER = {
@@ -214,7 +219,7 @@ describe('Agent resume', () => {
       expect(ctx.llmInputs()).toMatchInlineSnapshot(`
         call 1:
           system: <system-prompt>
-          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
           messages:
             user: text "Run lookup"
             assistant: []  calls call_open:Lookup { "query": "moon" }
@@ -464,7 +469,7 @@ describe('Agent resume', () => {
       const resumedFixtures = testkitAgentFixtures({
         persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
         autoConfigure: false,
-        initialConfig: { ...liveConfig, experimental: { [READ_MEDIA_MERGED_FLAG_ID]: false } },
+        initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: false } } },
       });
       await resumedFixtures.agent({ model }, async (resumed) => {
         await resumed.restorePersisted();
@@ -1042,7 +1047,7 @@ describe('Agent resume', () => {
     expect(ctx.llmInputs()).toMatchInlineSnapshot(`
       call 1:
         system: <system-prompt>
-        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
         messages:
           user: text "Historical prompt before skill"
           assistant: []  calls call_resume_write:Write { "path": "result.txt" }, call_resume_skill:Skill { "skill": "review" }
@@ -1674,6 +1679,82 @@ describe('Agent resume', () => {
         resetUnexpectedErrorHandler();
       }
     }
+  });
+});
+
+const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
+const TRUNCATED_NOTE = '<system>Output truncated.</system>';
+const SHAPE_TOOL = 'Shape';
+const TIMED_TOOL = 'mcp__probe__timed';
+const DENIED_TOOL = 'mcp__probe__denied';
+
+const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+  text: { output: 'plain output' },
+  withNote: { output: 'Wrote 8 bytes to out.txt', note: NOTE },
+  failedWithNote: { output: 'Permission denied: out.txt', isError: true, note: NOTE },
+  emptyWithNote: { output: '', note: NOTE },
+  empty: { output: '' },
+  partsWithNote: { output: [{ type: 'text', text: 'first part' }, { type: 'text', text: 'second part' }], note: NOTE },
+  failed: { output: 'the tool failed', isError: true },
+  truncated: { output: 'the start of a long output', truncated: true, note: TRUNCATED_NOTE },
+  imageWithNote: {
+    output: [
+      { type: 'text', text: 'here is the picture' },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } },
+    ],
+    note: '<system>Image compressed.</system>',
+  },
+};
+
+function shapeTool(name: string, results: Readonly<Record<string, ExecutableToolResult>>): ExecutableTool<{ shape: string }> {
+  return {
+    name,
+    description: 'Return a tool result of the requested shape.',
+    parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
+    resolveExecution: ({ shape }) => ({
+      approvalRule: name,
+      execute: async () => {
+        const result = results[shape];
+        if (result === undefined) throw new Error(`the ${shape} tool crashed`);
+        return result;
+      },
+    }),
+  };
+}
+
+const testWithShapes = it.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
+  ),
+);
+
+function shapeCall(id: string, name: string, shape: string) {
+  return call(name, { shape }, { id });
+}
+
+describe('the first request after a resume', () => {
+  testWithShapes('carries every kind of tool result exactly as the live session sent it', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { withNote: { output: 'timed output', note: TRUNCATED_NOTE }, text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      ...[...Object.keys(SHAPES), 'crash'].map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      shapeCall('call_denied', DENIED_TOOL, 'text'),
+      batch(
+        shapeCall('call_timed_note', TIMED_TOOL, 'withNote'),
+        shapeCall('call_timed_text', TIMED_TOOL, 'text'),
+        shapeCall('call_batch_note', SHAPE_TOOL, 'withNote'),
+      ),
+      say('Every shape came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every shape.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
+    await agent.expectResumeSendsTheSameHistory();
   });
 });
 

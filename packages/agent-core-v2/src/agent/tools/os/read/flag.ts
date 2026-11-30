@@ -9,8 +9,12 @@ export const readMediaMergedFlag: FlagDefinitionInput = {
   description:
     'Let Read read image and video files and retire ReadMediaFile together with its region and full_resolution image cropping.',
   env: READ_MEDIA_MERGED_FLAG_ENV,
-  default: false,
-  surface: 'core',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
+  effectTiming: 'immediate',
 };
 
 registerFlagDefinition(readMediaMergedFlag);

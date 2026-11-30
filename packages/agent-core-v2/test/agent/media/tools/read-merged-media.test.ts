@@ -30,7 +30,6 @@ import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
 import type { IFileService } from '#/app/file/fileService';
 import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { ProtocolAdapterRegistry } from '#/llm-adapter/protocol/protocolAdapterRegistry';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -41,7 +40,8 @@ import {
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import type { Model } from '#/llm-adapter/model/catalog';
+import type { Model } from '#/provider-catalog/model/catalog';
+import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { sniffImageDimensions } from '#/agent/media/file-type';
@@ -647,12 +647,14 @@ describe('ReadTool — media files', () => {
         bind: () => {
           throw new Error('unused');
         },
+        rebindLocalWorkDir: async () => {
+          throw new Error('unused');
+        },
       } as IAgentEnvironmentBindingService,
     );
     const resolved = await resolver.resolve(
       [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],
-      model,
-      new ProtocolAdapterRegistry().request(model).with({ endpoint: { files } }),
+      new ProviderCatalogService().createRequester(model).with({ endpoint: { files } }).request({ content: { messages: [] } }),
     );
 
     expect(upload).toHaveBeenCalledOnce();

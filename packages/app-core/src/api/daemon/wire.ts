@@ -257,13 +257,7 @@ interface WireInteractionBase<K extends string, Req, Res> {
 export type WireInteraction =
   | WireInteractionBase<
       'approval',
-      {
-        tool_name: string;
-        action: string;
-        tool_input_display?: unknown;
-        approval_detail?: { outcome: 'denied' | 'failed'; risk?: 'low' | 'medium' | 'high'; reason: string };
-        expires_at: string;
-      },
+      { tool_name: string; action: string; tool_input_display?: unknown; expires_at: string },
       WireApprovalResponse
     >
   | WireInteractionBase<
@@ -506,7 +500,10 @@ export interface WireConfig {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: {
+    cli?: Record<string, boolean>;
+    desktop?: Record<string, boolean>;
+  };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;
