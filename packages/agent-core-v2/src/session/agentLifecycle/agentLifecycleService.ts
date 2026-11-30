@@ -51,6 +51,7 @@ import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import '#/agent/environmentBinding/environmentBindingService';
+import '#/agent/workdirMove/workdirMoveService';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
@@ -336,12 +337,14 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       }
       attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
       stage = 'bootstrap';
+      const shouldStartImmediately =
+        loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
       const initialProfile = await this.bindBootstrap(handle, opts);
       if (initialProfile !== undefined) await loop.setProfile(initialProfile);
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      await loop.start(opts.initialTools);
+      if (shouldStartImmediately) await loop.start(opts.initialTools);
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -408,6 +411,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
     const source = sourceManaged.handle;
     const sourceLoop = source.accessor.get(IAgentLoopService);
+    await sourceLoop.start();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
     const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;

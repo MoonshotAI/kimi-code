@@ -1,7 +1,7 @@
 
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, KimiWebApi, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
@@ -12,6 +12,7 @@ import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { approvalsStore } from '../src/stores/approvals';
 import { authStore } from '../src/stores/auth';
@@ -183,8 +184,8 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
+  initClientApi(apiMock as never);
   setKimiClientDeps({
-    api: () => apiMock as unknown as KimiWebApi,
     t,
     traceKeyEvent: recordKeyEvent,
     sessionExportTraceToJsonl: exportTraceRecordsToJsonl,
@@ -209,6 +210,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
   setGoalHooks(null);
@@ -1076,7 +1078,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(pushFailureSpy).not.toHaveBeenCalled();
   });
 
-  it('keeps the derived workspace id when the registry is unavailable', async () => {
+  it('creates in an unlisted workspace by id, without its sessions cwd, when the registry is unavailable', async () => {
     const state = createState();
     workspacesStore().workspaces = [];
     sessionsStore().setSessions([
@@ -1092,7 +1094,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(apiMock.createSession).toHaveBeenCalledOnce();
     expect(apiMock.createSession).toHaveBeenCalledWith({
       workspaceId: 'wd_derived_123456789abc',
-      cwd: '/abs/path',
+      cwd: undefined,
       model: undefined,
     });
     expect(activateSkill).toHaveBeenCalledOnce();
@@ -1137,7 +1139,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(apiMock.createSession).toHaveBeenCalledTimes(2);
     expect(apiMock.createSession).toHaveBeenNthCalledWith(1, {
       workspaceId: 'wd_derived_123456789abc',
-      cwd: '/abs/path',
+      cwd: undefined,
       model: undefined,
     });
     expect(apiMock.createSession).toHaveBeenNthCalledWith(2, {
@@ -1379,7 +1381,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
 
     await ws.createGoal({ text, snapshot, attachments: [] });
 
-    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false });
+    expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', { goalObjective: 'Fix Button: Save · Rename this', planMode: false, towerMode: false });
     const sent = apiMock.submitPrompt.mock.calls[0]?.[1] as { content: { text?: string }[] };
     expect(sent.content.map((part) => part.text ?? '').join('\n')).toContain('<browser_references version="1">');
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -1396,6 +1398,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
       'sess_new',
@@ -1417,6 +1420,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
   });
@@ -1433,6 +1437,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
     expect(promptStore().queuedBySession['sess_1']).toEqual([
@@ -1528,6 +1533,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_new', {
       goalObjective: 'improve test coverage',
       planMode: false,
+      towerMode: false,
     });
     expect(apiMock.submitPrompt).toHaveBeenCalledTimes(1);
     expect(apiMock.submitPrompt).toHaveBeenCalledWith(
@@ -2472,6 +2478,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(apiMock.updateSession).toHaveBeenCalledWith('sess_1', {
       goalObjective: prompt.text,
       planMode: false,
+      towerMode: false,
     });
     expect(state.goalModeBySession.sess_1).toBe(false);
     expect(saveGoalSpy).toHaveBeenCalledOnce();
@@ -4572,12 +4579,12 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
     expect(workspacesStore().sessionsInitialCountByWorkspace).toEqual({ ws1: 5, ws2: 5, ws3: 5 });
   });
 
-  it('matches a server-canonicalized alias group to the registered workspace by root', async () => {
+  it('matches a server-canonicalized alias group to the registered workspace by id', async () => {
     apiMock.listSessionGroups.mockResolvedValue({
       groups: [
         {
-          workspaceId: 'wd_canonical',
-          sessions: [groupedSession('s1', 1, 'wd_legacy', '/repo/ws1')],
+          workspaceId: 'ws1',
+          sessions: [groupedSession('s1', 1, 'wd_legacy', '/Repo/ws1')],
           total: 3,
         },
       ],
@@ -4591,7 +4598,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
     await ws.load();
 
     expect(state.sessions.map((s) => s.id)).toEqual(['s1']);
-    expect(state.sessions[0]?.workspaceId).toBe('ws1');
+    expect(state.sessions[0]?.workspaceId).toBe('wd_legacy');
     expect(workspacesStore().sessionsHasMoreByWorkspace['ws1']).toBe(true);
     expect(workspacesStore().sessionsCursorByWorkspace['ws1']).toBe('s1');
     expect(workspacesStore().sessionsHasMoreByWorkspace['ws2']).toBe(false);
@@ -5914,18 +5921,647 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
 describe('setNotifyUserEnabled', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
-    configStore().experimentalFlags = {};
+    apiMock.getMeta.mockReset();
+    vi.unstubAllGlobals();
+    configStore().resetConfig();
   });
 
   it('does not update notify_user flag when the config write fails', async () => {
+    configStore().experimentalBeta = {
+      profile: 'cli',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
     apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
     expect(await configStore().setNotifyUserEnabled(true)).toBe(false);
     expect(configStore().experimentalFlags['notify_user']).toBeUndefined();
   });
 
-  it('updates notify_user flag only after a successful write', async () => {
+  it('refuses web writes while experimentalBeta is unresolved and writes into the active profile once resolved', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(null);
+
+    expect(await configStore().setNotifyUserEnabled(true)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+
+    configStore().experimentalBeta = {
+      profile: 'cli',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
     expect(await configStore().setNotifyUserEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { cli: { notify_user: true } } });
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
+
+    configStore().resetConfig();
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    apiMock.setConfig.mockClear();
+    expect(await configStore().setNotifyUserEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { notify_user: true } },
+    });
+    expect(configStore().experimentalFlags['notify_user']).toBe(true);
+
+    configStore().resetConfig();
+    vi.stubGlobal('kimiDesktop', {});
+    apiMock.setConfig.mockClear();
+    expect(await configStore().setNotifyUserEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { notify_user: true } },
+    });
+  });
+
+  it('keeps restart-timed tower inactive in experimentalFlags until server restart while updating beta master non-destructively', async () => {
+    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    useContextInspector().setContextInspectorEnabled(false);
+
+    apiMock.getMeta.mockResolvedValueOnce({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { notify_user: false, tower: true },
+      experimentalBeta: {
+        profile: 'desktop',
+        enabled: false,
+        source: 'default',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      },
+      experimentalFeatures: [
+        {
+          id: 'notify_user',
+          title: 'NotifyUser tool',
+          description: 'Progress updates',
+          env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+          stage: 'beta',
+          effectTiming: 'next-session',
+          enabled: false,
+          active: false,
+          source: 'config',
+          configValue: false,
+        },
+        {
+          id: 'tower',
+          title: 'Tower mode',
+          description: 'Multi-agent mode',
+          env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+          stage: 'experimental',
+          effectTiming: 'restart',
+          enabled: true,
+          active: false,
+          source: 'config',
+          configValue: true,
+        },
+      ],
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+
+    await configStore().refreshServerMeta();
+    expect(configStore().experimentalFlags['tower']).toBe(false);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(null);
+
+    expect(await configStore().setBetaFeaturesEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+    expect(configStore().experimentalFlags['notify_user']).toBe(true);
+    expect(configStore().experimentalFlags['tower']).toBe(false);
+
+    expect(await configStore().setBetaFeaturesEnabled(false)).toBe(true);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+    expect(configStore().experimentalFlags['notify_user']).toBe(false);
+  });
+
+  it('migrates legacy localStorage context_inspector, session_mentions, and sidebar_multi_tab into config.toml once without overriding existing configValue', async () => {
+    const { useContextInspector, useSessionMentions, useSidebarTabs } = await import('@moonshot-ai/app-core');
+    localStorage.setItem(STORAGE_KEYS.contextInspector, 'true');
+    localStorage.setItem(STORAGE_KEYS.sessionMentions, '1');
+    localStorage.setItem(STORAGE_KEYS.sidebarMultiTab, '1');
+    configStore().resetConfig();
+
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+    expect(useSidebarTabs().sidebarTabs.value).toBe(true);
+
+    apiMock.getMeta.mockRejectedValueOnce(new Error('transient offline'));
+    await configStore().refreshServerMeta();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+    expect(useSidebarTabs().sidebarTabs.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBe('true');
+    expect(localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBe('1');
+    expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBe('1');
+
+    apiMock.getMeta.mockResolvedValueOnce({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: {},
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+    await configStore().refreshServerMeta();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+    expect(useSidebarTabs().sidebarTabs.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBe('true');
+    expect(localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBe('1');
+    expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBe('1');
+
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta
+      .mockResolvedValueOnce({
+        serverVersion: '1.0.0',
+        openInApps: [],
+        dangerousBypassAuth: false,
+        experimentalFlags: {
+          context_inspector: false,
+          session_mentions: false,
+          sidebar_multi_tab: false,
+        },
+        experimentalBeta: {
+          profile: 'cli',
+          enabled: false,
+          source: 'default',
+          env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        },
+        experimentalFeatures: [
+          {
+            id: 'context_inspector',
+            title: 'Context usage',
+            description: 'Context inspector',
+            env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+            stage: 'beta',
+            effectTiming: 'immediate',
+            enabled: false,
+            active: false,
+            source: 'default',
+          },
+          {
+            id: 'session_mentions',
+            title: 'Session mentions',
+            description: 'Reference sessions',
+            env: 'KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS',
+            stage: 'experimental',
+            effectTiming: 'immediate',
+            enabled: false,
+            active: false,
+            source: 'default',
+          },
+          {
+            id: 'sidebar_multi_tab',
+            title: 'Tabbed session list',
+            description: 'Open / Done / Projects tabs',
+            env: 'KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB',
+            stage: 'experimental',
+            effectTiming: 'immediate',
+            enabled: false,
+            active: false,
+            source: 'default',
+          },
+        ],
+        backend: 'v2',
+        webTitle: '',
+        homeDir: '/tmp/home',
+      })
+      .mockResolvedValueOnce({
+        serverVersion: '1.0.0',
+        openInApps: [],
+        dangerousBypassAuth: false,
+        experimentalFlags: {
+          context_inspector: true,
+          session_mentions: true,
+          sidebar_multi_tab: true,
+        },
+        experimentalBeta: {
+          profile: 'cli',
+          enabled: false,
+          source: 'default',
+          env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        },
+        experimentalFeatures: [
+          {
+            id: 'context_inspector',
+            title: 'Context usage',
+            description: 'Context inspector',
+            env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+            stage: 'beta',
+            effectTiming: 'immediate',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          },
+          {
+            id: 'session_mentions',
+            title: 'Session mentions',
+            description: 'Reference sessions',
+            env: 'KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS',
+            stage: 'experimental',
+            effectTiming: 'immediate',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          },
+          {
+            id: 'sidebar_multi_tab',
+            title: 'Tabbed session list',
+            description: 'Open / Done / Projects tabs',
+            env: 'KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB',
+            stage: 'experimental',
+            effectTiming: 'immediate',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          },
+        ],
+        backend: 'v2',
+        webTitle: '',
+        homeDir: '/tmp/home',
+      });
+
+    await configStore().refreshServerMeta();
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: {
+        cli: {
+          context_inspector: true,
+          session_mentions: true,
+          sidebar_multi_tab: true,
+        },
+      },
+    });
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBeNull();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+    expect(useSidebarTabs().sidebarTabs.value).toBe(true);
+
+    apiMock.setConfig.mockClear();
+    localStorage.setItem(STORAGE_KEYS.contextInspector, 'true');
+    apiMock.getMeta.mockResolvedValueOnce({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { context_inspector: false },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: false,
+        source: 'default',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      },
+      experimentalFeatures: [
+        {
+          id: 'context_inspector',
+          title: 'Context usage',
+          description: 'Context inspector',
+          env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+          stage: 'beta',
+          effectTiming: 'immediate',
+          enabled: false,
+          active: false,
+          source: 'config',
+          configValue: false,
+        },
+      ],
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+
+    await configStore().refreshServerMeta();
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+  });
+
+  it('ignores stale out-of-order refreshServerMeta responses across rapid Lab toggles', async () => {
+    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    useContextInspector().setContextInspectorEnabled(false);
+    configStore().experimentalBeta = {
+      profile: 'cli',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+
+    let resolveFirstMeta!: (value: unknown) => void;
+    let resolveSecondMeta!: (value: unknown) => void;
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstMeta = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondMeta = resolve;
+          }),
+      );
+
+    const firstToggle = configStore().setBetaFeaturesEnabled(true);
+    await Promise.resolve();
+    const secondToggle = configStore().setBetaFeaturesEnabled(false);
+
+    await vi.waitFor(() => expect(resolveSecondMeta).toBeDefined());
+
+    resolveSecondMeta({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { notify_user: false },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: false,
+        source: 'config',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        configValue: false,
+      },
+      experimentalFeatures: [
+        {
+          id: 'notify_user',
+          title: 'NotifyUser tool',
+          description: 'Progress updates',
+          env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+          stage: 'beta',
+          effectTiming: 'next-session',
+          enabled: false,
+          active: false,
+          source: 'default',
+        },
+      ],
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+    await secondToggle;
+
+    resolveFirstMeta({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { notify_user: true },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: true,
+        source: 'config',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        configValue: true,
+      },
+      experimentalFeatures: [
+        {
+          id: 'notify_user',
+          title: 'NotifyUser tool',
+          description: 'Progress updates',
+          env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+          stage: 'beta',
+          effectTiming: 'next-session',
+          enabled: true,
+          active: true,
+          source: 'beta-config',
+        },
+      ],
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+    await firstToggle;
+
+    expect(configStore().experimentalBeta?.enabled).toBe(false);
+    expect(configStore().experimentalFlags['notify_user']).toBe(false);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+  });
+
+  it('retains local toggle state on native desktop when meta omits experimentalFeatures while refusing unprofiled web writes', async () => {
+    const { useContextInspector, useSessionMentions } = await import('@moonshot-ai/app-core');
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue({
+      serverVersion: '0.9.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: {},
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    });
+
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+
+    vi.stubGlobal('kimiDesktop', {});
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { context_inspector: true } },
+    });
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.contextInspector)).toBe('true');
+
+    expect(await configStore().setExperimentalFlag('session_mentions', true)).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBe('1');
+
+    expect(await configStore().setExperimentalFlag('context_inspector', false)).toBe(true);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+
+    expect(await configStore().setExperimentalFlag('session_mentions', false)).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBeNull();
+
+    apiMock.setConfig.mockClear();
+    expect(await configStore().setBetaFeaturesEnabled(true)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+  });
+
+  it('drains a second legacy localStorage key added while the first migration write is in flight without deadlocking', async () => {
+    const { useContextInspector, useSessionMentions } = await import('@moonshot-ai/app-core');
+    localStorage.setItem(STORAGE_KEYS.contextInspector, 'true');
+    configStore().resetConfig();
+
+    let serverContextConfigured = false;
+    let serverMentionsConfigured = false;
+
+    apiMock.setConfig.mockImplementation(
+      async (patch: { experimental?: { cli?: Record<string, boolean> } }) => {
+        if (patch.experimental?.cli?.['context_inspector'] === true) {
+          serverContextConfigured = true;
+          localStorage.setItem(STORAGE_KEYS.sessionMentions, '1');
+        }
+        if (patch.experimental?.cli?.['session_mentions'] === true) {
+          serverMentionsConfigured = true;
+        }
+        return { providers: {} };
+      },
+    );
+
+    apiMock.getMeta.mockImplementation(async () => ({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: {
+        context_inspector: serverContextConfigured,
+        session_mentions: serverMentionsConfigured,
+      },
+      experimentalBeta: {
+        profile: 'cli',
+        enabled: false,
+        source: 'default',
+        env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      },
+      experimentalFeatures: [
+        {
+          id: 'context_inspector',
+          title: 'Context usage',
+          description: 'Context inspector',
+          env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+          stage: 'beta',
+          effectTiming: 'immediate',
+          enabled: serverContextConfigured,
+          active: serverContextConfigured,
+          source: serverContextConfigured ? 'config' : 'default',
+          ...(serverContextConfigured ? { configValue: true } : {}),
+        },
+        {
+          id: 'session_mentions',
+          title: 'Session mentions',
+          description: 'Session mentions',
+          env: 'KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS',
+          stage: 'experimental',
+          effectTiming: 'immediate',
+          enabled: serverMentionsConfigured,
+          active: serverMentionsConfigured,
+          source: serverMentionsConfigured ? 'config' : 'default',
+          ...(serverMentionsConfigured ? { configValue: true } : {}),
+        },
+      ],
+      backend: 'v2',
+      webTitle: '',
+      homeDir: '/tmp/home',
+    }));
+
+    await configStore().refreshServerMeta();
+
+    expect(apiMock.setConfig).toHaveBeenNthCalledWith(1, {
+      experimental: { cli: { context_inspector: true } },
+    });
+    expect(apiMock.setConfig).toHaveBeenNthCalledWith(2, {
+      experimental: { cli: { session_mentions: true } },
+    });
+    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionMentions)).toBeNull();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(useSessionMentions().sessionMentions.value).toBe(true);
+  });
+
+  it('preserves assembled restart-feature active state across off/on toggles when refreshServerMeta fails', async () => {
+    configStore().resetConfig();
+
+    let towerEnabled = true;
+    let failMeta = false;
+
+    apiMock.setConfig.mockImplementation(
+      async (patch: { experimental?: { cli?: Record<string, boolean> } }) => {
+        if (patch.experimental?.cli?.['tower'] !== undefined) {
+          towerEnabled = patch.experimental.cli['tower'];
+        }
+        return { providers: {} };
+      },
+    );
+
+    apiMock.getMeta.mockImplementation(async () => {
+      if (failMeta) {
+        throw new Error('transient network failure');
+      }
+      return {
+        serverVersion: '1.0.0',
+        serverId: 'srv-1',
+        startedAt: '2026-11-25T00:00:00.000Z',
+        openInApps: [],
+        dangerousBypassAuth: false,
+        experimentalFlags: {
+          tower: towerEnabled,
+        },
+        experimentalBeta: {
+          profile: 'cli',
+          enabled: false,
+          source: 'default',
+          env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+        },
+        experimentalFeatures: [
+          {
+            id: 'tower',
+            title: 'Tower mode',
+            description: 'Tower',
+            env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+            stage: 'experimental',
+            effectTiming: 'restart',
+            enabled: towerEnabled,
+            active: towerEnabled,
+            source: 'config',
+            configValue: towerEnabled,
+          },
+        ],
+        backend: 'v2',
+        webTitle: '',
+        homeDir: '/tmp/home',
+      };
+    });
+
+    await configStore().refreshServerMeta();
+    expect(configStore().experimentalFlags['tower']).toBe(true);
+
+    await configStore().setExperimentalFlag('tower', false);
+    expect(configStore().experimentalFlags['tower']).toBe(false);
+    expect(configStore().experimentalFeatures.find((f) => f.id === 'tower')?.active).toBe(false);
+
+    failMeta = true;
+    await configStore().setExperimentalFlag('tower', true);
+    expect(configStore().experimentalFeatures.find((f) => f.id === 'tower')?.enabled).toBe(true);
+    expect(configStore().experimentalFeatures.find((f) => f.id === 'tower')?.active).toBe(true);
+    expect(configStore().experimentalFlags['tower']).toBe(true);
+  });
+});
+
+describe('setPromptPredictionEnabled', () => {
+  beforeEach(() => {
+    apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
+    configStore().resetConfig();
+    configStore().experimentalBeta = {
+      profile: 'cli',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+  });
+
+  it('does not update prompt_prediction flag when the config write fails', async () => {
+    apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
+    expect(await configStore().setPromptPredictionEnabled(true)).toBe(false);
+    expect(configStore().experimentalFlags['prompt_prediction']).toBeUndefined();
+  });
+
+  it('updates prompt_prediction flag only after a successful write', async () => {
+    apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(null);
+    expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
+    expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
   });
 });

@@ -1,10 +1,10 @@
 import { createApp, h, ref } from 'vue';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon } from '@moonshot-ai/app-client/icons';
+import { getIcon } from '@moonshot-ai/app-ui/icons';
 import { createPinia } from 'pinia';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
-import { setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { setKimiClientDeps, initClientApi } from '@moonshot-ai/app-client/client';
 import { useTurnFolding, useAppDialogs } from '@moonshot-ai/app-client/composables';
 import ConversationPane from '../../../src/renderer/components/chat/ConversationPane.vue';
 import { turns, tasks, sessionId, status, setOlderPages, loads } from './client.mjs';
@@ -14,7 +14,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const shown = ref(false);
 const i18n = createKimiI18n({ locale: 'zh' });
-setKimiClientDeps({ t: i18n.global.t, api: () => ({ listTurnFileChanges: async () => [], getFileUrl: value => value }) });
+initClientApi({ listTurnFileChanges: async () => [], getFileUrl: value => value });
+setKimiClientDeps({ t: i18n.global.t });
 useTurnFolding().setTurnFolding(true);
 useAppDialogs().completeOnboarding();
 document.documentElement.style.height = '100%';
@@ -279,7 +280,7 @@ async function toggleBash(where) {
       openGeometry = { panelTop: panel.top, panelBottom: panel.bottom, pillTop: pill.top, gap: pill.top - panel.bottom, dockTop: dock().getBoundingClientRect().top };
     }
   }, () => {
-    const jump = document.querySelector('.newmsg-pill');
+    const jump = document.querySelector('.con .jump-pill');
     return { content: (where === 'bottom' ? ref.getBoundingClientRect().bottom : ref.getBoundingClientRect().top) - paneTop(), dock: dock().offsetHeight, jump: jump ? jump.getBoundingClientRect().top : null, open: !!document.querySelector('.dock-work-panel') };
   });
   tasks.value = [];

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import '../lib/anchored-menu.css';
 import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import {
   copyTextToClipboard,
@@ -13,19 +14,19 @@ import {
   savePinnedCollapsed,
   saveSessionsSectionCollapsed,
   saveSidebarViewMode,
+  nativePath,
   visibleOpenGroups,
   type DropPosition,
   type PinnedInsertTarget,
   type SidebarViewMode,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core';
+import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
-import { useOverlayScrollbar } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { Icon, IconButton, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
 import SessionRow from '../SessionRow.vue';
 import WorkspaceGroup from '../WorkspaceGroup.vue';
@@ -670,7 +671,7 @@ function toggleWsMenu(ws: WorkspaceView, e: MouseEvent): void {
 }
 
 function copyWsPath(ws: WorkspaceView): void {
-  void copyTextToClipboard(ws.root);
+  void copyTextToClipboard(nativePath(ws.root));
 }
 
 function startRenameWs(ws: WorkspaceView): void {
@@ -1066,11 +1067,11 @@ defineExpose({
       @mouseenter="cancelWorkspaceHoverClose"
       @mouseleave="scheduleWorkspaceHoverClose"
     />
-    <Transition name="menu-pop">
+    <Transition name="ui-menu-pop">
       <Menu
         v-if="viewMenuOpen"
         ref="viewMenuRef"
-        class="view-menu anchored-menu"
+        class="view-menu ui-menu-floating"
         :style="viewMenuStyle"
         @click.stop
       >
@@ -1148,7 +1149,7 @@ defineExpose({
   transition-duration: var(--duration-slow);
 }
 .sessions-head--scrolled {
-  border-bottom-color: var(--line);
+  border-bottom-color: var(--color-line);
 }
 .sessions-head--scrolled::after { opacity: 1; }
 
@@ -1156,10 +1157,10 @@ defineExpose({
   margin-top: var(--space-1);
 }
 .side-section-toggle {
-  color: var(--faint);
+  color: var(--color-text-quaternary);
 }
 .side-section-toggle:hover {
-  color: var(--dim);
+  color: var(--color-text-muted);
 }
 .side-section-toggle svg {
   width: 13px;
@@ -1234,33 +1235,6 @@ defineExpose({
 .ws-drop-target.drop-before { box-shadow: inset 0 2px 0 var(--color-accent); }
 .ws-drop-target.drop-after { box-shadow: inset 0 -2px 0 var(--color-accent); }
 
-.se-locate-flash,
-.ws-drop-target.ws-locate-flash :deep(.gh),
-.pin-workspace.ws-locate-flash :deep(.gh) {
-  isolation: isolate;
-}
-.se-locate-flash::before,
-.ws-drop-target.ws-locate-flash :deep(.gh)::before,
-.pin-workspace.ws-locate-flash :deep(.gh)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-soft);
-  pointer-events: none;
-  animation: ws-locate-fade var(--duration-flash) var(--ease-out) forwards;
-}
-@keyframes ws-locate-fade {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .se-locate-flash::before,
-  .ws-drop-target.ws-locate-flash :deep(.gh)::before,
-  .pin-workspace.ws-locate-flash :deep(.gh)::before { animation: none; }
-}
-
 .done-gh {
   display: flex;
   align-items: center;
@@ -1284,7 +1258,7 @@ defineExpose({
 .done-gh-name {
   flex: 1;
   min-width: 0;
-  font-size: var(--ui-font-size-sm);
+  font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
   color: var(--color-text-muted);
@@ -1360,14 +1334,8 @@ defineExpose({
   white-space: nowrap;
 }
 
-.empty {
-  padding: var(--space-6) var(--space-3);
-  text-align: center;
-  color: var(--faint);
-  font-size: calc(var(--ui-font-size) - 3px);
-  line-height: 1.6;
-}
-
 </style>
 
-<style src="../lib/anchored-menu.css"></style>
+<style scoped src="../lib/locate-flash.css"></style>
+
+<style scoped src="./sidebar-empty.css"></style>

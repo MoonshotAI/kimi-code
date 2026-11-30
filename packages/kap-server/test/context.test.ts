@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,6 @@ import {
   IAgentLifecycleService,
   IAgentLoopService,
   IEventDispatcher,
-  IModelCatalog,
   ISessionTokenCountingService,
   IWireService,
   type ContextMessage,
@@ -18,7 +17,9 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { estimateTokens } from '@moonshot-ai/agent-core-v2/llm-adapter/contract/tokens';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { fakeModelCatalog } from './helpers/fakeModelCatalog';
+import { estimateTokens } from '@moonshot-ai/agent-core-v2/session/tokenCounting/tokens';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -110,35 +111,27 @@ describe('context routes on restored sessions and dynamic tools', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-context-'));
-    const modelCatalog: IModelCatalog = {
-      _serviceBrand: undefined,
-      get: (id: string) => ({
-        id,
-        providerName: 'kimi',
-        providerType: 'kimi',
-        protocol: 'openai',
-        maxOutputSize: 8192,
-        spec: {
-          name: id,
-          maxContextSize: 262144,
-          capability: {
-            tool_use: true,
-            thinking: true,
-            dynamically_loaded_tools: true,
-          },
-        },
-      } as never),
-      findByName: () => [],
-      listModels: async () => [],
-      listProviders: async () => [],
-      getProvider: async () => {
-        throw new Error('not implemented');
-      },
-      setDefaultModel: async () => {
-        throw new Error('not implemented');
-      },
-    };
-    const seeds: ScopeSeed = [[IModelCatalog, modelCatalog]];
+    await writeFile(
+      join(home, 'config.toml'),
+      [
+        'default_model = "kimi-code/k3"',
+        '',
+        '[providers.kimi-code]',
+        'type = "kimi"',
+        'api_key = "test-key"',
+        '',
+        '[models."kimi-code/k3"]',
+        'provider = "kimi-code"',
+        'model = "k3"',
+        'protocol = "openai"',
+        'max_context_size = 262144',
+        'max_output_size = 8192',
+        'capabilities = ["tool_use", "thinking", "dynamically_loaded_tools"]',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    const seeds: ScopeSeed = [[IProviderCatalogService, fakeModelCatalog()]];
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -196,17 +189,14 @@ describe('context routes on restored sessions and dynamic tools', () => {
       thinkingLevel: 'high',
       systemPrompt: 'You are Kimi Code.',
     });
-    loop.replaceHistory(
-      [
-        { role: 'user', content: [{ type: 'text', text: 'summarize the repository layout' }] },
-        {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'It is a TypeScript monorepo with apps and packages.' }],
-          toolCalls: [],
-        },
-      ],
-      'fork',
-    );
+    await loop.initializeHistory([
+      { role: 'user', content: [{ type: 'text', text: 'summarize the repository layout' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'It is a TypeScript monorepo with apps and packages.' }],
+        toolCalls: [],
+      },
+    ]);
     await main.accessor.get(IEventDispatcher).flush();
     return main;
   }
@@ -256,13 +246,10 @@ describe('context routes on restored sessions and dynamic tools', () => {
       ],
       origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
     };
-    loop.replaceHistory(
-      [
-        { role: 'user', content: [{ type: 'text', text: 'hello' }] },
-        historyEntryFromContext(dynamicSchema),
-      ],
-      'fork',
-    );
+    await loop.initializeHistory([
+      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+      historyEntryFromContext(dynamicSchema),
+    ]);
     await main.accessor.get(IEventDispatcher).flush();
     await main.accessor.get(IWireService).flush();
 
@@ -340,18 +327,15 @@ describe('context routes on restored sessions and dynamic tools', () => {
       Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`key${index}`, index])),
     );
     const imageData = `data:image/png;base64,${'A'.repeat(800)}`;
-    main.accessor.get(IAgentLoopService).replaceHistory(
-      [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: minified },
-            { type: 'image_url', imageUrl: { url: imageData } },
-          ],
-        },
-      ],
-      'fork',
-    );
+    await main.accessor.get(IAgentLoopService).initializeHistory([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: minified },
+          { type: 'image_url', imageUrl: { url: imageData } },
+        ],
+      },
+    ]);
     await main.accessor.get(IEventDispatcher).flush();
     await main.accessor.get(IWireService).flush();
 
@@ -377,7 +361,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
       thinkingLevel: 'high',
       systemPrompt: 'You are a subagent.',
     });
-    loop.replaceHistory([{ role: 'user', content: [{ type: 'text', text: 'inspect me' }] }], 'fork');
+    await loop.initializeHistory([{ role: 'user', content: [{ type: 'text', text: 'inspect me' }] }]);
     await sub.accessor.get(IEventDispatcher).flush();
     await sub.accessor.get(IWireService).flush();
 
@@ -407,29 +391,26 @@ describe('context routes on restored sessions and dynamic tools', () => {
       systemPrompt: 'You are Kimi Code.',
     });
     const call = (id: string, name: string): ToolCall => ({ type: 'function', id, name, arguments: '{}' });
-    loop.replaceHistory(
-      [
-        { role: 'user', content: [{ type: 'text', text: 'run it' }] },
-        { role: 'assistant', content: [], toolCalls: [call('call_1', 'Bash')] },
-        { role: 'user', content: [{ type: 'text', text: 'reminder sent while the tool ran' }] },
-        {
-          role: 'tool',
-          toolCallId: 'call_1',
-          content: [{ type: 'text', text: 'ok' }],
-          attributes: { durationMs: 1500, note: 'Output truncated.' },
-        },
-        { role: 'assistant', content: [], toolCalls: [call('call_2', 'Read')] },
-        {
-          role: 'tool',
-          toolCallId: 'call_2',
-          content: [{ type: 'text', text: 'missing file' }],
-          attributes: { isError: true },
-        },
-        { role: 'assistant', content: [], toolCalls: [call('call_3', 'Bash')] },
-        { role: 'user', content: [{ type: 'text', text: 'continue' }] },
-      ],
-      'fork',
-    );
+    await loop.initializeHistory([
+      { role: 'user', content: [{ type: 'text', text: 'run it' }] },
+      { role: 'assistant', content: [], toolCalls: [call('call_1', 'Bash')] },
+      { role: 'user', content: [{ type: 'text', text: 'reminder sent while the tool ran' }] },
+      {
+        role: 'tool',
+        toolCallId: 'call_1',
+        content: [{ type: 'text', text: 'ok' }],
+        attributes: { durationMs: 1500, note: 'Output truncated.' },
+      },
+      { role: 'assistant', content: [], toolCalls: [call('call_2', 'Read')] },
+      {
+        role: 'tool',
+        toolCallId: 'call_2',
+        content: [{ type: 'text', text: 'missing file' }],
+        attributes: { isError: true },
+      },
+      { role: 'assistant', content: [], toolCalls: [call('call_3', 'Bash')] },
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ]);
     await main.accessor.get(IEventDispatcher).flush();
 
     const page = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);

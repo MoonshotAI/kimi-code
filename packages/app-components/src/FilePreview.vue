@@ -9,7 +9,7 @@ import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contract
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
-import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
@@ -486,7 +486,7 @@ function menuDownload(): void {
             <Menu
               v-if="menuOpen"
               ref="menuRef"
-              class="fp-menu"
+              class="ui-menu-floating fp-menu"
               :style="menuStyle"
               @click.stop
             >
@@ -514,7 +514,7 @@ function menuDownload(): void {
       </div>
 
       <div class="fp-content">
-        <div v-if="error && !loading" class="fp-empty fp-error">
+        <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
           <span>{{ error }}</span>
           <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
             <Icon name="external-link" size="sm" />
@@ -525,12 +525,12 @@ function menuDownload(): void {
           </Button>
         </div>
 
-        <div v-else-if="!file && !loading" class="fp-empty">
+        <div v-else-if="!file && !loading" class="fp-empty" data-panel-content>
           <slot name="empty">{{ t('filePreview.empty') }}</slot>
         </div>
 
-        <div v-else-if="loading" class="fp-loading">
-          <span class="spinner"></span>
+        <div v-else-if="loading" class="fp-loading" data-panel-content>
+          <Spinner size="sm" aria-hidden="true" />
           <span>{{ t('filePreview.loading') }}</span>
         </div>
 
@@ -542,6 +542,7 @@ function menuDownload(): void {
         <div
           v-if="contentKind === 'markdown'"
           class="fp-body"
+          data-panel-content
           :class="{ 'fp-markdown': markdownMode === 'preview' }"
           :data-quote-display-lines="markdownMode === 'preview' || undefined"
         >
@@ -564,12 +565,12 @@ function menuDownload(): void {
         <!-- Body: JSON (pretty-printed: only an ACTUALLY reformatted document
              has FORMATTED display lines instead of source-file lines — the
              quote provenance marker tracks jsonReformatted) -->
-        <div v-else-if="contentKind === 'json'" class="fp-body fp-code" :data-quote-display-lines="jsonReformatted || undefined">
+        <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
         </div>
 
         <!-- Body: HTML (sandboxed preview + source mode) -->
-        <div v-else-if="contentKind === 'html'" class="fp-body">
+        <div v-else-if="contentKind === 'html'" class="fp-body" data-panel-content>
           <iframe
             v-if="htmlMode === 'preview'"
             class="fp-html-frame"
@@ -583,7 +584,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: PDF -->
-        <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap">
+        <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap" data-panel-content>
           <iframe v-if="pdfSrc" class="fp-pdf-frame" :src="pdfSrc" :title="file.path"></iframe>
           <div v-else class="fp-binary-card">
             <span class="fp-binary-label">{{ t('filePreview.pdfNoPreview') }}</span>
@@ -591,7 +592,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: CSV -->
-        <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap">
+        <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap" data-panel-content>
           <table class="fp-table">
             <tbody>
               <tr v-for="(row, ri) in csvRows" :key="ri" :class="lineClass(ri + 1)" :data-line="ri + 1">
@@ -603,7 +604,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: Image (base64) -->
-        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap">
+        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" data-panel-content>
           <template v-if="imageSrc">
             <img
               :src="imageSrc"
@@ -621,12 +622,12 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: Text/Code (with line numbers) -->
-        <div v-else-if="contentKind === 'text'" class="fp-body fp-code">
+        <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
         </div>
 
         <!-- Body: Binary / unknown -->
-        <div v-else class="fp-body fp-binary-wrap">
+        <div v-else class="fp-body fp-binary-wrap" data-panel-content>
           <div class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon name="file-off" size="lg" />
@@ -655,8 +656,8 @@ function menuDownload(): void {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg);
-  font-family: var(--mono);
+  background: var(--color-bg);
+  font-family: var(--font-mono);
   min-width: 0;
   container-type: inline-size;
 }
@@ -699,18 +700,18 @@ function menuDownload(): void {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: var(--muted);
-  font-size: var(--ui-font-size);
+  color: var(--color-text-faint);
+  font-size: var(--text-base);
 }
 
 .fp-assumed {
   flex: none;
   padding: 5px 12px;
-  font-family: var(--sans);
-  font-size: var(--ui-font-size);
-  color: var(--muted);
-  background: var(--panel);
-  border-bottom: var(--p-hairline) solid var(--line2);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  color: var(--color-text-faint);
+  background: var(--color-surface);
+  border-bottom: var(--p-hairline) solid var(--color-subtle);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -721,21 +722,14 @@ function menuDownload(): void {
 .fp-truncated {
   flex: none;
   padding: 5px 12px;
-  font-family: var(--sans);
-  font-size: var(--ui-font-size);
-  color: var(--color-warning, var(--muted));
-  background: var(--panel);
-  border-bottom: var(--p-hairline) solid var(--line2);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  color: var(--color-warning, var(--color-text-faint));
+  background: var(--color-surface);
+  border-bottom: var(--p-hairline) solid var(--color-subtle);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.fp-menu {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: var(--z-dropdown);
 }
 
 .fp-check {
@@ -759,7 +753,7 @@ function menuDownload(): void {
 }
 
 .fp-code {
-  background: var(--bg);
+  background: var(--color-bg);
 }
 
 .fp-code :deep(.hl-row.target),
@@ -780,12 +774,12 @@ function menuDownload(): void {
 }
 
 .fp-table-wrap {
-  background: var(--bg);
+  background: var(--color-bg);
 }
 .fp-table {
   border-collapse: collapse;
   min-width: 100%;
-  font: var(--code-font-size)/var(--leading-normal) var(--mono);
+  font: var(--code-font-size)/var(--leading-normal) var(--font-mono);
 }
 .fp-table th {
   position: sticky;
@@ -795,15 +789,15 @@ function menuDownload(): void {
   min-width: 44px;
   padding: 2px 8px;
   text-align: right;
-  color: var(--faint);
-  background: var(--panel);
-  border-right: var(--p-hairline) solid var(--line2);
+  color: var(--color-text-quaternary);
+  background: var(--color-surface);
+  border-right: var(--p-hairline) solid var(--color-subtle);
   user-select: none;
 }
 .fp-table td {
   padding: 2px 10px;
-  border-right: var(--p-hairline) solid var(--line2);
-  border-bottom: var(--p-hairline) solid var(--line2);
+  border-right: var(--p-hairline) solid var(--color-subtle);
+  border-bottom: var(--p-hairline) solid var(--color-subtle);
   white-space: pre;
 }
 
@@ -819,7 +813,7 @@ function menuDownload(): void {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border: var(--p-hairline) solid var(--line);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: 4px;
   background: var(--media-alpha-canvas);
 }
@@ -839,17 +833,17 @@ function menuDownload(): void {
   align-items: center;
   gap: 12px;
   padding: 20px 24px;
-  border: var(--p-hairline) solid var(--line);
+  border: var(--p-hairline) solid var(--color-line);
   border-radius: 6px;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: var(--ui-font-size);
+  background: var(--color-surface);
+  color: var(--color-text-faint);
+  font-size: var(--text-base);
   margin: 32px auto;
   max-width: 480px;
 }
 
 .fp-binary-icon {
-  color: var(--faint);
+  color: var(--color-text-quaternary);
   flex: none;
 }
 .fp-error {
@@ -858,16 +852,8 @@ function menuDownload(): void {
   text-align: center;
 }
 
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: var(--p-hairline) solid var(--line);
-  border-top-color: var(--color-accent);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
+.fp-error :deep(.ui-button) {
+  user-select: none;
 }
 
 @media (max-width: 640px) {
@@ -876,9 +862,9 @@ function menuDownload(): void {
 }
 
 .fp-empty,
-.fp-loading { font-family: var(--sans); }
+.fp-loading { font-family: var(--font-ui); }
 .fp-binary-card { border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-md); }
-.fp-binary-label { font-family: var(--sans); }
+.fp-binary-label { font-family: var(--font-ui); }
 .fp-image { border-radius: var(--radius-md); }
-.seg-btn { font-family: var(--sans); }
+.seg-btn { font-family: var(--font-ui); }
 </style>

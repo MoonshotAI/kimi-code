@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { sessionsStore } from '../src/stores/sessions';
@@ -9,7 +10,6 @@ import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList
 import { sessionViewsStore } from '../src/stores/sessionViews';
 import { workspacesStore } from '../src/stores/workspaces';
 
-const getKimiWebApiMock = vi.fn();
 
 function resetStores(): void {
   const store = workspacesStore();
@@ -81,7 +81,7 @@ function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
   const listSessions = vi.fn();
   for (const p of pages) listSessions.mockResolvedValueOnce(p);
   listSessions.mockResolvedValue(page([], false, null));
-  getKimiWebApiMock.mockReturnValue({ listSessions });
+  initClientApi({ listSessions } as never);
 
   sessionsStore().setSessions(pooledIds.map((id) => ({ id })) as never);
   const listStore = sessionListStore();
@@ -105,11 +105,11 @@ function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
 
 describe('flat list — remote-archive tombstones', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -128,11 +128,11 @@ describe('flat list — remote-archive tombstones', () => {
 
 describe('loadMoreFlatSessions — paging loop', () => {
   beforeEach(() => {
-    getKimiWebApiMock.mockReset();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -203,7 +203,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
         new DaemonApiError({ code: 40922, msg: 'mismatch', requestId: 'r' }),
       )
       .mockResolvedValueOnce(page([flatItem('fresh', { updatedAt: 700 })], false, null));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi({ listSessions } as never);
 
     await listStore.loadMoreFlatSessions();
 
@@ -220,7 +220,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
   it('non-mismatch failures surface via pushOperationFailure and reset the flag', async () => {
     const { pushOperationFailureMock, listStore } = createState({ pages: [] });
     const listSessions = vi.fn().mockRejectedValue(new Error('boom'));
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi({ listSessions } as never);
 
     await listStore.loadMoreFlatSessions();
 
@@ -234,7 +234,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
     const listSessions = vi.fn().mockImplementation(
       () => new Promise<SessionsPage>((resolve) => { resolvePage = resolve; }),
     );
-    getKimiWebApiMock.mockReturnValue({ listSessions });
+    initClientApi({ listSessions } as never);
 
     const first = ws.loadMoreFlatSessions();
     await ws.loadMoreFlatSessions();

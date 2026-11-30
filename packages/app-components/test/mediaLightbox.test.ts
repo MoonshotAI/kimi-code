@@ -23,6 +23,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import MediaLightbox from '../src/chat/MediaLightbox.vue';
 
@@ -33,6 +34,7 @@ beforeEach(() => {
   workspaceLocation.local.value = true;
   preview.open.mockClear();
   preview.contextMenu = null;
+  initClientApi({} as never);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -41,6 +43,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  resetClientApi();
 });
 
 function open(props: { media: ToolMedia; images?: ToolMedia[] }, hostActions = false): void {

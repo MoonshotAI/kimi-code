@@ -10,7 +10,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: 'fc00130ae7b864d02f729b8a78125993426529f5f18092bdf858060b39b181d5' };
+const HOST_CONTRACT = { apiLevel: 1, digest: '6ddc52de3f1b8b63a2b3e90a09ccaa4535a81785bbdf7155ec8d40a6c3ee4a17' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -77,7 +77,7 @@ describe('KAP API surface', () => {
     return surface;
   };
 
-  it('[L0:kap.api-contract] publishes the reviewed REST and WebSocket contracts', async () => {
+  it('publishes the reviewed REST and WebSocket contracts', async () => {
     const { openapi, asyncapi } = started();
     await expectContractGolden(
       { openapi: schemaFile('openapi.json'), asyncapi: schemaFile('asyncapi.json'), summary: schemaFile('contract.txt') },

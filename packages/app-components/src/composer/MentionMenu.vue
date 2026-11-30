@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { attachmentKindIconSvg } from '@moonshot-ai/app-composer/features/attachment';
 import { fileMentionIconSvg, mentionIconSvg, mentionMatchSpans, type MentionMatchSpan } from '@moonshot-ai/app-composer/features/mention';
 import type { MentionItem } from '@moonshot-ai/app-client/composables';
-import { iconSvg } from '@moonshot-ai/app-client/icons';
+import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import type { FileItem } from '@moonshot-ai/app-core/client/types';
 import { skillDirectoryName, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
 import AuthMedia from '../chat/AuthMedia.vue';
@@ -380,7 +380,7 @@ defineExpose({ el: menuEl });
   justify-content: center;
   width: var(--p-ic-sm);
   height: var(--p-ic-sm);
-  color: var(--muted);
+  color: var(--color-text-faint);
   flex-shrink: 0;
 }
 
@@ -401,7 +401,7 @@ defineExpose({ el: menuEl });
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-xs);
   background: var(--color-well);
-  color: var(--muted);
+  color: var(--color-text-faint);
   flex-shrink: 0;
 }
 

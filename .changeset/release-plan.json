@@ -1,47 +1,36 @@
 {
-  "branch": "release/2026-11-23",
+  "branch": "release/2026-11-26",
   "changesets": [
-    "calm-sessions-fallback.md",
-    "chat-mcp-authorization-runtime.md",
-    "chat-mcp-authorization.md",
-    "desktop-feedback.md",
-    "desktop-removed-model-fallback.md",
-    "feedback-reply-model.md",
-    "kap-feedback.md",
-    "oauth-feedback-attachments.md",
-    "targeted-plugin-mcp-oauth.md",
-    "web-feedback.md",
-    "web-removed-model-fallback.md"
+    "google-genai-abort-products.md",
+    "google-genai-abort-usage-core.md",
+    "google-genai-usage-products.md",
+    "unload-declared-tools-cli.md",
+    "unload-declared-tools-desktop.md",
+    "unload-declared-tools.md"
   ],
   "packages": [
     {
       "name": "kimi-code-app",
       "path": "apps/desktop",
-      "version": "1.4.3",
+      "version": "1.5.1",
       "private": true
     },
     {
       "name": "@moonshot-ai/kimi-code",
       "path": "apps/kimi-code",
-      "version": "2.7.3",
+      "version": "2.8.1",
       "private": false
     },
     {
       "name": "@moonshot-ai/agent-core-v2",
       "path": "packages/agent-core-v2",
-      "version": "0.6.1",
+      "version": "0.6.3",
       "private": true
     },
     {
-      "name": "@moonshot-ai/kap-server",
-      "path": "packages/kap-server",
-      "version": "0.3.3",
-      "private": true
-    },
-    {
-      "name": "@moonshot-ai/kimi-code-oauth",
-      "path": "packages/oauth",
-      "version": "0.5.1",
+      "name": "@moonshot-ai/core",
+      "path": "packages/core",
+      "version": "0.2.1",
       "private": true
     }
   ]

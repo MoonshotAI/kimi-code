@@ -1,10 +1,9 @@
 
 import { effectScope, watch } from 'vue';
-import { anyMenuOpen, ensurePointerTracking, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, ensurePointerTracking, installImeCompositionLatch, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
 import { lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { isPointInTooltipHoverRegion } from '@moonshot-ai/app-composer/transcript';
-import { iconSvg } from '@moonshot-ai/app-client/icons';
-import { installImeCompositionLatch, isImeKeyEvent } from '@moonshot-ai/app-client/lib';
+import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { linkUrlParts } from './linkUrl';
 
 export interface LinkTooltipHost {
@@ -20,17 +19,8 @@ const TEXT_ID = 'md-link-tip-text';
 
 const STYLE_TEXT = `
 .${BUBBLE_CLASS} {
-  position: fixed;
-  z-index: var(--z-tooltip);
   max-width: var(--p-tip-max-w);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--color-text);
-  color: var(--color-bg);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
   line-height: round(calc(var(--text-xs) * 1.5), 1px);
-  overflow-wrap: anywhere;
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
@@ -426,7 +416,7 @@ export function ensureLinkTooltip(tooltipHost?: LinkTooltipHost): void {
     document.head.appendChild(style);
   }
   bubble = document.createElement('div');
-  bubble.className = BUBBLE_CLASS;
+  bubble.className = `ui-tip-surface ${BUBBLE_CLASS}`;
   bubble.id = BUBBLE_CLASS;
   bubble.setAttribute('aria-hidden', 'true');
   bubble.setAttribute('inert', '');
