@@ -82,6 +82,12 @@ describe('UI preference writes', () => {
     ]);
   });
 
+  it('adds and sets fields one by one on a list or map the server has never stored, so two first pins both survive', () => {
+    const floor = UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor;
+    expect(uiPreferenceWriteOps(PINNED, undefined, ['a'])).toEqual([{ op: 'add', key: PINNED, value: 'a' }]);
+    expect(uiPreferenceWriteOps(floor, undefined, { a: 1 })).toEqual([{ op: 'set_field', key: floor, field: 'a', value: 1 }]);
+  });
+
   it('writes the whole list when only the order changed', () => {
     expect(uiPreferenceWriteOps(PINNED, ['a', 'b'], ['b', 'a'])).toEqual([
       { op: 'set', key: PINNED, value: ['b', 'a'] },

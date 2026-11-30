@@ -94,15 +94,16 @@ export function uiPreferenceWriteOps(key: string, previous: unknown, next: unkno
   if (sameUiPreferenceValue(previous, next)) return [];
   if (next === undefined) return [{ op: 'unset', key }];
   const merge = uiPreferenceDefinition(key).merge;
+  const base = previous ?? (merge === 'set' ? [] : merge === 'map' ? {} : undefined);
   const diff =
-    merge === 'set' && Array.isArray(previous) && Array.isArray(next)
-      ? setDiffOps(key, previous, next)
-      : merge === 'map' && isPlainPreferenceObject(previous) && isPlainPreferenceObject(next)
-        ? mapDiffOps(key, previous, next)
+    merge === 'set' && Array.isArray(base) && Array.isArray(next)
+      ? setDiffOps(key, base, next)
+      : merge === 'map' && isPlainPreferenceObject(base) && isPlainPreferenceObject(next)
+        ? mapDiffOps(key, base, next)
         : undefined;
   if (diff === undefined || diff.length > MAX_DIFF_OPS) return [{ op: 'set', key, value: next }];
   if (merge !== 'set') return diff;
-  const applied: Record<string, unknown> = { [key]: previous };
+  const applied: Record<string, unknown> = { [key]: base };
   applyLocally(applied, diff);
   return sameUiPreferenceValue(applied[key], next) ? diff : [{ op: 'set', key, value: next }];
 }
