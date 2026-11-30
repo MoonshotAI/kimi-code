@@ -11,6 +11,7 @@ import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
 const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
+const mockTurns = ref<unknown[]>([]);
 const mockTrustReadPending = ref(false);
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -19,7 +20,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   useKimiWebClient: () => ({
     onboarded: ref(true),
     dangerousBypassAuth: ref(false),
-    turns: ref([]),
+    turns: mockTurns,
     pendingApprovals: ref([]),
     tasks: ref([]),
     todos: ref([]),
@@ -95,6 +96,19 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
+  default: {
+    emits: ['toggle-dock-panel'],
+    setup(_: unknown, { emit }: { emit: (event: 'toggle-dock-panel', panel: string) => void }) {
+      return () => h('div', { class: 'chat-dock' }, [
+        h('button', { class: 'dock-pill', 'data-panel': 'todos', onClick: () => emit('toggle-dock-panel', 'todos') }),
+        h('button', { class: 'dock-pill', 'data-panel': 'bash', onClick: () => emit('toggle-dock-panel', 'bash') }),
+        h('button', { class: 'dock-pill', 'data-panel': 'subagent', onClick: () => emit('toggle-dock-panel', 'subagent') }),
+      ]);
+    },
+  },
+}));
+
 import DesktopConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 
 let app: App | undefined;
@@ -105,6 +119,7 @@ beforeEach(() => {
   mockWorkspacesView.value = [];
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
+  mockTurns.value = [];
   mockTrustReadPending.value = false;
   workspacesStore().workspaces = [];
   hostsStore().byId = {};
@@ -124,7 +139,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
   return { id, host: `${id}.example.test`, status: 'ready', ...extra };
 }
 
-function mountPane(component: unknown) {
+function mountPane(component: unknown, props: Record<string, unknown> = {}) {
   const onSelectWorkspace = vi.fn();
   const onAddWorkspace = vi.fn();
   host = document.createElement('div');
@@ -135,6 +150,7 @@ function mountPane(component: unknown) {
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         onSelectWorkspace,
         onAddWorkspace,
+        ...props,
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -231,5 +247,74 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
     await nextTick();
     expect(onAddWorkspace).toHaveBeenCalledOnce();
     expect(el.querySelector('.ws-panel')).toBeNull();
+  });
+});
+
+describe('floating ConversationPane without a conversation', () => {
+  it.each(['open', 'collapsed'])('shows only the docked composer when %s, not the new session hero', async (floating) => {
+    showProjects();
+    const { el } = mountPane(DesktopConversationPane, { floating });
+    await nextTick();
+
+    expect(el.querySelector('.chat-dock')).not.toBeNull();
+    expect(el.querySelector('.ws-chip')).toBeNull();
+    expect(el.querySelector('.empty-hint')).toBeNull();
+    expect(el.querySelector('.con')?.classList.contains('transcript-hidden')).toBe(true);
+  });
+});
+
+describe('floating ConversationPane work pills', () => {
+  it.each(['todos', 'bash', 'subagent'])('asks the host to open a collapsed card when the %s panel opens', async (panel) => {
+    const onExpand = vi.fn();
+    const { el } = mountPane(DesktopConversationPane, { floating: 'collapsed', onExpand });
+    await nextTick();
+    el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
+    await nextTick();
+    expect(onExpand).toHaveBeenCalledOnce();
+    el.querySelector<HTMLButtonElement>(`.dock-pill[data-panel="${panel}"]`)!.click();
+    await nextTick();
+    expect(onExpand).toHaveBeenCalledOnce();
+  });
+
+  it('leaves an open card alone', async () => {
+    const onExpand = vi.fn();
+    const { el } = mountPane(DesktopConversationPane, { floating: 'open', onExpand });
+    await nextTick();
+    el.querySelector<HTMLButtonElement>('.dock-pill')!.click();
+    await nextTick();
+    expect(onExpand).not.toHaveBeenCalled();
+  });
+});
+
+describe('floating ConversationPane transcript scrollbar', () => {
+  it('draws an overlay thumb instead of a native scrollbar that takes width', async () => {
+    mockTurns.value = [{ id: 'turn-1' }];
+    const { el } = mountPane(DesktopConversationPane, { floating: 'open' });
+    await nextTick();
+    const pane = el.querySelector<HTMLElement>('.chat-scroll')!;
+    expect(el.querySelector('.chat-scroll-thumb')).toBeNull();
+
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 800 });
+    pane.scrollTop = 300;
+    pane.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    const thumb = el.querySelector<HTMLElement>('.chat-scroll-thumb')!;
+    expect(thumb.classList.contains('visible')).toBe(true);
+    expect(thumb.style.height).toBe('50px');
+    expect(thumb.style.top).toBe('75px');
+  });
+
+  it('keeps the docked pane on its native scrollbar', async () => {
+    mockTurns.value = [{ id: 'turn-1' }];
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+    const pane = el.querySelector<HTMLElement>('.chat-scroll')!;
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 800 });
+    pane.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(el.querySelector('.chat-scroll-thumb')).toBeNull();
   });
 });

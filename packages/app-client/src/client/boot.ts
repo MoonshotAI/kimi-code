@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, traceKeyEvent } from './deps';
+import { getKimiWebApi, sessionUrlRoutingEnabled, traceKeyEvent } from './deps';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
@@ -238,10 +238,10 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
 
       deps.bindSessionRoute();
       const sessionAdminDeepLink =
-        typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
+        typeof window !== 'undefined' && sessionUrlRoutingEnabled() && isSessionAdminLocation(routeLocation());
       if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
       const urlSessionId =
-        typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
+        typeof window !== 'undefined' && sessionUrlRoutingEnabled() ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
       if (!sessionsStore().activeSessionId && urlSessionId !== undefined) {
         const outcome = sessionsStore().sessions.some((s) => s.id === urlSessionId)

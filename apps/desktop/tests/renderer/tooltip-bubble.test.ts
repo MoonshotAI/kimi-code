@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, provide, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 import IconButton from '../../../../packages/app-ui/src/components/ui/IconButton.vue';
 import TooltipBubble from '../../../../packages/app-ui/src/components/ui/TooltipBubble.vue';
 import { IconResolverKey } from '../../../../packages/app-ui/src/iconResolver';
+import { TooltipBoundaryKey } from '../../../../packages/app-ui/src/composables/tooltipBoundary';
 
 const TEXT = '关闭右侧面板';
 const PREFERRED_WIDTH = 100;
@@ -59,8 +60,13 @@ async function hide(): Promise<void> {
   await nextTick();
 }
 
-function mountBubble(props: Record<string, unknown>): void {
-  const Root = defineComponent({ setup: () => () => h(TooltipBubble, { target, ...props }) });
+function mountBubble(props: Record<string, unknown>, boundary?: HTMLElement): void {
+  const Root = defineComponent({
+    setup: () => {
+      if (boundary) provide(TooltipBoundaryKey, ref(boundary));
+      return () => h(TooltipBubble, { target, ...props });
+    },
+  });
   app = createApp(Root);
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(IconResolverKey, (name) =>
@@ -115,6 +121,20 @@ describe('TooltipBubble positioning', () => {
     await show();
     expect(measuredWidths).toEqual([PREFERRED_WIDTH, PREFERRED_WIDTH]);
     expect(bubble().style.left).toBe('692px');
+  });
+});
+
+describe('TooltipBubble inside a boundary', () => {
+  it('stays inside the provided boundary instead of the whole viewport', async () => {
+    app?.unmount();
+    document.body.querySelectorAll('.ui-tip__bubble').forEach((el) => el.remove());
+    const card = document.createElement('div');
+    card.getBoundingClientRect = () =>
+      ({ left: 600, top: 0, width: 400, height: 300, right: 1000, bottom: 300, x: 600, y: 0 }) as DOMRect;
+    mountBubble({ text: TEXT }, card);
+    await show();
+    expect(bubble().style.left).toBe('892px');
+    expect(bubble().style.top).toBe('48px');
   });
 });
 

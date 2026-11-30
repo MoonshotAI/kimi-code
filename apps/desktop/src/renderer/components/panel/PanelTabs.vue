@@ -418,7 +418,8 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl });
+const bodyEl = ref<HTMLElement | null>(null);
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl, bodyEl });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
@@ -506,7 +507,7 @@ watch(
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
-      <div class="pt-body">
+      <div ref="bodyEl" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"

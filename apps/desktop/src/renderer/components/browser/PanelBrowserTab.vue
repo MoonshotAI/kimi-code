@@ -4,7 +4,7 @@ import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPage
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
-import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
@@ -36,6 +36,7 @@ const props = defineProps<{
 
   occluded: boolean;
 }>();
+const hostAbove = computed(() => props.occluded || anyMenuOpen.value);
 const emit = defineEmits<{
   titleChange: [title: string];
   stateChange: [state: BrowserState];
@@ -243,11 +244,11 @@ function syncVisibility(): void {
   const shown = pageShown();
   bridge.browserSetVisible(props.browserId, shown);
   const holePainted = hasBrowserSeeThrough(props.browserId);
-  if (!props.occluded) setOccluded(false);
+  if (!hostAbove.value) setOccluded(false);
   syncSeeThrough();
-  if (shown && props.occluded) {
+  if (shown && hostAbove.value) {
     if (holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true);
-    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && props.occluded) setOccluded(true); }));
+    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && hostAbove.value) setOccluded(true); }));
   }
   if (shown) void nextTick(reportBounds);
 }
@@ -414,7 +415,7 @@ async function navigateTo(url: string): Promise<void> {
 defineExpose({ focusAddress, navigateTo, reload, syncBoundsNow });
 
 watch(
-  () => [props.active, props.occluded] as const,
+  () => [props.active, hostAbove.value] as const,
   () => syncVisibility(),
   { flush: 'post' },
 );
@@ -606,6 +607,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  box-sizing: border-box;
+  padding-bottom: var(--pfc-host-h, 0px);
   background: var(--color-bg);
 }
 

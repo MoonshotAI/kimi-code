@@ -269,14 +269,14 @@ html.browser-see-through body {
 }
 
 html.browser-see-through #app {
-  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
-  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), var(--browser-cover-image, linear-gradient(#000 0 0));
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), var(--browser-cover-image, linear-gradient(#000 0 0));
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
-  -webkit-mask-position: 0 0, var(--browser-hole-x) var(--browser-hole-y);
-  mask-position: 0 0, var(--browser-hole-x) var(--browser-hole-y);
-  -webkit-mask-size: 100% 100%, var(--browser-hole-w) var(--browser-hole-h);
-  mask-size: 100% 100%, var(--browser-hole-w) var(--browser-hole-h);
+  -webkit-mask-position: 0 0, var(--browser-hole-x) var(--browser-hole-y), var(--browser-cover-x) var(--browser-cover-y);
+  mask-position: 0 0, var(--browser-hole-x) var(--browser-hole-y), var(--browser-cover-x) var(--browser-cover-y);
+  -webkit-mask-size: 100% 100%, var(--browser-hole-w) var(--browser-hole-h), var(--browser-cover-w) var(--browser-cover-h);
+  mask-size: 100% 100%, var(--browser-hole-w) var(--browser-hole-h), var(--browser-cover-w) var(--browser-cover-h);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }

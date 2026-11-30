@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #include <node_api.h>
 #include <cstring>
+#include <unordered_map>
 
 static NSInteger TextInputWindowLevel(__unsafe_unretained id self, SEL) {
   if (![self isKindOfClass:[NSView class]]) return NSNormalWindowLevel;
@@ -80,6 +81,41 @@ static napi_value ConfigurePin(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static char kNeverMainKey;
+static std::unordered_map<Class, IMP> inheritedCanBecomeMain;
+
+static BOOL CanBecomeMainWindow(__unsafe_unretained id self, SEL selector) {
+  if (objc_getAssociatedObject(self, &kNeverMainKey) != nil) return NO;
+  for (Class owner = object_getClass(self); owner != Nil; owner = class_getSuperclass(owner)) {
+    auto found = inheritedCanBecomeMain.find(owner);
+    if (found != inheritedCanBecomeMain.end()) {
+      return reinterpret_cast<BOOL (*)(id, SEL)>(found->second)(self, selector);
+    }
+  }
+  return YES;
+}
+
+static napi_value PreventMain(napi_env env, napi_callback_info info) {
+  NSWindow* window = WindowFromHandle(env, info);
+  if (window == nil) return nullptr;
+  Class owner = [window class];
+  SEL selector = @selector(canBecomeMainWindow);
+  if (inheritedCanBecomeMain.find(owner) == inheritedCanBecomeMain.end()) {
+    IMP inherited = class_getMethodImplementation(class_getSuperclass(owner), selector);
+    Method method = class_getInstanceMethod(owner, selector);
+    IMP replacement = reinterpret_cast<IMP>(CanBecomeMainWindow);
+    if (class_addMethod(owner, selector, replacement, method_getTypeEncoding(method))) {
+      inheritedCanBecomeMain[owner] = inherited;
+    } else {
+      inheritedCanBecomeMain[owner] = method_setImplementation(method, replacement);
+    }
+  }
+  objc_setAssociatedObject(window, &kNeverMainKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_value configure;
   napi_create_function(env, "configure", NAPI_AUTO_LENGTH, ConfigureOverlay, nullptr, &configure);
@@ -87,6 +123,9 @@ static napi_value Init(napi_env env, napi_value exports) {
   napi_value configurePin;
   napi_create_function(env, "configurePin", NAPI_AUTO_LENGTH, ConfigurePin, nullptr, &configurePin);
   napi_set_named_property(env, exports, "configurePin", configurePin);
+  napi_value preventMain;
+  napi_create_function(env, "preventMain", NAPI_AUTO_LENGTH, PreventMain, nullptr, &preventMain);
+  napi_set_named_property(env, exports, "preventMain", preventMain);
   return exports;
 }
 

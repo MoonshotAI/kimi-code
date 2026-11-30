@@ -403,6 +403,19 @@ describe('mode transitions from input', () => {
     expect(s.controller.state.following).toBe(false);
   });
 
+  it('shows the jump pill at a shorter distance when the host asks for one, as the floating chat card does', () => {
+    current = new LayoutSim({ rows: blockRows(12), viewport: 400, controller: { jumpShowDistance: () => 120 } });
+    const s = current;
+    scrollUserTo(s, s.maxTop - 100);
+    expect(s.controller.state.showJump).toBe(false);
+    scrollUserTo(s, s.maxTop - 150);
+    expect(s.controller.state.showJump).toBe(true);
+    scrollUserTo(s, s.maxTop - 100);
+    expect(s.controller.state.showJump).toBe(true);
+    scrollUserTo(s, s.maxTop - 60);
+    expect(s.controller.state.showJump).toBe(false);
+  });
+
   it('shows the jump pill once far from the bottom', () => {
     const s = setup();
     scrollUserTo(s, s.maxTop - 100);

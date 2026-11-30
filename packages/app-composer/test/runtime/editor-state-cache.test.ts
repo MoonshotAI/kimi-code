@@ -32,6 +32,15 @@ describe('editorStateCache', () => {
     expect(takeEditorState('s1')).toBeUndefined();
   });
 
+  it('gives back a stashed state only while its mark still matches, and drops it otherwise', () => {
+    const state = fakeState('a');
+    stashEditorState('s1', state, '0:1:1');
+    expect(takeEditorState('s1', '0:1:1')).toBe(state);
+    stashEditorState('s1', state, '0:1:1');
+    expect(takeEditorState('s1', '0:2:1')).toBeUndefined();
+    expect(takeEditorState('s1', '0:1:1')).toBeUndefined();
+  });
+
   it('re-stashing overwrites the previous state for the session', () => {
     stashEditorState('s1', fakeState('old'));
     const newer = fakeState('new');

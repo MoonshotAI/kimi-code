@@ -1,0 +1,38 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+
+function read(path: string): string {
+  return readFileSync(`${root}${path}`, 'utf8');
+}
+
+function declared(source: string): Set<string> {
+  return new Set([...source.matchAll(/(--[\w-]+)\s*:/g), ...source.matchAll(/'(--[\w-]+)'/g)].map((match) => match[1]!));
+}
+
+const globalTokens = new Set([
+  ...declared(read('packages/app-ui/src/style.css')),
+  ...declared(read('apps/desktop/src/renderer/style.css')),
+]);
+
+function undefinedTokens(path: string): string[] {
+  const source = read(path);
+  const styles = [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1]).join('\n');
+  const local = declared(source);
+  const used = new Set([...styles.matchAll(/var\((--[\w-]+)\s*\)/g)].map((match) => match[1]!));
+  return [...used].filter((token) => !globalTokens.has(token) && !local.has(token));
+}
+
+describe('floating chat style tokens', () => {
+  it.each([
+    'apps/desktop/src/renderer/App.vue',
+    'apps/desktop/src/renderer/components/browser-chat-layer/BrowserChatLayer.vue',
+    'apps/desktop/src/renderer/components/chat/FloatingChatChrome.vue',
+    'apps/desktop/src/renderer/components/chat/ConversationPane.vue',
+    'packages/app-components/src/SessionTitleMenu.vue',
+  ])('%s uses only CSS variables that are defined, so no surface silently loses its color', (path) => {
+    expect(undefinedTokens(path)).toEqual([]);
+  });
+});

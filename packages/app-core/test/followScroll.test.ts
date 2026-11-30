@@ -2,36 +2,37 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   JUMP_PILL_HIDE_DISTANCE,
   nestedScrollerTakesUpwardScroll,
+  halfViewportJumpPillDistance,
   nextJumpPillVisible,
   scrollKeyDirection,
 } from '../src/lib/followScroll';
 
 describe('nextJumpPillVisible', () => {
   it('stays hidden while the bottom is less than half a viewport away', () => {
-    expect(nextJumpPillVisible(false, 1, 800)).toBe(false);
-    expect(nextJumpPillVisible(false, 40, 800)).toBe(false);
-    expect(nextJumpPillVisible(false, 400, 800)).toBe(false);
+    expect(nextJumpPillVisible(false, 1, halfViewportJumpPillDistance(800))).toBe(false);
+    expect(nextJumpPillVisible(false, 40, halfViewportJumpPillDistance(800))).toBe(false);
+    expect(nextJumpPillVisible(false, 400, halfViewportJumpPillDistance(800))).toBe(false);
   });
 
   it('appears once the bottom is more than half a viewport away', () => {
-    expect(nextJumpPillVisible(false, 401, 800)).toBe(true);
-    expect(nextJumpPillVisible(true, 2000, 800)).toBe(true);
+    expect(nextJumpPillVisible(false, 401, halfViewportJumpPillDistance(800))).toBe(true);
+    expect(nextJumpPillVisible(true, 2000, halfViewportJumpPillDistance(800))).toBe(true);
   });
 
   it('keeps its state between the hide distance and half a viewport', () => {
-    expect(nextJumpPillVisible(true, 200, 800)).toBe(true);
-    expect(nextJumpPillVisible(false, 200, 800)).toBe(false);
+    expect(nextJumpPillVisible(true, 200, halfViewportJumpPillDistance(800))).toBe(true);
+    expect(nextJumpPillVisible(false, 200, halfViewportJumpPillDistance(800))).toBe(false);
   });
 
   it('hides within the hide distance of the bottom', () => {
     expect(JUMP_PILL_HIDE_DISTANCE).toBe(80);
-    expect(nextJumpPillVisible(true, 80, 800)).toBe(false);
-    expect(nextJumpPillVisible(true, 0, 800)).toBe(false);
+    expect(nextJumpPillVisible(true, 80, halfViewportJumpPillDistance(800))).toBe(false);
+    expect(nextJumpPillVisible(true, 0, halfViewportJumpPillDistance(800))).toBe(false);
   });
 
   it('uses half the viewport even when the viewport is short', () => {
-    expect(nextJumpPillVisible(false, 61, 120)).toBe(true);
-    expect(nextJumpPillVisible(true, 50, 120)).toBe(false);
+    expect(nextJumpPillVisible(false, 61, halfViewportJumpPillDistance(120))).toBe(true);
+    expect(nextJumpPillVisible(true, 50, halfViewportJumpPillDistance(120))).toBe(false);
   });
 });
 

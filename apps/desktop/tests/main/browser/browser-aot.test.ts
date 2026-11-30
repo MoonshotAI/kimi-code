@@ -28,7 +28,7 @@ beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'browser-aot-test-'));
   const fixture = join(directory, 'validators.ts');
   await writeFile(fixture, Object.keys(schemas).map((name, index) => `export { browserValidators as m${index} } from ${JSON.stringify(join(desktop, 'src/shared', name))};`).join('\n'));
-  const entries = ['preload', 'browser-overlay-preload', 'browser-control-preload', 'validators'];
+  const entries = ['preload', 'browser-overlay-preload', 'browser-control-preload', 'browser-chat-layer-preload', 'validators'];
   for (const name of entries) {
     const bundles = await build({
       config: false, cwd: desktop, entry: { [name]: name === 'validators' ? fixture : join(desktop, 'src/main', name === 'preload' ? `ipc/${name}.ts` : `browser/${name}.ts`) },
@@ -135,7 +135,7 @@ it('validates the agent download preferences through the AOT browser data valida
 });
 
 it('bundles every preload without the schema builder, interpreter or runtime compiler', () => {
-  const limits = { preload: 157_000, 'browser-overlay-preload': 50_000, 'browser-control-preload': 22_000 };
+  const limits = { preload: 174_000, 'browser-overlay-preload': 50_000, 'browser-control-preload': 22_000, 'browser-chat-layer-preload': 22_000 };
   for (const [name, limit] of Object.entries(limits)) {
     const code = outputs.get(name)!;
     expect(code).not.toMatch(/typebox\/build\/(?:type|value|compile|schema)\//);

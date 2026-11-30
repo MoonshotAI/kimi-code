@@ -7,6 +7,7 @@ import {
   withRcQuery,
   type SessionUrlMode,
 } from '@moonshot-ai/app-core/lib';
+import { sessionUrlRoutingEnabled } from './deps';
 import type { ExtendedState } from './types';
 
 export function routeLocation(): Pick<Location, 'pathname'> {
@@ -24,7 +25,7 @@ export interface SessionRouteDeps {
 
 export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDeps) {
   function writeUrl(target: string, mode: SessionUrlMode): void {
-    if (mode === 'none') return;
+    if (mode === 'none' || !sessionUrlRoutingEnabled()) return;
     if (typeof window === 'undefined' || !window.history) return;
     if (routeLocation().pathname === target) return;
     const carried = withRcQuery(target, window.location.search);
@@ -85,7 +86,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   let sessionRouteBound = false;
   function bindSessionRoute(): void {
-    if (sessionRouteBound || typeof window === 'undefined') return;
+    if (sessionRouteBound || typeof window === 'undefined' || !sessionUrlRoutingEnabled()) return;
     sessionRouteBound = true;
     window.addEventListener('popstate', onSessionRoutePopState);
   }

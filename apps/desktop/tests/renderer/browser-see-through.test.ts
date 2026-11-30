@@ -2,6 +2,9 @@ import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } fr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
+import { roundedCoverPath, setBrowserSeeThroughCover } from '../../src/renderer/lib/browserSeeThrough';
+import { cornerCurvature } from '../../src/renderer/composables/browserSeeThroughCover';
+import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
 
 const native = vi.hoisted(() => ({ bridge: null as unknown }));
 
@@ -22,6 +25,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', async () => {
 vi.mock('../../src/renderer/lib/nativeBrowser', () => ({ getNativeBrowserBridge: () => native.bridge }));
 
 import PanelBrowserTab from '../../src/renderer/components/browser/PanelBrowserTab.vue';
+import panelBrowserTabSource from '../../src/renderer/components/browser/PanelBrowserTab.vue?raw';
 
 const renderer = createRenderer<object, object>({
   patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
@@ -92,7 +96,11 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
 }
 
 function hole(): Record<string, string> {
-  return Object.fromEntries(root.properties);
+  return Object.fromEntries([...root.properties].filter(([name]) => name.startsWith('--browser-hole-')));
+}
+
+function cover(): Record<string, string> {
+  return Object.fromEntries([...root.properties].filter(([name]) => name.startsWith('--browser-cover-')));
 }
 
 const VIEWPORT_HOLE = { '--browser-hole-x': '320px', '--browser-hole-y': '48px', '--browser-hole-w': '640px', '--browser-hole-h': '480px' };
@@ -113,6 +121,23 @@ it('keeps the hole over a shown page so the app renderer can rise above it at on
   app.unmount();
   expect(root.classes.has('browser-see-through')).toBe(false);
   expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+});
+
+it('rises above the page while a host menu is open so the menu is not cut off by the page', async () => {
+  const { app, props, bridge, holeAtRaise, release } = mountTab();
+  await settle();
+  const closeMenu = registerExternalMenuSurface();
+  await nextTick();
+  expect(bridge.browserSetOccluded).toHaveBeenCalledExactlyOnceWith('browser-1', true);
+  expect(holeAtRaise).toEqual([VIEWPORT_HOLE]);
+  expect(props.occluded).toBe(false);
+  closeMenu();
+  await nextTick();
+  expect(bridge.browserSetOccluded).toHaveBeenLastCalledWith('browser-1', false);
+  release();
+  await settle();
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+  app.unmount();
 });
 
 it('waits two frames before rising when the hole is punched together with the dialog', async () => {
@@ -320,4 +345,64 @@ it('waits for the native page to become renderable before punching the hole', as
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
   app.unmount();
+});
+
+it('paints the floating chat back over the hole while it covers the browser', async () => {
+  const { app } = mountTab();
+  await settle();
+  expect(cover()).toEqual({ '--browser-cover-x': '0px', '--browser-cover-y': '0px', '--browser-cover-w': '0px', '--browser-cover-h': '0px' });
+  setBrowserSeeThroughCover({ x: 699, y: 113.5, width: 420, height: 560 });
+  expect(cover()).toEqual({ '--browser-cover-x': '699px', '--browser-cover-y': '113.5px', '--browser-cover-w': '420px', '--browser-cover-h': '560px' });
+  expect(hole()).toEqual(VIEWPORT_HOLE);
+  setBrowserSeeThroughCover(null);
+  expect(cover()['--browser-cover-w']).toBe('0px');
+  app.unmount();
+  expect(root.properties.size).toBe(0);
+});
+
+it('paints a rounded floating chat back with its rounded shape, so the corners show the page', async () => {
+  const { app } = mountTab();
+  await settle();
+  setBrowserSeeThroughCover({ x: 699, y: 113.5, width: 420, height: 560, radius: 32, curvature: 1.5 });
+  const image = root.properties.get('--browser-cover-image') ?? '';
+  expect(image.startsWith('url("data:image/svg+xml,')).toBe(true);
+  expect(decodeURIComponent(image)).toContain(roundedCoverPath(420, 560, 32, 1.5));
+  setBrowserSeeThroughCover({ x: 699, y: 113.5, width: 420, height: 560 });
+  expect(root.properties.has('--browser-cover-image')).toBe(false);
+  setBrowserSeeThroughCover({ x: 699, y: 113.5, width: 420, height: 560, radius: 32 });
+  app.unmount();
+  expect(root.properties.size).toBe(0);
+});
+
+it('traces each corner of the cover along the card corner curve', () => {
+  const points = (path: string) => path.slice(1, -1).split('L').map((pair) => pair.split(' ').map(Number) as [number, number]);
+  const round = points(roundedCoverPath(100, 80, 20, 1));
+  expect(round[0]).toEqual([80, 0]);
+  expect(round.at(-1)).toEqual([20, 0]);
+  for (const [x, y] of round) {
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x).toBeLessThanOrEqual(100);
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(y).toBeLessThanOrEqual(80);
+  }
+  const middle = (path: string) => points(path)[6]!;
+  const [roundX, roundY] = middle(roundedCoverPath(100, 80, 20, 1));
+  expect(Math.hypot(roundX - 80, roundY - 20)).toBeCloseTo(20, 1);
+  const [squircleX] = middle(roundedCoverPath(100, 80, 20, 2));
+  expect(squircleX).toBeGreaterThan(roundX);
+  expect(points(roundedCoverPath(100, 30, 40))[0]).toEqual([85, 0]);
+});
+
+it('reads the card corner shape as a superellipse curvature', () => {
+  expect(cornerCurvature('superellipse(1.5)')).toBe(1.5);
+  expect(cornerCurvature('squircle')).toBe(2);
+  expect(cornerCurvature('round')).toBe(1);
+  expect(cornerCurvature('')).toBe(1);
+  expect(cornerCurvature('superellipse(-1)')).toBe(1);
+});
+
+it('keeps the native page clear of the expanded panel composer', () => {
+  const shellRule = /\.panel-browser \{[^}]*\}/.exec(panelBrowserTabSource)?.[0] ?? '';
+  expect(shellRule).toContain('padding-bottom: var(--pfc-host-h, 0px);');
+  expect(shellRule).toContain('box-sizing: border-box;');
 });

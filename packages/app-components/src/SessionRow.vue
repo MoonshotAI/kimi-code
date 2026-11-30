@@ -4,9 +4,11 @@ import { useI18n } from 'vue-i18n';
 import './lib/anchored-menu.css';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { copyTextToClipboard, sessionLink, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, Menu, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { applySessionEmoji, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
+import SessionActionsMenu from './SessionActionsMenu.vue';
+import type { SessionMenuAction, SessionMenuCopyTarget } from './sessionMenu';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { configStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
@@ -384,10 +386,9 @@ function positionMenuAtCursor(e: MouseEvent): void {
 }
 
 const sessionLinkCopyable = sessionLinksSupported();
-type CopyTarget = 'id' | 'link';
-const copied = ref<CopyTarget | null>(null);
-const copyFailed = ref<CopyTarget | null>(null);
-async function copyFromMenu(target: CopyTarget): Promise<void> {
+const copied = ref<SessionMenuCopyTarget | null>(null);
+const copyFailed = ref<SessionMenuCopyTarget | null>(null);
+async function copyFromMenu(target: SessionMenuCopyTarget): Promise<void> {
   const ok = await copyTextToClipboard(target === 'id' ? props.session.id : sessionLink(props.session.id));
   copied.value = ok ? target : null;
   copyFailed.value = ok ? null : target;
@@ -396,11 +397,6 @@ async function copyFromMenu(target: CopyTarget): Promise<void> {
     copyFailed.value = null;
     closeMenu();
   }, 1500);
-}
-
-function copyLabel(target: CopyTarget, idleLabel: string): string {
-  if (copyFailed.value === target) return t('sidebar.copyFailed');
-  return copied.value === target ? t('sidebar.copied') : idleLabel;
 }
 
 function forkRow(): void {
@@ -442,6 +438,23 @@ function startRestore(): void {
 function startDelete(): void {
   closeMenu();
   emit('delete', props.session.id);
+}
+
+function onMenuAction(action: SessionMenuAction, event: MouseEvent): void {
+  switch (action) {
+    case 'emoji': openPickerFromMenu(event); return;
+    case 'unread': toggleUnreadRow(); return;
+    case 'fork': forkRow(); return;
+    case 'reload': reloadRow(); return;
+    case 'pin': togglePinRow(); return;
+    case 'restore': startRestore(); return;
+    case 'archive': startArchive(); return;
+    case 'rename': void startRename(); return;
+    case 'copyId': void copyFromMenu('id'); return;
+    case 'copyLink': void copyFromMenu('link'); return;
+    case 'export': exportRow(); return;
+    case 'delete': startDelete(); return;
+  }
 }
 
 defineExpose({ closeMenu });
@@ -631,56 +644,15 @@ function openPullRequest(): void {
     <Teleport to="body">
       <Transition name="ui-menu-pop">
         <Menu ref="menuRef" v-if="menuOpen" class="menu ui-menu-floating" :style="menuStyle" @click.stop>
-        <MenuItem @click="openPickerFromMenu">
-          <Icon name="emoji" size="sm" />
-          {{ t('sidebar.setEmoji') }}
-        </MenuItem>
-        <MenuItem @click="toggleUnreadRow">
-          <Icon name="mail" size="sm" />
-          {{ t(unread ? 'sidebar.markRead' : 'sidebar.markUnread') }}
-        </MenuItem>
-        <MenuItem @click="forkRow">
-          <Icon name="git-fork" size="sm" />
-          {{ t('sidebar.fork') }}
-        </MenuItem>
-        <MenuItem v-if="stateTag !== 'done'" @click="reloadRow">
-          <Icon name="refresh" size="sm" />
-          {{ t('sidebar.reload') }}
-        </MenuItem>
-        <MenuItem v-if="stateTag !== 'done'" @click="togglePinRow">
-          <Icon :name="session.pinned ? 'unpin' : 'pin'" size="sm" />
-          {{ session.pinned ? t('sidebar.unpin') : t('sidebar.pin') }}
-        </MenuItem>
-        <MenuItem v-if="stateTag === 'done'" @click="startRestore">
-          <Icon name="undo" size="sm" />
-          {{ t('sidebar.reopen') }}
-        </MenuItem>
-        <MenuItem v-else @click="startArchive">
-          <Icon :name="sidebarTabs ? 'state-done' : 'archive'" size="sm" />
-          {{ sidebarTabs ? t('sidebar.markDone') : t('sidebar.archive') }}
-        </MenuItem>
-        <MenuItem @click="startRename">
-          <Icon name="pencil" size="sm" />
-          {{ t('sidebar.rename') }}
-        </MenuItem>
-        <MenuItem separator />
-        <MenuItem :danger="copyFailed === 'id'" @click="copyFromMenu('id')">
-          <Icon name="copy" size="sm" />
-          {{ copyLabel('id', t('sidebar.copySessionId')) }}
-        </MenuItem>
-        <MenuItem v-if="sessionLinkCopyable" :danger="copyFailed === 'link'" @click="copyFromMenu('link')">
-          <Icon name="link" size="sm" />
-          {{ copyLabel('link', t('sidebar.copySessionLink')) }}
-        </MenuItem>
-        <MenuItem @click="exportRow">
-          <Icon name="download" size="sm" />
-          {{ t('sidebar.export') }}
-        </MenuItem>
-        <MenuItem separator />
-        <MenuItem danger @click="startDelete">
-          <Icon name="trash" size="sm" />
-          {{ t('sidebar.delete') }}
-        </MenuItem>
+        <SessionActionsMenu
+          :pinned="session.pinned === true"
+          :unread="unread"
+          :state-tag="stateTag"
+          :copied="copied"
+          :copy-failed="copyFailed"
+          :link-copyable="sessionLinkCopyable"
+          @action="onMenuAction"
+        />
         </Menu>
       </Transition>
     </Teleport>

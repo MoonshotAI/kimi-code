@@ -17,14 +17,14 @@ import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
-import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
+import { keepScrollWhileHidden, toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
 import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, TooltipBoundaryKey, useImeComposition, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -32,6 +32,7 @@ import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShor
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { closestRegion, isEditableTarget, isSelectAllKeyEvent, selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { isFindKeyEvent } from '@moonshot-ai/app-core/lib';
+import { halfViewportJumpPillDistance, JUMP_PILL_HIDE_DISTANCE } from '@moonshot-ai/app-core/lib';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -74,6 +75,7 @@ const props = defineProps<{
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  floating?: 'open' | 'collapsed';
 }>();
 
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
@@ -99,6 +101,7 @@ const emit = defineEmits<{
   openTab: [type: PanelLauncherType];
   showTabs: [];
   togglePin: [id: string];
+  expand: [];
 }>();
 
 const screenshotSupported = (
@@ -175,6 +178,7 @@ const showTrustDialog = computed(
 );
 
 const conversationRootRef = ref<HTMLElement | null>(null);
+provide(TooltipBoundaryKey, computed(() => (props.floating === undefined ? null : conversationRootRef.value)));
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
   !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
@@ -437,6 +441,10 @@ function closeDockPanel(): void {
   dockPanel.value = null;
 }
 
+watch(dockPanel, (panel) => {
+  if (panel !== null && props.floating === 'collapsed') emit('expand');
+});
+
 function focusGoal(): void {
   if (goal.value && !pendingQuestion.value) dockPanel.value = 'goal';
 }
@@ -474,7 +482,9 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
 
 const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
 const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
+const sessionInfoPanelVisible = computed(
+  () => sessionInfoVisible.value && !wideTableActive.value && props.floating === undefined,
+);
 
 function syncWideTableToc(): void {
   syncWideTable(panesRef.value);
@@ -532,6 +542,7 @@ watch(
     if (empty && transcriptSearchOpen.value) closeTranscriptSearch();
   },
 );
+const FLOATING_JUMP_PILL_SHOW_DISTANCE = JUMP_PILL_HIDE_DISTANCE + 40;
 const {
   panesRef,
   dockRef,
@@ -552,12 +563,16 @@ const {
   onTranscriptKeyDown,
   scrollToBottom,
   scrollToTurn,
+  scrollSnapshot,
+  restoreScroll,
   revealTranscriptRange,
   followAfterUserAction,
   handleLoadOlderMessages,
 } = useTranscriptScrollBinding({
   sessionId: () => props.sessionId,
   mobile: () => props.mobile,
+  dockOverlaysContent: () => props.floating === undefined,
+  jumpShowDistance: (viewportHeight) => (props.floating === undefined ? halfViewportJumpPillDistance(viewportHeight) : FLOATING_JUMP_PILL_SHOW_DISTANCE),
   turns,
   hasMoreMessages,
   loadingMore,
@@ -567,6 +582,20 @@ const {
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
+const floatingScrollbar = useOverlayScrollbar(panesRef);
+function onChatPaneScroll(): void {
+  onPanesScroll();
+  if (props.floating === undefined) return;
+  floatingScrollbar.update();
+  floatingScrollbar.markScrolling();
+}
+watch([panesRef, () => props.floating !== undefined], ([pane, floating], _previous, onCleanup) => {
+  if (!pane || !floating || typeof ResizeObserver !== 'function') return;
+  const observer = new ResizeObserver(() => floatingScrollbar.update());
+  observer.observe(pane);
+  for (const child of pane.children) observer.observe(child);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
@@ -835,16 +864,22 @@ function notifyUndone(): void {
 }
 
 const showEmptyToggles = computed(
-  () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
+  () => !props.mobile && props.floating === undefined && turns.value.length === 0 && !sessionLoading.value,
 );
+const conversationEmpty = computed(() => turns.value.length === 0 && !sessionLoading.value);
+const transcriptHidden = computed(
+  () => props.floating === 'collapsed' || (props.floating !== undefined && conversationEmpty.value),
+);
+const keptScroll = keepScrollWhileHidden(transcriptHidden, { snapshot: scrollSnapshot, restore: restoreScroll });
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ scrollSnapshot: keptScroll.snapshot, restoreScroll: keptScroll.restore, loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section ref="conversationRootRef" class="con" :class="{ mobile, floating: floating !== undefined, 'transcript-hidden': transcriptHidden }">
+    <slot v-if="floating !== undefined" name="floating" />
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoPanelVisible"
       :session-info-disabled="wideTableActive"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
@@ -860,6 +895,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     <ViewToggles v-if="showEmptyToggles" class="empty-toggles" />
 
     <ConversationToc
+      v-if="floating === undefined"
       :items="conversationTocItems"
       :session-id="sessionId"
       :active-turn-id="activeTurnId"
@@ -873,20 +909,23 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     <div class="chat-layout">
       <div class="chat-main">
       <div
+        v-show="!transcriptHidden"
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
           'is-following': following,
           scrolling: panesScrolling,
         }"
-        @scroll.passive="onPanesScroll"
+        @scroll.passive="onChatPaneScroll"
         @wheel.passive="onPanesWheel"
         @pointerdown.passive="onPanesPointerDown"
         @touchstart.passive="onPanesTouchStart"
         @touchmove.passive="onPanesTouchMove"
+        @mouseenter="floatingScrollbar.onListMouseEnter"
+        @mouseleave="floatingScrollbar.onListMouseLeave"
       >
-        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <template v-if="turns.length === 0 && !sessionLoading">
+        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="floating === undefined ? contentWrapStyle : undefined">
+          <template v-if="conversationEmpty && floating === undefined">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1053,11 +1092,21 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
           </template>
         </div>
       </div>
+      <div
+        v-if="floating !== undefined && !transcriptHidden && floatingScrollbar.thumb.value"
+        class="ui-overlay-thumb chat-scroll-thumb"
+        :class="{ visible: floatingScrollbar.thumbVisible.value }"
+        :style="{ top: `${floatingScrollbar.thumb.value.top}px`, height: `${floatingScrollbar.thumb.value.height}px` }"
+        aria-hidden="true"
+        @pointerdown="floatingScrollbar.onThumbPointerDown"
+        @mouseenter="floatingScrollbar.onThumbMouseEnter"
+        @mouseleave="floatingScrollbar.onThumbMouseLeave"
+      />
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!conversationEmpty || floating !== undefined"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
-        :style="chatDockStyle"
+        :style="floating === undefined ? chatDockStyle : undefined"
         :session-plans="sessionPlans"
         :dock-panel="dockPanel"
         :bash-tasks="bashTasks"
@@ -1096,7 +1145,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         </template>
       </ChatDock>
       <JumpToBottomPill
-        :show="showPill && turns.length > 0"
+        :show="showPill && turns.length > 0 && !transcriptHidden"
         :style="{ bottom: `${dockHeight + 12}px` }"
         :label="t('conversation.newMessages')"
         :aria-label="t('conversation.jumpToLatestAria')"
@@ -1211,6 +1260,103 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   height: 100%;
   min-height: 0;
   position: relative;
+}
+.con.floating {
+  position: fixed;
+  z-index: var(--z-sticky);
+  box-sizing: border-box;
+  --bg: var(--color-composer-bg);
+  --color-bg: var(--color-composer-bg);
+  background: var(--color-composer-bg);
+  border: 1px solid var(--color-composer-line);
+  border-radius: var(--radius-composer);
+  corner-shape: var(--corner-shape-composer);
+  box-shadow: var(--shadow-lg);
+  height: auto;
+}
+.con.floating .chat-layout {
+  flex: 1;
+  height: auto;
+}
+.con.floating.transcript-hidden .chat-layout {
+  flex: none;
+}
+.con.floating .chat-scroll::before,
+.con.floating .chat-scroll::after {
+  --edge: 16px;
+  content: "";
+  flex: none;
+  position: sticky;
+  z-index: 1;
+  height: var(--edge);
+  pointer-events: none;
+  opacity: 0;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(nearest block);
+}
+.con.floating .chat-scroll::before {
+  top: 0;
+  margin-bottom: calc(-1 * var(--edge));
+  background: linear-gradient(to bottom, var(--color-chat-scroll-edge), transparent);
+  animation-name: chat-scroll-edge-in;
+  animation-range: 0 var(--edge);
+}
+.con.floating .chat-scroll::after {
+  bottom: 0;
+  margin-top: calc(-1 * var(--edge));
+  background: linear-gradient(to top, var(--color-chat-scroll-edge), transparent);
+  animation-name: chat-scroll-edge-out;
+  animation-range: calc(100% - var(--edge)) 100%;
+}
+@keyframes chat-scroll-edge-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes chat-scroll-edge-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.con.floating .panes {
+  --overlay-scrollbar-track-inset: var(--space-1);
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.con.floating .panes::-webkit-scrollbar {
+  display: none;
+}
+.chat-scroll-thumb {
+  --ui-overlay-thumb-bg: var(--color-chat-scrollbar);
+  --ui-overlay-thumb-hover-bg: var(--color-chat-scrollbar-hover);
+  --ui-overlay-thumb-reach-right: calc(-1 * var(--space-05));
+  right: var(--space-05);
+}
+.con.floating {
+  --color-chat-scroll-edge: light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 60%));
+}
+.con.floating :deep(.chat-dock) {
+  position: relative;
+  inset: auto;
+  max-width: none;
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+.con.floating :deep(.chat-dock)::before {
+  display: none;
+}
+.con.floating .content-wrap {
+  padding-bottom: var(--space-4);
+}
+.con.floating :deep(.composer) {
+  padding: 0;
+}
+.con.floating :deep(.composer-card) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.con.floating :deep(.composer-card)::after {
+  display: none;
 }
 .chat-main {
   flex: 1;

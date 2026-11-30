@@ -312,7 +312,6 @@
     "packages/app-components/src/chat/dock/PlanPanel.vue": 1
   },
   "import/no-named-as-default": {
-    "apps/desktop/src/renderer/main.ts": 1,
     "packages/kap-server/test/wsBearerProtocol.test.ts": 1
   },
   "import/no-named-as-default-member": {
@@ -658,9 +657,6 @@
   "typescript/no-unsafe-argument": {
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
     "apps/desktop/src/renderer/api/config.ts": 2,
-    "apps/desktop/src/renderer/browser-control.ts": 1,
-    "apps/desktop/src/renderer/browser-overlay.ts": 1,
-    "apps/desktop/src/renderer/main.ts": 3,
     "apps/desktop/src/renderer/pin/main.ts": 1,
     "apps/desktop/src/renderer/screenshot/main.ts": 1,
     "apps/desktop/src/shared/terminal-activity.ts": 1,
