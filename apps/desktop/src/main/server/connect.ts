@@ -34,15 +34,6 @@ type ConnectFailurePhase = NonNullable<StartupConnectResultEvent['failure_phase'
 
 let connectQueue: Promise<void> = Promise.resolve();
 
-export function resetConnectStateForTests(): void {
-  serverHandle = null;
-  serverInitialization = null;
-  serverCloseRequested = false;
-  serverClosePromise = null;
-  consecutiveConnectFailures = 0;
-  connectQueue = Promise.resolve();
-}
-
 export function rendererDistRoot(): string {
   return app.isPackaged
     ? join(process.resourcesPath, 'desktop-dist')

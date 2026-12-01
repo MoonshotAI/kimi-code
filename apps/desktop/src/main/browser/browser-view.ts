@@ -1134,10 +1134,6 @@ function pruneLocalLinkGrants(now: number): void {
   }
 }
 
-export function localLinkGrantCount(): number {
-  return localLinkGrants.size;
-}
-
 export function takeLocalLinkGrant(url: string): boolean {
   const now = Date.now();
   const live = (localLinkGrants.get(url) ?? []).filter(expiry => expiry >= now);

@@ -16,7 +16,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { ISuperAgentService } from '#/features/superAgent/execution/superAgentService';
 import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
-import { _setSuperAgentFeatureAssembledForTests } from '#/features/superAgent/mode/superAgentModeAssembled';
+import { markSuperAgentFeatureAssembled, withdrawSuperAgentFeatureAssembled } from '#/features/superAgent/mode/superAgentModeAssembled';
 import { AgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentModeService';
 import {
   SUPERAGENT_MODE_ALLOWED_TOOLS,
@@ -36,6 +36,7 @@ describe('AgentSuperAgentModeService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let flagOn: boolean;
+  let flags: IFlagService;
   let assembled: boolean;
   let startError: Error | undefined;
   let inactiveTools: string[];
@@ -75,7 +76,6 @@ describe('AgentSuperAgentModeService', () => {
     allowed = [];
     sessionAllowed = [];
     restoreHooks = [];
-    _setSuperAgentFeatureAssembledForTests(true);
 
     ix.stub(IEventDispatcher, {
       dispatch: (event: { readonly type: string }) => {
@@ -149,9 +149,11 @@ describe('AgentSuperAgentModeService', () => {
       },
     } as unknown as IAgentScopeContext);
     ix.stub(ISessionContext, { sessionId: 'session-1' } as unknown as ISessionContext);
-    ix.stub(IFlagService, {
+    flags = {
       enabled: (id: string) => flagOn && id === 'superagent',
-    } as unknown as IFlagService);
+    } as unknown as IFlagService;
+    ix.stub(IFlagService, flags);
+    markSuperAgentFeatureAssembled(flags);
     ix.stub(ISuperAgentService, {
       ensureStarted: () => (startError === undefined ? Promise.resolve() : Promise.reject(startError)),
     } as unknown as ISuperAgentService);
@@ -200,7 +202,7 @@ describe('AgentSuperAgentModeService', () => {
   });
 
   afterEach(() => {
-    _setSuperAgentFeatureAssembledForTests(undefined);
+    withdrawSuperAgentFeatureAssembled(flags);
     disposables.dispose();
   });
 
@@ -221,9 +223,9 @@ describe('AgentSuperAgentModeService', () => {
     expect(await mode.enter()).toEqual({ entered: false, reason: 'experiment-off' });
     flagOn = true;
 
-    _setSuperAgentFeatureAssembledForTests(false);
+    withdrawSuperAgentFeatureAssembled(flags);
     expect(await mode.enter()).toEqual({ entered: false, reason: 'feature-not-assembled' });
-    _setSuperAgentFeatureAssembledForTests(true);
+    markSuperAgentFeatureAssembled(flags);
 
     inactiveTools = [...SUPERAGENT_MODE_TOOL_NAMES];
     expect(await mode.enter()).toEqual({ entered: false, reason: 'tools-disabled' });
@@ -317,7 +319,7 @@ describe('AgentSuperAgentModeService', () => {
     stateValues.set('superagentMode', true);
     sessionAllowed = [...SUPERAGENT_MODE_ALLOWED_TOOLS];
     assembled = false;
-    _setSuperAgentFeatureAssembledForTests(false);
+    withdrawSuperAgentFeatureAssembled(flags);
 
     await runRestoreHooks();
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { MainWindow } from '../../../src/main/window/main-window';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -127,14 +127,10 @@ async function importConnect(): Promise<typeof import('../../../src/main/server/
   return import('../../../src/main/server/connect');
 }
 
-let connectModule: Awaited<ReturnType<typeof importConnect>>;
-
-beforeAll(async () => {
-  connectModule = await importConnect();
-}, 30_000);
-
 beforeEach(() => {
-  connectModule.resetConnectStateForTests();
+  // Each test imports connect itself; clearing the registry first hands it a
+  // fresh module, so the suite needs no test-only reset export.
+  vi.resetModules();
   vi.clearAllMocks();
   mocks.isPackaged.mockReturnValue(true);
   mocks.stat.mockReset();

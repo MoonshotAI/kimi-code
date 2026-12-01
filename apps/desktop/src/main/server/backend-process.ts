@@ -156,12 +156,16 @@ export async function startDesktopBackendProcess(
     if (exited || child.pid === undefined) return;
     try {
       child.kill('SIGTERM');
-    } catch {}
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] SIGTERM failed: ${String(error)}`);
+    }
     await waitOrTimeout(EXIT_TIMEOUT_MS);
     if (exited) return;
     try {
       child.kill('SIGKILL');
-    } catch {}
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] SIGKILL failed: ${String(error)}`);
+    }
     await waitOrTimeout(EXIT_TIMEOUT_MS);
   };
 

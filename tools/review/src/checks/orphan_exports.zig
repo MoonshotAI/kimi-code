@@ -5,6 +5,7 @@ const check = @import("../check.zig");
 const fsutil = @import("../fsutil.zig");
 const lexer = @import("../lexer.zig");
 const paths = @import("../paths.zig");
+const report = @import("../report.zig");
 const ts_scan = @import("../ts_scan.zig");
 const walk = @import("../walk.zig");
 
@@ -49,7 +50,7 @@ pub fn run(ctx: *check.Context) !void {
     for (files) |rel| {
         if (!isTypeScriptSource(rel)) continue;
 
-        const text = fsutil.readFileAllocOrNull(ctx.alloc, ctx.io, ctx.root_dir, rel) orelse continue;
+        const text = fsutil.readSourceAllocOrNull(ctx.alloc, ctx.io, ctx.root_dir, rel) orelse continue;
         defer ctx.alloc.free(text);
 
         const lexed = lexer.lex(ctx.alloc, text) catch continue;
@@ -107,18 +108,28 @@ pub fn run(ctx: *check.Context) !void {
     var baseline = try check.Baseline.load(ctx.alloc, ctx.io, ctx.root_dir, BASELINE_PATH);
     defer baseline.deinit();
 
-    for (exports.items) |e| {
-        // Only callable exports can be judged this way: a type or a constant
-        // is used by being named, and naming it is already counted.
-        if (!e.callable) continue;
+    try reportOrphans(ctx, exports.items, &prod, &test_refs, &baseline);
+    try baseline.reportStale(ctx, "orphan-exports", BASELINE_PATH);
+}
+
+/// Add a finding for every orphan the ledger does not cover.
+///
+/// An entry is marked used only when it suppresses a finding here. Looking a
+/// name up before deciding orphanhood marked every entry whose symbol is still
+/// exported as used, so an entry that had stopped suppressing anything —
+/// because production code started calling the symbol, or because the export
+/// became a constant — was never reported stale and the ledger could rot
+/// silently.
+fn reportOrphans(
+    ctx: *check.Context,
+    exports: []const ExportRec,
+    prod: *const std.StringHashMap(u32),
+    test_refs: *const std.StringHashMap(u32),
+    baseline: *check.Baseline,
+) !void {
+    for (exports) |e| {
+        if (!isOrphan(e, prod, test_refs)) continue;
         if (baseline.get(e.name) != null) continue;
-        // Production code outside the defining file must not mention it...
-        const prod_total = prod.get(e.name) orelse 0;
-        if (prod_total -| e.own_total > 0) continue;
-        // ...nor may the defining file itself call it...
-        if (e.own_total -| e.own_decls > 0) continue;
-        // ...while a test must, or it is simply unreferenced everywhere.
-        if ((test_refs.get(e.name) orelse 0) == 0) continue;
 
         try ctx.report.add(.{
             .check = "orphan-exports",
@@ -137,8 +148,24 @@ pub fn run(ctx: *check.Context) !void {
             ),
         });
     }
+}
 
-    try baseline.reportStale(ctx, "orphan-exports", BASELINE_PATH);
+/// A callable export that no production code reaches while a test does.
+fn isOrphan(
+    e: ExportRec,
+    prod: *const std.StringHashMap(u32),
+    test_refs: *const std.StringHashMap(u32),
+) bool {
+    // Only callable exports can be judged this way: a type or a constant is
+    // used by being named, and naming it is already counted.
+    if (!e.callable) return false;
+    // Production code outside the defining file must not mention it...
+    const prod_total = prod.get(e.name) orelse 0;
+    if (prod_total -| e.own_total > 0) return false;
+    // ...nor may the defining file itself call it...
+    if (e.own_total -| e.own_decls > 0) return false;
+    // ...while a test must, or it is simply unreferenced everywhere.
+    return (test_refs.get(e.name) orelse 0) > 0;
 }
 
 fn freeMap(alloc: std.mem.Allocator, map: *std.StringHashMap(u32)) void {
@@ -211,5 +238,111 @@ test "countIdentifiers counts every mention, not just calls" {
 
     // declaration + call + bare reference + re-export
     try testing.expectEqual(@as(u32, 4), map.get("declared").?);
+}
+
+fn exportRec(name: []const u8, callable: bool, own_total: u32, own_decls: u32) ExportRec {
+    return .{
+        .name = name,
+        .file = "packages/x/src/thing.ts",
+        .kind = if (callable) "function" else "const",
+        .line = 1,
+        .callable = callable,
+        .own_total = own_total,
+        .own_decls = own_decls,
+    };
+}
+
+fn refMap(alloc: std.mem.Allocator, entries: []const [2][]const u8) std.StringHashMap(u32) {
+    var map: std.StringHashMap(u32) = .init(alloc);
+    for (entries) |entry| {
+        const gop = map.getOrPut(entry[0]) catch unreachable;
+        if (!gop.found_existing) gop.key_ptr.* = alloc.dupe(u8, entry[0]) catch unreachable;
+        gop.value_ptr.* = std.fmt.parseInt(u32, entry[1], 10) catch unreachable;
+    }
+    return map;
+}
+
+test "isOrphan needs a callable export that only a test reaches" {
+    const alloc = testing.allocator;
+    var prod = refMap(alloc, &.{.{ "usedElsewhere", "2" }});
+    defer freeMap(alloc, &prod);
+    var tests = refMap(alloc, &.{ .{ "orphan", "1" }, .{ "usedElsewhere", "1" }, .{ "unreferenced", "0" } });
+    defer freeMap(alloc, &tests);
+
+    // Callable, mentioned once by its own declaration, reached by a test only.
+    try testing.expect(isOrphan(exportRec("orphan", true, 1, 1), &prod, &tests));
+    // Production code in another file mentions it.
+    try testing.expect(!isOrphan(exportRec("usedElsewhere", true, 1, 1), &prod, &tests));
+    // Its own module calls it.
+    try testing.expect(!isOrphan(exportRec("orphan", true, 3, 1), &prod, &tests));
+    // Nothing references it at all, which is a different question.
+    try testing.expect(!isOrphan(exportRec("unreferenced", true, 1, 1), &prod, &tests));
+    // A constant is used by being named.
+    try testing.expect(!isOrphan(exportRec("orphan", false, 1, 1), &prod, &tests));
+}
+
+// The ledger must only be marked used where it suppresses a finding. Looking a
+// name up before deciding orphanhood reported no stale entry at all, so an
+// entry whose symbol production code had started to call kept passing.
+test "reportOrphans marks a ledger entry used only when it suppresses a finding" {
+    const alloc = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    var rep = report.Report.init(arena.allocator());
+    defer rep.deinit();
+    var ctx = check.Context{
+        .alloc = arena.allocator(),
+        .io = testing.io,
+        .root_dir = Io.Dir.cwd(),
+        .report = &rep,
+    };
+
+    var prod = refMap(alloc, &.{.{ "nowUsed", "2" }});
+    defer freeMap(alloc, &prod);
+    var tests = refMap(alloc, &.{ .{ "orphan", "1" }, .{ "nowUsed", "1" } });
+    defer freeMap(alloc, &tests);
+
+    var baseline = try check.Baseline.parse(alloc, "orphan  packages/x/src/thing.ts\nnowUsed  packages/x/src/thing.ts\n");
+    defer baseline.deinit();
+
+    const exports = [_]ExportRec{
+        exportRec("orphan", true, 1, 1),
+        exportRec("nowUsed", true, 1, 1),
+    };
+    try reportOrphans(&ctx, &exports, &prod, &tests, &baseline);
+    try baseline.reportStale(&ctx, "orphan-exports", BASELINE_PATH);
+
+    try testing.expectEqual(@as(usize, 1), rep.findings.items.len);
+    try testing.expect(std.mem.indexOf(u8, rep.findings.items[0].message, "nowUsed") != null);
+    try testing.expectEqual(report.Severity.info, rep.findings.items[0].severity);
+}
+
+test "reportOrphans reports an orphan the ledger does not list" {
+    const alloc = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    var rep = report.Report.init(arena.allocator());
+    defer rep.deinit();
+    var ctx = check.Context{
+        .alloc = arena.allocator(),
+        .io = testing.io,
+        .root_dir = Io.Dir.cwd(),
+        .report = &rep,
+    };
+
+    var prod = refMap(alloc, &.{});
+    defer freeMap(alloc, &prod);
+    var tests = refMap(alloc, &.{.{ "orphan", "1" }});
+    defer freeMap(alloc, &tests);
+
+    var baseline = try check.Baseline.parse(alloc, "");
+    defer baseline.deinit();
+
+    const exports = [_]ExportRec{exportRec("orphan", true, 1, 1)};
+    try reportOrphans(&ctx, &exports, &prod, &tests, &baseline);
+
+    try testing.expectEqual(@as(usize, 1), rep.findings.items.len);
+    try testing.expectEqual(report.Severity.err, rep.findings.items[0].severity);
+    try testing.expect(std.mem.indexOf(u8, rep.findings.items[0].message, "orphan") != null);
 }
 

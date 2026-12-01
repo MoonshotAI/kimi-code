@@ -78,13 +78,14 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
 }
 
 const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
+const PROVIDER_INVALID_REQUEST_MESSAGE = 'Invalid request Error';
 
 function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400) return false;
   if (/failed to validate image_url content:\s*blob ID \S+ does not exist\b/i.test(error.message)) {
     return true;
   }
-  if (error.message.trim() !== 'Invalid request Error') return false;
+  if (error.message.trim() !== PROVIDER_INVALID_REQUEST_MESSAGE) return false;
   if (typeof rawError !== 'object' || rawError === null) return false;
   const body = (rawError as { error?: unknown }).error;
   if (typeof body !== 'object' || body === null) return false;

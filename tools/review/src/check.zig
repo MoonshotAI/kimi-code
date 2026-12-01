@@ -52,12 +52,21 @@ pub const Baseline = struct {
         path: []const u8,
     ) !Baseline {
         const text = fsutil.readFileAllocOrNull(alloc, io, dir, path) orelse "";
-        errdefer if (text.len > 0) alloc.free(text);
+        defer if (text.len > 0) alloc.free(text);
+        return parse(alloc, text);
+    }
+
+    /// Build a ledger from its text. `text` is copied, so the caller keeps
+    /// ownership of what it passes in — which is what lets a check's tests
+    /// exercise the ledger without writing a file.
+    pub fn parse(alloc: std.mem.Allocator, text: []const u8) !Baseline {
+        const owned_text = try alloc.dupe(u8, text);
+        errdefer alloc.free(owned_text);
 
         var entries: std.ArrayList(Entry) = .empty;
         errdefer entries.deinit(alloc);
 
-        var lines = std.mem.splitScalar(u8, text, '\n');
+        var lines = std.mem.splitScalar(u8, owned_text, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trim(u8, raw, " \r\t");
             if (line.len == 0 or line[0] == '#') continue;
@@ -73,7 +82,7 @@ pub const Baseline = struct {
         const used = try alloc.alloc(bool, owned.len);
         @memset(used, false);
 
-        return .{ .alloc = alloc, .text = text, .entries = owned, .used = used };
+        return .{ .alloc = alloc, .text = owned_text, .entries = owned, .used = used };
     }
 
     pub fn deinit(self: *Baseline) void {
@@ -138,7 +147,7 @@ test "Baseline parses keys, values and comments" {
         \\bare
         \\
     ;
-    var parsed = try parseForTest(alloc, text);
+    var parsed = try Baseline.parse(alloc, text);
     defer parsed.deinit();
     try testing.expectEqual(@as(usize, 2), parsed.entries.len);
     try testing.expectEqualStrings("createThing", parsed.entries[0].key);
@@ -163,7 +172,7 @@ test "Baseline.get marks entries used and reportStale names the rest" {
         \\used
         \\unused
     ;
-    var baseline = try parseForTest(alloc, text);
+    var baseline = try Baseline.parse(alloc, text);
     defer baseline.deinit();
 
     try testing.expect(baseline.get("used") != null);
@@ -189,35 +198,11 @@ test "Baseline.get matches a path key across slash styles" {
         \\packages/agent-core-v2/src/app/git/gitParsers.ts  2
         \\symbolName  1
     ;
-    var baseline = try parseForTest(alloc, text);
+    var baseline = try Baseline.parse(alloc, text);
     defer baseline.deinit();
 
     try testing.expect(baseline.get("packages/agent-core-v2/src/app/git/gitParsers.ts") != null);
     try testing.expect(baseline.get("packages\\agent-core-v2\\src\\app\\git\\gitParsers.ts") != null);
     try testing.expect(baseline.get("packages\\agent-core-v2\\src\\app\\git\\other.ts") == null);
     try testing.expect(baseline.get("symbolName") != null);
-}
-
-/// Build a Baseline from literal text, bypassing the filesystem.
-fn parseForTest(alloc: std.mem.Allocator, text: []const u8) !Baseline {
-    const owned = try alloc.dupe(u8, text);
-    errdefer alloc.free(owned);
-
-    var entries: std.ArrayList(Baseline.Entry) = .empty;
-    errdefer entries.deinit(alloc);
-    var lines = std.mem.splitScalar(u8, owned, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \r\t");
-        if (line.len == 0 or line[0] == '#') continue;
-        const split = std.mem.indexOfAny(u8, line, " \t") orelse line.len;
-        try entries.append(alloc, .{
-            .key = line[0..split],
-            .value = std.mem.trim(u8, line[split..], " \t"),
-        });
-    }
-    const slice = try entries.toOwnedSlice(alloc);
-    errdefer alloc.free(slice);
-    const used = try alloc.alloc(bool, slice.len);
-    @memset(used, false);
-    return .{ .alloc = alloc, .text = owned, .entries = slice, .used = used };
 }

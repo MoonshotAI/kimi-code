@@ -30,7 +30,7 @@ pub fn run(ctx: *check.Context) !void {
     for (files) |rel| {
         if (!isSource(rel)) continue;
 
-        const text = fsutil.readFileAllocOrNull(ctx.alloc, ctx.io, ctx.root_dir, rel) orelse continue;
+        const text = fsutil.readSourceAllocOrNull(ctx.alloc, ctx.io, ctx.root_dir, rel) orelse continue;
         defer ctx.alloc.free(text);
 
         const lexed = lexer.lex(ctx.alloc, text) catch continue;
