@@ -738,6 +738,31 @@ describe('AsyncTransport', () => {
     });
   });
 
+  it('releases the response body of a post instead of holding the socket until GC', async () => {
+    let cancelled = 0;
+    const response = {
+      status: 200,
+      body: {
+        cancel: () => {
+          cancelled += 1;
+          return Promise.resolve();
+        },
+      },
+    } as unknown as Response;
+    const fetchImpl = jest.fn(() => Promise.resolve(response));
+    const transport = new AsyncTransport({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: fetchImpl,
+      retryBackoffsMs: [],
+    });
+
+    await transport.send([sampleEvent()]);
+
+    expect(cancelled).toBe(1);
+  });
+
   it('resolves a function endpoint per send, so an in-process switch needs no rebuild', async () => {
     const fetchImpl = jest.fn(
       async (_url: string | URL | Request, _init?: RequestInit) =>

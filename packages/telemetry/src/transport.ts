@@ -265,7 +265,7 @@ export class AsyncTransport {
     endpoint: string,
   ): Promise<Response> {
     try {
-      return await fetchWithTimeout(
+      const response = await fetchWithTimeout(
         this.fetchImpl,
         endpoint,
         {
@@ -276,6 +276,10 @@ export class AsyncTransport {
         this.requestTimeoutMs,
         signal,
       );
+      // Nothing here reads the body; an unconsumed one keeps the socket (and its
+      // buffers) alive until GC, so release it explicitly.
+      await response.body?.cancel().catch(() => {});
+      return response;
     } catch (error) {
       if (signal?.aborted === true || isAbortError(error)) throw error;
       throw new TransientTelemetryError(String(error));

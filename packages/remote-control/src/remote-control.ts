@@ -410,8 +410,10 @@ export async function startRemoteControl(
     deviceId,
     refreshToken: token.refreshToken,
   });
-  const abortStart = () => {
-    void client.close();
+  const abortStart = (): void => {
+    void client.close().catch((error: unknown) => {
+      options.stderr?.write(`remote-control shutdown failed: ${errorMessage(error)}\n`);
+    });
   };
   options.signal?.addEventListener('abort', abortStart, { once: true });
   try {
@@ -504,6 +506,13 @@ class RemoteControlClient {
       this.initialReject = reject;
     });
     this.runPromise = this.run();
+    // `run()` only rejects for a throw that escapes its own reconnect handling
+    // (a caller-supplied `onStatus` that throws, for example). Without this the
+    // rejection would be unhandled and `initial` would stay pending forever, so
+    // `start()` — and every caller awaiting it — would hang with no error.
+    void this.runPromise.catch((error: unknown) => {
+      this.rejectInitial(error instanceof Error ? error : new Error(String(error)));
+    });
     await initial;
   }
 

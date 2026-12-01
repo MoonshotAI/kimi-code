@@ -82,12 +82,12 @@ import { negotiateVersion } from './version';
 const SESSION_NOT_FOUND_CODE = 40404;
 
 /**
- * Bounded wait for the previous ACP session's parked interactions to settle
- * during a `session/load` / `session/resume` handover — see
- * `AcpServer.awaitPendingInteractionsSettled`.
+ * Safety deadline for the session-handover drain. The wait itself is driven by
+ * the engine's `interactions.changed` event; this only bounds the pathological
+ * case where an interaction never settles, so a reload can never be blocked by
+ * it (the expiry is logged, not swallowed).
  */
 const SESSION_HANDOVER_DRAIN_MS = 1_000;
-const SESSION_HANDOVER_POLL_MS = 10;
 const SESSION_LIST_MAX_PAGES = 100;
 
 function isSessionNotFound(error: unknown): boolean {
@@ -598,26 +598,42 @@ export class AcpServer {
   }
 
   /**
-   * Wait (bounded) for the engine's pending interaction set to empty out after
-   * the previous ACP session for `sessionId` was disposed — see the handover
-   * comment in {@link resumeAcpSession}. Gives up after
-   * {@link SESSION_HANDOVER_DRAIN_MS} so a stubbornly pending interaction (or
-   * an engine that refuses to list) can only delay the reload, never block it.
+   * Wait for the engine's pending interaction set to empty out after the
+   * previous ACP session for `sessionId` was disposed — see the handover
+   * comment in {@link resumeAcpSession}. The settle signal is the engine's own
+   * `interactions.changed` event (subscribed before the first read, so a change
+   * landing in between cannot be missed); {@link SESSION_HANDOVER_DRAIN_MS} is
+   * only a safety deadline for an interaction that never settles, and its
+   * expiry is logged.
    */
   private async awaitPendingInteractionsSettled(sessionId: string): Promise<void> {
-    const { interactions } = this.klient.session(sessionId);
-    const deadline = Date.now() + SESSION_HANDOVER_DRAIN_MS;
-    for (;;) {
+    const session = this.klient.session(sessionId);
+    let onSettled: (() => void) | undefined;
+    const settled = new Promise<void>((resolve) => {
+      onSettled = resolve;
+    });
+    const subscription = session.events.on('interactions.changed', (pending) => {
+      if (pending.length === 0) onSettled?.();
+    });
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
       let pending: readonly unknown[];
       try {
-        pending = await interactions.list();
+        pending = await session.interactions.list();
       } catch {
         // The engine would not list (e.g. the session is mid-teardown):
         // nothing to wait for.
         return;
       }
-      if (pending.length === 0 || Date.now() > deadline) return;
-      await new Promise((resolve) => setTimeout(resolve, SESSION_HANDOVER_POLL_MS));
+      if (pending.length === 0) return;
+      deadline = setTimeout(() => {
+        log.warn('acp: interactions still pending at session handover; continuing', { sessionId });
+        onSettled?.();
+      }, SESSION_HANDOVER_DRAIN_MS);
+      await settled;
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
+      subscription.dispose();
     }
   }
 

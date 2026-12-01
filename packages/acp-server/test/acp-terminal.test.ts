@@ -170,6 +170,24 @@ describe('AcpTerminalProcess truncated output', () => {
   const FOUR_MIB = 4 * 1024 * 1024;
   const NOTICE = '\n[terminal] output truncated at 4 MiB; earlier bytes are not recoverable\n';
 
+  /** What a client that truncates from the beginning reports for `full`. */
+  function retained(full: string, limit: number): { output: string; truncated: boolean } {
+    if (full.length <= limit) return { output: full, truncated: false };
+    return { output: full.slice(full.length - limit), truncated: true };
+  }
+
+  /**
+   * Distinct, non-repeating filler: the seam search works on content, so a long
+   * run of one character would make it ambiguous.
+   */
+  function filler(tick: number): string {
+    let piece = '';
+    for (let block = 0; piece.length < 1500; block += 1) {
+      piece += `#${tick}.${block}`.padEnd(100, '.');
+    }
+    return piece.slice(0, 1500);
+  }
+
   function makeSequenceHandle(
     frames: ReadonlyArray<{ output: string; truncated: boolean }>,
   ): IAcpTerminalHandle {
@@ -183,7 +201,7 @@ describe('AcpTerminalProcess truncated output', () => {
     };
   }
 
-  it('marks a truncated window once and rebases the delta instead of re-emitting it', async () => {
+  it('emits the unseen part of a truncated window instead of dropping it', async () => {
     const { timers, advance } = createFakeTimers();
     const head = 'start-';
     const tail = 'TAIL-after-truncation-31-bytes!';
@@ -207,9 +225,42 @@ describe('AcpTerminalProcess truncated output', () => {
     for (let tick = 0; tick < 5; tick += 1) await advance(250);
 
     const stdout = Buffer.concat(chunks).toString('utf8');
-    expect(stdout).not.toContain('a'.repeat(1024));
     expect(stdout.split(NOTICE)).toHaveLength(2);
-    expect(stdout).toBe(`${head}${NOTICE}${tail}`);
+    expect(stdout).toBe(`${head}${NOTICE}${'a'.repeat(FOUR_MIB)}${tail}`);
+  });
+
+  it('keeps forwarding output while the client window stays pinned at the byte limit', async () => {
+    const limit = 4096;
+    const { timers, advance } = createFakeTimers();
+    let full = '';
+    const handle: IAcpTerminalHandle = {
+      id: 'term-sliding',
+      // The client truncates from the beginning to stay within the limit, so
+      // from the first truncation on the retained window never grows again.
+      currentOutput: () => Promise.resolve(retained(full, limit)),
+      waitForExit: () => new Promise<never>(() => {}),
+      kill: () => Promise.resolve({}),
+      release: () => Promise.resolve({}),
+    };
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: () => Promise.resolve({} as IHostProcess) };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    for (let tick = 0; tick < 8; tick += 1) {
+      full += filler(tick);
+      await advance(250);
+    }
+
+    const stdout = Buffer.concat(chunks).toString('utf8');
+    expect(stdout.split(NOTICE)).toHaveLength(2);
+    expect(stdout.replace(NOTICE, '')).toBe(full);
   });
 });
 
@@ -328,5 +379,42 @@ describe('AcpTerminalProcess pump serialization', () => {
 
     expect(maxInFlight).toBe(1);
     expect(Buffer.concat(chunks).toString('utf8')).toBe('abcd');
+  });
+});
+
+describe('AcpTerminalProcess teardown', () => {
+  it('stops polling and ends stdout when waitForExit rejects', async () => {
+    const cleared: unknown[] = [];
+    const timers: AcpTerminalTimers = {
+      setInterval: () => ({ unref: () => {} }),
+      clearInterval: (handle) => {
+        cleared.push(handle);
+      },
+    };
+    const handle: IAcpTerminalHandle = {
+      id: 'term-rejected',
+      currentOutput: () => Promise.resolve({ output: '', truncated: false }),
+      waitForExit: () => Promise.reject(new Error('terminal wait failed')),
+      kill: () => Promise.resolve({}),
+      release: () => Promise.resolve({}),
+    };
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: () => Promise.resolve({} as IHostProcess) };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    proc.stdout.resume();
+
+    const settled = await proc.wait().then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+
+    expect(settled).toBeInstanceOf(Error);
+    expect(cleared).toHaveLength(1);
+    expect((proc.stdout as unknown as { writableEnded: boolean }).writableEnded).toBe(true);
   });
 });

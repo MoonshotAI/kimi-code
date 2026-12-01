@@ -14,9 +14,17 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import { AcpHostFileSystem, IAcpConnection, type IAcpTerminalHandle } from '../acp-fs';
+import { log } from '../log';
 
 const OUTPUT_BYTE_LIMIT = 4 * 1024 * 1024;
 const OUTPUT_POLL_MS = 250;
+/**
+ * How much of the already-forwarded output is remembered so the seam can be
+ * re-found after the client drops earlier bytes (see `pumpOnce`). Only the
+ * seam search needs it, so it is deliberately far smaller than the client's
+ * retained window.
+ */
+const RESYNC_TAIL_CHARS = 1024;
 
 export interface AcpTerminalTimerHandle {
   unref?(): void;
@@ -97,7 +105,9 @@ class AcpTerminalProcess implements IHostProcess {
 
   private _exitCode: number | null = null;
   private emitted = 0;
+  private windowTail = '';
   private truncatedNotified = false;
+  private lastPumpError: unknown;
   private pumpChain: Promise<void> = Promise.resolve();
   private readonly pollTimer: AcpTerminalTimerHandle;
   private readonly waitPromise: Promise<number>;
@@ -143,20 +153,35 @@ class AcpTerminalProcess implements IHostProcess {
     this.stopPolling();
     try {
       await this.handle.release();
-    } catch {
+    } catch (error) {
+      log.warn('acp: terminal release failed', {
+        terminalId: this.handle.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
   private async run(): Promise<number> {
-    const status = await this.handle.waitForExit();
-    this._exitCode = status.exitCode ?? -1;
-    await this.pump();
-    this.stopPolling();
-    this.stdout.end();
-    return this._exitCode;
+    try {
+      const status = await this.handle.waitForExit();
+      this._exitCode = status.exitCode ?? -1;
+      const drained = await this.pump();
+      if (!drained) {
+        log.warn('acp: final terminal output read failed; output may be incomplete', {
+          terminalId: this.handle.id,
+          error: this.describePumpError(),
+        });
+      }
+      return this._exitCode;
+    } finally {
+      // A `waitForExit` rejection must not leave the poll timer running or the
+      // stdout stream open forever.
+      this.stopPolling();
+      this.stdout.end();
+    }
   }
 
-  private pump(): Promise<void> {
+  private pump(): Promise<boolean> {
     const next = this.pumpChain.then(() => this.pumpOnce());
     this.pumpChain = next.then(
       () => {},
@@ -165,25 +190,47 @@ class AcpTerminalProcess implements IHostProcess {
     return next;
   }
 
-  private async pumpOnce(): Promise<void> {
+  private async pumpOnce(): Promise<boolean> {
     try {
       const { output, truncated } = await this.handle.currentOutput();
-      if (truncated === true) {
+      if (truncated === true || output.length < this.emitted) {
+        // The client dropped earlier bytes to stay inside `outputByteLimit`, so
+        // `output` is now a sliding window: its length stops growing and a
+        // plain `emitted` offset would compare equal forever and silently drop
+        // every later byte. Re-find the seam through the tail that was already
+        // forwarded and emit only what follows it. A seam that is gone from the
+        // window means nothing of what was forwarded survives, so the whole
+        // window is new. The first occurrence wins, so an ambiguous seam can
+        // repeat bytes but never skip unseen ones.
         this.notifyTruncated();
+        const seam = this.windowTail.length === 0 ? -1 : output.indexOf(this.windowTail);
+        this.forward(seam < 0 ? output : output.slice(seam + this.windowTail.length));
         this.emitted = output.length;
-        return;
+        return true;
       }
       if (output.length > this.emitted) {
-        this.stdout.write(output.slice(this.emitted));
-        this.emitted = output.length;
-        return;
-      }
-      if (output.length < this.emitted) {
-        this.notifyTruncated();
+        this.forward(output.slice(this.emitted));
         this.emitted = output.length;
       }
-    } catch {
+      return true;
+    } catch (error) {
+      this.lastPumpError = error;
+      return false;
     }
+  }
+
+  private forward(chunk: string): void {
+    if (chunk.length === 0) return;
+    this.stdout.write(chunk);
+    this.windowTail =
+      chunk.length >= RESYNC_TAIL_CHARS
+        ? chunk.slice(-RESYNC_TAIL_CHARS)
+        : (this.windowTail + chunk).slice(-RESYNC_TAIL_CHARS);
+  }
+
+  private describePumpError(): string {
+    const error = this.lastPumpError;
+    return error instanceof Error ? error.message : String(error);
   }
 
   private notifyTruncated(): void {
