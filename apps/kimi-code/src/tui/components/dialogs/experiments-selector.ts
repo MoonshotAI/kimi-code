@@ -47,7 +47,7 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     super();
     this.opts = opts;
     this.list = new SearchableList({
-      items: opts.features,
+      items: opts.features.filter((feature) => feature.stage !== 'ga'),
       toSearchText: (feature) =>
         `${featureTitle(feature)} ${feature.id} ${featureDescription(feature)}`,
       searchable: true,
@@ -240,7 +240,11 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
 }
 
 function isLocked(feature: ExperimentalFeatureState): boolean {
-  return feature.source === 'env' || feature.source === 'master-env';
+  return (
+    feature.source === 'env' ||
+    feature.source === 'master-env' ||
+    feature.source === 'beta-config'
+  );
 }
 
 function featureDetail(feature: ExperimentalFeatureState): string {

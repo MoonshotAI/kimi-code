@@ -144,6 +144,32 @@ const sidebarTabsToggleEnabled = computed(
 const sidebarTabsLockedByEnv = computed(() => sidebarTabsFeature.value?.source === 'env');
 const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProfilePending.value);
 
+const LAB_ROW_FLAG_IDS: ReadonlySet<string> = new Set([
+  'context_inspector',
+  'prompt_prediction',
+  'notify_user',
+  'wait_for',
+  'session_mentions',
+  'sidebar_multi_tab',
+  'tower',
+]);
+
+const otherExperimentalFeatures = computed(() =>
+  configStore().experimentalFeatures.filter((feature) => !LAB_ROW_FLAG_IDS.has(feature.id)),
+);
+
+function isExperimentalFeatureLocked(feature: { source: string }): boolean {
+  return (
+    feature.source === 'env' ||
+    feature.source === 'master-env' ||
+    feature.source === 'beta-config'
+  );
+}
+
+async function onOtherExperimentalFeatureChange(id: string, on: boolean): Promise<void> {
+  await configStore().setExperimentalFlag(id, on);
+}
+
 const towerFeature = computed(() => findExperimentalFeature('tower'));
 const towerToggleEnabled = computed(
   () => towerFeature.value?.enabled ?? configStore().experimentalFlags['tower'] === true,
@@ -1735,6 +1761,32 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </div>
+            </div>
+          </section>
+
+          <section v-if="otherExperimentalFeatures.length > 0" class="sec">
+            <div class="sec-head lab-sec-head">
+              <div class="lab-sec-heading">
+                <h3 class="sec-title">{{ t('settings.lab.allFlagsTitle') }}</h3>
+                <span class="lab-sec-desc">{{ t('settings.lab.allFlagsHint') }}</span>
+              </div>
+            </div>
+            <div class="settings-group">
+            <div v-for="feature in otherExperimentalFeatures" :key="feature.id" class="row">
+              <span class="rlabel">
+                {{ feature.title || feature.id }}
+                <span class="hint">{{ feature.description }}</span>
+                <span v-if="isExperimentalFeatureLocked(feature)" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: feature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="feature.enabled"
+                :disabled="isExperimentalFeatureLocked(feature)"
+                :label="feature.title || feature.id"
+                @update:model-value="(on: boolean) => onOtherExperimentalFeatureChange(feature.id, on)"
               />
             </div>
             </div>

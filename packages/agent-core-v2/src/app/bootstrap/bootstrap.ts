@@ -60,23 +60,12 @@ export interface HostArgsInput {
   readonly experimentalProfile?: ExperimentalProfile;
 }
 
-const DESKTOP_HOST_PLATFORM = 'kimi_code_desktop';
-const DESKTOP_HOST_PLATFORM_PREFIX = 'desktop-';
-
-function isDesktopHostIdentity(identity: KimiHostIdentity | undefined): boolean {
-  if (identity === undefined) return false;
-  return (
-    identity.platform === DESKTOP_HOST_PLATFORM ||
-    identity.platform.startsWith(DESKTOP_HOST_PLATFORM_PREFIX)
-  );
-}
-
 export function resolveExperimentalSurface(
   identity?: KimiHostIdentity,
   explicit?: ExperimentalSurface,
 ): ExperimentalSurface {
   if (explicit !== undefined) return explicit;
-  if (isDesktopHostIdentity(identity)) return 'desktop';
+  if (identity?.platform === 'kimi_code_desktop') return 'desktop';
   if (identity?.userAgentSuffix === 'web') return 'web';
   return 'tui';
 }
@@ -87,7 +76,7 @@ export function resolveExperimentalProfile(
   explicit?: ExperimentalProfile,
 ): ExperimentalProfile {
   if (explicit !== undefined) return explicit;
-  if (isDesktopHostIdentity(identity) || surface === 'desktop') return 'desktop';
+  if (identity?.platform === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
   return 'cli';
 }
 

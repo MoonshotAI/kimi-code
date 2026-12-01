@@ -102,6 +102,8 @@ export default {
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
     towerPendingRestart: 'Restart Kimi Code to apply changes.',
+    allFlagsTitle: 'All experimental features',
+    allFlagsHint: 'Every flag this Kimi Code instance exposes that has no switch above.',
     promptOptimizerTitle: 'Prompt Optimizer (Ctrl+G)',
     promptOptimizerHint: 'Configure timeout and thinking effort when optimizing composer drafts.',
     promptOptimizerEffort: 'Effort',

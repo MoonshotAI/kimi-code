@@ -87,6 +87,7 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
             serverFeature('session_mentions'),
             serverFeature('sidebar_multi_tab'),
             serverFeature('tower', { effectTiming: 'restart' }),
+            serverFeature('micro_compaction'),
           ],
           backend: 'v2',
           webTitle: '',
@@ -124,6 +125,7 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
     serverFeature('session_mentions'),
     serverFeature('sidebar_multi_tab'),
     serverFeature('tower', { effectTiming: 'restart' }),
+    serverFeature('micro_compaction'),
   ] as never;
   store.config = { providers: {}, promptOptimizer: { effort: 'low', timeoutMs: 20000 } } as never;
   await flush();
@@ -175,6 +177,22 @@ describe('SettingsDialog Lab tab', () => {
 
     expect(setConfig).toHaveBeenCalledWith({
       experimental: { desktop: { notify_user: true } },
+    });
+  }, 60_000);
+
+  it('gives a flag with no dedicated row a working toggle', async () => {
+    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
+      Promise.resolve({ providers: {} }),
+    );
+    await mountLab(setConfig);
+
+    expect(document.body.textContent).toContain('All experimental features');
+
+    switchByLabel('micro_compaction').click();
+    await flush();
+
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { micro_compaction: true } },
     });
   }, 60_000);
 

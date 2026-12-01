@@ -196,7 +196,7 @@ describe('experimental feature command handlers', () => {
       await applyExperimentalFeatureChanges(host, [{ id: 'lsp', enabled }]);
 
       expect(host.harness.setConfig).toHaveBeenCalledWith({
-        experimental: { lsp: enabled },
+        experimental: { cli: { lsp: enabled } },
       });
       expect(host.harness.reloadSession).toHaveBeenCalledWith({ id: host.session.id });
       expect(host.showNotice).toHaveBeenCalledWith(
@@ -211,7 +211,7 @@ describe('experimental feature command handlers', () => {
 
     await applyExperimentalFeatureChanges(host, [{ id: 'lsp', enabled: true }]);
 
-    expect(host.harness.setConfig).toHaveBeenCalledWith({ experimental: { lsp: true } });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({ experimental: { cli: { lsp: true } } });
     expect(host.showNotice).toHaveBeenCalledWith(
       'LSP setting changes take effect after restarting Kimi Code.',
     );

@@ -1612,6 +1612,19 @@ export default {
         lockedBy: '被 {{env}} 锁定',
         lockedByMasterEnv: '被 KIMI_CODE_EXPERIMENTAL_FLAG 锁定',
         features: {
+          context_inspector: {
+            title: '上下文用量',
+            description:
+              '在输入框圆环和会话信息中显示上下文的用量和组成，并可逐条查看模型收到的内容。',
+          },
+          session_mentions: {
+            title: '引用会话',
+            description: '在 @ 菜单中搜索并引用其他会话，agent 会自行读取被引用会话的记录。',
+          },
+          sidebar_multi_tab: {
+            title: '多标签页的会话列表',
+            description: '把会话侧边栏拆成「进行中 / 已完成 / 项目」三个标签页。',
+          },
           associative_memory: {
             title: '关联记忆',
             description:

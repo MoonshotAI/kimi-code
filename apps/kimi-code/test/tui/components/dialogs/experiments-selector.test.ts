@@ -55,6 +55,24 @@ describe('ExperimentsSelectorComponent', () => {
     expect(out).toContain(' [ Apply changes and reload ]  no changes');
   });
 
+  it('hides a ga flag and locks a beta flag the Beta switch turned on', () => {
+    const selector = new ExperimentsSelectorComponent({
+      features: [
+        feature({ id: 'wait_for', stage: 'ga', enabled: true, active: true }),
+        feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config', enabled: true }),
+      ],
+      onApply: mock(),
+      onCancel: mock(),
+    });
+
+    const out = text(selector);
+    expect(out).not.toContain('wait_for');
+    expect(out).toContain('prompt_prediction');
+
+    selector.handleInput(' ');
+    expect(text(selector)).toContain('no changes');
+  });
+
   it('renders a source label for a flag turned on by the Beta switch', () => {
     const selector = new ExperimentsSelectorComponent({
       features: [feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config' })],

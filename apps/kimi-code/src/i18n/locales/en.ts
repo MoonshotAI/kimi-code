@@ -1658,6 +1658,20 @@ export default {
         lockedBy: 'locked by {{env}}',
         lockedByMasterEnv: 'locked by KIMI_CODE_EXPERIMENTAL_FLAG',
         features: {
+          context_inspector: {
+            title: 'Context usage',
+            description:
+              'Show context usage and composition in the composer ring and session info, and inspect each item the model receives.',
+          },
+          session_mentions: {
+            title: 'Session mentions',
+            description:
+              'Search for and reference other sessions from the @ menu so the agent can read referenced session logs.',
+          },
+          sidebar_multi_tab: {
+            title: 'Tabbed session list',
+            description: 'Split the session sidebar into Open, Done, and Projects tabs.',
+          },
           associative_memory: {
             title: 'Associative memory',
             description:
