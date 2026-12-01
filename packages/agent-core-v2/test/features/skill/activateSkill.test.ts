@@ -7,7 +7,7 @@ import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { say } from '@moonshot-ai/testkit/model';
+import { read, say } from '@moonshot-ai/testkit/model';
 
 import { stubSkill } from './catalog/stubs';
 import {
@@ -527,5 +527,58 @@ describe('skill session title metadata', () => {
       lastPrompt: '/review src /security',
       titleKind: 'replaceable',
     });
+  });
+});
+
+describe('skill request metadata', () => {
+  const catalog = new InMemorySkillCatalog();
+  catalog.register(stubSkill('review', { content: '# Review body' }));
+  catalog.register(stubSkill('security', { content: '# Security body' }));
+  const testWithSkills = it.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures(skillServices(catalog)),
+  );
+
+  testWithSkills('reports turn_trigger skill for activateSkill and bundled promptWithSkills turns', async ({ agent, model }) => {
+    model.script(
+      say('plain done'),
+      say('activated done'),
+      read('SKILL.md'),
+      say('review done'),
+      say('bundled done'),
+    );
+
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+    await agent.untilTurnEnd();
+
+    await agent.rpc.activateSkill({ name: 'review' });
+    await agent.untilTurnEnd();
+
+    await agent.rpc.promptWithSkills({
+      input: [{ type: 'text', text: '/review' }],
+      skills: [{ name: 'review' }],
+    });
+    await agent.untilTurnEnd();
+
+    await agent.rpc.promptWithSkills({
+      input: [{ type: 'text', text: 'Review this diff.' }],
+      skills: [{ name: 'review', args: 'src' }, { name: 'security' }],
+    });
+    await agent.untilTurnEnd();
+
+    expect(
+      model.requests('main').map((request) => ({
+        turnTrigger: request.metadata?.turnTrigger,
+        stepReason: request.metadata?.stepReason,
+        hasUserInputId:
+          typeof request.metadata?.userInputId === 'string' &&
+          request.metadata.userInputId.length > 0,
+      })),
+    ).toEqual([
+      { turnTrigger: 'user', stepReason: 'turn_start', hasUserInputId: true },
+      { turnTrigger: 'skill', stepReason: 'turn_start', hasUserInputId: true },
+      { turnTrigger: 'skill', stepReason: 'turn_start', hasUserInputId: true },
+      { turnTrigger: 'skill', stepReason: 'tool_results', hasUserInputId: true },
+      { turnTrigger: 'skill', stepReason: 'turn_start', hasUserInputId: true },
+    ]);
   });
 });

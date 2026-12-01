@@ -64,7 +64,9 @@ export function turnTriggerOf(origin: PromptOrigin | undefined): TurnTrigger {
   if (origin === undefined) return 'other';
   switch (origin.kind) {
     case 'user':
-      return 'user';
+      return origin.skillActivations !== undefined && origin.skillActivations.length > 0
+        ? 'skill'
+        : 'user';
     case 'skill_activation':
       return origin.trigger === 'user-slash' ? 'skill' : 'other';
     case 'plugin_command':
