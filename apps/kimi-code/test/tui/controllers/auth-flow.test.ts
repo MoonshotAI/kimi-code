@@ -1,3 +1,8 @@
+import {
+  KimiOAuthToolkit,
+  type TokenInfo,
+  type TokenStorage,
+} from '@moonshot-ai/kimi-code-oauth';
 import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
@@ -600,7 +605,7 @@ describe('managed workspace state sync', () => {
     expect(appState.model).toBe('k2-custom-choice');
   });
 
-  it('clears workspace without setting authRequired when handleBusinessMembershipRevoked runs while a custom provider is active', () => {
+  it('clears workspace without setting authRequired when handleBusinessMembershipRevoked runs while a custom provider is active', async () => {
     const { host, appState } = makeHost({ defaultModel: 'custom-gpt' });
     appState.model = 'custom-gpt';
     (appState as Record<string, unknown>)['availableModels'] = {
@@ -615,7 +620,7 @@ describe('managed workspace state sync', () => {
       statusWorkspaceLine: 'Alice · Old Corp',
     };
 
-    new AuthFlowController(host).handleBusinessMembershipRevoked();
+    await new AuthFlowController(host).handleBusinessMembershipRevoked();
 
     expect(appState.managedWorkspace).toBeNull();
     expect(host.setAuthRequired).not.toHaveBeenCalled();
@@ -785,16 +790,15 @@ describe('managed workspace state sync', () => {
       planLabel: 'Premium',
     });
 
-    const revokedResult = authFlow.handleBusinessMembershipRevoked();
+    await authFlow.handleBusinessMembershipRevoked();
 
-    expect(revokedResult).toBeUndefined();
     expect(appState.managedWorkspace).toBeNull();
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
 
     authFlow.clearManagedWorkspace();
     expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
 
-    authFlow.handleBusinessMembershipRevoked('Beta Studio');
+    await authFlow.handleBusinessMembershipRevoked('Beta Studio');
     expect(appState.managedWorkspace).toBeNull();
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
 
@@ -888,5 +892,229 @@ describe('managed workspace state sync', () => {
 
     expect(appState.managedWorkspace).toBeNull();
     expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('overwrites or clears lastBusinessWorkspaceName with useFallbackOnly, logs out managed OAuth, reloads config, and marks auth required', async () => {
+    const { host, appState } = makeHost();
+    const logout = vi.fn(async () => ({ providerName: 'managed:kimi-code', ok: true as const }));
+    host.harness.auth['logout'] = logout;
+    host.harness.getConfig.mockResolvedValue({
+      models: {
+        'custom-gpt': {
+          provider: 'custom-openai',
+          model: 'gpt-4o',
+          maxContextSize: 128_000,
+        },
+      },
+      providers: {
+        'custom-openai': { type: 'openai' },
+      },
+    });
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    await authFlow.handleBusinessMembershipRevoked('Beta Studio', { useFallbackOnly: true });
+
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(appState.managedWorkspace).toBeNull();
+    expect((appState as Record<string, unknown>)['availableModels']).toEqual({
+      'custom-gpt': {
+        provider: 'custom-openai',
+        model: 'gpt-4o',
+        maxContextSize: 128_000,
+      },
+    });
+    expect((appState as Record<string, unknown>)['availableProviders']).toEqual({
+      'custom-openai': { type: 'openai' },
+    });
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+    await authFlow.handleBusinessMembershipRevoked(undefined, { useFallbackOnly: true });
+
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+    expect(appState.managedWorkspace).toBeNull();
+    expect(logout).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces concurrent revocation logouts without skipping config reload and drops superseded reloads', async () => {
+    const { host, appState } = makeHost();
+    let resolveLogout!: () => void;
+    const logout = vi.fn(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    host.harness.auth['logout'] = logout;
+    host.harness.getConfig.mockResolvedValue({
+      models: {},
+      providers: {},
+    });
+    const authFlow = new AuthFlowController(host);
+
+    const first = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    const second = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    expect(second).toBe(first);
+    expect(logout).toHaveBeenCalledTimes(1);
+
+    resolveLogout();
+    await authFlow.waitForRevocationLogout();
+    await first;
+
+    expect(host.harness.getConfig).toHaveBeenCalledTimes(1);
+    expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(appState.managedWorkspace).toBeNull();
+
+    let resolveSupersededLogout!: () => void;
+    logout.mockImplementationOnce(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveSupersededLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    const superseded = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    authFlow.applyAccountProfile({
+      userId: 'u2',
+      nickname: 'Bob',
+      userLevelName: 'Premium',
+      workspaceName: 'Gamma Labs',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Gamma Labs',
+      statusWorkspaceLine: 'Bob · Gamma Labs',
+      planLabel: 'Premium',
+    });
+    resolveSupersededLogout();
+    await superseded;
+
+    expect(host.harness.getConfig).toHaveBeenCalledTimes(1);
+    expect(appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Gamma Labs',
+      statusWorkspaceLine: 'Bob · Gamma Labs',
+      planLabel: 'Premium',
+    });
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Gamma Labs');
+  });
+
+  it('clears credentials via KimiOAuthToolkit on revocation so auth.status reports hasToken false for re-login', async () => {
+    const tokens = new Map<string, TokenInfo>([
+      [
+        'kimi-code',
+        {
+          accessToken: 'revoked-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: 10_000,
+          scope: '',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+        },
+      ],
+    ]);
+    const storage: TokenStorage = {
+      load: async (name) => tokens.get(name),
+      save: async (name, value) => {
+        tokens.set(name, value);
+      },
+      remove: async (name) => {
+        tokens.delete(name);
+      },
+      list: async () => [...tokens.keys()],
+    };
+    const persistedConfig: {
+      providers: Record<string, { type: 'kimi' }>;
+      models: Record<string, { provider: string; model: string; maxContextSize: number }>;
+    } = {
+      providers: {
+        'managed:kimi-code': { type: 'kimi' },
+      },
+      models: {
+        'kimi-code/kimi-for-coding': {
+          provider: 'managed:kimi-code',
+          model: 'kimi-for-coding',
+          maxContextSize: 262_144,
+        },
+      },
+    };
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: '/tmp/kimi-auth-flow-revocation-test',
+      storage,
+      now: () => 100,
+      configAdapter: {
+        read: () => persistedConfig,
+        write: () => {},
+        apply: () => ({
+          defaultModel: 'kimi-code/kimi-for-coding',
+          defaultThinking: true,
+        }),
+        remove: (cfg) => {
+          delete cfg.providers['managed:kimi-code'];
+          delete cfg.models['kimi-code/kimi-for-coding'];
+        },
+      },
+    });
+
+    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    });
+
+    const { host, appState } = makeHost();
+    host.harness.auth['logout'] = vi.fn((providerName?: string) => toolkit.logout(providerName));
+    host.harness.auth['status'] = vi.fn((providerName?: string) => toolkit.status(providerName));
+    host.harness.getConfig = vi.fn(async () => ({
+      providers: { ...persistedConfig.providers },
+      models: { ...persistedConfig.models },
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    void authFlow.handleBusinessMembershipRevoked();
+    await authFlow.waitForRevocationLogout();
+
+    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
+    });
+    expect(persistedConfig.providers).toEqual({});
+    expect((appState as Record<string, unknown>)['availableProviders']).toEqual({});
+    expect((appState as Record<string, unknown>)['availableModels']).toEqual({});
+    expect(appState.managedWorkspace).toBeNull();
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
   });
 });

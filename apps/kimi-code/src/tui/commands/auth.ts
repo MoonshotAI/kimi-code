@@ -53,6 +53,7 @@ async function handleKimiCodeOAuthLogin(
   host: SlashCommandHost,
   region: KimiRegion,
 ): Promise<void> {
+  await host.authFlow?.waitForRevocationLogout?.();
   const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
   const alreadyLoggedIn = status.providers.some(
     (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,

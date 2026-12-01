@@ -1,7 +1,13 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { isBusinessMembershipRevokedCode } from './business-membership';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+  BusinessMembershipRevokedError,
+  isBusinessMembershipRevokedCode,
+} from './business-membership';
 import { KIMI_CODE_FLOW_CONFIG } from './constants';
 import { OAuthUnauthorizedError, OAuthWorkspaceSwitchError } from './errors';
 import {
@@ -353,6 +359,12 @@ export class KimiOAuthToolkit<TConfig = unknown> {
         ) {
           switchedAccessToken = error.token.accessToken;
           warnings.push(error.message);
+        } else if (
+          error instanceof OAuthWorkspaceSwitchError &&
+          !error.committed &&
+          error.oauthError === 'invalid_grant'
+        ) {
+          throw await this.classifyInvalidGrantSwitchError(error, target, manager, options);
         } else {
           throw error;
         }
@@ -520,6 +532,52 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     });
     this.managers.set(managerKey, manager);
     return manager;
+  }
+
+  private async classifyInvalidGrantSwitchError(
+    error: OAuthWorkspaceSwitchError,
+    target: WorkspaceTarget,
+    manager: OAuthManager,
+    options: KimiOAuthWorkspaceOptions,
+  ): Promise<Error> {
+    const accessToken = await manager.getCachedAccessToken();
+    if (accessToken === undefined) {
+      return error;
+    }
+    const workspacesResult = await fetchManagedWorkspaces(
+      managedWorkspacesUrl(options.baseUrl),
+      accessToken,
+      this.managedRequestInit(),
+    );
+    if (workspacesResult.kind === 'error') {
+      if (isBusinessMembershipRevokedCode(workspacesResult.errorCode)) {
+        return new BusinessMembershipRevokedError(workspacesResult.errorCode);
+      }
+      return error;
+    }
+    if (target.kind === 'business' && workspacesResult.workspaces.length > 0) {
+      const matched = workspacesResult.workspaces.find(
+        (ws) => ws.kind === 'business' && ws.businessId === target.businessId,
+      );
+      if (matched === undefined) {
+        return new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
+          status: 401,
+          oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
+          committed: false,
+          revokedScope: 'target',
+          cause: error,
+        });
+      }
+      if (matched.disabled) {
+        return new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+          status: error.status ?? 403,
+          oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+          committed: false,
+          cause: error,
+        });
+      }
+    }
+    return error;
   }
 
   private mutationKeyFor(providerName: string, oauthKey: string, oauthHost: string): string {

@@ -79,16 +79,16 @@ async function handleProviderRefresh(
     return;
   }
   spinner.stop({ ok: true, label: 'Refresh finished.' });
-  reportProviderRefresh(host, result);
+  await reportProviderRefresh(host, result);
   if (result.retired_default !== undefined) {
     await host.modelMigration.retire(result.retired_default);
   }
 }
 
-function reportProviderRefresh(
+async function reportProviderRefresh(
   host: SlashCommandHost,
   result: RefreshProviderModelsResponse,
-): void {
+): Promise<void> {
   for (const change of result.changed) {
     if (change.added === 0 && change.removed === 0) {
       host.showStatus(`${change.provider_name}: model metadata updated.`);
@@ -103,6 +103,7 @@ function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
+  let membershipRevoked = false;
   for (const failure of result.failed) {
     if (
       failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
@@ -110,9 +111,13 @@ function reportProviderRefresh(
     ) {
       const message = revokeCliBusinessMembership(host);
       host.showError(message);
+      membershipRevoked = true;
       continue;
     }
     host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
+  }
+  if (membershipRevoked) {
+    await host.authFlow.waitForRevocationLogout?.();
   }
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;

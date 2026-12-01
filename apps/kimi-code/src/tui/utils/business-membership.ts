@@ -26,7 +26,11 @@ export interface RevokedWorkspaceLookupHost {
 
 export interface RevokedWorkspaceHost extends RevokedWorkspaceLookupHost {
   readonly authFlow?: {
-    readonly handleBusinessMembershipRevoked: (workspaceNameFallback?: string) => void;
+    readonly handleBusinessMembershipRevoked: (
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ) => Promise<void> | void;
+    readonly waitForRevocationLogout?: () => Promise<void>;
     readonly lastBusinessWorkspaceName?: () => string | undefined;
   };
 }
@@ -110,7 +114,13 @@ export function revokeCliBusinessMembership(
       ? firstNonEmptyWorkspaceName(options.fallbackWorkspaceName)
       : resolveRevokedWorkspaceName(host, options?.fallbackWorkspaceName);
   if (host.authFlow !== undefined) {
-    host.authFlow.handleBusinessMembershipRevoked(workspaceName);
+    if (options?.useFallbackOnly === true) {
+      void host.authFlow.handleBusinessMembershipRevoked(workspaceName, {
+        useFallbackOnly: true,
+      });
+    } else {
+      void host.authFlow.handleBusinessMembershipRevoked(workspaceName);
+    }
   } else {
     options?.clearFallback?.();
   }

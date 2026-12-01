@@ -313,7 +313,9 @@ async function fetchManagedReportResult<
   if (stale) return undefined;
   if (res.kind === 'error') {
     if (isBusinessMembershipRevokedResult(res)) {
-      return { kind: 'error', error: revokeCliBusinessMembership(host) };
+      const error = revokeCliBusinessMembership(host);
+      await host.authFlow?.waitForRevocationLogout?.();
+      return { kind: 'error', error };
     }
     return { kind: 'error', error: res.message };
   }

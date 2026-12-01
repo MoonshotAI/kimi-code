@@ -604,6 +604,46 @@ describe('status panel report lines', () => {
     );
   });
 
+  it('awaits revocation logout before showStatusReport resolves when /status hits membership revocation', async () => {
+    let resolveLogout!: () => void;
+    const logout = vi.fn(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    const { host, authFlowHost } = createManagedStatusHost({
+      getManagedUsage: vi.fn(async () => ({
+        kind: 'ok' as const,
+        quota: { usages: {} },
+      })),
+      getAccountProfile: vi.fn(async () => ({
+        kind: 'error' as const,
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      })),
+    });
+    (authFlowHost.harness.auth as unknown as { logout: typeof logout }).logout = logout;
+
+    let settled = false;
+    const reportPromise = showStatusReport(host).then(() => {
+      settled = true;
+    });
+
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    resolveLogout();
+    await reportPromise;
+
+    expect(settled).toBe(true);
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+  });
+
   it('ignores stale getManagedUsage revocation after workspace generation advances and preserves the newly switched workspace', async () => {
     let resolveUsage!: (value: {
       kind: 'error';

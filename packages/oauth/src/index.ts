@@ -13,6 +13,8 @@ export type { OAuthWorkspaceSwitchErrorOptions } from './errors';
 export {
   BUSINESS_MEMBERSHIP_REVOKED_CODES,
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   isBusinessMembershipRevokedCode,
 } from './business-membership';

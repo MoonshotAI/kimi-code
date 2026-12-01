@@ -1,4 +1,7 @@
-import { BusinessMembershipRevokedError } from '@moonshot-ai/kimi-code-oauth';
+import {
+  BusinessMembershipRevokedError,
+  OAuthWorkspaceSwitchError,
+} from '@moonshot-ai/kimi-code-oauth';
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 
 import { WorkspaceSelectorComponent } from '../components/dialogs/workspace-selector';
@@ -91,6 +94,7 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
   if (listResult.kind === 'error') {
     if (isBusinessMembershipRevokedResult(listResult)) {
       host.showError(revokeCliBusinessMembership(host));
+      await host.authFlow.waitForRevocationLogout?.();
       return;
     }
     host.showError(listResult.message);
@@ -148,9 +152,25 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
     if (isBusinessMembershipRevokedError(error, message)) {
       const currentBusiness = resolveRevokedWorkspaceName(host, activeBusinessFromList);
       if (
-        chosen.kind === 'personal' ||
-        (error instanceof BusinessMembershipRevokedError && currentBusiness !== undefined)
+        error instanceof OAuthWorkspaceSwitchError &&
+        error.revokedScope === 'target' &&
+        chosen.kind === 'business'
       ) {
+        host.showError(
+          revokeCliBusinessMembership(host, {
+            fallbackWorkspaceName: chosen.name,
+            useFallbackOnly: true,
+          }),
+        );
+      } else if (error instanceof BusinessMembershipRevokedError) {
+        if (currentBusiness !== undefined) {
+          host.showError(
+            revokeCliBusinessMembership(host, { fallbackWorkspaceName: activeBusinessFromList }),
+          );
+        } else {
+          host.showError(revokeCliBusinessMembership(host, { useFallbackOnly: true }));
+        }
+      } else if (chosen.kind === 'personal') {
         host.showError(
           revokeCliBusinessMembership(host, { fallbackWorkspaceName: activeBusinessFromList }),
         );
@@ -161,6 +181,7 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
       } else {
         host.showError(revokeCliBusinessMembership(host, { useFallbackOnly: true }));
       }
+      await host.authFlow.waitForRevocationLogout?.();
     } else {
       host.showError(`Failed to switch workspace: ${message}`);
     }

@@ -54,6 +54,7 @@ export interface OAuthWorkspaceSwitchErrorOptions extends ErrorOptions {
   readonly oauthError?: string;
   readonly committed?: boolean;
   readonly token?: TokenInfo;
+  readonly revokedScope?: 'target';
 }
 
 export class OAuthWorkspaceSwitchError extends OAuthError {
@@ -61,6 +62,7 @@ export class OAuthWorkspaceSwitchError extends OAuthError {
   readonly oauthError?: string;
   readonly committed: boolean;
   readonly token?: TokenInfo;
+  readonly revokedScope?: 'target';
 
   constructor(message: string, options: OAuthWorkspaceSwitchErrorOptions = {}) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
@@ -69,5 +71,6 @@ export class OAuthWorkspaceSwitchError extends OAuthError {
     if (options.oauthError !== undefined) this.oauthError = options.oauthError;
     this.committed = options.committed === true;
     if (options.token !== undefined) this.token = options.token;
+    if (options.revokedScope !== undefined) this.revokedScope = options.revokedScope;
   }
 }

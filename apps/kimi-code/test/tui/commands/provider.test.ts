@@ -319,10 +319,25 @@ describe('handleProviderCommand refresh', () => {
       unchanged: [],
       failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
     });
+    let resolveLogout!: () => void;
     const handleBusinessMembershipRevoked = vi.fn();
+    const waitForRevocationLogout = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
     (
-      host.authFlow as unknown as { handleBusinessMembershipRevoked: ReturnType<typeof vi.fn> }
+      host.authFlow as unknown as {
+        handleBusinessMembershipRevoked: ReturnType<typeof vi.fn>;
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
     ).handleBusinessMembershipRevoked = handleBusinessMembershipRevoked;
+    (
+      host.authFlow as unknown as {
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
+    ).waitForRevocationLogout = waitForRevocationLogout;
     (host as unknown as { state: unknown }).state = {
       appState: {
         managedWorkspace: {
@@ -333,8 +348,17 @@ describe('handleProviderCommand refresh', () => {
       },
     };
 
-    await handleProviderCommand(host, 'refresh');
+    let settled = false;
+    const command = handleProviderCommand(host, 'refresh').then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(waitForRevocationLogout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    resolveLogout();
+    await command;
 
+    expect(settled).toBe(true);
     expect(handleBusinessMembershipRevoked).toHaveBeenCalledWith('Acme Corp');
     expect(host.showError).toHaveBeenCalledWith(
       'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',

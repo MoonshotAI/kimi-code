@@ -109,7 +109,10 @@ export interface SessionEventHost {
   session: Session | undefined;
   aborted: boolean;
   authFlow?: {
-    handleBusinessMembershipRevoked(workspaceNameFallback?: string): void;
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
     lastBusinessWorkspaceName?(): string | undefined;
   };
   sessionEventUnsubscribe: (() => void) | undefined;

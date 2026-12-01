@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { handleWorkspaceCommand } from '#/tui/commands/workspace';
+import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-flow';
 
 const ESC = String.fromCodePoint(27);
 const DOWN = `${ESC}[B`;
@@ -73,6 +74,7 @@ function createHostStub(overrides: {
     authFlow: {
       clearManagedWorkspace: vi.fn(),
       handleBusinessMembershipRevoked: vi.fn(),
+      waitForRevocationLogout: vi.fn(async () => {}),
       switchWorkspace: vi.fn(async () => ({
         displayName: 'Moonshot Enterprise',
       })),
@@ -93,6 +95,7 @@ function createHostStub(overrides: {
     authFlow: {
       clearManagedWorkspace: ReturnType<typeof vi.fn>;
       handleBusinessMembershipRevoked: ReturnType<typeof vi.fn>;
+      waitForRevocationLogout: ReturnType<typeof vi.fn>;
       switchWorkspace: ReturnType<typeof vi.fn>;
     };
     setAppState: ReturnType<typeof vi.fn>;
@@ -284,14 +287,25 @@ describe('handleWorkspaceCommand', () => {
     );
   });
 
-  it.each([
+  it.each<{
+    readonly label: string;
+    readonly error: Error;
+    readonly expectedArgs: readonly unknown[];
+  }>([
     {
       label: 'sentinel message error',
       error: new Error(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE),
+      expectedArgs: ['Beta Studio'],
     },
     {
-      label: 'BusinessMembershipRevokedError',
-      error: new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_DISABLED'),
+      label: 'target-scoped OAuthWorkspaceSwitchError',
+      error: new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
+        status: 401,
+        oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
+        committed: false,
+        revokedScope: 'target',
+      }),
+      expectedArgs: ['Beta Studio', { useFallbackOnly: true }],
     },
     {
       label: 'OAuthWorkspaceSwitchError',
@@ -300,10 +314,11 @@ describe('handleWorkspaceCommand', () => {
         oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
         committed: false,
       }),
+      expectedArgs: ['Beta Studio'],
     },
   ])(
     'formats switchWorkspace revocation with chosen.name when switching from Personal to a revoked business workspace ($label)',
-    async ({ error }) => {
+    async ({ error, expectedArgs }) => {
       const workspaces: readonly ManagedWorkspace[] = [
         {
           kind: 'personal',
@@ -355,7 +370,7 @@ describe('handleWorkspaceCommand', () => {
       await handleWorkspaceCommand(host);
 
       expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
-      expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith('Beta Studio');
+      expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith(...expectedArgs);
       expect(host.showError).toHaveBeenCalledWith(
         'You have been removed from Beta Studio. Run /login to sign in to another workspace, or contact your workspace administrator.',
       );
@@ -423,9 +438,144 @@ describe('handleWorkspaceCommand', () => {
     await handleWorkspaceCommand(host);
 
     expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
-    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith(undefined);
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith(undefined, {
+      useFallbackOnly: true,
+    });
     expect(host.showError).toHaveBeenCalledWith(
       'You have been removed from your business workspace. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('names the target business workspace when switching Business A -> Business B fails with target-scoped OAuthWorkspaceSwitchError', async () => {
+    const workspaces: readonly ManagedWorkspace[] = [
+      {
+        kind: 'business',
+        key: 'business:biz-1',
+        target: { kind: 'business', businessId: 'biz-1' },
+        businessId: 'biz-1',
+        name: 'Acme Corp',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: true,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+    ];
+    const { host } = createHostStub({
+      listWorkspacesResult: { kind: 'ok', workspaces },
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    (host as unknown as { state: unknown }).state = {
+      appState: {
+        streamingPhase: 'idle',
+        isCompacting: false,
+        managedWorkspace: {
+          hasBusinessWorkspace: true,
+          workspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+        },
+      },
+      editorReplacementMounted: false,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+    };
+    host.authFlow.switchWorkspace.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
+        status: 401,
+        oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
+        committed: false,
+        revokedScope: 'target',
+      }),
+    );
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith('Beta Studio', {
+      useFallbackOnly: true,
+    });
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from Beta Studio. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('names the current business workspace when switching Business A -> Business B fails with BusinessMembershipRevokedError', async () => {
+    const workspaces: readonly ManagedWorkspace[] = [
+      {
+        kind: 'business',
+        key: 'business:biz-1',
+        target: { kind: 'business', businessId: 'biz-1' },
+        businessId: 'biz-1',
+        name: 'Acme Corp',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: true,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+    ];
+    const { host } = createHostStub({
+      listWorkspacesResult: { kind: 'ok', workspaces },
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    (host as unknown as { state: unknown }).state = {
+      appState: {
+        streamingPhase: 'idle',
+        isCompacting: false,
+        managedWorkspace: {
+          hasBusinessWorkspace: true,
+          workspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+        },
+      },
+      editorReplacementMounted: false,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+    };
+    host.authFlow.switchWorkspace.mockRejectedValueOnce(
+      new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'),
+    );
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith('Acme Corp');
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
     );
   });
 
@@ -533,5 +683,224 @@ describe('handleWorkspaceCommand', () => {
     expect(host.showError).toHaveBeenCalledWith(
       'Cannot switch workspaces while streaming — press Esc or Ctrl-C first.',
     );
+  });
+
+  it('uses generic business workspace copy instead of blaming chosen.name when BusinessMembershipRevokedError occurs with unknown current business', async () => {
+    const workspaces: readonly ManagedWorkspace[] = [
+      {
+        kind: 'personal',
+        key: 'personal',
+        target: { kind: 'personal' },
+        name: 'Alice',
+        kindLabel: 'Personal workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_OWNER'],
+      },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+    ];
+    const { host } = createHostStub({
+      listWorkspacesResult: { kind: 'ok', workspaces },
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    (host as unknown as { state: unknown }).state = {
+      appState: {
+        streamingPhase: 'idle',
+        isCompacting: false,
+        managedWorkspace: null,
+      },
+      editorReplacementMounted: false,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+    };
+    host.authFlow.switchWorkspace.mockRejectedValueOnce(
+      new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'),
+    );
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(host.authFlow.handleBusinessMembershipRevoked).toHaveBeenCalledWith(undefined, {
+      useFallbackOnly: true,
+    });
+    expect(host.authFlow.waitForRevocationLogout).toHaveBeenCalledTimes(1);
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from your business workspace. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('awaits revocation logout completion before handleWorkspaceCommand resolves on target-scoped revocation', async () => {
+    const workspaces: readonly ManagedWorkspace[] = [
+      {
+        kind: 'business',
+        key: 'business:biz-1',
+        target: { kind: 'business', businessId: 'biz-1' },
+        businessId: 'biz-1',
+        name: 'Acme Corp',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: true,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['ROLE_MEMBER'],
+      },
+    ];
+    let resolveLogout!: () => void;
+    const logout = vi.fn(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    const appState = {
+      streamingPhase: 'idle',
+      isCompacting: false,
+      model: 'k2',
+      availableModels: {
+        k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 200_000 },
+      },
+      availableProviders: {
+        'managed:kimi-code': { type: 'kimi' },
+      },
+      managedWorkspace: null as unknown,
+    };
+    const setAppState = vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch));
+    const setAuthRequired = vi.fn();
+    const getConfig = vi.fn(async () => ({ models: {}, providers: {} }));
+    const authFlowHost = {
+      session: undefined,
+      harness: {
+        getConfig,
+        auth: {
+          logout,
+          switchWorkspace: vi.fn(async () => {
+            throw new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
+              status: 401,
+              oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
+              committed: false,
+              revokedScope: 'target',
+            });
+          }),
+        },
+      },
+      options: { startup: {} },
+      state: { appState },
+      setAppState,
+      setStartupReady: vi.fn(),
+      resetSessionRuntime: vi.fn(),
+      setAuthRequired,
+      appendStartupNotice: vi.fn(),
+      hydrateLazyConfigDefaults: vi.fn(async () => {}),
+    } as unknown as AuthFlowHost;
+    const authFlow = new AuthFlowController(authFlowHost);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces,
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    const { host } = createHostStub({
+      listWorkspacesResult: { kind: 'ok', workspaces },
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    (host as unknown as { authFlow: AuthFlowController }).authFlow = authFlow;
+    (host as unknown as { state: unknown }).state = {
+      appState,
+      editorReplacementMounted: false,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+    };
+
+    let commandSettled = false;
+    const commandPromise = handleWorkspaceCommand(host).then(() => {
+      commandSettled = true;
+    });
+
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(commandSettled).toBe(false);
+
+    resolveLogout();
+    await commandPromise;
+
+    expect(commandSettled).toBe(true);
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(setAuthRequired).toHaveBeenCalledWith(true);
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from Beta Studio. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('awaits waitForRevocationLogout before handleWorkspaceCommand resolves on listWorkspaces revocation', async () => {
+    let resolveLogout!: () => void;
+    const { host } = createHostStub({
+      listWorkspacesResult: {
+        kind: 'error',
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      },
+    });
+    host.authFlow.waitForRevocationLogout = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
+
+    let commandSettled = false;
+    const commandPromise = handleWorkspaceCommand(host).then(() => {
+      commandSettled = true;
+    });
+
+    await vi.waitFor(() => expect(host.authFlow.waitForRevocationLogout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(commandSettled).toBe(false);
+
+    resolveLogout();
+    await commandPromise;
+
+    expect(commandSettled).toBe(true);
   });
 });

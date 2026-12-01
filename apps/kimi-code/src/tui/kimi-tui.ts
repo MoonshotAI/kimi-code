@@ -1116,6 +1116,7 @@ export class KimiTUI {
         if (c.added <= 0) continue;
         this.showStatus(`${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
       }
+      let membershipRevoked = false;
       for (const f of result.failed) {
         if (
           f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
@@ -1123,9 +1124,13 @@ export class KimiTUI {
         ) {
           const message = revokeCliBusinessMembership(this);
           this.showError(message);
+          membershipRevoked = true;
           continue;
         }
         this.showStatus(`Skipped refreshing ${f.provider}: ${f.reason}`, 'warning');
+      }
+      if (membershipRevoked) {
+        await this.authFlow.waitForRevocationLogout();
       }
       if (result.retired_default !== undefined) {
         await this.modelMigration.retire(result.retired_default);

@@ -10,6 +10,11 @@ export type BusinessMembershipRevokedCode = (typeof BUSINESS_MEMBERSHIP_REVOKED_
 export const BUSINESS_MEMBERSHIP_REVOKED_MESSAGE =
   'You have been removed from Business Membership. Your access to the workspace will no longer be available. Please log in again. If you have any questions, please contact your business administrator.';
 
+export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
+
+export const BUSINESS_WORKSPACE_DISABLED_MESSAGE =
+  'This business workspace is disabled. Contact your workspace administrator.';
+
 export function isBusinessMembershipRevokedCode(
   code: unknown,
 ): code is BusinessMembershipRevokedCode {
