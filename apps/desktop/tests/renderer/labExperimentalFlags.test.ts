@@ -53,7 +53,7 @@ const DESKTOP_BETA = {
 async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
   vi.stubGlobal('kimiDesktop', {
     onUpdateStatus: () => () => {},
-    getUpdateStatus: async () => ({ state: 'idle' }),
+    getUpdateStatus: () => Promise.resolve({ state: 'idle' }),
   });
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
@@ -68,8 +68,8 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
     api: () =>
       ({
         setConfig,
-        getConfig: async () => ({ providers: {} }),
-        getMeta: async () => ({
+        getConfig: () => Promise.resolve({ providers: {} }),
+        getMeta: () => Promise.resolve({
           serverVersion: '1.0.0',
           serverId: 'srv_t',
           startedAt: '2026-01-01T00:00:00Z',
@@ -104,7 +104,7 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
         fontScale: 'medium',
         notify: false,
         notifySound: false,
-        onFetchUsage: async () => ({ kind: 'error' }) as never,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' }) as never,
       }),
   });
   app.use(i18n);
@@ -151,7 +151,7 @@ describe('SettingsDialog Lab tab', () => {
     );
     await mountLab(setConfig);
 
-    const text = document.body.textContent ?? '';
+    const text = document.body.textContent;
     expect(text).toContain('Beta');
     expect(text).toContain('Experimental');
     expect(text).toContain('Context usage');

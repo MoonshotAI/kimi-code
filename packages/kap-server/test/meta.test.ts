@@ -133,7 +133,7 @@ describe('/api/v1/meta experimental_flags', () => {
     const base = await boot();
     const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
     const body = (await res.json()) as MetaBody;
-    const ids = body.data.experimental_features?.map((f) => f.id) ?? [];
+    const ids = (body.data.experimental_features as Array<{ id: string }>).map((f) => f.id);
     expect(ids).not.toContain('context_inspector');
     expect(ids).not.toContain('session_mentions');
     expect(ids).not.toContain('sidebar_multi_tab');
@@ -151,7 +151,8 @@ describe('/api/v1/meta experimental_flags', () => {
       .map((def) => def.id)
       .toSorted();
     expect(expected.length).toBeGreaterThan(0);
-    expect((body.data.experimental_features ?? []).map((f) => f.id).toSorted()).toEqual(expected);
+    const features = body.data.experimental_features as Array<{ id: string }>;
+    expect(features.map((f) => f.id).toSorted()).toEqual(expected);
   });
 
   it('registers every flag the desktop Lab renders', () => {

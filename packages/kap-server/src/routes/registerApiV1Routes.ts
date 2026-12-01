@@ -14,7 +14,7 @@ import type { SessionRatingHost } from '@moonshot-ai/kimi-code-product/session-r
 import { ulid } from 'ulid';
 
 import { okEnvelope } from '../envelope';
-import type { MetaFeature } from '../protocol/rest-meta';
+import type { MetaExperimentalFeature, MetaFeature } from '../protocol/rest-meta';
 import type { IGuiStoreService } from '../services/guiStore/guiStore';
 import type { TranscriptService } from '../services/transcript/transcriptService';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
@@ -144,18 +144,23 @@ export async function registerApiV1Routes(
           return core.accessor
             .get(IFlagService)
             .explainAll()
-            .map((feature) => ({
-              id: feature.id,
-              title: feature.title,
-              description: feature.description,
-              stage: feature.stage,
-              effect_timing: feature.effectTiming,
-              env: feature.env,
-              enabled: feature.enabled,
-              active: feature.active,
-              source: feature.source,
-              ...(feature.configValue !== undefined ? { config_value: feature.configValue } : {}),
-            }));
+            .map((feature) => {
+              const wire: MetaExperimentalFeature = {
+                id: feature.id,
+                title: feature.title,
+                description: feature.description,
+                stage: feature.stage,
+                effect_timing: feature.effectTiming,
+                env: feature.env,
+                enabled: feature.enabled,
+                active: feature.active,
+                source: feature.source,
+              };
+              if (feature.configValue !== undefined) {
+                wire.config_value = feature.configValue;
+              }
+              return wire;
+            });
         },
         getFeatures: () =>
           core.accessor

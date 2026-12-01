@@ -275,7 +275,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
     let task: Promise<void> | null = null;
     task = (async () => {
       try {
-        while (epochAtStart === storeEpoch) {
+        for (;;) {
+          if (epochAtStart !== storeEpoch) break;
           const profile = activeExperimentalProfile();
           if (profile === null) break;
           const batch = pendingLegacyMigrationPatch;
@@ -451,11 +452,11 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return true;
   }
 
-  async function setNotifyUserEnabled(on: boolean): Promise<boolean> {
+  function setNotifyUserEnabled(on: boolean): Promise<boolean> {
     return setExperimentalFlag('notify_user', on);
   }
 
-  async function setPromptPredictionEnabled(on: boolean): Promise<boolean> {
+  function setPromptPredictionEnabled(on: boolean): Promise<boolean> {
     return setExperimentalFlag('prompt_prediction', on);
   }
 

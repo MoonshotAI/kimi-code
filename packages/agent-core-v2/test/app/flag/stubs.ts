@@ -5,7 +5,7 @@ import type {
   ExperimentalFlagConfig,
   ExperimentalFlagMap,
 } from '#/app/flag/flag';
-import type { ExperimentalProfile, IFlagRegistry } from '#/app/flag/flagRegistry';
+import type { IFlagRegistry } from '#/app/flag/flagRegistry';
 
 export function stubFlag(enabled: boolean | ((id: string) => boolean) = false): IFlagService {
   const isEnabled = typeof enabled === 'function' ? enabled : (): boolean => enabled;
