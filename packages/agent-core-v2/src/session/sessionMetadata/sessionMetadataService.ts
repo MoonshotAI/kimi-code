@@ -140,7 +140,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     try {
       const updatedAt =
         patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
-      this.data = { ...this.data, ...patch, updatedAt };
+      this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
       if (this.disposed) return false;
       this.mirrorToReadModel();

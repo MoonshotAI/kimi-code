@@ -154,6 +154,19 @@ describe('SessionMetadata', () => {
     expect(meta.effectiveCwd).toBe('C:/repo/app-fix');
   });
 
+  it('stores local directories patched in with Windows backslashes in forward-slash form', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.update({ cwd: 'C:\\repo\\app', environmentCwd: 'C:\\repo\\app-fix\\' });
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:/repo/app', environmentCwd: 'C:/repo/app-fix' });
+    expect(await ix.get(IAtomicDocumentStore).get(META_SCOPE, 'state.json')).toMatchObject({
+      cwd: 'C:/repo/app',
+      environmentCwd: 'C:/repo/app-fix',
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+  });
+
   it('keeps the directories of a remote session document as written', async () => {
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {
