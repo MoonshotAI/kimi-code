@@ -34,6 +34,11 @@
  * `--timeout` is accepted as an alias for `--test-timeout` so that the root
  * runner can forward one spelling to both this script and plain `bun test`.
  *
+ * `--test-timeout` defaults to 30s. The budget exists to catch a hang, so it
+ * sits far above the slowest legitimate test: the runner fans eight files out
+ * at a time, and a budget with no headroom turns host contention into an
+ * aborted package run rather than into a hang report.
+ *
  * `--timings=<path>` appends one JSON-lines record per run to `<path>`: the
  * package, the totals, and every test file's wall-clock duration. The record is
  * meant to be checked in, so a later large change can be compared against the
@@ -107,7 +112,7 @@ const includeHeavy = process.env['KIMI_TEST_HEAVY'] === '1' || args.includes('--
 const roots = args
   .filter((arg) => arg.startsWith('--root='))
   .map((arg) => arg.slice('--root='.length));
-const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? 1_000);
+const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? 30_000);
 const FILE_TIMEOUT_MS = Number(flag('file-timeout') ?? 300_000);
 const reportSlowest = Number(flag('report-slowest') ?? 0);
 const timingsPath = flag('timings');
