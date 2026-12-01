@@ -57,7 +57,7 @@ function onKeydown(event: KeyboardEvent): void {
   <Dialog
     :open="linkEditDialogState !== null"
     :title="t('composer.linkEditTitle')"
-    size="sm"
+    size="lg"
     panel-class="link-edit-dialog"
     :initial-focus="() => labelInput?.el ?? null"
     @update:open="onOpenChange"
