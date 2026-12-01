@@ -91,8 +91,8 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
 };
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
-const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|[@-Z\\-_])/g;
-const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|\][^\x07]*)?$/;
+const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
+const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
 
 const KEYS = {
@@ -921,6 +921,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private left = false;
   private size: WindowSize;
   private fullRedraws = 0;
+  private screenClears = 0;
   private redrawTail = '';
   private received = 0;
   private readonly kitty: boolean;
@@ -1195,19 +1196,23 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const reloaded = rowsShowing(before, SESSION_RELOADED, true);
     const failures = commandFailures(before);
+    const clears = this.screenClears;
     this.queued = [];
     this.turn = undefined;
     this.write(paste(RELOAD_COMMAND));
     this.write(KEYS.enter);
-    const outcome = await this.wait('the CLI to report the session reloaded', (screen) => {
+    let previous: string | undefined;
+    const outcome = await this.wait('the CLI to reload the session and finish redrawing it', (screen) => {
       if (commandFailures(screen) > failures) return 'failed' as const;
-      return rowsShowing(screen, SESSION_RELOADED, true) > reloaded ? ('reloaded' as const) : undefined;
+      if (this.screenClears <= clears || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen)) {
+        previous = undefined;
+        return undefined;
+      }
+      const settled = screen.text === previous;
+      previous = screen.text;
+      return settled ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure('reload() saw the CLI fail to reload the session.', await this.read());
-    const settled = await this.settle('the reloaded session to settle', (screen) =>
-      commandFailures(screen) > failures ? ('failed' as const) : undefined,
-    );
-    if ('found' in settled) throw this.failure('reload() saw the CLI fail to reload the session.', await this.read());
   }
 
   async init(): Promise<void> {
@@ -2118,11 +2123,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async readPainted(): Promise<Screen> {
-    const screen = await this.read();
-    if (screen.input !== 'none' || screen.viewport.some((line) => line.trim() !== '') || this.exitCode() !== undefined) return screen;
-    return this.wait('the terminal to paint the screen', (current) =>
-      current.input !== 'none' || current.viewport.some((line) => line.trim() !== '') ? current : undefined,
-    );
+    const first = await this.read();
+    if (first.input !== 'none' || this.exitCode() !== undefined) return first;
+    let previous: string | undefined;
+    let quiet = false;
+    return this.wait('the terminal to finish painting the screen', (current) => {
+      if (current.input !== 'none') return current;
+      const blank = current.viewport.every((line) => line.trim() === '');
+      if (!blank && quiet && current.text === previous) return current;
+      quiet = !blank && current.text === previous;
+      previous = current.text;
+      return undefined;
+    });
   }
 
   private assertKeyboard(): void {
@@ -2183,6 +2195,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private countFullRedraws(text: string): void {
     const scanned = this.redrawTail + text;
     this.fullRedraws += scanned.split(FULL_REDRAW).length - 1;
+    this.screenClears += scanned.split('\x1b[2J').length - 1;
     this.redrawTail = scanned.slice(-(FULL_REDRAW.length - 1));
   }
 
