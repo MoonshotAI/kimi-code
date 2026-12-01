@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppCronJob, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { cronStore } from '../src/stores/cron';
+
+function makeJob(id: string, prompt = 'daily'): AppCronJob {
+  return {
+    id,
+    cron: '0 9 * * *',
+    prompt,
+    recurring: true,
+    createdAt: '2026-11-30T01:00:00.000Z',
+    lastFiredAt: null,
+    nextFireAt: '2026-12-01T01:00:00.000Z',
+    stale: false,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+const listCronJobs = vi.fn<KimiWebApi['listCronJobs']>();
+const deleteCronJob = vi.fn<KimiWebApi['deleteCronJob']>();
+
+beforeEach(() => {
+  listCronJobs.mockReset().mockResolvedValue([]);
+  deleteCronJob.mockReset().mockResolvedValue(undefined);
+  cronStore().resetCron();
+  initClientApi({ listCronJobs, deleteCronJob } as never);
+});
+
+afterEach(() => {
+  resetClientApi();
+  cronStore().resetCron();
+});
+
+describe('cronStore', () => {
+  it('loads jobs per session and isolates sessions', async () => {
+    listCronJobs.mockImplementation(async (sid) => (sid === 's1' ? [makeJob('a')] : []));
+    await Promise.all([cronStore().loadCronJobs('s1'), cronStore().loadCronJobs('s2')]);
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['a']);
+    expect(cronStore().jobsOf('s2')).toEqual([]);
+    expect(cronStore().jobsOf(null)).toEqual([]);
+  });
+
+  it('ignores stale REST responses when a newer WS frame wins', async () => {
+    const slow = deferred<AppCronJob[]>();
+    listCronJobs.mockReturnValueOnce(slow.promise);
+    const pending = cronStore().loadCronJobs('s1');
+    expect(cronStore().isLoading('s1')).toBe(true);
+
+    cronStore().applyCronFrame('s1', [makeJob('ws')]);
+    slow.resolve([makeJob('stale')]);
+    await pending;
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['ws']);
+    expect(cronStore().errorOf('s1')).toBeNull();
+  });
+
+  it('records load errors and clears them on retry', async () => {
+    listCronJobs.mockRejectedValueOnce(new Error('boom'));
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().errorOf('s1')).toBe('boom');
+    expect(cronStore().isLoading('s1')).toBe(false);
+
+    listCronJobs.mockResolvedValueOnce([makeJob('ok')]);
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().errorOf('s1')).toBeNull();
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['ok']);
+  });
+
+  it('removes deleted jobs and tracks per-job busy state', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b')]);
+    const slowDelete = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(slowDelete.promise);
+    const deleting = cronStore().deleteCronJob('s1', 'a');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(true);
+    slowDelete.resolve();
+    await deleting;
+    expect(deleteCronJob).toHaveBeenCalledExactlyOnceWith('s1', 'a');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
+  });
+});

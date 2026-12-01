@@ -1,4 +1,5 @@
 import {
+  IAgentCronService,
   IAgentLoopService,
   IAgentTodoService,
   IEventBus,
@@ -16,6 +17,7 @@ import type {
   AgentState,
   ContextEventMessage,
   ContextState,
+  CronEventMessage,
   GoalEventMessage,
   GoalState,
   TodoEventMessage,
@@ -24,6 +26,7 @@ import {
   optionalService,
   readAgentState,
   readContextState,
+  readCronJobs,
   readGoalState,
   readTodoItems,
 } from './agentState';
@@ -116,6 +119,7 @@ class AgentWatch implements IDisposable {
   private lastAgent?: string;
   private lastGoal?: string;
   private lastTodo?: string;
+  private lastCron?: string;
   private lastContext?: string;
   private pendingContext?: ContextState;
   private contextTimer?: ReturnType<typeof setTimeout>;
@@ -149,6 +153,16 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
+    if (this.agentId === MAIN_AGENT_ID) {
+      const cron = optionalService(handle, IAgentCronService);
+      if (cron !== undefined) {
+        this.subscriptions.push(
+          cron.onDidChange(() => {
+            this.schedule();
+          }),
+        );
+      }
+    }
     if (announce) this.schedule();
     else this.prime();
   }
@@ -159,6 +173,7 @@ class AgentWatch implements IDisposable {
     if (context !== undefined) messages.push(this.contextMessage(context));
     if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
     messages.push(this.todoMessage());
+    if (this.agentId === MAIN_AGENT_ID) messages.push(this.cronMessage());
     return messages;
   }
 
@@ -207,7 +222,10 @@ class AgentWatch implements IDisposable {
 
   private prime(): void {
     this.lastAgent = agentKey(this.agentMessage());
-    if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+    if (this.agentId === MAIN_AGENT_ID) {
+      this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastCron = cronKey(this.cronMessage());
+    }
     this.lastTodo = todoKey(this.todoMessage());
     const context = readContextState(this.handle);
     this.lastContext = context === undefined ? undefined : JSON.stringify(context);
@@ -227,6 +245,12 @@ class AgentWatch implements IDisposable {
       if (nextGoal !== this.lastGoal) {
         this.lastGoal = nextGoal;
         this.send(this.agentId, this.goalMessage(goal));
+      }
+      const cron = this.cronMessage();
+      const nextCron = cronKey(cron);
+      if (nextCron !== this.lastCron) {
+        this.lastCron = nextCron;
+        this.send(this.agentId, cron);
       }
     }
 
@@ -276,6 +300,10 @@ class AgentWatch implements IDisposable {
     return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
   }
 
+  private cronMessage(): CronEventMessage {
+    return { type: 'cron', ...this.frameFields(), jobs: readCronJobs(this.handle) };
+  }
+
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {
     return {
       session_id: this.sessionId,
@@ -295,6 +323,10 @@ function goalKey(goal: GoalState | undefined): string {
 
 function todoKey(message: TodoEventMessage): string {
   return JSON.stringify(message.items);
+}
+
+function cronKey(message: CronEventMessage): string {
+  return JSON.stringify(message.jobs);
 }
 
 function loopRunning(handle: IAgentScopeHandle): boolean {

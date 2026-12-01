@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
 
+import { cronJobSchema } from './rest-cron';
+
 const agentFrameFields = {
   session_id: z.string().min(1),
   agent_id: z.string().min(1),
@@ -70,8 +72,16 @@ export const todoEventMessageSchema = z.object({
 });
 export type TodoEventMessage = z.infer<typeof todoEventMessageSchema>;
 
+export const cronEventMessageSchema = z.object({
+  type: z.literal('cron'),
+  ...agentFrameFields,
+  jobs: z.array(cronJobSchema),
+});
+export type CronEventMessage = z.infer<typeof cronEventMessageSchema>;
+
 export type AgentFeedMessage =
   | AgentEventMessage
   | ContextEventMessage
   | GoalEventMessage
-  | TodoEventMessage;
+  | TodoEventMessage
+  | CronEventMessage;

@@ -1,4 +1,5 @@
 import {
+  IAgentCronService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentPermissionModeService,
@@ -20,6 +21,7 @@ import type {
   GoalState,
   TodoItemState,
 } from '../../../protocol/ws-agent';
+import type { CronJobState } from '../../../protocol/rest-cron';
 import { readLegacyStatus } from '../../../services/legacyStatus/legacyStatus';
 
 interface ProfileSnapshot {
@@ -88,6 +90,25 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
 export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   const todos = optionalService(handle, IAgentTodoService)?.get() ?? [];
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
+}
+
+export function readCronJobs(handle: IAgentScopeHandle): CronJobState[] {
+  const cron = optionalService(handle, IAgentCronService);
+  if (cron === undefined) return [];
+  return cron.list().map((task) => {
+    const lastFiredAt = task.lastFiredAt;
+    const nextFireAt = cron.getNextFireForTask(task.id);
+    return {
+      id: task.id,
+      cron: task.cron,
+      prompt: task.prompt,
+      recurring: task.recurring !== false,
+      created_at: new Date(task.createdAt).toISOString(),
+      last_fired_at: lastFiredAt === undefined ? null : new Date(lastFiredAt).toISOString(),
+      next_fire_at: nextFireAt === null ? null : new Date(nextFireAt).toISOString(),
+      stale: cron.isStale(task),
+    };
+  });
 }
 
 function profileRevision(handle: IAgentScopeHandle, key: string): number {

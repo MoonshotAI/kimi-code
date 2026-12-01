@@ -1,0 +1,96 @@
+import { ref } from 'vue';
+import { defineStore } from 'pinia';
+import type { AppCronJob } from '@moonshot-ai/app-core/api';
+import { getClientApi } from '../client/api';
+import { clientPinia } from './pinia';
+
+const NO_JOBS: readonly AppCronJob[] = [];
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export const useCronStore = defineStore('kimi.cron', () => {
+  const jobsBySession = ref<Record<string, readonly AppCronJob[]>>({});
+  const loadingBySession = ref<Record<string, boolean>>({});
+  const errorBySession = ref<Record<string, string | null>>({});
+  const busyJobs = ref<Record<string, boolean>>({});
+  const loadGenerations = new Map<string, number>();
+
+  function jobsOf(sessionId: string | null): readonly AppCronJob[] {
+    return sessionId === null ? NO_JOBS : (jobsBySession.value[sessionId] ?? NO_JOBS);
+  }
+
+  function isLoading(sessionId: string | null): boolean {
+    return sessionId !== null && loadingBySession.value[sessionId] === true;
+  }
+
+  function errorOf(sessionId: string | null): string | null {
+    return sessionId === null ? null : (errorBySession.value[sessionId] ?? null);
+  }
+
+  function isJobBusy(sessionId: string, jobId: string): boolean {
+    return busyJobs.value[`${sessionId}:${jobId}`] === true;
+  }
+
+  function applyCronFrame(sessionId: string, jobs: readonly AppCronJob[]): void {
+    loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
+    jobsBySession.value[sessionId] = [...jobs];
+    loadingBySession.value[sessionId] = false;
+    errorBySession.value[sessionId] = null;
+  }
+
+  async function loadCronJobs(sessionId: string): Promise<void> {
+    const generation = (loadGenerations.get(sessionId) ?? 0) + 1;
+    loadGenerations.set(sessionId, generation);
+    loadingBySession.value[sessionId] = true;
+    errorBySession.value[sessionId] = null;
+    try {
+      const jobs = await getClientApi().listCronJobs(sessionId);
+      if (loadGenerations.get(sessionId) !== generation) return;
+      jobsBySession.value[sessionId] = jobs;
+      loadingBySession.value[sessionId] = false;
+    } catch (err) {
+      if (loadGenerations.get(sessionId) !== generation) return;
+      loadingBySession.value[sessionId] = false;
+      errorBySession.value[sessionId] = errorText(err);
+    }
+  }
+
+  async function deleteCronJob(sessionId: string, jobId: string): Promise<void> {
+    const key = `${sessionId}:${jobId}`;
+    busyJobs.value[key] = true;
+    try {
+      await getClientApi().deleteCronJob(sessionId, jobId);
+      jobsBySession.value[sessionId] = jobsOf(sessionId).filter((item) => item.id !== jobId);
+    } finally {
+      delete busyJobs.value[key];
+    }
+  }
+
+  function resetCron(): void {
+    jobsBySession.value = {};
+    loadingBySession.value = {};
+    errorBySession.value = {};
+    busyJobs.value = {};
+    loadGenerations.clear();
+  }
+
+  return {
+    jobsBySession,
+    loadingBySession,
+    errorBySession,
+    jobsOf,
+    isLoading,
+    errorOf,
+    isJobBusy,
+    applyCronFrame,
+    loadCronJobs,
+    deleteCronJob,
+    resetCron,
+  };
+});
+
+export function cronStore() {
+  return useCronStore(clientPinia);
+}

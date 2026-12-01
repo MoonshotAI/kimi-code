@@ -131,6 +131,7 @@ import { warningsStore, warningDetail } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
+import { cronStore } from '../stores/cron';
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
@@ -1499,6 +1500,9 @@ export function connectEventsIfNeeded(): void {
       },
       onAgentTodos: (sessionId, agentId, todos) => {
         agentStatesStore().setTodos(sessionId, agentId, todos);
+      },
+      onAgentCron: (sessionId, agentId, jobs) => {
+        if (agentId === MAIN_AGENT_ID) cronStore().applyCronFrame(sessionId, jobs);
       },
       onTaskOutput: taskOutputStream.receive,
       onTaskOutputFailed: taskOutputStream.fail,

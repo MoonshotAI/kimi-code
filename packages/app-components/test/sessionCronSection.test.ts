@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type { AppCronJob, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../app-client/src/client/deps';
+import { clientPinia } from '../../app-client/src/stores/pinia';
+import { cronStore } from '../../app-client/src/stores/cron';
+import SessionCronSection from '../src/panel/SessionCronSection.vue';
+
+function makeJob(overrides: Partial<AppCronJob> = {}): AppCronJob {
+  return {
+    id: '01J00000000000000000000001',
+    cron: '0 9 * * 1-5',
+    prompt: 'Summarize yesterday commits\nsecond line',
+    recurring: true,
+    createdAt: '2026-11-30T01:00:00.000Z',
+    lastFiredAt: null,
+    nextFireAt: '2026-12-01T01:00:00.000Z',
+    stale: false,
+    ...overrides,
+  };
+}
+
+const listCronJobs = vi.fn<KimiWebApi['listCronJobs']>();
+const deleteCronJob = vi.fn<KimiWebApi['deleteCronJob']>();
+
+let app: App | null = null;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  listCronJobs.mockReset().mockResolvedValue([]);
+  deleteCronJob.mockReset().mockResolvedValue(undefined);
+  cronStore().resetCron();
+  initClientApi({ listCronJobs, deleteCronJob } as never);
+  setKimiClientDeps({ t: (key: string) => key });
+  host = document.createElement('div');
+  document.body.append(host);
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  document.body.innerHTML = '';
+  resetClientApi();
+  resetKimiClientDeps();
+  cronStore().resetCron();
+  vi.unstubAllGlobals();
+});
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await nextTick();
+}
+
+function mountSection(sessionId = 's1', locale: 'zh' | 'en' = 'zh') {
+  const sid = ref(sessionId);
+  app = createApp({ render: () => h(SessionCronSection, { sessionId: sid.value }) });
+  app.use(createKimiI18n({ locale }));
+  app.use(clientPinia);
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg', { class: 'kw-icon' }) }));
+  app.mount(host);
+  return sid;
+}
+
+describe('SessionCronSection', () => {
+  it('loads jobs for the session and shows a single muted empty line without create or refresh buttons', async () => {
+    mountSection('s1');
+    await flush();
+    expect(listCronJobs).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(document.querySelector('.sicron-title')?.textContent).toBe('定时任务');
+    expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
+    expect(document.querySelector('.sicron-head-actions')).toBeNull();
+    expect(document.querySelector('[data-test="cron-open-create"]')).toBeNull();
+    expect(document.querySelector('[data-test="cron-trigger"]')).toBeNull();
+  });
+
+  it('renders single-line rows matching SessionInfoPanel with schedule, prompt preview, and native tooltip', async () => {
+    cronStore().applyCronFrame('s1', [
+      makeJob(),
+      makeJob({ id: '01J00000000000000000000002', cron: '30 16 1 12 *', prompt: 'Join release review', recurring: false, nextFireAt: '2026-12-01T08:30:00.000Z' }),
+    ]);
+    mountSection('s1');
+    await flush();
+
+    expect(listCronJobs).not.toHaveBeenCalled();
+    expect(document.querySelector('.sicron-count')?.textContent).toBe('2');
+    const rows = document.querySelectorAll<HTMLElement>('.sicron-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.querySelector('.sicron-schedule')?.textContent).toBe('工作日 09:00');
+    expect(rows[0]!.querySelector('.sicron-prompt')?.textContent).toBe('· Summarize yesterday commits');
+    expect(rows[0]!.querySelector('.sicron-meta')).toBeNull();
+    expect(rows[0]!.getAttribute('title')).toContain('0 9 * * 1-5');
+    expect(rows[0]!.getAttribute('title')).toContain('second line');
+    expect(rows[0]!.getAttribute('title')).toContain('将于');
+    expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).toBe('12月1日 16:30');
+    expect(rows[1]!.querySelector('.sicron-meta')?.textContent).toBe('单次');
+    expect(document.querySelector('.ui-badge')).toBeNull();
+    expect(document.querySelectorAll('[data-test="cron-delete"]')).toHaveLength(2);
+    expect(document.querySelector('[data-test="cron-trigger"]')).toBeNull();
+  });
+
+  it('confirms deletion inline without opening a modal dialog', async () => {
+    cronStore().applyCronFrame('s1', [makeJob()]);
+    mountSection('s1');
+    await flush();
+
+    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    await flush();
+    expect(document.querySelector('.sicron-confirm-label')?.textContent).toBe('确认删除');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(deleteCronJob).not.toHaveBeenCalled();
+
+    document.querySelector<HTMLButtonElement>('[data-test="cron-cancel-delete"]')!.click();
+    await flush();
+    expect(document.querySelectorAll('.sicron-row')).toHaveLength(1);
+
+    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-confirm-delete"]')!.click();
+    await flush();
+    expect(deleteCronJob).toHaveBeenCalledExactlyOnceWith('s1', '01J00000000000000000000001');
+    expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
+  });
+
+  it('renders English copy', async () => {
+    cronStore().applyCronFrame('s1', [makeJob({ recurring: false })]);
+    mountSection('s1', 'en');
+    await flush();
+    expect(document.querySelector('.sicron-title')?.textContent).toBe('Scheduled tasks');
+    expect(document.querySelector('.sicron-meta')?.textContent).toBe('One-shot');
+  });
+});

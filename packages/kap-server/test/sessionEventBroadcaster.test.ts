@@ -18,6 +18,7 @@ import {
   ManagedPolicyErrors,
   IAgentLifecycleService,
   IAgentConversationUndoParticipantRegistry,
+  IAgentCronService,
   IAgentGoalService,
   IAgentLoopService,
   IAgentPermissionModeService,
@@ -2184,7 +2185,7 @@ describe('SessionEventBroadcaster', () => {
     });
 
     type StateFrame = { type: string; agent_id: string } & Record<string, unknown>;
-    const STATE_FRAME_TYPES = new Set(['agent', 'context', 'goal', 'todo']);
+    const STATE_FRAME_TYPES = new Set(['agent', 'context', 'goal', 'todo', 'cron']);
     const stateFramesOf = (view: ReturnType<typeof collectingTarget>): StateFrame[] =>
       view.envelopes.filter((frame) => STATE_FRAME_TYPES.has(frame.type)) as unknown as StateFrame[];
     const settle = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2192,16 +2193,27 @@ describe('SessionEventBroadcaster', () => {
     function withAgentState(handle: FakeAgentHandle) {
       let permission = 'manual';
       let todos: { title: string; status: string }[] = [];
+      let cronJobs: { id: string; cron: string; prompt: string; recurring?: boolean; createdAt: number }[] = [];
       let goal: unknown = null;
       let contextTokens = 0;
       let statusReads = 0;
       const todoListeners = new Set<() => void>();
+      const cronListeners = new Set<() => void>();
       handle.set(IAgentPermissionModeService, { get mode() { return permission; } });
       handle.set(IAgentTodoService, {
         get: () => todos,
         onDidChange: (listener: () => void) => {
           todoListeners.add(listener);
           return { dispose: () => todoListeners.delete(listener) };
+        },
+      });
+      handle.set(IAgentCronService, {
+        list: () => cronJobs,
+        getNextFireForTask: () => null,
+        isStale: () => false,
+        onDidChange: (listener: () => void) => {
+          cronListeners.add(listener);
+          return { dispose: () => cronListeners.delete(listener) };
         },
       });
       handle.set(IAgentGoalService, { getGoal: () => ({ goal }) });
@@ -2226,6 +2238,10 @@ describe('SessionEventBroadcaster', () => {
         setTodos(next: { title: string; status: string }[]): void {
           todos = next;
           for (const listener of todoListeners) listener();
+        },
+        setCronJobs(next: { id: string; cron: string; prompt: string; recurring?: boolean; createdAt: number }[]): void {
+          cronJobs = next;
+          for (const listener of cronListeners) listener();
         },
         setGoal(next: unknown): void {
           goal = next;
@@ -2273,6 +2289,7 @@ describe('SessionEventBroadcaster', () => {
           agent_id: 'main',
           items: [{ title: 'write tests', status: 'in_progress' }],
         }),
+        expect.objectContaining({ type: 'cron', agent_id: 'main', jobs: [] }),
       ]);
       expect(JSON.parse(JSON.stringify(frames[2]))).not.toHaveProperty('goal');
       expect(stateFramesOf(offView)).toEqual([]);
@@ -2319,6 +2336,10 @@ describe('SessionEventBroadcaster', () => {
       await settle();
       state.setTodos([]);
       await settle();
+      state.setCronJobs([{ id: '01J00000000000000000000000', cron: '0 9 * * *', prompt: 'standup', createdAt: 1000 }]);
+      await settle();
+      state.setCronJobs([]);
+      await settle();
       state.setPermission('auto');
       await settle();
       state.setGoal({
@@ -2336,6 +2357,11 @@ describe('SessionEventBroadcaster', () => {
       expect(stateFramesOf(view).slice(subscribed)).toEqual([
         expect.objectContaining({ type: 'todo', items: [{ title: 'ship', status: 'pending' }] }),
         expect.objectContaining({ type: 'todo', items: [] }),
+        expect.objectContaining({
+          type: 'cron',
+          jobs: [expect.objectContaining({ id: '01J00000000000000000000000', cron: '0 9 * * *', prompt: 'standup', recurring: true })],
+        }),
+        expect.objectContaining({ type: 'cron', jobs: [] }),
         expect.objectContaining({ type: 'agent', permission_mode: 'auto' }),
         expect.objectContaining({
           type: 'goal',

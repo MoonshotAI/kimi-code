@@ -1,0 +1,164 @@
+import type { ServicesAccessor } from '#/_base/di/instantiation';
+import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { event2FromRecord, type Event2Class } from '#/app/event/event2';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
+import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
+import { Error2, ErrorCodes } from '#/errors';
+import { CronAdd, CronCursor, CronDelete } from '#/features/cron/cronOps';
+import type { CronTask } from '#/features/cron/cronTask';
+import { IAgentCronService } from '#/features/cron/cronService';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import {
+  agentScopeOf,
+  projectPersistenceScope,
+  sessionScopeOf,
+} from '#/project/sessionLifecycle/internal/addressing';
+import {
+  IAgentLifecycleService,
+  MAIN_AGENT_ID,
+} from '#/session/agentLifecycle/agentLifecycle';
+import { Forked } from '#/session/agentLifecycle/forked';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import {
+  AGENT_WIRE_RECORD_KEY,
+  assertWireRecordsReaderVersion,
+  createWireMetadataRecord,
+  type WireRecord,
+} from '#/wire/record';
+
+const COLD_CRON_EVENT_CLASSES: Readonly<Record<string, Event2Class>> = {
+  'cron.add': CronAdd,
+  'cron.delete': CronDelete,
+  'cron.cursor': CronCursor,
+  forked: Forked,
+};
+
+export type DeleteSessionCronTaskOutcome = 'deleted' | 'job_not_found';
+
+function mainCronWireScopeOf(
+  accessor: ServicesAccessor,
+  workspaceId: string,
+  sessionId: string,
+): string {
+  const projectScope = projectPersistenceScope(
+    accessor.get(IBootstrapService).scope('sessions'),
+    workspaceId,
+  );
+  return agentScopeOf(sessionScopeOf(projectScope, sessionId), MAIN_AGENT_ID);
+}
+
+function liveMainAgentOf(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): IAgentScopeHandle | undefined {
+  return getLiveSessionById(accessor, sessionId)
+    ?.accessor.get(IAgentLifecycleService)
+    .handleOf(MAIN_AGENT_ID);
+}
+
+function foldCronWireRecord(tasks: Map<string, CronTask>, record: WireRecord): void {
+  const cls = COLD_CRON_EVENT_CLASSES[record.type];
+  if (cls === undefined) return;
+  const source =
+    cls.agentDomain && record['agentId'] === undefined
+      ? { ...record, agentId: MAIN_AGENT_ID }
+      : record;
+  const event = event2FromRecord(cls, source);
+  if (event instanceof CronAdd) {
+    tasks.set(event.task.id, event.task);
+    return;
+  }
+  if (event instanceof CronDelete) {
+    for (const id of event.ids) tasks.delete(id);
+    return;
+  }
+  if (event instanceof CronCursor) {
+    const task = tasks.get(event.id);
+    if (task !== undefined) tasks.set(event.id, { ...task, lastFiredAt: event.lastFiredAt });
+    return;
+  }
+  if (event instanceof Forked) tasks.clear();
+}
+
+async function readColdCronTasks(
+  appendLog: IAppendLogStore,
+  scope: string,
+): Promise<CronTask[]> {
+  const tasks = new Map<string, CronTask>();
+  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+    foldCronWireRecord(tasks, record);
+  }
+  return [...tasks.values()];
+}
+
+export async function listSessionCronTasks(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): Promise<readonly CronTask[]> {
+  const cron = liveMainAgentOf(accessor, sessionId)?.accessor.get(IAgentCronService);
+  if (cron !== undefined) return cron.list();
+  const summary = await accessor.get(ISessionIndex).get(sessionId);
+  if (summary === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  return readColdCronTasks(
+    accessor.get(IAppendLogStore),
+    mainCronWireScopeOf(accessor, summary.workspaceId, sessionId),
+  );
+}
+
+export async function deleteSessionCronTask(
+  accessor: ServicesAccessor,
+  sessionId: string,
+  jobId: string,
+): Promise<DeleteSessionCronTaskOutcome> {
+  const manager = accessor.get(ISessionManager);
+  await manager.whenResumeSettled(sessionId).catch(() => undefined);
+  return manager.withLifecycleSerialization(sessionId, async () => {
+    const agent = liveMainAgentOf(accessor, sessionId);
+    if (agent !== undefined) {
+      const cron = agent.accessor.get(IAgentCronService);
+      const removed = cron.removeTasks([jobId]);
+      if (removed.length === 0) return 'job_not_found';
+      cron.emitDeleted(jobId, MAIN_AGENT_ID);
+      await agent.accessor.get(IEventDispatcher).flush();
+      return 'deleted';
+    }
+
+    const summary = await accessor.get(ISessionIndex).get(sessionId);
+    if (summary === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+    }
+    const scope = mainCronWireScopeOf(accessor, summary.workspaceId, sessionId);
+    const appendLog = accessor.get(IAppendLogStore);
+    const lease = accessor.get(ISessionLockService).lease(sessionId);
+    try {
+      const tasks = new Map<string, CronTask>();
+      let first: WireRecord | undefined;
+      for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+        first ??= record;
+        foldCronWireRecord(tasks, record);
+      }
+      if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
+      const deletion = new CronDelete({ ids: [jobId] }).serialize();
+      if (first.type === 'metadata') {
+        assertWireRecordsReaderVersion([first]);
+        appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
+        await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
+        return 'deleted';
+      }
+      const records: WireRecord[] = [createWireMetadataRecord()];
+      for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+        records.push(record);
+      }
+      records.push(deletion);
+      await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+      return 'deleted';
+    } finally {
+      lease.release();
+    }
+  });
+}

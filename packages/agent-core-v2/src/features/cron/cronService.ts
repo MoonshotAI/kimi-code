@@ -2,6 +2,7 @@ import { ulid } from 'ulid';
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { Event } from '#/_base/event';
 import { IntervalTimer } from '#/_base/utils/timer';
 import type { CronJobOrigin, CronMissedOrigin, ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
@@ -19,6 +20,7 @@ import { computeNextCronRun, parseCronExpression, type ParsedCronExpression } fr
 import type { CronTask, CronTaskInit } from '#/features/cron/cronTask';
 import { renderCronFireXml } from '#/features/cron/internal/format';
 import { jitteredNextCronRunMs, oneShotJitteredNextCronRunMs } from '#/features/cron/internal/jitter';
+import { computeJitteredCronFireAt, isCronTaskStale, nextCronTaskFireAt } from '#/features/cron/internal/schedule';
 import type { CronDeletedEvent, CronScheduledEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { BugIndicatingError } from '#/errors';
@@ -36,7 +38,6 @@ registerEvent2Class(CronDelete);
 registerEvent2Class(CronCursor);
 registerEvent2Class(Forked);
 
-const STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const MAX_COALESCE_ITERATIONS = 10_000;
 const CRON_ID_REGEX: RegExp = /^(?:[0-9a-f]{8}|[0-9A-HJKMNP-TV-Z]{26})$/i;
@@ -113,10 +114,7 @@ function isStaleAt(
   task: CronTask,
   now: number,
 ): boolean {
-  if (cronConfigOf(runtime).noStale) return false;
-  if (task.recurring === false) return false;
-  const age = now - task.createdAt;
-  return Number.isFinite(age) && age >= STALE_THRESHOLD_MS;
+  return isCronTaskStale(task, now, cronConfigOf(runtime).noStale);
 }
 
 function computeJitteredNext(
@@ -125,13 +123,7 @@ function computeJitteredNext(
   parsed: ParsedCronExpression,
   baseMs: number,
 ): number | null {
-  const ideal = computeNextCronRun(parsed, baseMs);
-  if (ideal === null) return null;
-  const noJitter = cronConfigOf(runtime).noJitter;
-  if (task.recurring === false) {
-    return oneShotJitteredNextCronRunMs(task, ideal, undefined, noJitter);
-  }
-  return jitteredNextCronRunMs(task, parsed, ideal, undefined, noJitter);
+  return computeJitteredCronFireAt(task, parsed, baseMs, cronConfigOf(runtime).noJitter);
 }
 
 function parsedCron(state: CronEffectState, expression: string): ParsedCronExpression {
@@ -351,19 +343,7 @@ function nextFireFor(
   task: CronTask,
 ): number | null {
   try {
-    const clocks = clocksOf(runtime);
-    const parsed = parseCronExpression(task.cron);
-    const persistedCursor =
-      task.lastFiredAt !== undefined &&
-      Number.isFinite(task.lastFiredAt) &&
-      task.lastFiredAt <= clocks.wallNow()
-        ? task.lastFiredAt
-        : undefined;
-    const baseFromMs =
-      persistedCursor !== undefined && persistedCursor > task.createdAt
-        ? persistedCursor
-        : task.createdAt;
-    return computeJitteredNext(runtime, task, parsed, baseFromMs);
+    return nextCronTaskFireAt(task, clocksOf(runtime).wallNow(), cronConfigOf(runtime).noJitter);
   } catch (error) {
     debugLog(runtime, `nextFireFor skipping task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
@@ -415,6 +395,7 @@ const cronActorLogic = setup({
 
 export interface IAgentCronService {
   readonly _serviceBrand: undefined;
+  readonly onDidChange: Event<void>;
   now(): number;
   isDisabled(): boolean;
   addTask(init: CronTaskInit): CronTask;
@@ -442,6 +423,7 @@ export const IAgentCronService = createDecorator<IAgentCronService>('agentCronSe
 
 export class AgentCronService extends AgentActorService<CronModelState> implements IAgentCronService {
   declare readonly _serviceBrand: undefined;
+  readonly onDidChange: IAgentCronService['onDidChange'];
 
   private readonly actor: AgentActorContext<CronModelState>;
 
@@ -486,6 +468,7 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
         commit: (actor, model) => { actor.send({ type: 'cron.commit', model }); },
       },
     });
+    this.onDidChange = Event.map(this.actor.onDidChange, () => undefined);
   }
 
   now(): number {

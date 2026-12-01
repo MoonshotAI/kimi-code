@@ -1,3 +1,5 @@
+import './flag';
+
 import { Feature } from '#/features/feature';
 import { registerFeature } from '#/features/featureRegistry';
 import { AgentCronService, IAgentCronService } from '#/features/cron/cronService';
