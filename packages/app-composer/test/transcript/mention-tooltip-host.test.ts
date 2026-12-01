@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildMentionPathTooltip, startMentionTooltip } from '../../src/transcript/mentionTooltip';
+import { buildAttachmentMediaPopover, buildMentionPathTooltip, startMentionTooltip } from '../../src/transcript/mentionTooltip';
 
 let stop: (() => void) | undefined;
 let pills: HTMLElement[] = [];
@@ -136,6 +136,42 @@ describe('mention path tooltip copy feedback', () => {
       expect(button.innerHTML).toBe(copyIcon);
 
       tooltip.remove();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+});
+
+describe('attachment popover copy feedback', () => {
+  it('keeps the feedback of the second copy when the value is copied twice in a row', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
+    try {
+      const { root } = buildAttachmentMediaPopover(
+        { kind: 'image', name: 'shot.png', copyValue: '/repo/shot.png' },
+        { copyLabel: 'Copy path' },
+      );
+      const button = root.querySelector<HTMLButtonElement>('button.mention-tip-media-open')!;
+      const copyIcon = button.innerHTML;
+      document.body.append(root);
+
+      button.click();
+      await vi.advanceTimersByTimeAsync(0);
+      const checkIcon = button.innerHTML;
+      expect(checkIcon).not.toBe(copyIcon);
+
+      vi.advanceTimersByTime(400);
+      button.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button.innerHTML).toBe(checkIcon);
+
+      // 1000 ms after the first copy: its timer must not clear the second copy's feedback.
+      vi.advanceTimersByTime(600);
+      expect(button.innerHTML).toBe(checkIcon);
+
+      vi.advanceTimersByTime(500);
+      expect(button.innerHTML).toBe(copyIcon);
+
+      root.remove();
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard');
     }

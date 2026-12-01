@@ -114,4 +114,17 @@ describe('copy feedback timers', () => {
     app = null;
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('clears the pending FilePreview feedback timer on unmount', async () => {
+    vi.useFakeTimers();
+    mount(FilePreview, { file: TEXT_FILE, loading: false });
+    await nextTick();
+    await clickAndSettle(host.querySelector<HTMLElement>('button[aria-label="Copy path"]')!);
+    expect(host.querySelector('button.copied')).not.toBeNull();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    app?.unmount();
+    app = null;
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
