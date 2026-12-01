@@ -21,7 +21,6 @@ export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
   readonly debugEndpoints?: boolean;
-  readonly logger?: unknown;
 }
 
 export async function startDesktopServer(opts: StartDesktopServerOptions): Promise<DesktopServerHandle> {

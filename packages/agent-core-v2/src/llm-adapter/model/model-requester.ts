@@ -97,7 +97,3 @@ export interface ModelRequester {
     options?: { readonly signal?: AbortSignal },
   ): Promise<boolean>;
 }
-
-export function effectiveMaxCompletionTokens(params?: ModelRequestParams): number | undefined {
-  return params?.maxCompletionTokens;
-}

@@ -18,20 +18,15 @@ _clearAgentToolContributionsForTests  packages/agent-core-v2/src/agent/toolRegis
 _clearFeatureRecipesForTests  packages/agent-core-v2/src/features/featureRegistry.ts
 _clearScopedRegistryForTests  packages/agent-core-v2/src/_base/di/scope.ts
 _setTowerFeatureAssembledForTests  packages/agent-core-v2/src/features/tower/towerFeature.ts
-applyContextCompactionRecord  packages/agent-core-v2/src/agent/contextMemory/contextOps.ts
 behaviorContractClause  packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts
 clearHighlightCache  apps/kimi-code/src/tui/components/media/code-highlight.ts
-colorDistance  apps/kimi-code/src/tui/theme/color-mix.ts
 connectPlugins  packages/agent-core-v2/src/human/plugin.ts
 containsUsableMessage  packages/migration-legacy/src/sessions/translator.ts
 createKimiOAuthCredentialProvider  packages/agent-core-v2/src/human/credentials/kimi-oauth.ts
-createMediaDegradeRecovery  packages/agent-core-v2/src/human/llm/media/degrade.ts
 createMediaRefResolver  packages/agent-core-v2/src/human/llm/media/resolver.ts
 createMemoryMediaSource  packages/agent-core-v2/src/human/llm/media/source.ts
 createMemoryMediaUploadCache  packages/agent-core-v2/src/human/llm/media/cache.ts
-createMemoryProviderCatalogStore  packages/agent-core-v2/src/human/llm/provider-catalog.ts
 createNode  packages/tree-sitter-bash/src/node.ts
-createProviderCatalog  packages/agent-core-v2/src/human/llm/provider-catalog.ts
 createScopedTestHost  packages/agent-core-v2/src/_base/di/test.ts
 createToolSelectMessageResolver  packages/agent-core-v2/src/human/tool-select/resolver.ts
 createToolSelectPlugin  packages/agent-core-v2/src/human/tool-select/plugin.ts
@@ -39,10 +34,8 @@ createToolSelectState  packages/agent-core-v2/src/human/tool-select/state.ts
 decodeBatchOps  packages/minidb/src/codec.ts
 deferTool  packages/agent-core-v2/src/human/tool-select/tool.ts
 deleteImported  apps/vis/server/src/lib/import-store.ts
-descendantsOfType  packages/tree-sitter-bash/src/node.ts
 dispatchTools  packages/agent-core-v2/src/human/agent/machine.ts
 editorBorderHighlighted  apps/kimi-code/src/tui/kimi-tui.ts
-evaluateRecall  packages/agent-core-v2/src/features/associativeMemory/eval.ts
 extendWorkspaceWithSkillRoots  packages/agent-core-v2/src/tool/path-access.ts
 extractFromWireLine  packages/kap-server/src/search/wireExtract.ts
 findAltScreenSearchMatches  packages/pi-tui/src/alt-screen-search.ts
@@ -51,10 +44,8 @@ foldWireRecordFacts  packages/transcript/src/history/foldFacts.ts
 followWorkspaceHandlers  packages/agent-core-v2/src/app/sessionManager/sessionLookup.ts
 formatEvaluation  packages/agent-core-v2/src/features/associativeMemory/eval.ts
 formatGitBadge  apps/kimi-code/src/utils/git/git-status.ts
-fromLlmMessage  packages/agent-core-v2/src/llm-adapter/contract/message.ts
 getRainbowDanceView  apps/kimi-code/src/tui/easter-eggs/dance.ts
 getRootLogger  packages/node-sdk/src/logging/logger.ts
-hasProviderDefinition  packages/agent-core-v2/src/llm-adapter/provider/provider-definition.ts
 hasTerminalThemeReport  apps/kimi-code/src/tui/utils/terminal-theme.ts
 isAppendOnly  packages/transcript/src/granularity/filterOps.ts
 isConfigStubOrMissing  packages/migration-legacy/src/stub-detect.ts
@@ -76,10 +67,8 @@ readTextDocsImage  packages/minidb/src/gen-codec.ts
 reduceContextTranscript  packages/agent-core-v2/src/agent/contextMemory/contextTranscript.ts
 refreshCacheHintConfigInBackground  apps/kimi-code/src/utils/cache-hint-config.ts
 renderDiffLines  apps/kimi-code/src/tui/components/media/diff-preview.ts
-renderHeaderContent  apps/kimi-code/src/tui/components/messages/truncated-header-line.ts
 replayRecordTurnCount  apps/vscode/src/runtime/replay-adapter.ts
 replayToWebviewEvents  apps/vscode/src/runtime/replay-adapter.ts
-reservedPromptIdCount  packages/kap-server/src/routes/prompts.ts
 resetCacheHintConfigCache  apps/kimi-code/src/utils/cache-hint-config.ts
 resetDefaultTelemetryClientForTests  packages/telemetry/src/client.ts
 resetExtensionRegionCache  apps/vscode/src/utils/region.ts
@@ -92,13 +81,11 @@ resetSurveyPopupConfigCache  apps/kimi-code/src/utils/survey-popup-config.ts
 resetTextBuildWorkerRuntime  packages/minidb/src/worker-runtime.ts
 resetUnexpectedErrorHandler  packages/agent-core-v2/src/_base/errors/unexpectedError.ts
 runCommandAsync  apps/kimi-code/src/utils/clipboard/clipboard-common.ts
-sandboxWriteGuard  packages/agent-core-v2/src/workspace/sandbox/sandbox.ts
 setModelsDevUpstreamForTest  packages/agent-core-v2/src/app/kosongConfig/modelsDevUpstream.ts
 setRenderCacheEnabled  apps/kimi-code/src/tui/utils/render-cache.ts
 setSearchStatOverride  packages/kap-server/src/search/indexCore.ts
 stagedExeFileName  apps/kimi-code/src/cli/update/native-stage.ts
 stubPair  packages/agent-core-v2/src/_base/di/test.ts
-usesTraitDrivenThinking  packages/agent-core-v2/src/llm-adapter/model/thinking.ts
 verifyFileIntegritySync  packages/minidb/src/gen-codec.ts
 writeAudit  packages/agent-core-v2/src/features/associativeMemory/audit.ts
 
@@ -142,36 +129,8 @@ cropRegionPixels  apps/desktop/src/main/screenshot/controller.ts
 warmCaptureStreams  apps/desktop/src/main/screenshot/screenshot-capture-stream.ts
 getServerRegion  apps/desktop/src/main/server/region.ts
 trayOpenLabel  apps/desktop/src/main/shell/tray.ts
-useJumpList  apps/desktop/src/renderer/composables/useJumpList.ts
-useMenuDragRegions  apps/desktop/src/renderer/composables/useMenuDragRegions.ts
-useQuitConfirm  apps/desktop/src/renderer/composables/useQuitConfirm.ts
-useTerminalActivity  apps/desktop/src/renderer/composables/useTerminalActivity.ts
 clipBrowserSuggestionText  apps/desktop/src/renderer/lib/browserAddressSuggestions.ts
-createBrowserAnnotationHost  apps/desktop/src/renderer/lib/browserAnnotationHost.ts
-prepareBrowserExecution  apps/desktop/src/renderer/lib/browserExecutionReadiness.ts
-createBrowserCommandGate  apps/desktop/src/renderer/lib/browserExecutionReadiness.ts
-browserFaviconSignature  apps/desktop/src/renderer/lib/browserFavicons.ts
-createBrowserFaviconSource  apps/desktop/src/renderer/lib/browserFavicons.ts
-createBrowserLiveView  apps/desktop/src/renderer/lib/browserLiveView.ts
-browserControlOutOfView  apps/desktop/src/renderer/lib/browserLiveView.ts
-canUseBrowserOverlayDialog  apps/desktop/src/renderer/lib/browserOverlayDialog.ts
-observeBrowserPermissions  apps/desktop/src/renderer/lib/browserPermissions.ts
-showBrowserTab  apps/desktop/src/renderer/lib/browserTabVisibility.ts
-openBrowserLinkTab  apps/desktop/src/renderer/lib/browserTabVisibility.ts
-createBrowserUiCommandQueue  apps/desktop/src/renderer/lib/browserUiCommandQueue.ts
-createBrowserUiRequestTracker  apps/desktop/src/renderer/lib/browserUiCommandQueue.ts
-observeDesktopFailureToasts  apps/desktop/src/renderer/lib/desktopFailureToasts.ts
-clearEmbeddedServerCredential  apps/desktop/src/renderer/lib/embeddedServerAuth.ts
-createLocalPagesCapability  apps/desktop/src/renderer/lib/localHtmlFiles.ts
-createLocalHtmlOpener  apps/desktop/src/renderer/lib/localHtmlFiles.ts
-openFileOrLocalHtml  apps/desktop/src/renderer/lib/localHtmlFiles.ts
-reportLocalHtmlOpenFailure  apps/desktop/src/renderer/lib/localHtmlFiles.ts
-localHtmlLinkHandler  apps/desktop/src/renderer/lib/localHtmlFiles.ts
-canUseNativeBrowser  apps/desktop/src/renderer/lib/nativeBrowser.ts
 directoryOpenAppId  apps/desktop/src/renderer/lib/nativeOpenIn.ts
-pickWorkspaceDirectoryWithFallback  apps/desktop/src/renderer/lib/nativeWorkspacePicker.ts
-setSessionIntent  apps/desktop/src/renderer/lib/session-intent.ts
-watchStartupMilestones  apps/desktop/src/renderer/lib/startupMilestones.ts
 normalizeRect  apps/desktop/src/renderer/screenshot/geometry.ts
 clampRect  apps/desktop/src/renderer/screenshot/geometry.ts
 isBrowserDeviceState  apps/desktop/src/shared/browser-device.ts
@@ -181,25 +140,12 @@ needsEffortSwitchConfigRefresh  apps/kimi-code/src/utils/effort-switch-config.ts
 peekEffortSwitchConfig  apps/kimi-code/src/utils/effort-switch-config.ts
 resetEffortSwitchConfigCache  apps/kimi-code/src/utils/effort-switch-config.ts
 matchEffortSwitchRule  apps/kimi-code/src/utils/effort-switch-config.ts
-resolveEffortDescription  apps/kimi-code/src/utils/effort-switch-config.ts
-agentTaskInfo  packages/agent-core-v2/src/agent/task/handler.ts
 resetDraftPromotion  packages/app-client/src/client/draftPromotion.ts
-turnFileContentFetcher  packages/app-client/src/client/turnFileHistory.ts
 __resetMcpAuthorizationForTests  packages/app-client/src/composables/useMcpAuthorization.ts
-usePageTitle  packages/app-client/src/composables/usePageTitle.ts
 __setSettleTimersForTests  packages/app-client/src/composables/usePlugins.ts
 __resetPluginsForTests  packages/app-client/src/composables/usePlugins.ts
-useSelectionQuoteBubble  packages/app-client/src/composables/useSelectionQuoteBubble.ts
-useSidebarLayout  packages/app-client/src/composables/useSidebarLayout.ts
-useWorkspaceFolderPicker  packages/app-client/src/composables/useWorkspaceFolderPicker.ts
-createAppViewportVarsWriter  packages/app-client/src/lib/appViewportVars.ts
-commandArgumentText  packages/app-client/src/lib/commandPrompt.ts
 unreferencedSeedMedia  packages/app-client/src/lib/composerAttachments.ts
 steerHistoryText  packages/app-client/src/lib/composerSubmit.ts
-restoreSendDraftAtOrigin  packages/app-client/src/lib/draftRestore.ts
-openFileAttachment  packages/app-client/src/lib/openFileAttachment.ts
-sweepPendingQuotes  packages/app-client/src/lib/quoteSelection.ts
-useSessionAdminBatch  packages/app-components/src/admin/useSessionAdminBatch.ts
 resetInMemorySettledSteerTurnIds  packages/app-components/src/chat/steerContinuationState.ts
 turnFinalText  packages/app-components/src/chatTurnRendering.ts
 clearComposerFlavorVault  packages/app-composer/src/features/attachment/clipboard.ts
@@ -211,23 +157,17 @@ setSelectionQuoteEnabledForTests  packages/app-composer/src/model/quoteBlocks.ts
 padQuoteBlockSuffixes  packages/app-composer/src/model/quoteBlocks.ts
 decodeSkillName  packages/app-composer/src/model/wireCodec.ts
 clearStashedEditorStates  packages/app-composer/src/runtime/editorStateCache.ts
-collectTurnAttachmentImages  packages/app-core/src/client/collectTurnImages.ts
 conversationToTurns  packages/app-core/src/client/conversationToTurns.ts
 defaultFontPrefs  packages/app-core/src/composables/useFontPrefs.ts
 filterFontFamilies  packages/app-core/src/composables/useLocalFonts.ts
 collapsePrompt  packages/app-core/src/lib/cronHumanize.ts
-subagentEffortSuffix  packages/app-core/src/lib/modelDisplay.ts
 agentResultBody  packages/app-core/src/lib/parseAgentToolResult.ts
-isPurePreviewFile  packages/app-core/src/lib/purePreview.ts
 renameRcDevice  packages/app-core/src/lib/rcDevicesApi.ts
 deactivateRcDevice  packages/app-core/src/lib/rcDevicesApi.ts
-onAuthRequired  packages/app-core/src/lib/serverAuth.ts
 isSessionSearchKeyEvent  packages/app-core/src/lib/sessionSearchShortcut.ts
-skillCommandArgs  packages/app-core/src/lib/slashCommands.ts
 filterCommands  packages/app-core/src/lib/slashCommands.ts
 createCoalescedAsyncRunner  packages/app-core/src/lib/snapshotSync.ts
 findOccurrences  packages/app-core/src/lib/transcriptSearch.ts
-setUpgradeRegionProbe  packages/app-core/src/lib/upgrade.ts
 joinWorkspacePathCandidate  packages/app-core/src/lib/workspacePathInput.ts
 currentValidatedWorkspacePath  packages/app-core/src/lib/workspacePathInput.ts
 toggleCodeWrap  packages/app-markdown/src/lib/codeWrap.ts
@@ -236,19 +176,24 @@ matchInlineMath  packages/app-markdown/src/lib/inlineMath.ts
 fileOutputStore  packages/core/src/tool/output-store.ts
 setClock  packages/core/src/utils/clock.ts
 setNow  packages/core/src/utils/now.ts
-registerHostProxyRoutes  packages/kap-server/src/services/hosts/hostProxy.ts
-proxyHostWebSocket  packages/kap-server/src/services/hosts/hostProxy.ts
-startUnixRpcServer  packages/kap-server/src/transport/stdioRpc.ts
 refreshTerminalDimensions  packages/pi-tui/src/terminal.ts
 useNetworkGuard  packages/testkit/src/bun/index.ts
+# Testkit public API: this package's product is test support, so its callers are
+# other packages' suites — acp-server, kap-server and tests/scenarios.
+homeFixtures  packages/testkit/src/bun/index.ts
+kapFixtures  packages/testkit/src/bun/index.ts
+kapTest  packages/testkit/src/bun/index.ts
 kimiRendererViteConfig  packages/vite-preset/src/index.ts
 
 # Upstream journal.test.ts round-trips persisted wire records through this helper.
 toPersistentWireRecord  packages/agent-core-v2/src/wire/wireService.ts
 
-# Upstream core LLM helpers kept as public surface after the 2.7 test port. The
-# fork's own paths classify errors in llm-adapter/contract/errors.ts and enforce
-# header timeouts through the model requester's stall timer, so only the ported
-# upstream tests call these two directly.
-llmErrorName  packages/core/src/llm/response.ts
-createLlmHeadersTimeoutFetch  packages/core/src/llm/transport/headers-timeout.ts
+# Upstream core LLM helpers whose production caller the fork replaced with its
+# own path, so only the ported upstream tests call them. `createSystemMessage`:
+# upstream's policy.ts builds the tool-argument correction with it, the fork's
+# policy.ts uses createUserMessage with a <system-reminder> wrapper instead.
+# `streamLlmRequest`: upstream's klient memory dispatcher streams through it,
+# the fork's dispatcher routes modelResolver.generate through the model
+# catalog's generate().
+createSystemMessage  packages/core/src/llm/message.ts
+streamLlmRequest  packages/core/src/llm/stream.ts

@@ -19,6 +19,7 @@ test {
     _ = @import("proc.zig");
     _ = @import("report.zig");
     _ = @import("ts_scan.zig");
+    _ = @import("vue.zig");
     _ = @import("walk.zig");
     _ = @import("workflow.zig");
     _ = @import("workspaces.zig");

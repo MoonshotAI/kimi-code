@@ -248,15 +248,19 @@ jobs:
       - name: Build the review tool
         run: cd tools/review && zig build
 
-      # `zig build` compiles; only `zig build test` runs the tool's own 91 unit
+      # `zig build` compiles; only `zig build test` runs the tool's own unit
       # tests. DEVELOP.md tells contributors to add a new check's module to the
       # `test` block "or its tests will not run" — that promise needs a job that
       # actually invokes it.
       - name: Test the review tool
         run: cd tools/review && zig build test
 
+      # Every check is named here instead of leaning on the tool's default set:
+      # a check added to `tools/review` then has to be added to this step
+      # deliberately, and dropping one from the gate is a visible edit rather
+      # than a silent change of what CI enforces. `--list` prints the same set.
       - name: Run the review checks
-        run: ./tools/review/zig-out/bin/review
+        run: ./tools/review/zig-out/bin/review --check=gate-wiring,ci-coverage,stale-artifacts,upstream-drift,orphan-exports,silent-catch,workflow-triggers,dangling-refs,scripts-wiring,text-as-protocol,bun-native,node-launch,bun-gap
 
   typecheck:
     runs-on: ubuntu-latest

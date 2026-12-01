@@ -423,7 +423,6 @@ import {
   openBrowserLocalFile,
   browserHistoryTargetIsLocalFile,
   takeLocalLinkGrant,
-  localLinkGrantCount,
   grantBrowserUnload,
   takeBrowserUnloadGrant,
   setBrowserBounds,
@@ -4872,8 +4871,9 @@ describe('browser-view local HTML files', () => {
       view.webContents.windowOpenHandler?.({ url: 'file:///Users/me/site/stale.html', disposition: 'background-tab' });
       vi.setSystemTime(Date.now() + 10_001);
       view.webContents.windowOpenHandler?.({ url: 'file:///Users/me/site/fresh.html', disposition: 'background-tab' });
-      expect(localLinkGrantCount()).toBe(1);
       expect(takeLocalLinkGrant('file:///Users/me/site/stale.html')).toBe(false);
+      expect(takeLocalLinkGrant('file:///Users/me/site/fresh.html')).toBe(true);
+      expect(takeLocalLinkGrant('file:///Users/me/site/fresh.html')).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 

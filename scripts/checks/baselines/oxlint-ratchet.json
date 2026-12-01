@@ -9094,7 +9094,6 @@
     "apps/desktop/tests/main/server/embedded-server.test.ts": 8,
     "apps/desktop/tests/main/server/region.test.ts": 4,
     "apps/desktop/tests/main/server/remote-control-restore.test.ts": 6,
-    "apps/desktop/tests/main/server/server-log.test.ts": 4,
     "apps/desktop/tests/main/server/session-continue.test.ts": 13,
     "apps/desktop/tests/main/shell/context-menu.test.ts": 22,
     "apps/desktop/tests/main/shell/external-link-failures.test.ts": 9,

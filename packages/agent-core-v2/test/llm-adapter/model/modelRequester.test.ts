@@ -12,7 +12,6 @@ import {
 import { type Message } from '#/llm-adapter/contract/message';
 import { type Model } from '#/llm-adapter/model/catalog';
 import { type ModelRequestEvent } from '#/llm-adapter/model/model-requester';
-import { effectiveMaxCompletionTokens } from '#/llm-adapter/model/model-requester';
 import {
   buildStreamTiming,
   carriesOutputTokens,
@@ -717,14 +716,6 @@ describe('stall watchdog', () => {
     expect(events.filter((event) => event.type === 'part')).toHaveLength(2);
     expect(events.some((event) => event.type === 'finish')).toBe(true);
   }, 5_000);
-});
-
-describe('effectiveMaxCompletionTokens', () => {
-  it('reads the folded budget back from the params', () => {
-    expect(effectiveMaxCompletionTokens(undefined)).toBeUndefined();
-    expect(effectiveMaxCompletionTokens({})).toBeUndefined();
-    expect(effectiveMaxCompletionTokens({ maxCompletionTokens: 512 })).toBe(512);
-  });
 });
 
 describe('carriesOutputTokens', () => {
