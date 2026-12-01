@@ -159,13 +159,19 @@ let selected = includeHeavy
 if (shardArg !== undefined) {
   const parts = shardArg.split('/').map(Number);
   const [index, count] = parts;
+  // An out-of-range shard selects nothing, and a run that selected nothing exits 0
+  // with "0 files, 0 pass" — a shard that silently verified nothing would look green.
   if (
+    parts.length !== 2 ||
     index === undefined ||
     count === undefined ||
     !Number.isInteger(index) ||
-    !Number.isInteger(count)
+    !Number.isInteger(count) ||
+    count < 1 ||
+    index < 1 ||
+    index > count
   ) {
-    console.error(`bad shard: ${shardArg}`);
+    console.error(`bad shard: ${shardArg} (expected --shard=N/M with 1 <= N <= M)`);
     process.exit(2);
   }
   selected = selected.filter((_, position) => position % count === index - 1);

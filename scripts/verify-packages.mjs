@@ -3,16 +3,41 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
+import { killProcessTree } from './lib/kill-process-tree.mjs';
+
 const ROOT = join(import.meta.dirname, '..');
 const LOG_DIR = join(ROOT, '.tmp', 'verify');
 const args = process.argv.slice(2);
 const only = args.find((a) => a.startsWith('--only='))?.slice(7);
 const json = args.includes('--json');
 const skipTypecheck = args.includes('--no-typecheck');
-const concurrency = Number(args.find((a) => a.startsWith('--parallel='))?.slice(11) ?? '4');
-const stepTimeoutMs =
-  Number(args.find((a) => a.startsWith('--timeout='))?.slice(10) ?? '1800') * 1000;
-const budgetSeconds = Number(args.find((a) => a.startsWith('--budget='))?.slice(9) ?? '120');
+function option(name, fallback, validate, describe) {
+  const raw = args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  // A zero or NaN worker count runs nothing and still reports success, and a NaN
+  // deadline fires on the next tick, so both have to fail loudly instead.
+  if (!validate(parsed)) {
+    process.stderr.write(`--${name} must be ${describe}, got ${raw}\n`);
+    process.exit(1);
+  }
+  return parsed;
+}
+
+const isPositive = (value) => Number.isFinite(value) && value > 0;
+const concurrency = option(
+  'parallel',
+  4,
+  (value) => isPositive(value) && Number.isInteger(value),
+  'a positive integer',
+);
+const stepTimeoutMs = option('timeout', 1800, isPositive, 'a positive number of seconds') * 1000;
+const budgetSeconds = option(
+  'budget',
+  120,
+  (value) => Number.isFinite(value) && value >= 0,
+  'a number of seconds that is not negative',
+);
 const changedOnly = args.includes('--changed');
 
 mkdirSync(LOG_DIR, { recursive: true });
@@ -50,16 +75,23 @@ function runStep(pkg, script) {
     const child = spawn('bun', ['run', script], {
       cwd: pkg.dir,
       env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+      detached: process.platform !== 'win32',
     });
     let output = '';
+    let timedOut = false;
     child.stdout.on('data', (chunk) => {
       output += chunk;
     });
     child.stderr.on('data', (chunk) => {
       output += chunk;
     });
+    // The deadline is tracked here rather than inferred from the exit code: a step
+    // killed by the OOM killer and a step killed by this timer look the same from
+    // the outside, and a step that outlived its deadline must never report "ok".
+    // The whole tree goes, because `bun run test` spawns its own children.
     const killer = setTimeout(() => {
-      child.kill('SIGKILL');
+      timedOut = true;
+      killProcessTree(child.pid);
     }, stepTimeoutMs);
     child.on('close', (code) => {
       clearTimeout(killer);
@@ -67,7 +99,8 @@ function runStep(pkg, script) {
       resolve({
         output,
         seconds: (Date.now() - started) / 1000,
-        timedOut: code === null || code === 137 || code === 143,
+        timedOut,
+        code,
       });
     });
   });
@@ -146,6 +179,7 @@ async function worker() {
       row.test = parseTest(step.output);
       row.testTimedOut = step.timedOut;
       row.testSeconds = step.seconds;
+      row.testOverBudget = step.seconds > budgetSeconds;
       process.stdout.write(
         `${step.timedOut ? 'TIMEOUT' : row.test.fail === 0 && row.test.errors === 0 ? 'ok     ' : 'FAIL   '} test      ${pkg.label}  pass=${row.test.pass} fail=${row.test.fail} errors=${row.test.errors} skip=${row.test.skip} ${row.test.seconds !== undefined ? `${row.test.seconds.toFixed(1)}s` : ''}\n`,
       );

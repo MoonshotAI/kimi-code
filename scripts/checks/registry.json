@@ -51,8 +51,8 @@
       "why": "Sherif keeps dependency versions and manifests consistent across the workspace, and CI runs check:lint."
     },
     {
-      "run": "pnpm lint-staged",
-      "in": ".husky/pre-commit",
+      "run": "bunx lint-staged --concurrent false",
+      "in": "package.json#simple-git-hooks.pre-commit",
       "why": "The pre-commit hook gives the earliest lint feedback, before CI."
     },
     {
