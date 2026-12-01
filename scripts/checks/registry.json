@@ -6,7 +6,7 @@
       "why": "The npm CLI bundles its required packages; declaring dependencies would make users install them separately."
     },
     {
-      "run": "node scripts/check-comments.mjs",
+      "run": "bun scripts/check-no-comments.mjs",
       "in": "package.json#scripts.lint",
       "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
     },
@@ -16,44 +16,39 @@
       "why": "This is the lint gate itself. Without it nothing in .oxlintrc.json is enforced, and any extra path argument would narrow what gets linted."
     },
     {
-      "run": "node packages/agent-core-v2/scripts/check-import-boundaries.mjs",
+      "run": "bun packages/agent-core-v2/scripts/check-import-boundaries.mjs",
       "in": "package.json#scripts.lint",
       "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
     },
     {
-      "run": "node scripts/checks/guards.mjs",
+      "run": "bun scripts/checks/guards.mjs",
       "in": "package.json#scripts.lint",
       "why": "The guards keep the oxlint config and the wiring of these checks from changing unnoticed."
     },
     {
-      "run": "node scripts/checks/ratchet.mjs",
+      "run": "bun scripts/checks/ratchet.mjs",
       "in": "package.json#scripts.lint",
       "why": "It freezes rules that already have findings at their current count per file and reports suppressions that no longer suppress anything; without it new code could add to that debt unnoticed."
     },
     {
-      "run": "node scripts/checks/instructions.mjs",
+      "run": "bun scripts/checks/instructions.mjs",
       "in": "package.json#scripts.lint",
       "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on a dead reference and keeps the root file within its byte budget."
     },
     {
-      "run": "pnpm run lint",
+      "run": "bun run check:lint",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."
     },
     {
-      "run": "node --test 'scripts/checks/*.test.mjs'",
+      "run": "bun test scripts/checks/*.test.mjs",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "The guards are code too. Their tests keep a broken guard from silently passing everything."
     },
     {
-      "run": "node --test scripts/check-comments.test.mjs",
-      "in": ".github/workflows/ci.yml#jobs.lint",
-      "why": "The comment check is code too. Its tests keep a broken check from silently passing every file."
-    },
-    {
-      "run": "pnpm run sherif",
-      "in": ".github/workflows/ci.yml#jobs.lint",
-      "why": "Sherif keeps dependency versions and manifests consistent across the workspace."
+      "run": "bun run sherif",
+      "in": "package.json#scripts.check:lint",
+      "why": "Sherif keeps dependency versions and manifests consistent across the workspace, and CI runs check:lint."
     },
     {
       "run": "pnpm lint-staged",
@@ -61,7 +56,7 @@
       "why": "The pre-commit hook gives the earliest lint feedback, before CI."
     },
     {
-      "run": "node scripts/check-comments.mjs",
+      "run": "bun scripts/check-no-comments.mjs",
       "in": "package.json#lint-staged",
       "why": "The pre-commit hook rejects comments in staged files before CI does."
     },
@@ -71,10 +66,10 @@
       "why": "The pre-commit hook lints staged files with the same rules CI enforces."
     },
     {
-      "run": "node scripts/check-nix-workspace.mjs",
+      "run": "bun scripts/check-nix-workspace.mjs",
       "in": ".github/workflows/nix-build.yml",
       "contains": true,
-      "why": "It keeps flake.nix in sync with the pnpm workspace; a package missing from flake.nix breaks the Nix build."
+      "why": "It keeps flake.nix in sync with the workspace; a package missing from flake.nix breaks the Nix build."
     }
   ],
   "forbidden": [

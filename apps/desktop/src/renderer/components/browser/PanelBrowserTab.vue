@@ -351,6 +351,10 @@ function toggleBrowserMenu(event: MouseEvent): void {
   if (trigger !== undefined) browserMenu.toggle(trigger);
 }
 
+function reportLocalError(error: unknown): void {
+  localError.value = error instanceof Error ? error.message : String(error);
+}
+
 async function runFind(forward: boolean, findNext: boolean): Promise<void> {
   if (bridge === null || findQuery.value === '') return;
   await bridge.browserFind(props.browserId, findQuery.value, { forward, findNext });
@@ -358,13 +362,13 @@ async function runFind(forward: boolean, findNext: boolean): Promise<void> {
 
 function closeFind(): void {
   findOpen.value = false;
-  void bridge?.browserStopFind(props.browserId);
+  void bridge?.browserStopFind(props.browserId).catch(reportLocalError);
 }
 
 watch(findQuery, (query) => {
   if (!findOpen.value || bridge === null) return;
-  if (query === '') void bridge.browserStopFind(props.browserId);
-  else void runFind(true, false);
+  if (query === '') void bridge.browserStopFind(props.browserId).catch(reportLocalError);
+  else void runFind(true, false).catch(reportLocalError);
 });
 
 async function retry(): Promise<void> {
@@ -434,7 +438,9 @@ onMounted(() => {
   offState = bridge.onBrowserState((browserId, next) => {
     if (browserId === props.browserId) { receivedState = true; adoptState(next); }
   });
-  void bridge.getBrowserState(props.browserId).then(next => { if (!receivedState && offState) adoptState(next); });
+  void bridge.getBrowserState(props.browserId)
+    .then(next => { if (!receivedState && offState) adoptState(next); })
+    .catch(reportLocalError);
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(reportBounds);
     if (viewportEl.value !== null) resizeObserver.observe(viewportEl.value);
@@ -451,7 +457,7 @@ onUnmounted(() => {
   setOccluded(false);
   addressFocusRequest.cancel();
   annotationHost?.cancelPick(props.browserId);
-  if (findOpen.value) void bridge?.browserStopFind(props.browserId);
+  if (findOpen.value) void bridge?.browserStopFind(props.browserId).catch(reportLocalError);
   bridge?.browserSetVisible(props.browserId, false);
   offState?.();
   offState = null;

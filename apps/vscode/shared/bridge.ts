@@ -57,6 +57,8 @@ export const Methods = {
   ClearTrackedFiles: 'clearTrackedFiles',
   RevertFiles: 'revertFiles',
   KeepChanges: 'keepChanges',
+  GetRecoveryCopies: 'getRecoveryCopies',
+  RestoreRecoveryCopy: 'restoreRecoveryCopy',
   GetImageDataUri: 'getImageDataUri',
   ShowLogs: 'showLogs',
   ReloadWebview: 'reloadWebview',
@@ -155,6 +157,7 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
     case Methods.GetRegisteredWorkDirs:
     case Methods.BrowseWorkDir:
     case Methods.ClearTrackedFiles:
+    case Methods.GetRecoveryCopies:
     case Methods.ShowLogs:
     case Methods.ReloadWebview:
       return params === undefined;
@@ -240,6 +243,8 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
     case Methods.RevertFiles:
     case Methods.KeepChanges:
       return isPlainObject(params) && isOptionalType(params['filePath'], 'string');
+    case Methods.RestoreRecoveryCopy:
+      return hasString(params, 'filePath');
   }
 }
 

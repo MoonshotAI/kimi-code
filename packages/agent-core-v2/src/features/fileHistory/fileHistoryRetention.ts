@@ -28,12 +28,18 @@ export interface FileHistoryRetentionInput {
   readonly sessionId: string;
 }
 
-const touchQueues = new Map<string, Promise<void>>();
+export const touchQueues = new Map<string, Promise<void>>();
 
 export function touchFileHistorySession(input: FileHistoryRetentionInput): Promise<void> {
   const previous = touchQueues.get(input.workspaceId) ?? Promise.resolve();
   const run = previous.then(() => applyTouch(input)).catch(onUnexpectedError);
   touchQueues.set(input.workspaceId, run);
+  const clear = (): void => {
+    if (touchQueues.get(input.workspaceId) === run) {
+      touchQueues.delete(input.workspaceId);
+    }
+  };
+  run.then(clear, clear);
   return run;
 }
 
@@ -99,6 +105,12 @@ export function dropFileHistorySession(input: {
     })
     .catch(onUnexpectedError);
   touchQueues.set(input.workspaceId, run);
+  const clear = (): void => {
+    if (touchQueues.get(input.workspaceId) === run) {
+      touchQueues.delete(input.workspaceId);
+    }
+  };
+  run.then(clear, clear);
   return run;
 }
 

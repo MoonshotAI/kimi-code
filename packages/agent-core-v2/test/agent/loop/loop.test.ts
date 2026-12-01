@@ -2329,7 +2329,7 @@ describe('interruption reminder', () => {
     const local = createTestAgent(permissionModeServices('yolo'));
     const releaseSlowTool = deferred();
     try {
-      const slowToolStarted = registerAbortableWorkTool(local, releaseSlowTool.promise);
+      const slowToolStarted = registerAbortableWorkTool(local, releaseSlowTool.promise, true);
       const localLoop = local.get(IAgentLoopService);
       local.mockNextResponse(
         { type: 'text', text: 'working' },
@@ -2528,6 +2528,7 @@ function createAbortedStepGenerate(): GenerateFn {
 function registerAbortableWorkTool(
   ctx: TestAgentContext,
   ignoreAbortGate?: Promise<void>,
+  abandonOnStop = false,
 ): ReturnType<typeof deferred> {
   const slowToolStarted = deferred();
   let executions = 0;
@@ -2538,6 +2539,13 @@ function registerAbortableWorkTool(
     resolveExecution: () => ({
       approvalRule: 'Work',
       accesses: [],
+      ...(abandonOnStop
+        ? {
+            stopping: ({ abandon }: { abandon: () => void }) => {
+              abandon();
+            },
+          }
+        : {}),
       execute: async ({ signal }) => {
         executions += 1;
         if (executions === 1) return { output: 'first step complete' };

@@ -98,6 +98,7 @@ class AcpTerminalProcess implements IHostProcess {
   private _exitCode: number | null = null;
   private emitted = 0;
   private truncatedNotified = false;
+  private pumpChain: Promise<void> = Promise.resolve();
   private readonly pollTimer: AcpTerminalTimerHandle;
   private readonly waitPromise: Promise<number>;
   private released = false;
@@ -155,7 +156,16 @@ class AcpTerminalProcess implements IHostProcess {
     return this._exitCode;
   }
 
-  private async pump(): Promise<void> {
+  private pump(): Promise<void> {
+    const next = this.pumpChain.then(() => this.pumpOnce());
+    this.pumpChain = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  private async pumpOnce(): Promise<void> {
     try {
       const { output, truncated } = await this.handle.currentOutput();
       if (truncated === true) {

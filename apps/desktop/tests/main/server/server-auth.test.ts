@@ -261,4 +261,14 @@ describe('createDesktopAuthTokenService', () => {
     await expect(service.isValid('padded-token')).resolves.toBe(true);
     expect(service.getToken()).toBe('padded-token');
   });
+
+  it('never accepts an empty bearer, with or without a launch secret', async () => {
+    writeToken('server-token-1');
+    const withSecret = createDesktopAuthTokenService(homeDir, desktopServerSecret());
+    await expect(withSecret.isValid('')).resolves.toBe(false);
+
+    const withoutSecret = createDesktopAuthTokenService(homeDir, '');
+    await expect(withoutSecret.isValid('')).resolves.toBe(false);
+    await expect(withoutSecret.isValid('server-token-1')).resolves.toBe(true);
+  });
 });

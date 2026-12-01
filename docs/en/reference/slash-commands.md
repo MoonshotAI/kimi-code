@@ -136,6 +136,25 @@ kimi -p "/goal Fix the failing checkout test"
 
 Prompt mode exits with code `0` when the goal completes, `3` when it blocks, and `6` when it pauses. Other `/goal` subcommands, including `next`, are TUI controls and are not handled by `kimi -p`.
 
+## SuperAgent (experimental)
+
+`/superagent` reports on and controls the experimental [SuperAgent mode](../guides/superagent.md). It prefers the in-process runtime of the current window and only falls back to the REST API of `kimi web`; when neither is available it prints how to enable it.
+
+| Command | Action | Always available |
+| --- | --- | --- |
+| `/superagent` or `/superagent status` | Show workspace, run state, accept mode, ticket counts, and health | Yes |
+| `/superagent tickets` | List open tickets with stage and id | Yes |
+| `/superagent ticket <ticket-id>` | Show one ticket's mandate, worker session, latest report, pull request, and end state | Yes |
+| `/superagent sources` | List event sources with failures and the last error | Yes |
+| `/superagent poll <source-id>` | Poll one source now | Yes |
+| `/superagent policy` | Show policy version, accept mode, enabled rules, and sources | Yes |
+| `/superagent policy reset` | Rebuild the policy from the config file and hand ownership back to config | Yes |
+| `/superagent stop <ticket-id>` | Stop one ticket and withdraw its mandate | Yes |
+| `/superagent pause` or `/superagent resume` | Pause or resume dispatch and new evaluations | Yes |
+| `/superagent panel` | Open the full-screen panel: Overview, Tickets, Sources, Policy, Health | Yes |
+| `/superagent start` | Report whether the runtime is reachable, or how to enable and start it | Yes |
+| `/superagent mode on\|off\|status` | Enter, leave or query coordination mode: the main agent only coordinates and workers run the tickets | Yes |
+
 ## Information & Status
 
 | Command | Alias | Description | Always available |

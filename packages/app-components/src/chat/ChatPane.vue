@@ -273,6 +273,10 @@ function liveTurnKey(turnId: number): string {
   return `${props.sessionId ?? ''}:${turnId}`;
 }
 watchSyncEffect(() => {
+  const prefix = `${props.sessionId ?? ''}:`;
+  for (const key of [...liveTurnKeys]) {
+    if (!key.startsWith(prefix)) liveTurnKeys.delete(key);
+  }
   for (const group of assistantTurnGroups.value.values()) {
     const turnId = group[0]!.daemonTurnId;
     if (turnId !== undefined && !groupSettled(group)) liveTurnKeys.add(liveTurnKey(turnId));

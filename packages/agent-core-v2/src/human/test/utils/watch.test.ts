@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import {
   createWatchService,
@@ -65,11 +65,13 @@ function signalRig(options?: {
 } {
   const attempts: TestNativeAttempt[] = [];
   const retries: TestRetry[] = [];
+  const roots: string[] = [];
   let synchronousFailures = options?.synchronousFailures ?? 0;
   const runtime: WatchRuntime = {
     platform: options?.platform ?? 'darwin',
     resolvePath: options?.resolvePath,
     watchNative: (root, listener) => {
+      roots.push(root);
       if (synchronousFailures > 0) {
         synchronousFailures -= 1;
         throw Object.assign(new Error('native watch creation failed'), {
@@ -111,6 +113,7 @@ function signalRig(options?: {
     service: createWatchService(runtime),
     attempts,
     retries,
+    roots,
     attempt: (index) => requiredAt(attempts, index),
     retry: (index) => requiredAt(retries, index),
   };
@@ -128,6 +131,18 @@ describe('watch signal mode', () => {
   afterEach(() => {
     handle?.dispose();
     handle = undefined;
+  });
+
+  it('backs off and then watches the parent directory for a path that stays missing', () => {
+    const rig = signalRig({ nativeCode: 'ENOENT', synchronousFailures: 99 });
+    handle = rig.service.watch('/repo/config/missing.json', { listing: false });
+
+    for (let index = 0; index < 6; index += 1) rig.retry(index).run();
+
+    expect(rig.retries.slice(0, 6).map((retry) => retry.delayMs)).toEqual([
+      250, 500, 1000, 2000, 4000, 8000,
+    ]);
+    expect(rig.roots.at(-1)).toBe(dirname('/repo/config/missing.json'));
   });
 
   it('emits a coarse root invalidation when a native signal path changes', () => {

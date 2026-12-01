@@ -13,7 +13,7 @@ import {
   type QuestionHandler,
   type StaleReloadHandler,
 } from '#/events';
-import type { SDKRpcClientBase } from '#/rpc';
+import type { SDKRpcClientBase, SessionSuperAgentModeResult } from '#/rpc';
 import type {
   AddAdditionalDirOptions,
   AddAdditionalDirResult,
@@ -453,6 +453,14 @@ export class Session {
   async getTowerStatus(): Promise<string> {
     this.ensureOpen();
     return this.rpc.getTowerStatus({ sessionId: this.id });
+  }
+
+  async setSuperAgentMode(enabled: boolean): Promise<SessionSuperAgentModeResult> {
+    this.ensureOpen();
+    if (typeof enabled !== 'boolean') {
+      throw new KimiError(ErrorCodes.REQUEST_INVALID, 'Session superagent mode must be a boolean');
+    }
+    return this.rpc.setSuperAgentMode({ sessionId: this.id, enabled });
   }
 
   async getPlan(): Promise<SessionPlan> {

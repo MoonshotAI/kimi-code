@@ -25,6 +25,7 @@ import type { BytePipe } from './execBridge';
 
 export const DEFAULT_INITIALIZE_TIMEOUT_MS = 10_000;
 export const DEFAULT_REQUEST_CALL_TIMEOUT_MS = 60_000;
+export const DEFAULT_PROCESS_WRITE_TIMEOUT_MS = 60_000;
 export const DEFAULT_LIVENESS_INTERVAL_MS = 30_000;
 export const DEFAULT_LIVENESS_TIMEOUT_MS = 10_000;
 
@@ -34,6 +35,7 @@ export interface ConnectOptions {
   readonly minExecutorVersion?: string;
   readonly initializeTimeoutMs?: number;
   readonly requestCallTimeoutMs?: number;
+  readonly processWriteTimeoutMs?: number;
   readonly livenessIntervalMs?: number;
   readonly livenessTimeoutMs?: number;
   readonly handshakeTimers?: IHostTimers;
@@ -91,6 +93,7 @@ export class RemoteExecConnection implements ExecChannel {
   private handshakeTimer: IHostTimerHandle | undefined;
   private handshakeTimers: IHostTimers = SYSTEM_HANDSHAKE_TIMERS;
   private requestCallTimeoutMs = DEFAULT_REQUEST_CALL_TIMEOUT_MS;
+  private processWriteTimeoutMs = DEFAULT_PROCESS_WRITE_TIMEOUT_MS;
   private closeInfo: ConnectionCloseInfo | undefined;
   private livenessIntervalMs = DEFAULT_LIVENESS_INTERVAL_MS;
   private livenessTimeoutMs = DEFAULT_LIVENESS_TIMEOUT_MS;
@@ -129,6 +132,8 @@ export class RemoteExecConnection implements ExecChannel {
     return new Promise<RemoteExecConnection>((resolve, reject) => {
       const timeoutMs = options.initializeTimeoutMs ?? DEFAULT_INITIALIZE_TIMEOUT_MS;
       this.requestCallTimeoutMs = options.requestCallTimeoutMs ?? DEFAULT_REQUEST_CALL_TIMEOUT_MS;
+      this.processWriteTimeoutMs =
+        options.processWriteTimeoutMs ?? DEFAULT_PROCESS_WRITE_TIMEOUT_MS;
       this.livenessIntervalMs = options.livenessIntervalMs ?? DEFAULT_LIVENESS_INTERVAL_MS;
       this.livenessTimeoutMs = options.livenessTimeoutMs ?? DEFAULT_LIVENESS_TIMEOUT_MS;
       this.handshakeTimers = options.handshakeTimers ?? SYSTEM_HANDSHAKE_TIMERS;
@@ -277,12 +282,12 @@ export class RemoteExecConnection implements ExecChannel {
     }
     return new Promise<unknown>((resolve, reject) => {
       const pending: PendingCall = { resolve, reject };
-      if (method !== PROCESS_WRITE_METHOD) {
-        pending.timer = setTimeout(() => {
-          this.expireRequest(id, method);
-        }, this.requestCallTimeoutMs);
-        pending.timer.unref?.();
-      }
+      const timeoutMs =
+        method === PROCESS_WRITE_METHOD ? this.processWriteTimeoutMs : this.requestCallTimeoutMs;
+      pending.timer = setTimeout(() => {
+        this.expireRequest(id, method, timeoutMs);
+      }, timeoutMs);
+      pending.timer.unref?.();
       this.pending.set(id, pending);
       this.pipe.write(frame);
     });
@@ -434,11 +439,11 @@ export class RemoteExecConnection implements ExecChannel {
     }
   }
 
-  private expireRequest(id: RequestId, method: string): void {
+  private expireRequest(id: RequestId, method: string, timeoutMs: number): void {
     const pending = this.pending.get(id);
     if (pending === undefined) return;
     this.pending.delete(id);
-    pending.reject(new RequestTimeoutError(method, this.requestCallTimeoutMs));
+    pending.reject(new RequestTimeoutError(method, timeoutMs));
   }
 
   private onPipeEnd(): void {

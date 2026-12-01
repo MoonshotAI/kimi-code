@@ -28,6 +28,7 @@ import type {
 import type { Tool } from '#/tool';
 import type { TokenUsage } from '#/usage';
 
+import { createSharedFetch } from '../http/undici-agent';
 import type { ToolCallIdPolicy } from '../provider';
 import { usesOpenAIResponsesDeveloperRole } from './capability-registry';
 import {
@@ -187,7 +188,11 @@ function readObjectArrayField(object: RawObject, key: string): RawObject[] | und
 }
 
 function failResponsesDecode(context: string, detail: string): never {
-  throw new ChatProviderError(`OpenAI Responses decode error: ${context} ${detail}`);
+  throw new ChatProviderError(
+    `OpenAI Responses decode error: ${context} ${detail}`,
+    undefined,
+    false,
+  );
 }
 
 function requireStringField(object: RawObject, key: string, context: string): string {
@@ -255,7 +260,11 @@ function formatResponseStreamIndex(streamIndex: string | number | undefined): st
 
 function requireFunctionCallName(item: { name?: string }): string {
   if (item.name === undefined) {
-    throw new ChatProviderError('OpenAI Responses function_call item is missing a name.');
+    throw new ChatProviderError(
+      'OpenAI Responses function_call item is missing a name.',
+      undefined,
+      false,
+    );
   }
   return item.name;
 }
@@ -1163,7 +1172,6 @@ export class OpenAIResponsesChatProvider implements ChatProvider {
     // Remove undefined values
     for (const key of Object.keys(kwargs)) {
       if (kwargs[key] === undefined) {
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete kwargs[key];
       }
     }
@@ -1275,6 +1283,10 @@ export class OpenAIResponsesChatProvider implements ChatProvider {
       // server / connection retry is owned by the engine's step-retry layer
       // (observable and cancellable), never by the SDK.
       maxRetries: 0,
+      // Route through the shared undici Agent so keep-alive, the connection
+      // pool, the header/body timeouts and the system CA bundle apply here
+      // exactly as they do for the Kimi adapter.
+      fetch: createSharedFetch(),
     };
     const defaultHeaders = mergeRequestHeaders(this._defaultHeaders, auth?.headers);
     if (defaultHeaders !== undefined) {

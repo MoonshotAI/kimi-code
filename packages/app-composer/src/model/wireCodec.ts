@@ -227,7 +227,11 @@ const pastedTextWireCache = new Map<string, string>();
 
 export function serializePastedText(attrs: PastedTextAttrs): string {
   const cached = pastedTextWireCache.get(attrs.text);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    pastedTextWireCache.delete(attrs.text);
+    pastedTextWireCache.set(attrs.text, cached);
+    return cached;
+  }
   const wire = `[${escapeLinkText(pastedTextPillLabel(attrs.text))}](${PASTED_TEXT_LINK_BASE}${encodeWireComponent(attrs.text)})`;
   pastedTextWireCache.set(attrs.text, wire);
   while (pastedTextWireCache.size > PASTED_TEXT_WIRE_CACHE_MAX) {

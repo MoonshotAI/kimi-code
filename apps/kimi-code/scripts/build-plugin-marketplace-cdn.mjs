@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { createWriteStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -51,6 +52,7 @@ export async function buildPluginMarketplaceCdn({ pluginsRoot, outDir }) {
     }
     const result = await materializeEntrySource(entry.source, pluginsRoot, outDir);
     let stamped = { ...entry, source: result.source };
+    if (result.sha256sum !== undefined) stamped = { ...stamped, sha256sum: result.sha256sum };
     if (isLocalRelativeSource(entry.source)) {
       // Stamp the version from the plugin's real manifest so "latest" stays truthful.
       const version = await readPluginManifestVersion(resolveInsideRoot(pluginsRoot, entry.source));
@@ -111,18 +113,27 @@ async function materializeEntrySource(source, pluginsRoot, outDir) {
   if (info.isDirectory()) {
     const zipSource = withZipExtension(source);
     const zipRel = stripRelativePrefix(zipSource);
-    await zipDirectory(sourcePath, resolveInsideRoot(outDir, zipRel));
-    return { source: zipSource, archive: zipRel };
+    const outputFile = resolveInsideRoot(outDir, zipRel);
+    await zipDirectory(sourcePath, outputFile);
+    return { source: zipSource, archive: zipRel, sha256sum: await fileSha256(outputFile) };
   }
 
   if (info.isFile() && extname(sourcePath) === '.zip') {
     const zipRel = stripRelativePrefix(source);
     await mkdir(dirname(resolveInsideRoot(outDir, zipRel)), { recursive: true });
-    await cp(sourcePath, resolveInsideRoot(outDir, zipRel));
-    return { source, archive: zipRel };
+    const outputFile = resolveInsideRoot(outDir, zipRel);
+    await cp(sourcePath, outputFile);
+    return { source, archive: zipRel, sha256sum: await fileSha256(outputFile) };
   }
 
   throw new Error(`Marketplace source must be a directory or .zip file: ${source}`);
+}
+
+async function fileSha256(file) {
+  const hash = createHash('sha256');
+  const stream = createReadStream(file);
+  for await (const chunk of stream) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 async function zipDirectory(sourceRoot, outputFile) {

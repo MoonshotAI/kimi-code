@@ -1126,6 +1126,18 @@ function promptWindowUnload(browserId: BrowserId, popup: BrowserWindow, keepOpen
 const LOCAL_LINK_GRANT_MS = 10_000;
 const localLinkGrants = new Map<string, number[]>();
 
+function pruneLocalLinkGrants(now: number): void {
+  for (const [url, expiries] of localLinkGrants) {
+    const live = expiries.filter((expiry) => expiry >= now);
+    if (live.length === 0) localLinkGrants.delete(url);
+    else if (live.length !== expiries.length) localLinkGrants.set(url, live);
+  }
+}
+
+export function localLinkGrantCount(): number {
+  return localLinkGrants.size;
+}
+
 export function takeLocalLinkGrant(url: string): boolean {
   const now = Date.now();
   const live = (localLinkGrants.get(url) ?? []).filter(expiry => expiry >= now);
@@ -1138,7 +1150,11 @@ export function takeLocalLinkGrant(url: string): boolean {
 function openBrowserLink(entry: BrowserEntry, url: string, target: 'tab' | 'foreground-tab' | 'background-tab' | 'window'): void {
   const localLink = target !== 'window' && isLocalFileUrl(url) && showsLocalFile(entry) && url.length <= BROWSER_STATE_URL_MAX;
   if (!localLink && !isAllowedBrowserUrl(url)) { noteBlockedBrowserUrl(entry.browserId, url); return; }
-  if (localLink) localLinkGrants.set(url, [...(localLinkGrants.get(url) ?? []).filter(expiry => expiry >= Date.now()), Date.now() + LOCAL_LINK_GRANT_MS]);
+  if (localLink) {
+    const now = Date.now();
+    pruneLocalLinkGrants(now);
+    localLinkGrants.set(url, [...(localLinkGrants.get(url) ?? []).filter(expiry => expiry >= now), now + LOCAL_LINK_GRANT_MS]);
+  }
   if (target !== 'window') {
     liveHost()?.webContents.send(IPC.browserOpenLinkRequested, { browserId: entry.browserId, url, ...(target === 'background-tab' ? { background: true } : {}) });
     return;

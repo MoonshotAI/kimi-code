@@ -26,7 +26,7 @@ export class ManagedIdleExit {
   start(): void {
     if (this.timer !== undefined) return;
     this.timer = setInterval(() => {
-      void this.sweep();
+      void this.sweep().catch(() => {});
     }, this.sweepIntervalMs);
     this.timer.unref?.();
   }
@@ -35,9 +35,11 @@ export class ManagedIdleExit {
     if (this.inFlight !== undefined) return this.inFlight;
     const run = this.sweepOnce();
     this.inFlight = run;
-    void run.finally(() => {
-      if (this.inFlight === run) this.inFlight = undefined;
-    });
+    void run
+      .finally(() => {
+        if (this.inFlight === run) this.inFlight = undefined;
+      })
+      .catch(() => {});
     return run;
   }
 
@@ -55,8 +57,11 @@ export class ManagedIdleExit {
       this.idleSince = this.now();
       return;
     }
-    await closeIdleSessions(this.sessions, 0);
-    if (this.connections.size() > 0 || this.sessions.list().length > 0) {
+    let failed = false;
+    await closeIdleSessions(this.sessions, 0, () => {
+      failed = true;
+    });
+    if (failed || this.connections.size() > 0 || this.sessions.list().length > 0) {
       this.idleSince = this.now();
       return;
     }

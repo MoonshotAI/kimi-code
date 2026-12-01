@@ -16,7 +16,12 @@ import { SessionQueryErrors } from './errors';
 import { SessionEventIndex } from './eventIndex';
 import { filterSessionResults, materializeSessionResultFilters } from './filters';
 import { traceLineage } from './lineage';
-import { filterSessionEvents, searchEventDocuments } from './search';
+import {
+  bestEventMatch,
+  filterSessionEvents,
+  searchEventDocuments,
+  sessionQueryTerms,
+} from './search';
 import type {
   SessionEventSearchDocument,
   SessionEventResultFilter,
@@ -119,24 +124,28 @@ export class SessionQueryService extends Service implements ISessionQueryService
   async searchSessions(
     request: SessionSearchRequest,
   ): Promise<SessionSearchPage<SessionSearchHit>> {
+    const queryTerms = sessionQueryTerms(request.query);
     const records = await this.listSessions(request.sessionFilters);
     const candidates =
       request.sessionFilters === undefined || request.sessionFilters.length === 0
         ? records.filter((record) => record.live)
         : records;
+    const limit = Math.min(Math.max(1, Math.trunc(request.limit ?? 10)), 100);
+    const offset = request.cursor?.offset ?? 0;
+    const keep = offset + limit + 1;
     const hits: SessionSearchHit[] = [];
     for (const record of candidates) {
-      const events = await this.eventDocumentsOf(record.id);
+      const events = await this.events.eventsOf(record.workspaceId, record.id);
       const filtered = filterSessionEvents(events, request.eventFilters ?? []);
-      const { items } = searchEventDocuments(filtered, request.query, 1);
-      const bestMatch = items[0];
-      if (bestMatch !== undefined) {
-        hits.push({ ...record, bestMatch });
+      const bestMatch = bestEventMatch(filtered, queryTerms);
+      if (bestMatch === undefined) continue;
+      hits.push({ ...record, bestMatch });
+      if (hits.length > keep) {
+        hits.sort((a, b) => b.bestMatch.time - a.bestMatch.time);
+        hits.length = keep;
       }
     }
     hits.sort((a, b) => b.bestMatch.time - a.bestMatch.time);
-    const limit = Math.min(Math.max(1, Math.trunc(request.limit ?? 10)), 100);
-    const offset = request.cursor?.offset ?? 0;
     const page = hits.slice(offset, offset + limit);
     const nextCursor =
       offset + limit < hits.length ? SessionSearchCursor(offset + limit) : undefined;

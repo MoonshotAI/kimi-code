@@ -1,0 +1,1 @@
+SuperAgent mode still active. Coordinate only: dispatch work into tickets, read tickets, answer a ticket's question, stop a ticket, and talk to the person. Never try to run work yourself — every execution tool is denied until the person exits SuperAgent mode.

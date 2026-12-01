@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -55,6 +55,34 @@ export const CODEBASE_ARCHIVE_FILENAME = 'repo.zip';
 export const SESSION_ARCHIVE_FILENAME = 'session.zip';
 
 const CODEBASE_SCAN_TIMEOUT_MS = 3000;
+const FEEDBACK_UPLOAD_LOG_FILENAME = 'feedback-upload.log';
+const FEEDBACK_UPLOAD_LOG_MAX_BYTES = 1024 * 1024;
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>`)\\]+/gi;
+
+function redactUrls(text: string): string {
+  return text.replace(URL_IN_TEXT, (raw) => {
+    try {
+      const parsed = new URL(raw);
+      const hadQuery = parsed.search.length > 0;
+      parsed.username = '';
+      parsed.password = '';
+      parsed.search = '';
+      parsed.hash = '';
+      const base = parsed.toString();
+      return hadQuery ? `${base}?<redacted>` : base;
+    } catch {
+      return '<redacted-url>';
+    }
+  });
+}
+
+async function rotateOversizedLog(path: string, maxBytes: number): Promise<void> {
+  const current = await stat(path).catch(() => undefined);
+  if (current === undefined || current.size < maxBytes) return;
+  const rotated = `${path}.1`;
+  await rm(rotated, { force: true });
+  await rename(path, rotated);
+}
 
 type FeedbackTarget =
   | {
@@ -306,12 +334,14 @@ export class FeedbackService implements IFeedbackService {
     if (this.bootstrap === undefined) return;
     try {
       await mkdir(this.bootstrap.logsDir, { recursive: true });
-      const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-      await appendFile(
-        join(this.bootstrap.logsDir, 'feedback-upload.log'),
-        `${new Date().toISOString()} ${message}\n`,
-      );
-    } catch {}
+      const raw = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      const message = redactUrls(raw);
+      const logPath = join(this.bootstrap.logsDir, FEEDBACK_UPLOAD_LOG_FILENAME);
+      await rotateOversizedLog(logPath, FEEDBACK_UPLOAD_LOG_MAX_BYTES);
+      await appendFile(logPath, `${new Date().toISOString()} ${message}\n`);
+    } catch (writeError) {
+      this.log?.warn('failed to write the feedback upload log', { error: writeError });
+    }
   }
 
   private async resolveTarget(

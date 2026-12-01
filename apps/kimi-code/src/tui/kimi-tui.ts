@@ -82,6 +82,8 @@ import {
   sortSlashCommands,
   type KimiSlashCommand,
   type SkillListSession,
+  type SuperAgentClient,
+  type SuperAgentTicketWire,
 } from './commands';
 import * as slashCommands from './commands/dispatch';
 import { applyTranscriptPresentation } from './commands/config';
@@ -97,6 +99,7 @@ import { WelcomeComponent } from './components/chrome/welcome';
 import { CompactionComponent } from './components/dialogs/compaction';
 import { Msys2PromptComponent, type Msys2PromptChoice } from './components/dialogs/msys2-prompt';
 import type { SessionRow } from './components/dialogs/session-picker';
+import { SuperAgentAttentionDialogComponent } from './components/dialogs/superagent-attention-dialog';
 import { TrustPromptComponent, type TrustPromptChoice } from './components/dialogs/trust-prompt';
 import {
   FileMentionProvider,
@@ -168,6 +171,11 @@ import {
 import { SessionReplayRenderer } from './controllers/session-replay';
 import { StagingLeaseTracker, type StagingLease } from './controllers/staging-leases';
 import { StreamingUIController } from './controllers/streaming-ui';
+import {
+  SuperAgentWatchController,
+  type SuperAgentAttentionOutcome,
+} from './controllers/superagent-watch';
+import { SuperAgentRuntimeHost } from './controllers/superagent-runtime';
 import { SurveyController, type SurveyControllerDeps } from './controllers/survey-controller';
 import { TasksBrowserController } from './controllers/tasks-browser';
 import { TranscriptRendererController } from './controllers/transcript-renderer';
@@ -422,6 +430,19 @@ function transcriptGroupingActiveIn(state: TUIState): boolean {
   });
 }
 
+/**
+ * Builds the `cd <dir> && kimi --resume <id>` hint. Returns undefined when a
+ * value cannot be quoted for the current shell, so a caller never crashes on
+ * a session row whose directory or id contains a double quote.
+ */
+export function resumeOtherWorkDirCommand(workDir: string, sessionId: string): string | undefined {
+  try {
+    return `cd ${quoteShellArg(workDir)} && kimi --resume ${quoteShellArg(sessionId)}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export class KimiTUI {
   private readonly tokenSpeed = new TokenSpeedSampler();
   readonly activityPaneController: ActivityPaneController;
@@ -510,6 +531,8 @@ export class KimiTUI {
   readonly editorKeyboard: EditorKeyboardController;
   readonly modelMigration: ModelMigrationController;
   readonly promptPredictionController: PromptPredictionController;
+  private readonly superAgentWatch: SuperAgentWatchController;
+  private readonly superAgentRuntime: SuperAgentRuntimeHost;
   private editorReplacementOnDisplaced: (() => void) | undefined;
 
   /** Timer that auto-clears the one-shot "moved to background" footer hint. */
@@ -656,6 +679,7 @@ export class KimiTUI {
     this.tasksBrowserController = new TasksBrowserController(this);
     this.backgroundTasksMiniController = new BackgroundTasksMiniController(this);
     this.state.footer.setBackgroundBadgeClickHandler(() => {
+      if (this.state.editorReplacementMounted) return;
       if (this.state.tasksBrowserMini !== undefined) {
         this.backgroundTasksMiniController.close();
       } else {
@@ -677,6 +701,21 @@ export class KimiTUI {
     });
     this.modelMigration = new ModelMigrationController(this);
     this.promptPredictionController = new PromptPredictionController(this);
+    this.superAgentRuntime = new SuperAgentRuntimeHost({
+      harness: this.harness,
+      workDir: () => this.state.appState.workDir,
+      warmConfig: () => this.harness.getConfig(),
+      flagEnabled: () => isExperimentalFlagEnabled('superagent'),
+      onProblem: (message) => {
+        this.showStatus(message, 'warning');
+      },
+    });
+    this.superAgentWatch = new SuperAgentWatchController({
+      state: this.state,
+      region: this.state.superagentRegion,
+      createClient: () => this.superAgentRuntime.createClient(),
+      promptAttention: (ticket, report) => this.promptSuperAgentAttention(ticket, report),
+    });
     this.editorKeyboard = new EditorKeyboardController(this, this.imageStore);
     this.editorKeyboard.install();
     this.buildLayout();
@@ -689,6 +728,80 @@ export class KimiTUI {
     const read = auth?.getCachedAccessToken;
     if (read === undefined) return undefined;
     return () => read.call(auth);
+  }
+
+  createSuperAgentClient(): Promise<SuperAgentClient> {
+    return this.superAgentRuntime.createClient();
+  }
+
+  /**
+   * Shows a ticket's pending question as a prompt and reports how it ended.
+   * Returns `false` while another dialog owns the screen, so the watcher offers
+   * it again later instead of displacing what the person is answering now.
+   */
+  private promptSuperAgentAttention(
+    ticket: SuperAgentTicketWire,
+    report: (outcome: SuperAgentAttentionOutcome) => void,
+  ): boolean {
+    if (this.state.activeDialog !== null || this.state.editorReplacementMounted) return false;
+    if (this.state.livePane.pendingApproval !== null) return false;
+    if (this.state.livePane.pendingQuestion !== null) return false;
+    const focused = (
+      this.state.ui as { getFocusedComponent?: () => unknown }
+    ).getFocusedComponent?.();
+    if (focused !== undefined && focused !== null && focused !== this.state.editor) return false;
+    const attentionId = ticket.attention?.id;
+    const question = ticket.attention?.question;
+    if (attentionId === undefined || question === undefined || question.length === 0) return false;
+    const draft = this.state.editor.getText();
+    this.dialogController.mountEditorReplacement(
+      new SuperAgentAttentionDialogComponent({
+        ticketTitle: ticket.title,
+        question,
+        onAnswer: (answer) => {
+          this.restoreInputText(draft);
+          void this.answerSuperAgentTicket(ticket.id, attentionId, answer).then((applied) => {
+            report(applied ? 'answered' : 'failed');
+          });
+        },
+        onDismiss: () => {
+          this.restoreInputText(draft);
+          report('dismissed');
+        },
+      }),
+      () => {
+        report('displaced');
+      },
+    );
+    return true;
+  }
+
+  private async answerSuperAgentTicket(
+    ticketId: string,
+    attentionId: string,
+    answer: string,
+  ): Promise<boolean> {
+    try {
+      const client = await this.superAgentRuntime.createClient();
+      const applied = await client.answerTicket(ticketId, answer, attentionId);
+      this.showStatus(
+        applied
+          ? t('tui.superagent.answered', { id: ticketId })
+          : t('tui.superagent.notApplied'),
+      );
+      return applied;
+    } catch (error) {
+      this.showError(
+        t('tui.superagent.attentionAnswerFailed', { error: formatErrorMessage(error) }),
+      );
+      return false;
+    }
+  }
+
+  private startSuperAgent(): void {
+    if (!isExperimentalFlagEnabled('superagent')) return;
+    void this.superAgentRuntime.start();
+    this.superAgentWatch.start();
   }
 
   // =========================================================================
@@ -1167,6 +1280,7 @@ export class KimiTUI {
     void this.showConfigWarningsIfAny();
     if (this.state.startupState === 'picker') {
       void this.bootstrapFromPicker();
+      this.startSuperAgent();
       void this.backgroundRefreshPromise?.then(() => {
         this.modelMigration.request();
       });
@@ -1326,6 +1440,7 @@ export class KimiTUI {
     }
     this.applyStartupPermissionAndPlanToAppState();
     this.state.startupState = 'ready';
+    this.startSuperAgent();
     return shouldReplayHistory;
   }
 
@@ -1365,6 +1480,12 @@ export class KimiTUI {
     this.streamingUI.resetToolUi();
     this.disposeTranscriptChildren();
     this.promptPredictionController.dispose();
+    this.superAgentWatch.stop();
+    try {
+      await this.superAgentRuntime.stop();
+    } catch (error) {
+      this.track('superagent_runtime_stop_failed', { message: formatErrorMessage(error) });
+    }
     this.editorKeyboard.dispose();
     this.surveyController.dispose();
     this.surveySettingSubscription?.();
@@ -1727,8 +1848,16 @@ export class KimiTUI {
     const stream = this.shellOutputStreams.get(commandId);
     if (stream === undefined) return;
     if (backgrounded === true) {
-      // The command was moved to the background; detachRunningShellCommand owns
-      // the UI and the model notification, so there is nothing to render here.
+      // The command was moved to the background. When detachRunningShellCommand
+      // did it, the stream is already gone and this is a no-op. When the engine
+      // did it on its own (foreground timeout), nothing else drops the stream,
+      // so finalize the card here: otherwise it keeps ticking its timer and
+      // Ctrl+B keeps taking the shell branch against a backgrounded task.
+      stream.component.finishBackgrounded();
+      stream.entry.content = t('tui.statusMessages.movedToBackground');
+      this.shellOutputStreams.delete(commandId);
+      // The backgrounded command's notification turn owns the streaming phase
+      // and drains the queue when it completes, same as the detach path.
       return;
     }
     stream.component.finish(stdout, stderr, isError);
@@ -3947,7 +4076,17 @@ export class KimiTUI {
       this.showStatus(`Selected session's working directory no longer exists:\n  ${session.work_dir}`, 'warning');
       return;
     }
-    const command = `cd ${quoteShellArg(session.work_dir)} && kimi --resume ${quoteShellArg(session.id)}`;
+    const command = resumeOtherWorkDirCommand(session.work_dir, session.id);
+    if (command === undefined) {
+      this.showStatus(
+        t('tui.statusMessages.resumeOtherWorkDirUnquotable', {
+          workDir: session.work_dir,
+          sessionId: session.id,
+        }),
+        'warning',
+      );
+      return;
+    }
     try {
       await copyTextToClipboard(command);
       this.showStatus(t('tui.statusMessages.resumeOtherWorkDirCopied', { command }), 'warning');

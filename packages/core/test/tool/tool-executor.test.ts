@@ -1,13 +1,14 @@
 // ToolExecutor 公开契约测试；历史 issue/PR 来源在具体用例前标注，其余为当前 handler 行为基线。
 import { describe, expect, it, mock } from 'bun:test';
 
-import { memoryOutputStore } from '#/tool/output-store';
+import { memoryOutputStore, OutputBody } from '#/tool/output-store';
 import { isToolDetachAck, textToolContent, ToolExecutor } from '#/tool/tool-executor';
 import type {
   ExecutableTool,
   ToolCall,
   ToolDetachAck,
   ToolExecutionResponse,
+  ToolOutputStore,
 } from '#/tool/types';
 import { setClock } from '#/utils/clock';
 import { setLog, type LogArgs, type LogContext } from '#/utils/log';
@@ -1539,5 +1540,31 @@ describe('As a handler caller, I want subscriptions and settled executions to re
     set?.({ progress: 2 });
     expect(handler.fields()).toEqual({ progress: 1 });
     expect(handler.output()).toMatchObject({ totalBytes: 5, preview: 'saved' });
+  });
+});
+
+describe('tool output listeners', () => {
+  it('unsubscribes the append listener once the tool output closes', async () => {
+    const body = new OutputBody();
+    const store: ToolOutputStore = { open: () => body.open() };
+    const executor = new ToolExecutor([
+      defineTool('writer', {
+        execute: (context) => {
+          context.write('hello');
+          return { content: textToolContent('done') };
+        },
+      }),
+    ], { outputStore: store });
+
+    const handler = executor.execute(toolCall('writer-1', 'writer'), undefined);
+    const events: string[] = [];
+    handler.observe((event) => {
+      if (event.type === 'output') events.push(event.text);
+    });
+
+    await handler.wait();
+    body.append('late');
+
+    expect(events).toEqual(['hello']);
   });
 });

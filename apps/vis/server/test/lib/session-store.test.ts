@@ -156,6 +156,46 @@ describe('session-store', () => {
     expect(sessions[0]!.health).toBe('broken_main_wire');
   });
 
+  it('serves an unchanged wire from the scan cache instead of re-parsing it', async () => {
+    const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const { readFile, writeFile, utimes } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+    const stamp = new Date('2026-05-20T00:00:00.000Z');
+
+    const raw = await readFile(wirePath, 'utf8');
+    const trailingNewline = raw.endsWith('\n');
+    const lines = raw.split('\n');
+    if (trailingNewline) lines.pop();
+    // Same byte size, but the last record no longer carries a `type`, so a
+    // re-parse would report one record fewer.
+    const last = lines.at(-1)!;
+    const rewritten = [...lines.slice(0, -1), '{}'.padEnd(last.length, ' ')].join('\n');
+
+    await writeFile(wirePath, raw);
+    await utimes(wirePath, stamp, stamp);
+    expect((await listSessions(home))[0]!.mainWireRecordCount).toBe(10);
+
+    await writeFile(wirePath, rewritten + (trailingNewline ? '\n' : ''));
+    await utimes(wirePath, stamp, stamp);
+    // Unchanged (size, mtime): listing sessions again must not re-parse the
+    // wire, so the stale-but-unchanged count is served from the cache.
+    expect((await listSessions(home))[0]!.mainWireRecordCount).toBe(10);
+  });
+
+  it('re-scans a wire that grew since the previous list', async () => {
+    const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const { appendFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const wirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
+
+    expect((await listSessions(home))[0]!.mainWireRecordCount).toBe(10);
+    await appendFile(wirePath, '{"type":"config.update","cwd":"/tmp/work","time":1}\n');
+    expect((await listSessions(home))[0]!.mainWireRecordCount).toBe(11);
+  });
+
   it('rejects unsafe agent ids', () => {
     expect(isSafeAgentId('main')).toBe(true);
     expect(isSafeAgentId('agent-0')).toBe(true);

@@ -170,6 +170,7 @@ export interface RemoteControlOptions {
   readonly onStatus?: (status: RemoteControlStatus) => void;
   readonly pingIntervalMs?: number;
   readonly silenceTimeoutMs?: number;
+  readonly reconnectDelayMs?: number;
   readonly maxHttpResponseBytes?: number;
   readonly httpTunnelLimits?: Partial<HttpTunnelLimits>;
   readonly signal?: AbortSignal;
@@ -221,7 +222,12 @@ export function parseRawHttpRequest(chunks: readonly Buffer[]): ParsedRawHttpReq
   const match = requestLine?.match(
     /^([!#$%&'*+.^_`|~0-9A-Za-z-]+) (\/[^\u0000-\u0020]*) HTTP\/1\.[01]$/,
   );
-  if (match === null || match === undefined || match[2]!.startsWith('//')) {
+  if (
+    match === null ||
+    match === undefined ||
+    match[2]!.startsWith('//') ||
+    match[2]!.includes('\\')
+  ) {
     throw new SyntaxError('invalid HTTP request line');
   }
   const headers: [string, string][] = [];
@@ -455,6 +461,7 @@ class RemoteControlClient {
   private reconnectImmediately = false;
   private readonly pingIntervalMs: number;
   private readonly silenceTimeoutMs: number;
+  private readonly reconnectDelayMs: number | undefined;
   private readonly maxHttpResponseBytes: number;
   private readonly httpTunnelLimits: HttpTunnelLimits;
   private stopped = false;
@@ -485,6 +492,7 @@ class RemoteControlClient {
     this.onStatus = options.onStatus ?? (() => {});
     this.pingIntervalMs = options.pingIntervalMs ?? RELAY_PING_INTERVAL_MS;
     this.silenceTimeoutMs = options.silenceTimeoutMs ?? RELAY_SILENCE_TIMEOUT_MS;
+    this.reconnectDelayMs = options.reconnectDelayMs;
     this.maxHttpResponseBytes = options.maxHttpResponseBytes ?? MAX_HTTP_RESPONSE_BYTES;
     this.httpTunnelLimits = { ...DEFAULT_HTTP_TUNNEL_LIMITS, ...options.httpTunnelLimits };
     validateHttpTunnelLimits(this.httpTunnelLimits);
@@ -553,10 +561,9 @@ class RemoteControlClient {
         continue;
       }
       this.reconnectAttempt += 1;
-      const delay = Math.min(
-        MAX_RECONNECT_DELAY_MS,
-        1000 * 2 ** Math.min(this.reconnectAttempt - 1, 5),
-      );
+      const delay =
+        this.reconnectDelayMs ??
+        Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** Math.min(this.reconnectAttempt - 1, 5));
       await this.waitForReconnect(delay);
     }
   }
@@ -1399,6 +1406,7 @@ export async function requestLocalHttpFetch(
   signal: AbortSignal,
   retain: RetainCallback,
   maxResponseBytes: number,
+  requestTimeoutMs: number = HTTP_REQUEST_TIMEOUT_MS,
 ): Promise<Buffer[]> {
   const origin = new URL(localOrigin);
   const headers = new Headers();
@@ -1420,18 +1428,36 @@ export async function requestLocalHttpFetch(
   const onAbort = (): void => controller.abort(signal.reason);
   if (signal.aborted) controller.abort(signal.reason);
   else signal.addEventListener('abort', onAbort, { once: true });
-  const timeout = setTimeout(
-    () => controller.abort(new Error('local HTTP request timed out')),
-    HTTP_REQUEST_TIMEOUT_MS,
-  );
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const armTimeout = (): void => {
+    timeout = setTimeout(
+      () => controller.abort(new Error('local HTTP request timed out')),
+      requestTimeoutMs,
+    );
+  };
+  const disarmTimeout = (): void => {
+    if (timeout === undefined) return;
+    clearTimeout(timeout);
+    timeout = undefined;
+  };
+  const resetTimeout = (): void => {
+    disarmTimeout();
+    armTimeout();
+  };
+  armTimeout();
 
   try {
-    const response = await fetch(new URL(parsed.path, origin), {
+    const target = new URL(parsed.path, origin);
+    if (target.origin !== origin.origin) {
+      throw new SyntaxError('invalid HTTP request target');
+    }
+    const response = await fetch(target, {
       method: parsed.method,
       headers,
       body: bodyBytes > 0 ? Buffer.concat(parsed.body as Buffer[]) : undefined,
       signal: controller.signal,
     });
+    resetTimeout();
 
     const chunks: Buffer[] = [];
     let receivedBytes = 0;
@@ -1440,6 +1466,7 @@ export async function requestLocalHttpFetch(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        resetTimeout();
         const buffer = Buffer.from(value);
         receivedBytes += buffer.length;
         if (receivedBytes > maxResponseBytes) {
@@ -1453,6 +1480,7 @@ export async function requestLocalHttpFetch(
         chunks.push(buffer);
       }
     }
+    disarmTimeout();
 
     const rawHeaders = Array.from(response.headers.entries()).flat();
     const statusCode = response.status;
@@ -1522,7 +1550,7 @@ export async function requestLocalHttpFetch(
     responseHeaders.push('Content-Length', String(body.length));
     return [responseHead(responseHeaders), body];
   } finally {
-    clearTimeout(timeout);
+    disarmTimeout();
     signal.removeEventListener('abort', onAbort);
   }
 }

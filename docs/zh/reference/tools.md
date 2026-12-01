@@ -352,6 +352,21 @@ Tower 工具用于协调一次 [Tower 多 Agent 协作](../guides/tower.md)。�
 
 **`TowerFinding`** 提交一条结构化 finding（bug / improve / vuln / idea）到 `.tower/comms/findings/`，由 tower 分派。
 
+## SuperAgent
+
+SuperAgent 工具服务于 [SuperAgent 模式](../guides/superagent.md) 的工单。只有 `superagent` 实验开关开启时才注册，并且只提供给专用 profile：router 会话拿到 route、stop 与 read 工具，worker 会话拿到 report、reply、handback 与 read 工具。你自己会话的主 Agent 不会获得这些工具。
+
+| 工具 | Profile | 描述 |
+| --- | --- | --- |
+| `SuperAgentRoute` | Router | 研判候选消息——接受、挂到已有工单、忽略或不可读——对每条启用规则恰好判断一次，并给出请求方向 |
+| `SuperAgentStop` | Router | 在人明确要求停止时停掉一张进行中的工单并撤回其 Mandate |
+| `SuperAgentRead` | Router 与 worker | 读取绑定的工单；没有绑定工单时读取策略与进行中的工单 |
+| `SuperAgentReport` | Worker | 汇报 `progress`、`waiting`、`ready`、`blocked`、`failed` 或 `dropped`，附摘要；`blocked` 与 `failed` 必须附一个具体问题 |
+| `SuperAgentReply` | Worker | 向工单线程上的人发送确认、回答或结果 |
+| `SuperAgentHandback` | Worker | 交还工单，并说明它为何超出 Mandate 范围 |
+
+`SuperAgentReport` 从不接受模型传入的 ticket id：工单绑定在 worker 会话上，报告只能描述该工单。`ready` 完成工单；报告里给了 Pull Request 时，工单改为跟随该 PR 直到它被合并或关闭。`blocked` 与 `failed` 会产生一条等待唯一回答的 Attention。
+
 ## 下一步
 
 - [Agent 与 subagent](../customization/agents.md) — `Agent` 工具的调度机制与上下文隔离

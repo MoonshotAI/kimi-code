@@ -447,9 +447,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<TranscriptContract>(
       `/api/v1/sessions/${id}/transcript?agent_id=main`,
@@ -492,9 +490,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'running' }], toolCalls: [] },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
     await resumeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<TranscriptContract>(
@@ -540,9 +536,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
     );
     await sub.accessor.get(IWireService).flush();
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<TranscriptContract>(
       `/api/v1/sessions/${id}/transcript?agent_id=sub-1`,
@@ -580,9 +574,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
     );
     await sub.accessor.get(IWireService).flush();
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
     await resumeSessionById(server!.core.accessor, id);
     expect(
       getLiveSessionById(server!.core.accessor, id)!
@@ -746,9 +738,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const none = await getJson<TranscriptContract>(
       `/api/v1/sessions/${id}/transcript?agent_id=nope`,
@@ -983,9 +973,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       { role: 'user', content: [{ type: 'text', text: 'hi' }], toolCalls: [] },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const cold = await getJson<OpsCatchupContract>(
       `/api/v1/sessions/${id}/transcript/ops?agent_id=main&since_seq=0`,
@@ -1123,9 +1111,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
     } as ContextMessage);
     await sub.accessor.get(IWireService).flush();
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<UserMessagesContract>(
       `/api/v1/sessions/${id}/transcript/user-messages`,
@@ -1240,9 +1226,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'done' }], toolCalls: [] },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<UserMessagesContract>(
       `/api/v1/sessions/${id}/transcript/user-messages?agent_id=main`,
@@ -1393,9 +1377,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       },
     ]);
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<PlanContract>(
       `/api/v1/sessions/${id}/transcript/plan?agent_id=main&tool_call_id=call_plan`,
@@ -1451,9 +1433,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
       .handleOf('main');
     await agent!.accessor.get(IWireService).flush();
 
-    await server!.close();
-    server = undefined;
-    await boot();
+    await closeSessionById(server!.core.accessor, id);
 
     const { body } = await getJson<PlanContract>(
       `/api/v1/sessions/${id}/transcript/plan?agent_id=main&tool_call_id=call_plan`,

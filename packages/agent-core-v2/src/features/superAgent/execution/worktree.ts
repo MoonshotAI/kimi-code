@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 
@@ -8,15 +8,27 @@ export const SUPERAGENT_WORKTREE_DIR = 'worktrees';
 export const SUPERAGENT_WORKTREE_HOOKS_DIR = 'worktree-hooks';
 export const SUPERAGENT_BRANCH_PREFIX = 'agent/';
 export const SUPERAGENT_DEFAULT_SETUP_SCRIPT = '.kimi-code/worktree-setup.sh';
+export const SUPERAGENT_SETUP_TIMEOUT_MS = 10 * 60 * 1_000;
+export const SUPERAGENT_OUTPUT_CAPTURE_CHARS = 4_096;
 const SLUG_LIMIT = 48;
 
 export class SuperAgentWorktreeError extends Error {
-  readonly code: 'superagent.worktree_invalid' | 'superagent.worktree_failed';
+  readonly code:
+    | 'superagent.worktree_invalid'
+    | 'superagent.worktree_failed'
+    | 'superagent.worktree_timeout';
+  readonly permanent: boolean;
 
-  constructor(code: SuperAgentWorktreeError['code'], message: string, cause?: unknown) {
+  constructor(
+    code: SuperAgentWorktreeError['code'],
+    message: string,
+    cause?: unknown,
+    permanent = false,
+  ) {
     super(message);
     this.name = 'SuperAgentWorktreeError';
     this.code = code;
+    this.permanent = permanent;
     if (cause !== undefined) this.cause = cause;
   }
 }
@@ -51,6 +63,7 @@ export interface SuperAgentWorktreeSetupRequest {
   readonly stateDir: string;
   readonly worktreePath: string;
   readonly script: string;
+  readonly timeoutMs?: number;
 }
 
 export interface SuperAgentWorktreeSetupResult {
@@ -66,6 +79,7 @@ export type SuperAgentWorktreeSetupRunner = (
 export interface SuperAgentWorktreeServiceOptions {
   readonly setup?: SuperAgentWorktreeSetupRunner;
   readonly setupScript?: string;
+  readonly setupTimeoutMs?: number;
 }
 
 export interface SuperAgentWorktreeDiffRequest {
@@ -252,6 +266,7 @@ export class GitWorktreeService implements SuperAgentWorktreeService {
   private readonly setup: SuperAgentWorktreeSetupRunner;
   private readonly setupScript: string;
   private readonly setupExplicit: boolean;
+  private readonly setupTimeoutMs: number;
 
   constructor(
     run: SuperAgentWorktreeCommandRunner = defaultWorktreeRunner,
@@ -261,6 +276,10 @@ export class GitWorktreeService implements SuperAgentWorktreeService {
     this.setup = options.setup ?? defaultWorktreeSetupRunner;
     this.setupScript = options.setupScript ?? SUPERAGENT_DEFAULT_SETUP_SCRIPT;
     this.setupExplicit = options.setup !== undefined || options.setupScript !== undefined;
+    this.setupTimeoutMs =
+      options.setupTimeoutMs !== undefined && options.setupTimeoutMs > 0
+        ? options.setupTimeoutMs
+        : SUPERAGENT_SETUP_TIMEOUT_MS;
   }
 
   async ensure(request: SuperAgentWorktreeRequest): Promise<SuperAgentWorktreeRef> {
@@ -300,6 +319,7 @@ export class GitWorktreeService implements SuperAgentWorktreeService {
       stateDir: request.stateDir,
       worktreePath: path,
       script,
+      timeoutMs: this.setupTimeoutMs,
     });
     if (result.code === 0) return;
     const detail =
@@ -395,22 +415,30 @@ export class GitWorktreeService implements SuperAgentWorktreeService {
   }
 }
 
+function appendCapped(sink: { text: string }, chunk: string): void {
+  if (sink.text.length >= SUPERAGENT_OUTPUT_CAPTURE_CHARS) return;
+  sink.text += chunk;
+  if (sink.text.length > SUPERAGENT_OUTPUT_CAPTURE_CHARS) {
+    sink.text = sink.text.slice(0, SUPERAGENT_OUTPUT_CAPTURE_CHARS);
+  }
+}
+
 export const defaultWorktreeRunner: SuperAgentWorktreeCommandRunner = (args, cwd) =>
   new Promise((resolvePromise, rejectPromise) => {
     const child = spawn('git', [...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
+    const stdout = { text: '' };
+    const stderr = { text: '' };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
+      appendCapped(stdout, chunk);
     });
     child.stderr.on('data', (chunk: string) => {
-      stderr += chunk;
+      appendCapped(stderr, chunk);
     });
     child.once('error', rejectPromise);
     child.once('close', (code) => {
-      resolvePromise({ code: code ?? 1, stdout, stderr });
+      resolvePromise({ code: code ?? 1, stdout: stdout.text, stderr: stderr.text });
     });
   });
 
@@ -440,7 +468,22 @@ export function worktreeSetupEnv(
   return env;
 }
 
-function spawnSetup(
+function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-pid, 'SIGKILL');
+      return;
+    } catch {
+      child.kill('SIGKILL');
+      return;
+    }
+  }
+  child.kill('SIGKILL');
+}
+
+export function spawnWorktreeSetup(
   shell: string,
   request: SuperAgentWorktreeSetupRequest,
   env: Record<string, string>,
@@ -450,20 +493,45 @@ function spawnSetup(
       cwd: request.worktreePath,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
-    let stdout = '';
-    let stderr = '';
+    const stdout = { text: '' };
+    const stderr = { text: '' };
+    const timeoutMs =
+      request.timeoutMs !== undefined && request.timeoutMs > 0
+        ? request.timeoutMs
+        : SUPERAGENT_SETUP_TIMEOUT_MS;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, timeoutMs);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
+      appendCapped(stdout, chunk);
     });
     child.stderr.on('data', (chunk: string) => {
-      stderr += chunk;
+      appendCapped(stderr, chunk);
     });
-    child.once('error', rejectPromise);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectPromise(error);
+    });
     child.once('close', (code) => {
-      resolvePromise({ code: code ?? 1, stdout, stderr });
+      clearTimeout(timer);
+      if (timedOut) {
+        rejectPromise(
+          new SuperAgentWorktreeError(
+            'superagent.worktree_timeout',
+            `the worktree setup script ${request.script} exceeded ${String(timeoutMs)} ms in ${request.worktreePath} and was killed`,
+            undefined,
+            true,
+          ),
+        );
+        return;
+      }
+      resolvePromise({ code: code ?? 1, stdout: stdout.text, stderr: stderr.text });
     });
   });
 }
@@ -471,11 +539,11 @@ function spawnSetup(
 export const defaultWorktreeSetupRunner: SuperAgentWorktreeSetupRunner = async (request) => {
   const env = worktreeSetupEnv(request);
   try {
-    return await spawnSetup('bash', request, env);
+    return await spawnWorktreeSetup('bash', request, env);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  return spawnSetup('sh', request, env);
+  return spawnWorktreeSetup('sh', request, env);
 };
 
 export function createWorktreeService(

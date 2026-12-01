@@ -61,7 +61,7 @@
 	"scripts": {
 		"build": "tsdown",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"test": "bun test --isolate --timeout 10000",
+		"test": "bun test --isolate --timeout 1000",
 		"clean": "rm -rf dist"
 	},
 	"dependencies": {

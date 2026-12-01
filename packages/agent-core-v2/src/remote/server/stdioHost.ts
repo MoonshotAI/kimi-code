@@ -23,6 +23,8 @@ import {
   FS_WRITE_FILE_METHOD,
   INITIALIZE_METHOD,
   MAX_IN_FLIGHT_CALLS,
+  MAX_IN_FLIGHT_CONTROL_CALLS,
+  MAX_PENDING_CONTROL_BYTES,
   MAX_PENDING_SEND_BYTES,
   PING_METHOD,
   PROCESS_FLOW_METHOD,
@@ -49,6 +51,11 @@ export interface StdioHostOptions {
 type Lane = 'control' | 'data';
 
 type Handler = (params: unknown) => Promise<unknown>;
+
+function controlParamsBytes(params: unknown): number {
+  if (params === undefined) return 0;
+  return Buffer.byteLength(JSON.stringify(params) ?? '');
+}
 
 const CONTROL_METHODS: ReadonlySet<string> = new Set([
   PING_METHOD,
@@ -137,6 +144,8 @@ export class StdioHost {
   private readonly handlers: ReadonlyMap<string, Handler>;
   private state: 'pre-init' | 'ready' = 'pre-init';
   private inFlight = 0;
+  private controlInFlight = 0;
+  private controlBytes = 0;
   private readonly waiting: Array<() => void> = [];
   private shuttingDown = false;
   private readonly donePromise: Promise<void>;
@@ -289,17 +298,30 @@ export class StdioHost {
       ? 'data'
       : 'control';
     if (CONTROL_METHODS.has(message.method)) {
-      void this.runHandler(message.id, handler, message.params, lane, false);
+      const heldBytes = controlParamsBytes(message.params);
+      if (
+        this.controlInFlight >= MAX_IN_FLIGHT_CONTROL_CALLS ||
+        this.controlBytes + heldBytes > MAX_PENDING_CONTROL_BYTES
+      ) {
+        this.respondError(
+          message.id,
+          new RpcError(RpcErrorCode.InvalidRequest, 'control channel budget exceeded'),
+        );
+        return;
+      }
+      this.controlInFlight += 1;
+      this.controlBytes += heldBytes;
+      void this.runHandler(message.id, handler, message.params, lane, 'control', heldBytes);
       return;
     }
     if (this.inFlight >= MAX_IN_FLIGHT_CALLS) {
       this.waiting.push(() => {
-        void this.runHandler(message.id, handler, message.params, lane, true);
+        void this.runHandler(message.id, handler, message.params, lane, 'data', 0);
       });
       return;
     }
     this.inFlight += 1;
-    void this.runHandler(message.id, handler, message.params, lane, true);
+    void this.runHandler(message.id, handler, message.params, lane, 'data', 0);
   }
 
   private async runHandler(
@@ -307,7 +329,8 @@ export class StdioHost {
     handler: Handler,
     params: unknown,
     lane: Lane,
-    heldSlot: boolean,
+    slot: 'data' | 'control',
+    heldBytes: number,
   ): Promise<void> {
     try {
       const result = await handler(params);
@@ -315,7 +338,12 @@ export class StdioHost {
     } catch (error) {
       this.respondError(id, toRpcError(error));
     } finally {
-      if (heldSlot) this.releaseSlot();
+      if (slot === 'control') {
+        this.controlInFlight = Math.max(0, this.controlInFlight - 1);
+        this.controlBytes = Math.max(0, this.controlBytes - heldBytes);
+      } else {
+        this.releaseSlot();
+      }
     }
   }
 

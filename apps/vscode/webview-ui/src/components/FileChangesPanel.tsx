@@ -7,10 +7,11 @@ import {
   IconGitCompare,
 } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { FileChange } from 'shared/types';
+import type { FileChange, RecoveryCopy } from 'shared/types';
 
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { bridge } from '@/services';
 import { useChatStore } from '@/stores';
@@ -120,6 +121,8 @@ interface FileChangesPanelProps {
 export function FileChangesPanel({ changes }: FileChangesPanelProps) {
   const { isStreaming } = useChatStore();
   const [loading, setLoading] = useState(false);
+  const [confirmingUndoAll, setConfirmingUndoAll] = useState(false);
+  const [recoveryCopies, setRecoveryCopies] = useState<RecoveryCopy[] | null>(null);
 
   const handleRevert = async (filePath?: string) => {
     setLoading(true);
@@ -147,6 +150,37 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
     }
   };
 
+  const handleShowRecovery = async () => {
+    setLoading(true);
+    try {
+      setRecoveryCopies(await bridge.getRecoveryCopies());
+    } catch (error) {
+      toast.error(
+        t('fileChanges.recoveryReadFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRestoreRecovery = async (filePath: string) => {
+    setLoading(true);
+    try {
+      await bridge.restoreRecoveryCopy(filePath);
+      setRecoveryCopies(await bridge.getRecoveryCopies());
+    } catch (error) {
+      toast.error(
+        t('fileChanges.recoveryRestoreFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const stats = getTotalStats(changes);
 
   if (changes.length === 0) {
@@ -168,32 +202,99 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
           </div>
         </div>
         {!isStreaming && (
-          <div className="flex gap-1">
-            <Button
-              variant="default"
-              size="sm"
-              className="h-5 px-2 text-[10px] cursor-pointer"
-              onClick={() => {
-                void handleKeep();
-              }}
-              disabled={loading}
-            >
-              Keep All
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-5 px-2 text-[10px] cursor-pointer"
-              onClick={() => {
-                void handleRevert();
-              }}
-              disabled={loading}
-            >
-              Undo All
-            </Button>
+          <div className="flex items-center gap-1">
+            {confirmingUndoAll ? (
+              <>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('fileChanges.undoAllConfirm', { count: changes.length })}
+                </span>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => {
+                    setConfirmingUndoAll(false);
+                    void handleRevert();
+                  }}
+                  disabled={loading}
+                >
+                  {t('fileChanges.confirmUndoAll', { count: changes.length })}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => setConfirmingUndoAll(false)}
+                  disabled={loading}
+                >
+                  {t('fileChanges.cancel')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => {
+                    void handleKeep();
+                  }}
+                  disabled={loading}
+                >
+                  Keep All
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => {
+                    void handleShowRecovery();
+                  }}
+                  disabled={loading}
+                >
+                  {t('fileChanges.restoreOverwritten')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => setConfirmingUndoAll(true)}
+                  disabled={loading}
+                >
+                  Undo All
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
+
+      {recoveryCopies !== null ? (
+        <div className="border-b border-border px-2.5 py-1.5 text-xs">
+          {recoveryCopies.length === 0 ? (
+            <span className="text-muted-foreground">{t('fileChanges.recoveryEmpty')}</span>
+          ) : (
+            recoveryCopies.map((copy) => (
+              <div key={copy.path} className="flex items-center gap-1.5 py-0.5">
+                <span className="flex-1 min-w-0 truncate" title={copy.path}>
+                  {copy.path}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-5 px-2 text-[10px] cursor-pointer"
+                  onClick={() => {
+                    void handleRestoreRecovery(copy.path);
+                  }}
+                  disabled={loading}
+                >
+                  {t('fileChanges.restore')}
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
 
       <div className="overflow-y-auto flex-1">
         {changes.map((file) => (

@@ -328,6 +328,8 @@ export default {
   },
   wireRenderer: {
     sessionForked: '会话已分叉',
+    interruptionRequested: '已请求中断 · 第 {{turnId}} 轮',
+    permissionRulesAdded: '已新增权限规则 · {{count}}',
     changeNotifierAgentsMdFiles: '{{count}} 个 AGENTS.md',
     changeNotifierSkills: '技能',
     changeNotifierSubagentProfiles: '{{count}} 个子代理',

@@ -123,6 +123,7 @@ interface TreeNode {
 
 function buildTree(changes: { path: string; status: string }[]): TreeNode[] {
   const root: TreeNode = { name: '', path: '', kind: 'folder', children: [] };
+  const childIndex = new Map<TreeNode, Map<string, TreeNode>>();
   const sorted = [...changes].sort((a, b) => a.path.localeCompare(b.path));
   for (const entry of sorted) {
     const isDirectoryEntry = entry.path.endsWith('/');
@@ -133,7 +134,13 @@ function buildTree(changes: { path: string; status: string }[]): TreeNode[] {
       const name = parts[i]!;
       const isFile = i === parts.length - 1 && !isDirectoryEntry;
       const path = parts.slice(0, i + 1).join('/');
-      let child = current.children.find((c) => c.name === name && c.kind === (isFile ? 'file' : 'folder'));
+      const key = `${isFile ? 'file' : 'folder'}:${name}`;
+      let children = childIndex.get(current);
+      if (children === undefined) {
+        children = new Map<string, TreeNode>();
+        childIndex.set(current, children);
+      }
+      let child = children.get(key);
       if (!child) {
         child = {
           name,
@@ -143,6 +150,7 @@ function buildTree(changes: { path: string; status: string }[]): TreeNode[] {
           children: [],
         };
         current.children.push(child);
+        children.set(key, child);
       }
       current = child;
     }

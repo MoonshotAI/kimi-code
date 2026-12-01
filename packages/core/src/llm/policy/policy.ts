@@ -7,7 +7,7 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type { LlmErrorMessage, LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -21,6 +21,7 @@ import {
 } from './recovery';
 import type { LlmResolver } from './resolver';
 import {
+  clampRetryDelayMs,
   readRetryAfterMs,
   resolveMaxAttempts,
   retryBackoffDelay,
@@ -91,9 +92,10 @@ function listOf<T>(value: LlmPolicyList<T> | undefined): readonly T[] {
 
 function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
-  if (ms <= 0) return Promise.resolve(true);
+  const bounded = clampRetryDelayMs(ms);
+  if (bounded <= 0) return Promise.resolve(true);
   return new Promise((resolve) => {
-    const timer = setTimeout(finish, ms);
+    const timer = setTimeout(finish, bounded);
     const onAbort = () => {
       clearTimeout(timer);
       finish();
@@ -120,6 +122,28 @@ function abortedOf(
     messageId: result.messageId,
     requestId: result.requestId,
     timing: result.timing,
+  };
+}
+
+function logSafeErrorFields(error: LlmErrorMessage): Record<string, unknown> {
+  if (error.kind !== 'invalid_tool_arguments') return { message: error.message };
+  const details = (error as { readonly details?: { readonly reason?: string; readonly rawLength?: number } }).details;
+  return {
+    reason: details?.reason,
+    argumentsLength: details?.rawLength,
+  };
+}
+
+function logSafeError(error: LlmErrorMessage): Record<string, unknown> {
+  if (error.kind !== 'invalid_tool_arguments') return { ...error };
+  return { kind: error.kind, ...logSafeErrorFields(error) };
+}
+
+function logSafeOutcome(outcome: LlmOutcome): Record<string, unknown> {
+  if (outcome.type !== 'failed') return { ...outcome };
+  return {
+    ...outcome,
+    error: logSafeError(outcome.error),
   };
 }
 
@@ -221,7 +245,7 @@ export async function runLlmRequest(
     }
   }
   const ended: LlmRunEvent = { type: 'llm.ended', outcome };
-  log.info({ ...ended }, 'llm event');
+  log.info({ ...ended, outcome: logSafeOutcome(outcome) }, 'llm event');
   control.onEvent?.(ended);
   return outcome;
 }
@@ -347,7 +371,7 @@ async function runAttempts(
         requestId: result.requestId,
         timing: result.timing,
       };
-      log.info({ ...retry }, 'llm event');
+      log.info({ ...retry, error: logSafeError(result.error) }, 'llm event');
       onEvent?.(retry);
       continue;
     }
@@ -356,7 +380,10 @@ async function runAttempts(
       const invalidToolArguments = result.error.kind === 'invalid_tool_arguments';
       const delayMs = invalidToolArguments && policy.retry?.infiniteRetry !== true
         ? 0
-        : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
+        : clampRetryDelayMs(
+            readRetryAfterMs(result.error)
+              ?? (policy.retry?.backoffDelayMs ?? retryBackoffDelay)(attempt - 1),
+          );
       const retry: LlmRunEvent = {
         type: 'llm.retry',
         reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
@@ -373,7 +400,7 @@ async function runAttempts(
         requestId: result.requestId,
         timing: result.timing,
       };
-      log.info({ ...retry }, 'llm event');
+      log.info({ ...retry, error: logSafeError(result.error) }, 'llm event');
       onEvent?.(retry);
       if (!(await delay(delayMs, signal))) {
         return abortedOf(result, signal.reason);
@@ -385,7 +412,7 @@ async function runAttempts(
     log.error(
       {
         kind: result.error.kind,
-        message: result.error.message,
+        ...logSafeErrorFields(result.error),
         provider: resolvedRequest.model.spec.provider,
         model: resolvedRequest.model.spec.name,
         attempts: attempt,

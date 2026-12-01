@@ -45,6 +45,9 @@ export type TasksBrowserState = TaskPanelState & {
 };
 
 export class TasksBrowserController extends TaskPanelController<TasksBrowserState> {
+  private lastTasks: readonly BackgroundTaskInfo[] = [];
+  private lastVisibleIds: readonly string[] = [];
+
   constructor(private readonly host: TasksBrowserHost) {
     super();
   }
@@ -85,6 +88,8 @@ export class TasksBrowserController extends TaskPanelController<TasksBrowserStat
     if (state.tasksBrowser !== undefined) return;
 
     const tab: TasksTab = 'all';
+    this.lastTasks = tasks;
+    this.lastVisibleIds = this.tasksForTab(tasks, tab).map((task) => task.taskId);
     const selectedTaskId = this.pickInitialSelection(tasks, tab);
     const initialActivity =
       selectedTaskId === undefined ? undefined : this.activityFor(selectedTaskId);
@@ -181,11 +186,44 @@ export class TasksBrowserController extends TaskPanelController<TasksBrowserStat
     browser: TasksBrowserState,
     tasks: readonly BackgroundTaskInfo[],
   ): Promise<void> {
+    this.lastTasks = tasks;
+    const reselected = this.ensureSelection(browser, tasks);
     browser.activity = this.activityFor(browser.selectedTaskId);
     this.pushProps(tasks);
-    if (browser.selectedTaskId !== undefined && !browser.outputLoading) {
+    if (browser.selectedTaskId === undefined) return;
+    if (reselected) {
+      await this.loadOutput(browser.selectedTaskId);
+      return;
+    }
+    if (!browser.outputLoading) {
       await this.loadOutput(browser.selectedTaskId, { silent: true });
     }
+  }
+
+  /**
+   * Keep the selection on a task the current tab actually shows. A selected
+   * task can leave the visible list — it was pruned, or the tab no longer
+   * includes it — and leaving its id behind made the detail render one task
+   * with another task's output and activity.
+   */
+  private ensureSelection(
+    browser: TasksBrowserState,
+    tasks: readonly BackgroundTaskInfo[],
+  ): boolean {
+    const visible = this.tasksForTab(tasks, browser.tab);
+    const previousIds = this.lastVisibleIds;
+    const visibleIds = visible.map((task) => task.taskId);
+    this.lastVisibleIds = visibleIds;
+    const current = browser.selectedTaskId;
+    if (current !== undefined && visibleIds.includes(current)) return false;
+    const previousIndex = current === undefined ? -1 : previousIds.indexOf(current);
+    const index = previousIndex >= 0 ? Math.min(previousIndex, visible.length - 1) : 0;
+    const next = visible[index] ?? visible[0];
+    browser.selectedTaskId = next?.taskId;
+    browser.output = undefined;
+    browser.outputLoading = next !== undefined;
+    browser.activity = this.activityFor(browser.selectedTaskId);
+    return true;
   }
 
   private pushProps(tasks: readonly BackgroundTaskInfo[]): void {
@@ -263,6 +301,11 @@ export class TasksBrowserController extends TaskPanelController<TasksBrowserStat
     const browser = this.host.state.tasksBrowser;
     if (browser === undefined) return;
     browser.tab = tab;
+    if (this.ensureSelection(browser, this.lastTasks)) {
+      this.repaint();
+      if (browser.selectedTaskId !== undefined) void this.loadOutput(browser.selectedTaskId);
+      return;
+    }
     this.repaint();
   }
 

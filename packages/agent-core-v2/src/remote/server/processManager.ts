@@ -43,6 +43,7 @@ const EMPTY: Record<string, never> = {};
 
 const TERMINATED_ID_CACHE_SIZE = 4096;
 const GROUP_REAP_INTERVAL_MS = 5_000;
+const STDIN_DRAIN_TIMEOUT_MS = 30_000;
 
 export class ProcessManager {
   private readonly processes = new Map<string, ManagedProcess>();
@@ -56,6 +57,10 @@ export class ProcessManager {
   constructor(
     private readonly notify: (method: string, params: unknown) => void,
     private readonly host: HostProcessService,
+    private readonly options: {
+      readonly stdinDrainTimeoutMs?: number;
+      readonly terminationGraceMs?: number;
+    } = {},
   ) {}
 
   async start(rawParams: unknown): Promise<ProcessStartResult> {
@@ -287,11 +292,21 @@ export class ProcessManager {
 
       if (!stdin.write(chunk)) {
         await new Promise<void>((resolve) => {
+          let settled = false;
+          let timer: NodeJS.Timeout | undefined;
           const settle = (): void => {
+            if (settled) return;
+            settled = true;
+            if (timer !== undefined) clearTimeout(timer);
             stdin.off('drain', settle);
             entry.stdinWaiters.delete(settle);
             resolve();
           };
+          timer = setTimeout(
+            settle,
+            this.options.stdinDrainTimeoutMs ?? STDIN_DRAIN_TIMEOUT_MS,
+          );
+          timer.unref?.();
           stdin.once('drain', settle);
           entry.stdinWaiters.add(settle);
         });
@@ -411,7 +426,7 @@ export class ProcessManager {
       this.killOrphanedGroup(group.pid, 'SIGTERM');
     }
     if (entries.some((entry) => entry.exitCode === null)) {
-      const deadline = Date.now() + PROCESS_TERMINATION_GRACE_MS;
+      const deadline = Date.now() + (this.options.terminationGraceMs ?? PROCESS_TERMINATION_GRACE_MS);
       while (Date.now() < deadline) {
         if (entries.every((entry) => entry.exitCode !== null)) break;
         await new Promise((resolve) => {

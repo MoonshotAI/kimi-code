@@ -10,19 +10,48 @@ const MAIN_CONFIG = '.oxlintrc.json';
 const RATCHET_CONFIG = '.oxlintrc.ratchet.json';
 const BASELINE_FILE = 'scripts/checks/baselines/oxlint-ratchet.json';
 const UNUSED_DIRECTIVE = /^Unused (?:eslint|oxlint)-disable directive/;
-const DIAGNOSTIC_SCOPES = new Map([['react-hooks', 'react']]);
+const DIAGNOSTIC_SCOPES = new Map([
+  ['react-hooks', 'react'],
+  ['typescript-eslint', 'typescript'],
+  ['eslint-plugin-import', 'import'],
+  ['eslint-plugin-unicorn', 'unicorn'],
+  ['eslint-plugin-promise', 'promise'],
+  ['eslint-plugin-jest', 'jest'],
+  ['eslint-plugin-vitest', 'vitest'],
+  ['eslint-plugin-react', 'react'],
+  ['eslint-plugin-react-hooks', 'react'],
+  ['eslint-plugin-node', 'node'],
+  ['eslint-plugin-jsx-a11y', 'jsx-a11y'],
+]);
 
 export function ruleOf(code) {
   const match = /^([\w-]+)\((.+)\)$/.exec(code ?? '');
   return match === null ? undefined : `${DIAGNOSTIC_SCOPES.get(match[1]) ?? match[1]}/${match[2]}`;
 }
 
-export function ratchetRules(config) {
+export function ratchetRules(config, catalog = [], inherited = undefined) {
   const rules = new Set();
-  for (const entries of [config.rules, ...(config.overrides ?? []).map((override) => override.rules)]) {
-    for (const [rule, setting] of Object.entries(entries ?? {})) {
-      const level = Array.isArray(setting) ? setting[0] : setting;
-      if (level !== 'off' && level !== 'allow') rules.add(rule);
+  // oxlint's printed config names an `eslint` rule without its plugin prefix
+  // (`require-await`), while a diagnostic code maps to `eslint/require-await`.
+  const nameOf = (rule) => (rule.includes('/') ? rule : `eslint/${rule}`);
+  for (const source of [config, inherited]) {
+    if (source === undefined || source === null) continue;
+    for (const entries of [source.rules, ...(source.overrides ?? []).map((override) => override.rules)]) {
+      for (const [rule, setting] of Object.entries(entries ?? {})) {
+        const level = Array.isArray(setting) ? setting[0] : setting;
+        if (level !== 'off' && level !== 'allow') rules.add(nameOf(rule));
+      }
+    }
+    // An override that enables a plugin turns that plugin's other rules on in
+    // its scope even with every category off, so those rules have to be
+    // countable; otherwise the ratchet would drop their findings as unmatched.
+    for (const override of source.overrides ?? []) {
+      for (const plugin of override.plugins ?? []) {
+        const scope = plugin.replaceAll('_', '-');
+        for (const rule of catalog) {
+          if (rule.scope.replaceAll('_', '-') === scope) rules.add(`${scope}/${rule.value}`);
+        }
+      }
     }
   }
   return rules;
@@ -197,7 +226,11 @@ export function main(args) {
     );
     return 1;
   }
-  const rules = ratchetRules(JSON.parse(readFileSync(join(ROOT, RATCHET_CONFIG), 'utf8')));
+  const rules = ratchetRules(
+    ratchetConfig,
+    runOxlint(['--rules', '--format', 'json']),
+    mainConfig,
+  );
   const { counts, unused, unmatched } = countFindings(diagnostics, rules);
   if (unmatched.length > 0) {
     process.stderr.write(`${formatUnmatched(unmatched).join('\n')}\n`);

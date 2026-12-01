@@ -284,6 +284,25 @@ describe('useFileStaleness', () => {
     scope.stop();
   });
 
+  it('keeps one instance state when another instance mounts', async () => {
+    const scope = effectScope();
+    await scope.run(async () => {
+      const turns = ref<ChatTurn[]>([turn({ id: 'a-1', tools: [tool({ id: 'ta' })] })]);
+      const staleness = useFileStaleness({ turns, sessionId: ref(testSessionId()), cwd: ref('/repo') });
+      const tracker = staleness.createTracker('t', () => [PATH]);
+      tracker.markLoaded();
+      expect(staleness.markers.value.size).toBeGreaterThan(0);
+
+      useFileStaleness({ turns: ref<ChatTurn[]>([]), sessionId: ref(testSessionId()), cwd: ref('/repo') });
+
+      expect(staleness.markers.value.size).toBeGreaterThan(0);
+      turns.value = [turn({ id: 'a-1', tools: [tool({ id: 'ta' })] }), turn({ id: 'a-2', tools: [tool({ id: 'tb' })] })];
+      await nextTick();
+      expect(tracker.stale.value).toBe(true);
+    });
+    scope.stop();
+  });
+
   it('does not mark a re-baselined edit as history when the tool was seen running before', async () => {
     const scope = effectScope();
     await scope.run(async () => {

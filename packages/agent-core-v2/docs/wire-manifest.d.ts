@@ -24,7 +24,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (80 record types)
+// Index (82 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                                              src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      profile                                                                                              src/agent/profile/profileOps.ts
 //   context.append_loop_event          contextMemory, turn                                                                                  src/agent/contextMemory/contextEvents.ts
@@ -80,6 +80,8 @@
 //   subagent.failed                    (none)                                                                                               src/session/subagent/mirrorAgentRun.ts
 //   subagent.spawned                   (none)                                                                                               src/session/subagent/mirrorAgentRun.ts
 //   subagent.started                   (none)                                                                                               src/session/subagent/mirrorAgentRun.ts
+//   superagent_mode.enter              superagentMode                                                                                       src/features/superAgent/mode/superAgentModeOps.ts
+//   superagent_mode.exit               superagentMode                                                                                       src/features/superAgent/mode/superAgentModeOps.ts
 //   swarm_mode.enter                   swarm                                                                                                src/features/swarm/swarmOps.ts
 //   swarm_mode.exit                    contextMemory, swarm                                                                                 src/features/swarm/swarmOps.ts
 //   task.started                       task                                                                                                 src/agent/task/taskOps.ts
@@ -830,6 +832,25 @@ interface SubagentStartedPayload {
 }
 
 /**
+ * states: superagentMode
+ * owner: src/features/superAgent/mode/superAgentModeOps.ts
+ */
+interface SuperagentModeEnterPayload {
+  _name: 'superagent_mode.enter';
+  agentId: string;
+  sessionId?: string;
+}
+
+/**
+ * states: superagentMode
+ * owner: src/features/superAgent/mode/superAgentModeOps.ts
+ */
+interface SuperagentModeExitPayload {
+  _name: 'superagent_mode.exit';
+  agentId: string;
+}
+
+/**
  * states: swarm
  * owner: src/features/swarm/swarmOps.ts
  */
@@ -1239,6 +1260,8 @@ interface WirePayloadMap {
   "subagent.failed": SubagentFailedPayload;
   "subagent.spawned": SubagentSpawnedPayload;
   "subagent.started": SubagentStartedPayload;
+  "superagent_mode.enter": SuperagentModeEnterPayload;
+  "superagent_mode.exit": SuperagentModeExitPayload;
   "swarm_mode.enter": SwarmModeEnterPayload;
   "swarm_mode.exit": SwarmModeExitPayload;
   "task.started": TaskStartedPayload;

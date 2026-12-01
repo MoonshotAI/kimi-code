@@ -29,6 +29,7 @@ import {
 } from './sessionPresence';
 
 const PRESENCE_MARKER_VERSION = 1;
+const STAGED_MARKER_TTL_MS = 10 * 60 * 1000;
 
 interface PresenceMarker extends ProcessStamp {
   readonly version: number;
@@ -158,8 +159,12 @@ export class SessionPresenceService extends Disposable implements ISessionPresen
     }
     let alive = false;
     for (const name of names) {
-      if (!name.endsWith('.json')) continue;
       const markerPath = join(dir, name);
+      if (name.endsWith('.tmp')) {
+        if (isStaleStagedMarker(markerPath)) unlinkSilent(markerPath);
+        continue;
+      }
+      if (!name.endsWith('.json')) continue;
       if (excludeOwnMarker && this.markers.has(markerPath)) continue;
       const marker = readMarker(markerPath);
       if (marker === undefined) continue;
@@ -193,6 +198,14 @@ function readMarker(path: string): ProcessStamp | undefined {
     };
   } catch {
     return undefined;
+  }
+}
+
+function isStaleStagedMarker(path: string): boolean {
+  try {
+    return Date.now() - fs.statSync(path).mtimeMs > STAGED_MARKER_TTL_MS;
+  } catch {
+    return false;
   }
 }
 

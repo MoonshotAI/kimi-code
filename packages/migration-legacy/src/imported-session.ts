@@ -1,5 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { access, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SESSION_META_VERSION } from '@moonshot-ai/agent-core-v2';
@@ -32,12 +31,40 @@ export function importedSessionDir(targetHome: string, projectId: string, sessio
   return join(targetSessionsDir(targetHome), projectId, sessionId);
 }
 
-export function isSessionImported(targetHome: string, sessionId: string): boolean {
-  const sessionsDir = targetSessionsDir(targetHome);
-  if (!existsSync(sessionsDir)) return false;
-  return readdirSync(sessionsDir).some((projectId) =>
-    existsSync(join(importedSessionDir(targetHome, projectId, sessionId), 'state.json')),
-  );
+const projectIdsByHome = new Map<string, readonly string[]>();
+
+export async function listImportedProjectIds(targetHome: string): Promise<readonly string[]> {
+  const cached = projectIdsByHome.get(targetHome);
+  if (cached !== undefined) return cached;
+  let ids: string[];
+  try {
+    ids = await readdir(targetSessionsDir(targetHome));
+  } catch {
+    ids = [];
+  }
+  projectIdsByHome.set(targetHome, ids);
+  return ids;
+}
+
+export function forgetImportedProjectIds(targetHome?: string): void {
+  if (targetHome === undefined) {
+    projectIdsByHome.clear();
+    return;
+  }
+  projectIdsByHome.delete(targetHome);
+}
+
+export async function isSessionImported(targetHome: string, sessionId: string): Promise<boolean> {
+  const projectIds = await listImportedProjectIds(targetHome);
+  for (const projectId of projectIds) {
+    try {
+      await access(join(importedSessionDir(targetHome, projectId, sessionId), 'state.json'));
+      return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
 }
 
 /**
@@ -77,6 +104,10 @@ export async function writeImportedSession(input: ImportedSessionInput): Promise
     custom: input.custom,
   };
   await writeFile(join(sessionDir, 'state.json'), JSON.stringify(state, null, 2), 'utf-8');
+  const cachedProjects = projectIdsByHome.get(input.targetHome);
+  if (cachedProjects !== undefined && !cachedProjects.includes(input.projectId)) {
+    projectIdsByHome.set(input.targetHome, [...cachedProjects, input.projectId]);
+  }
   await ensureSessionIndexEntry(input.targetHome, {
     sessionId: input.sessionId,
     projectRoot: input.projectRoot,

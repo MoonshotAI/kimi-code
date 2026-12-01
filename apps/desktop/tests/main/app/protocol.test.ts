@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, createAssetFailureReporter } from '../../../src/main/app/protocol';
 
 const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn() }));
@@ -179,6 +179,19 @@ describe('handleRendererRequest', () => {
       () => root,
     );
     expect(encoded.status).not.toBe(200);
+  });
+
+  it('never serves a sibling directory that merely shares the root prefix', async () => {
+    const root = await makeRoot();
+    const sibling = `${root}-evil`;
+    await mkdir(sibling, { recursive: true });
+    await writeFile(join(sibling, 'secret.txt'), 'leaked');
+
+    const res = await handleRendererRequest(
+      { url: `app://renderer/..%5C${basename(sibling)}%5Csecret.txt` } as any,
+      () => root,
+    );
+    expect(res.status).toBe(403);
   });
 
   describe('preview session serving', () => {

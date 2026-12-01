@@ -908,6 +908,7 @@ export class FooterComponent implements Component {
     }
     this.statusLineRunner?.dispose();
     this.statusLineRunner = null;
+    this.environmentSpinner.dispose();
   }
 
   /**
@@ -920,7 +921,6 @@ export class FooterComponent implements Component {
     const handle = this.clock.setInterval(callback, intervalMs);
     if (this.clock === SYSTEM_RENDER_CLOCK) handle.unref?.();
     return handle;
-    this.environmentSpinner.dispose();
   }
 
   private goalWallClockMs(goal: AppState['goal']): number | undefined {

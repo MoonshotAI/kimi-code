@@ -11,6 +11,7 @@ import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifec
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionSubagentService } from '#/session/subagent/subagent';
 
+import { WORKFLOW_SANDBOX_WORKER_SOURCE } from './workflowSandboxWorker';
 import type { WorkflowRunEntry, AgentOpts } from './workflowTypes';
 
 const MAX_CONCURRENT = Math.min(16, 2 * (navigator?.hardwareConcurrency ?? 4));
@@ -26,6 +27,29 @@ export const WORKFLOW_SYNC_PREFIX_LIMIT_MS = 30_000;
 export const WORKFLOW_DEADLINE_ERROR_MESSAGE = 'Workflow script deadline exceeded';
 
 export const WORKFLOW_CANCELLED_ERROR_MESSAGE = 'Workflow cancelled';
+
+const WORKFLOW_WORKER_EXITED_MESSAGE = 'Workflow worker exited before the script settled';
+
+interface ExecHookOptions {
+  readonly timeoutMs?: number;
+  readonly cwd?: string;
+}
+
+interface FetchHookOptions {
+  readonly method?: string;
+  readonly headers?: Record<string, string>;
+  readonly body?: string;
+}
+
+interface SandboxErrorShape {
+  readonly message: string;
+  readonly name: string;
+}
+
+type SandboxMessage =
+  | { readonly type: 'call'; readonly id: number; readonly hook: string; readonly args: unknown[] }
+  | { readonly type: 'done'; readonly value?: unknown }
+  | { readonly type: 'failed'; readonly error: SandboxErrorShape };
 
 const SYSTEM_HOST_TIMERS: IHostTimers = {
   _serviceBrand: undefined,
@@ -150,7 +174,7 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
 
   const execHook = async (
     command: string,
-    opts?: { readonly timeoutMs?: number; readonly cwd?: string },
+    opts?: ExecHookOptions,
   ): Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }> => {
     const cwd = opts?.cwd ? resolveInWorkspace(workspaceRoot, opts.cwd) : workspaceRoot;
     try {
@@ -179,11 +203,7 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
 
   const fetchHook = async (
     url: string,
-    opts?: {
-      readonly method?: string;
-      readonly headers?: Record<string, string>;
-      readonly body?: string;
-    },
+    opts?: FetchHookOptions,
   ): Promise<{ readonly ok: boolean; readonly status: number; readonly body: string }> => {
     try {
       const response = await globalThis.fetch(url, {
@@ -225,48 +245,34 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
     }
   };
 
-  const vm = await import('node:vm');
+  const { Worker } = await import('node:worker_threads');
 
-  const sandbox: Record<string, unknown> = {
-    agent: agentHook,
-    phase: phaseHook,
-    log: logHook,
-    readFile: readFileHook,
-    writeFile: writeFileHook,
-    glob: globHook,
-    exists: existsHook,
-    fetch: fetchHook,
-    search: searchHook,
-    exec: execHook,
-    args,
-    parallel: (thunks: (() => Promise<unknown>)[]) =>
-      Promise.all(thunks.map((t) => Promise.resolve().then(() => t()))),
-    pipeline: <T>(
-      items: T[],
-      ...stages: ((prev: unknown, item: T, index: number) => Promise<unknown>)[]
-    ) =>
-      Promise.all(
-        items.map((item, index) =>
-          stages.reduce(
-            (acc, stage) => acc.then((prev) => stage(prev, item, index)),
-            Promise.resolve(item as unknown),
-          ),
-        ),
-      ),
-    URL: MiniURL,
-    console: {
-      log: logHook,
-      warn: logHook,
-      error: logHook,
-      debug: logHook,
-    },
+  const invokeHook = (hook: string, args: unknown[]): unknown => {
+    switch (hook) {
+      case 'agent':
+        return agentHook(args[0] as string, args[1] as AgentOpts | undefined);
+      case 'phase':
+        return phaseHook(args[0] as string);
+      case 'log':
+        return logHook(args[0] as string);
+      case 'readFile':
+        return readFileHook(args[0] as string);
+      case 'writeFile':
+        return writeFileHook(args[0] as string, args[1] as string);
+      case 'glob':
+        return globHook(args[0] as string);
+      case 'exists':
+        return existsHook(args[0] as string);
+      case 'fetch':
+        return fetchHook(args[0] as string, args[1] as FetchHookOptions | undefined);
+      case 'search':
+        return searchHook(args[0] as string);
+      case 'exec':
+        return execHook(args[0] as string, args[1] as ExecHookOptions | undefined);
+      default:
+        throw new Error(`Unknown workflow hook: ${hook}`);
+    }
   };
-
-  const context = vm.createContext(sandbox);
-
-  const wrappedScript = `(async () => {
-${script}
-})()`;
 
   let deadlineTimer: IHostTimerHandle | undefined;
   let onAbort: (() => void) | undefined;
@@ -295,17 +301,61 @@ ${script}
     signal.addEventListener('abort', rejectWithReason, { once: true });
   });
 
+  const worker = new Worker(WORKFLOW_SANDBOX_WORKER_SOURCE, { eval: true });
+  let settled = false;
+
+  const postReply = (
+    id: number,
+    ok: boolean,
+    value: unknown,
+    error?: SandboxErrorShape,
+  ): void => {
+    if (settled) return;
+    try {
+      worker.postMessage({ type: 'result', id, ok, value, error });
+    } catch (postError) {
+      worker.postMessage({ type: 'result', id, ok: false, error: toSandboxError(postError) });
+    }
+  };
+
+  const workerResult = new Promise<unknown>((resolve, reject) => {
+    worker.on('message', (message: SandboxMessage) => {
+      if (message.type === 'done') {
+        resolve(message.value);
+        return;
+      }
+      if (message.type === 'failed') {
+        reject(toWorkflowError(message.error));
+        return;
+      }
+      void Promise.resolve()
+        .then(() => invokeHook(message.hook, message.args))
+        .then(
+          (value) => postReply(message.id, true, value),
+          (error: unknown) => postReply(message.id, false, undefined, toSandboxError(error)),
+        );
+    });
+    worker.on('error', (error) => reject(error));
+    worker.on('exit', () => {
+      if (!settled) reject(new Error(WORKFLOW_WORKER_EXITED_MESSAGE));
+    });
+  });
+
   try {
-    const runPromise = vm.runInContext(wrappedScript, context, {
-      timeout: Math.min(deadlineMs, syncPrefixLimitMs),
-      filename: 'workflow.js',
+    worker.postMessage({
+      type: 'run',
+      script,
+      args,
+      syncPrefixLimitMs: Math.min(deadlineMs, syncPrefixLimitMs),
     });
 
-    const result = await Promise.race([runPromise, deadlinePromise, abortPromise]);
+    const result = await Promise.race([workerResult, deadlinePromise, abortPromise]);
     return result;
   } finally {
+    settled = true;
     if (deadlineTimer !== undefined) timers.clearTimeout(deadlineTimer);
     if (onAbort) entry.abortController.signal.removeEventListener('abort', onAbort);
+    await worker.terminate();
   }
 }
 
@@ -396,12 +446,43 @@ function resolveInWorkspace(root: string, path: string): string {
 }
 
 function globToRegex(pattern: string): RegExp {
-  let regex = pattern
-    .replaceAll('.', '\\.')
-    .replaceAll('**', '.*')
-    .replaceAll('*', '[^/]*')
-    .replaceAll('?', '[^/]');
-  return new RegExp(regex);
+  return new RegExp(`^${translateGlob(pattern)}$`);
+}
+
+function translateGlob(pattern: string): string {
+  let out = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i]!;
+    if (char === '*') {
+      if (pattern[i + 1] === '*') {
+        i++;
+        if (pattern[i + 1] === '/') {
+          i++;
+          out += '(?:.*/)?';
+        } else {
+          out += '.*';
+        }
+      } else {
+        out += '[^/]*';
+      }
+      continue;
+    }
+    if (char === '?') {
+      out += '[^/]';
+      continue;
+    }
+    if (char === '{') {
+      const close = pattern.indexOf('}', i);
+      if (close > i) {
+        const alternatives = pattern.slice(i + 1, close).split(',');
+        out += `(?:${alternatives.map((alternative) => translateGlob(alternative)).join('|')})`;
+        i = close;
+        continue;
+      }
+    }
+    out += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return out;
 }
 
 async function walkDir(
@@ -441,26 +522,13 @@ function linkSignals(parent: AbortSignal, child: AbortController): AbortSignal {
   return child.signal;
 }
 
-class MiniURL {
-  protocol: string;
-  hostname: string;
-  pathname: string;
-  search: string;
-  hash: string;
-  href: string;
+function toSandboxError(error: unknown): SandboxErrorShape {
+  if (error instanceof Error) return { message: error.message, name: error.name };
+  return { message: String(error), name: 'Error' };
+}
 
-  constructor(url: string) {
-    const match = url.match(/^(\w+):\/\/([^/]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/);
-    if (!match) throw new TypeError(`Invalid URL: ${url}`);
-    this.protocol = `${match[1]}:`;
-    this.hostname = match[2]!;
-    this.pathname = match[3] ?? '/';
-    this.search = match[4] ?? '';
-    this.hash = match[5] ?? '';
-    this.href = url;
-  }
-
-  toString(): string {
-    return this.href;
-  }
+function toWorkflowError(shape: SandboxErrorShape): Error {
+  const error = new Error(shape.message);
+  error.name = shape.name;
+  return error;
 }

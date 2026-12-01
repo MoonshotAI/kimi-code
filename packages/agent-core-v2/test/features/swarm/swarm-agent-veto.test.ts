@@ -12,6 +12,7 @@ import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
 } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -92,6 +93,15 @@ describe('AgentSwarmService —Agent tool veto in swarm mode', () => {
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
+    ix.stub(IAgentToolPolicyService, {
+      isToolActive: () => true,
+      isToolDenied: () => false,
+      getPolicyFingerprint: () => 'test',
+      isToolActiveForDisclosure: () => true,
+      isToolActiveForProfile: () => true,
+      setSessionDisabledTools: async () => {},
+      setSessionAllowedTools: async () => {},
+    } as unknown as IAgentToolPolicyService);
     ix.stub(IAgentReminderService, createReminderStub());
     ix.stub(ITelemetryService, recordingTelemetry([]));
     ix.stub(ISessionSwarmService, {

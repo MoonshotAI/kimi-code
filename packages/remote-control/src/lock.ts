@@ -85,11 +85,12 @@ export async function acquireRemoteControlLock(
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= MAX_ACQUIRE_ATTEMPTS) {
         throw error;
       }
-      const holder = await readRemoteControlLock(lockPath);
+      const raw = await readLockFile(lockPath);
+      const holder = raw === undefined ? undefined : decodeLock(raw);
       if (holder !== undefined && holderAlive(holder)) {
         throw new RemoteControlAlreadyRunningError(holder);
       }
-      await removeFile(lockPath);
+      if (!(await removeRemoteControlLockFileIfUnchanged(lockPath, raw))) continue;
     }
   }
 }
@@ -98,10 +99,11 @@ export async function inspectRemoteControlLock(
   homeDir: string,
 ): Promise<RemoteControlLockInfo | undefined> {
   const lockPath = remoteControlLockPath(homeDir);
-  const info = await readRemoteControlLock(lockPath);
+  const raw = await readLockFile(lockPath);
+  const info = raw === undefined ? undefined : decodeLock(raw);
   if (info === undefined) return undefined;
   if (!holderAlive(info)) {
-    await removeFile(lockPath);
+    await removeRemoteControlLockFileIfUnchanged(lockPath, raw);
     return undefined;
   }
   return info;
@@ -112,26 +114,35 @@ export async function releaseRemoteControlLockHeldBy(
   pid: number,
 ): Promise<boolean> {
   const lockPath = remoteControlLockPath(homeDir);
-  const info = await readRemoteControlLock(lockPath);
+  const raw = await readLockFile(lockPath);
+  const info = raw === undefined ? undefined : decodeLock(raw);
   if (info === undefined || info.pid !== pid) return false;
+  return removeRemoteControlLockFileIfUnchanged(lockPath, raw);
+}
+
+async function releaseRemoteControlLock(lockPath: string, nonce: string): Promise<void> {
+  const raw = await readLockFile(lockPath);
+  const info = raw === undefined ? undefined : decodeLock(raw);
+  if (info === undefined || info.nonce !== nonce) return;
+  await removeRemoteControlLockFileIfUnchanged(lockPath, raw);
+}
+
+export async function removeRemoteControlLockFileIfUnchanged(
+  lockPath: string,
+  expectedRaw: string | undefined,
+): Promise<boolean> {
+  const current = await readLockFile(lockPath);
+  if (current !== expectedRaw) return false;
   await removeFile(lockPath);
   return true;
 }
 
-async function releaseRemoteControlLock(lockPath: string, nonce: string): Promise<void> {
-  const info = await readRemoteControlLock(lockPath);
-  if (info === undefined || info.nonce !== nonce) return;
-  await removeFile(lockPath);
-}
-
-async function readRemoteControlLock(lockPath: string): Promise<RemoteControlLockInfo | undefined> {
-  let raw: string;
+async function readLockFile(lockPath: string): Promise<string | undefined> {
   try {
-    raw = await readFile(lockPath, 'utf8');
+    return await readFile(lockPath, 'utf8');
   } catch {
     return undefined;
   }
-  return decodeLock(raw);
 }
 
 function hexNonce(): string {

@@ -170,6 +170,10 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       pendingPromptAborts: new Set(),
+      toolCallStreamArgs: new Map(),
+      toolLocations: new Map(),
+      bashCallsAwaitingTerminal: new Map(),
+      terminalBackedCalls: new Map(),
       conn: { sessionUpdate: async () => {} },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {

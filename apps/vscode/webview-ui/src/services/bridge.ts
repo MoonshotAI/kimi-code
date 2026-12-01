@@ -12,6 +12,7 @@ import type {
 } from 'shared/legacy-sdk';
 import type {
   FileChange,
+  RecoveryCopy,
   SessionConfig,
   ExtensionConfig,
   WorkspaceStatus,
@@ -22,7 +23,7 @@ import type {
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timeout: ReturnType<typeof setTimeout>;
+  timeout?: ReturnType<typeof setTimeout>;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
@@ -71,7 +72,7 @@ export class Bridge {
 
     if (msg.id && this.pending.has(msg.id)) {
       const { resolve, reject, timeout } = this.pending.get(msg.id)!;
-      clearTimeout(timeout);
+      if (timeout !== undefined) clearTimeout(timeout);
       this.pending.delete(msg.id);
 
       if (msg.error) {
@@ -91,15 +92,18 @@ export class Bridge {
   private call<T>(
     method: string,
     params?: unknown,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    timeoutMs: number | null = DEFAULT_REQUEST_TIMEOUT_MS,
   ): Promise<T> {
     const id = `${++this.requestId}_${Date.now()}`;
 
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Bridge ${method} timed out`));
-      }, timeoutMs);
+      const timeout =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(new Error(`Bridge ${method} timed out`));
+            }, timeoutMs);
 
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timeout });
       this.vscode.postMessage({ id, method, params, webviewId: this.webviewId });
@@ -201,13 +205,17 @@ export class Bridge {
     planMode: boolean,
     sessionId?: string,
   ) {
-    return this.call<{ done: boolean }>(Methods.StreamChat, {
-      content,
-      model,
-      effort,
-      planMode,
-      sessionId,
-    });
+    return this.call<{ done: boolean }>(
+      Methods.StreamChat,
+      {
+        content,
+        model,
+        effort,
+        planMode,
+        sessionId,
+      },
+      null,
+    );
   }
 
   abortChat() {
@@ -307,6 +315,14 @@ export class Bridge {
 
   keepChanges(filePath?: string) {
     return this.call<{ ok: boolean }>(Methods.KeepChanges, { filePath });
+  }
+
+  getRecoveryCopies() {
+    return this.call<RecoveryCopy[]>(Methods.GetRecoveryCopies);
+  }
+
+  restoreRecoveryCopy(filePath: string) {
+    return this.call<{ ok: boolean }>(Methods.RestoreRecoveryCopy, { filePath });
   }
 
   getImageDataUri(filePath: string) {

@@ -12,9 +12,10 @@ import { join } from 'node:path';
 
 import type { KimiHarness } from '@moonshot-ai/kimi-code-sdk';
 
-import { Methods } from '../shared/bridge';
+import { Methods, validateRpcMessage } from '../shared/bridge';
 import { fileHandlers } from '../src/handlers/file.handler';
 import type { HandlerContext } from '../src/handlers/types';
+import { BaselineManager } from '../src/managers/baseline.manager';
 import { FileManager } from '../src/managers/file.manager';
 import { SYMLINKS } from './helpers';
 import { installVscode } from './vscode-host';
@@ -259,6 +260,60 @@ describe('getImageDataUri (literal-first path resolution)', () => {
       expect(dataUri).toBe(`data:image/png;base64,${Buffer.from([11]).toString('base64')}`);
     },
   );
+});
+
+describe('recovery copies through the bridge methods', () => {
+  it('validates the two new bridge methods', () => {
+    expect(
+      validateRpcMessage({ id: 'rpc-1', method: Methods.GetRecoveryCopies }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateRpcMessage({
+        id: 'rpc-2',
+        method: Methods.RestoreRecoveryCopy,
+        params: { filePath: 'src.ts' },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateRpcMessage({ id: 'rpc-3', method: Methods.RestoreRecoveryCopy, params: {} }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('reads the saved content and restores it through the handlers', async () => {
+    const manager = new BaselineManager(join(root, 'global-storage'));
+    const session = { id: 'ses-1', workDir };
+    await manager.capture(session, 'src.ts');
+    await writeFile(join(workDir, 'src.ts'), 'overwritten by undo', 'utf-8');
+    await manager.undo(session, 'src.ts');
+    await expect(readFile(join(workDir, 'src.ts'), 'utf-8')).resolves.toBe('root file');
+
+    const refreshChanges = mock(async () => {});
+    const ctx = {
+      webviewId: 'view-1',
+      workDir,
+      workDirUri,
+      requireWorkDir: () => workDir,
+      requireWorkDirUri: () => workDirUri,
+      fileManager: { getSession: () => session, refreshChanges },
+      baselineManager: manager,
+      harness: { suggestFiles: mock(async () => undefined) },
+      logError: mock(),
+    } as unknown as TestContext;
+
+    const copies = await fileHandlers[Methods.GetRecoveryCopies]!(undefined, ctx);
+    expect(copies).toHaveLength(1);
+    expect(copies![0]).toMatchObject({ path: 'src.ts', content: 'overwritten by undo' });
+
+    const restored = await fileHandlers[Methods.RestoreRecoveryCopy]!(
+      { filePath: 'src.ts' },
+      ctx,
+    );
+    expect(restored).toEqual({ ok: true });
+    expect(refreshChanges).toHaveBeenCalledTimes(1);
+    await expect(readFile(join(workDir, 'src.ts'), 'utf-8')).resolves.toBe(
+      'overwritten by undo',
+    );
+  });
 });
 
 type SuggestFilesMock = Mock<KimiHarness['suggestFiles']>;

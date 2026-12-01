@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { spawn, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { planTestLegs } from './test-plan.mjs';
 
 const desktopDir = resolve(import.meta.dirname, '..');
 const preload = resolve(desktopDir, '../../scripts/test/bun-vitest-compat.ts');
@@ -21,7 +22,7 @@ const coverage = has('--coverage');
 const coverageDir = value('--coverage-dir');
 const reporter = value('--coverage-reporter');
 const shard = value('--shard');
-const timeout = value('--timeout') ?? '30000';
+const timeout = value('--timeout') ?? '1000';
 const parallel = value('--parallel') ?? '8';
 const retry = value('--retry');
 const namePattern = value('--test-name-pattern');
@@ -91,6 +92,8 @@ if (coverage) {
 if (shard !== undefined) vitestArgs.push('--passWithNoTests');
 vitestArgs.push(...vitestOnlyFiles, 'tests/main', 'src');
 
+const legs = planTestLegs({ bunFiles, bunArgs, vitestArgs });
+
 if (timings !== undefined) {
   console.warn('desktop: --timings covers the Bun web/renderer group only');
 }
@@ -99,18 +102,16 @@ if (coverage) {
 }
 
 if (!watch) {
-  console.log('desktop: web/renderer -> Bun compatibility preload');
-  const bunResult = spawnSync(bun, bunArgs, { cwd: desktopDir, stdio: 'inherit' });
-  console.log('desktop: main/src -> Bun Vitest');
-  const vitestResult = spawnSync(bun, vitestArgs, { cwd: desktopDir, stdio: 'inherit' });
-  const failed = (bunResult.status ?? 1) !== 0 || (vitestResult.status ?? 1) !== 0;
+  let failed = false;
+  for (const leg of legs) {
+    console.log(leg.label);
+    const result = spawnSync(bun, leg.args, { cwd: desktopDir, stdio: 'inherit' });
+    if ((result.status ?? 1) !== 0) failed = true;
+  }
   process.exit(failed ? 1 : 0);
 }
 
-const children = [
-  spawn(bun, bunArgs, { cwd: desktopDir, stdio: 'inherit' }),
-  spawn(bun, vitestArgs, { cwd: desktopDir, stdio: 'inherit' }),
-];
+const children = legs.map((leg) => spawn(bun, leg.args, { cwd: desktopDir, stdio: 'inherit' }));
 const stop = (signal) => {
   for (const child of children) child.kill(signal);
 };

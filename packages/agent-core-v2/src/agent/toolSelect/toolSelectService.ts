@@ -169,7 +169,23 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       }
       shaped?.push(tool);
     }
-    return shaped ?? tools;
+    return this.withInlineRuntimeTools(shaped ?? tools);
+  }
+
+  private withInlineRuntimeTools(tools: readonly Tool[]): readonly Tool[] {
+    const present = new Set(tools.map((tool) => tool.name));
+    let extra: Tool[] | undefined;
+    for (const info of this.toolRegistry.listLive?.() ?? this.toolRegistry.list()) {
+      if (info.disclosure !== 'inline' || present.has(info.name)) continue;
+      if (!this.toolPolicy.isToolActive(info.name, info.source)) continue;
+      extra ??= [];
+      extra.push({
+        name: info.name,
+        description: info.description,
+        parameters: info.parameters ?? EMPTY_TOOL_PARAMETERS,
+      });
+    }
+    return extra === undefined ? tools : [...tools, ...extra];
   }
 
   shapeTools(
@@ -702,6 +718,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private isDynamicallyLoadable(info: ToolInfo | ToolSelectTool): boolean {
+    if (info.disclosure === 'inline') return false;
     return (
       info.disclosure === 'deferred' ||
       ('origin' in info &&

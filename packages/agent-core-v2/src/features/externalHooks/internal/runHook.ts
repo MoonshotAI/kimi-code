@@ -1,5 +1,3 @@
-import { type SpawnOptionsWithoutStdio } from 'node:child_process';
-
 import { z } from 'zod';
 
 import { errorMessage } from '#/_base/utils/errorMessage';
@@ -15,20 +13,6 @@ export interface RunHookOptions {
   readonly env?: Record<string, string>;
   readonly signal?: AbortSignal;
   readonly failClosed?: boolean;
-}
-
-export function buildHookSpawnOptions(options: {
-  cwd?: string;
-  env?: Record<string, string>;
-}): SpawnOptionsWithoutStdio {
-  return {
-    shell: true,
-    cwd: options.cwd,
-    stdio: 'pipe',
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-    env: options.env === undefined ? undefined : { ...process.env, ...options.env },
-  };
 }
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
@@ -84,9 +68,11 @@ export async function runHook(
       shell: true,
       cwd: options.cwd,
       env: options.env,
+      windowsHide: true,
     });
   } catch (error) {
-    return allowResult({ stderr: errorMessage(error), errored: true, error: errorMessage(error) });
+    const message = errorMessage(error);
+    return failureResult(options, { stderr: message, error: message });
   }
 
   return new Promise<HookResult>((resolve) => {
@@ -130,7 +116,15 @@ export async function runHook(
       },
       (error) => {
         void proc.dispose();
-        settle(allowResult({ stdout, stderr: stderr + errorMessage(error), errored: true, error: errorMessage(error) }));
+        const message = errorMessage(error);
+        settle(
+          failureResult(options, {
+            stdout,
+            stderr: stderr + message,
+            error: message,
+            outputTruncated: truncated,
+          }),
+        );
       },
     );
 
@@ -264,6 +258,30 @@ function allowResult(input: {
     outputTruncated: input.outputTruncated,
     error: input.error,
   };
+}
+
+function failureResult(
+  options: RunHookOptions,
+  input: {
+    readonly stdout?: string;
+    readonly stderr: string;
+    readonly error: string;
+    readonly outputTruncated?: boolean;
+  },
+): HookResult {
+  if (options.failClosed === true) {
+    return {
+      ...blockResult(
+        `Permission hook failed to run: ${input.error}`,
+        input.stdout,
+        input.stderr,
+        input.outputTruncated,
+      ),
+      errored: true,
+      error: input.error,
+    };
+  }
+  return allowResult({ ...input, errored: true });
 }
 
 function killProcess(proc: IHostProcess): void {

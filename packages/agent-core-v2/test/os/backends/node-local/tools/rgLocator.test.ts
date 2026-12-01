@@ -200,8 +200,36 @@ describe('ensureRgPath remote environment branch', () => {
     expect(environment.fs!.mkdir).not.toHaveBeenCalled();
   });
 
-  it('keeps the local flow for the local environment', async () => {
-    const probe = noRgProbe();
+  it('drops a superseded generation so the cache cannot grow per connection', async () => {
+    const probe = probeWith((args) => (args[0] === 'rg' ? 0 : -1));
+    const first = remoteEnvironment('remote-generation-cache', { generation: 'g1' });
+    const second = remoteEnvironment('remote-generation-cache', { generation: 'g2' });
+
+    await ensureRgPath(probe, { environment: first });
+    const afterFirst = probe.exec.mock.calls.length;
+    await ensureRgPath(probe, { environment: second });
+    const afterSecond = probe.exec.mock.calls.length;
+    expect(afterSecond).toBeGreaterThan(afterFirst);
+
+    await ensureRgPath(probe, { environment: first });
+    expect(probe.exec.mock.calls.length).toBeGreaterThan(afterSecond);
+  });
+
+  it('bounds the remote resolution cache across environment ids', async () => {
+    const probe = probeWith((args) => (args[0] === 'rg' ? 0 : -1));
+    const first = remoteEnvironment('remote-cap-0');
+    await ensureRgPath(probe, { environment: first });
+    for (let index = 1; index <= 32; index += 1) {
+      await ensureRgPath(probe, { environment: remoteEnvironment(`remote-cap-${String(index)}`) });
+    }
+    const before = probe.exec.mock.calls.length;
+
+    await ensureRgPath(probe, { environment: first });
+
+    expect(probe.exec.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it('keeps the local flow for the local environment', async () => {    const probe = noRgProbe();
     const environment = new FakeEnvironment(
       { environmentId: 'local', generation: 'local-g1' },
       { capabilities: ['fs', 'process'] },

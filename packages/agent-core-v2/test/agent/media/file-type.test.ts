@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 
-// eslint-disable-next-line import/no-unresolved
 import {
   detectFileType,
   sniffImageDimensions,

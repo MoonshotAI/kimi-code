@@ -5,6 +5,7 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
@@ -49,6 +50,7 @@ describe('AgentReminderService', () => {
     context = ctx.get(IAgentContextMemoryService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
+    ctx.get(IAgentToolSelectAnnouncementsService).dispose();
     reminder = ctx.get(IAgentReminderService);
   });
 
@@ -458,5 +460,21 @@ describe('AgentReminderService', () => {
       await runInjectionStep();
       expect(calls).toBeGreaterThan(0);
     });
+  });
+
+  it('orders ambient disclosures, passive context, mode reminders, and tail anchors deterministically', async () => {
+    reminder.register('goal_tail', () => 'tail anchor');
+    reminder.register('plan_mode', () => 'plan reminder');
+    reminder.register('knowledge', () => 'knowledge reminder');
+    reminder.register('date_change', () => 'date reminder');
+
+    await runInjectionStep();
+
+    const expected = new Set(['date_change', 'knowledge', 'plan_mode', 'goal_tail']);
+    const variants = context
+      .get()
+      .map((message) => (message.origin?.kind === 'injection' ? message.origin.variant : undefined))
+      .filter((variant): variant is string => variant !== undefined && expected.has(variant));
+    expect(variants).toEqual(['date_change', 'knowledge', 'plan_mode', 'goal_tail']);
   });
 });

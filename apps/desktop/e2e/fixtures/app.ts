@@ -7,6 +7,7 @@ import { _electron, expect, test as base, type ElectronApplication, type Page, t
 
 import { connectBrowserAgent, type BrowserAgent } from './agent';
 import { startStubModel, stubModelConfig, type ModelRequest, type PermissionMode, type StubModel } from './model';
+import { createOutputBuffer, type OutputBuffer } from './output-buffer';
 import { startFixturePages, type FixturePages } from './pages';
 import { closeApp, CLOSE_TIMEOUT_MS, killProcessTree, killSurvivors, windowsDescendants, windowsLoad, within } from './processes';
 import { saveSnapshot } from './snapshot';
@@ -15,6 +16,7 @@ const DESKTOP_DIR = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const MAIN_SHIM = fileURLToPath(new URL('./main-shim.cjs', import.meta.url));
 const PAGE_TIMEOUT_MS = 30_000;
 const STARTUP_TIMEOUT_MS = process.platform === 'win32' ? 90_000 : 30_000;
+const MAX_CAPTURED_OUTPUT_CHARS = 1_000_000;
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 
 export const quietMode = process.env['KIMI_E2E_HEADLESS'] === '1';
@@ -61,7 +63,7 @@ export interface Fixtures {
 
 interface Launch {
   readonly electron: ElectronApplication;
-  readonly output: string[];
+  readonly output: OutputBuffer;
   readonly mcpUrl: () => string | undefined;
   readonly serverOrigin: () => string | undefined;
 }
@@ -116,8 +118,8 @@ async function seedRenderer(window: Page, origin: string, workspace: string | nu
   }
 }
 
-async function attachLog(testInfo: TestInfo, name: string, lines: readonly string[]): Promise<void> {
-  if (lines.length > 0) await testInfo.attach(name, { body: lines.join(''), contentType: 'text/plain' });
+async function attachLog(testInfo: TestInfo, name: string, text: string): Promise<void> {
+  if (text.length > 0) await testInfo.attach(name, { body: text, contentType: 'text/plain' });
 }
 
 export const test = base.extend<Options & Fixtures>({
@@ -176,7 +178,7 @@ export const test = base.extend<Options & Fixtures>({
       LANG: 'en_US.UTF-8',
     }, appEnv);
 
-    const output: string[] = [];
+    const output = createOutputBuffer(MAX_CAPTURED_OUTPUT_CHARS);
     const nativeCalls: NativeCall[] = [];
     const unusedAnswers: string[] = [];
     const focusRequests: string[] = [];
@@ -190,15 +192,15 @@ export const test = base.extend<Options & Fixtures>({
         cwd: workspace,
         env,
       });
-      const launchOutput: string[] = [];
+      const launchOutput = createOutputBuffer(MAX_CAPTURED_OUTPUT_CHARS);
       let mcpUrl: string | undefined;
       let serverOrigin: string | undefined;
       const collect = (chunk: Buffer): void => {
         const text = chunk.toString();
-        output.push(text);
-        launchOutput.push(text);
-        mcpUrl ??= /Browser MCP listening on (\S+)/.exec(launchOutput.join(''))?.[1];
-        serverOrigin ??= /embedded server listening on (http:\/\/[^\s/]+)/.exec(launchOutput.join(''))?.[1];
+        output.append(text);
+        const window = launchOutput.append(text);
+        mcpUrl ??= /Browser MCP listening on (\S+)/.exec(window)?.[1];
+        serverOrigin ??= /embedded server listening on (http:\/\/[^\s/]+)/.exec(window)?.[1];
       };
       electron.process().stdout?.on('data', collect);
       electron.process().stderr?.on('data', collect);
@@ -300,7 +302,7 @@ export const test = base.extend<Options & Fixtures>({
             const errors: string[] = [];
             if (settled === 'timeout') errors.push(`Playwright did not settle ${CLOSE_TIMEOUT_MS} ms after Electron exited (exit code ${child.exitCode}, signal ${child.signalCode}) and its pipes were closed.`);
             if (leftovers.length > 0) errors.push(`Electron exited but left processes running; they were killed: ${leftovers.join(', ')}`);
-            const blocked = [...launch.output.join('').matchAll(/\[kimi-e2e\] blocked native (\S+): ([^\n]*)/g)];
+            const blocked = [...launch.output.text().matchAll(/\[kimi-e2e\] blocked native (\S+): ([^\n]*)/g)];
             record({ nativeCalls: blocked.map(match => ({ api: match[1]!, detail: match[2]! })), unusedAnswers: [], closeError: errors.length > 0 ? errors.join('\n') : null, leftovers });
           }
           return child.exitCode;
@@ -364,8 +366,11 @@ export const test = base.extend<Options & Fixtures>({
       process.stderr.write(`[kimi-e2e] ${testInfo.title}: ${type}: ${summary}\n`);
     }
     if (!passed || closeErrors.length > 0 || nativeCalls.length > 0 || unusedAnswers.length > 0) {
-      await attachLog(testInfo, 'electron-output', output);
-      await writeFile(testInfo.outputPath('electron-output.log'), output.join('')).catch(() => undefined);
+      const captured = output.truncated
+        ? `${output.text()}\n[kimi-e2e] output truncated after ${MAX_CAPTURED_OUTPUT_CHARS} characters\n`
+        : output.text();
+      await attachLog(testInfo, 'electron-output', captured);
+      await writeFile(testInfo.outputPath('electron-output.log'), captured).catch(() => undefined);
     }
     if (failure !== undefined) throw failure;
     if (nativeCalls.length > 0) {

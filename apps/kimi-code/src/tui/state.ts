@@ -7,6 +7,7 @@ import type { NotifyPanelComponent } from './components/chrome/notify-panel';
 import type { StatusSurfaceComponent } from './components/chrome/status-surface/index';
 import type { ApprovalRegion } from './components/chrome/status-surface/regions/approval-region';
 import type { StatsRegion } from './components/chrome/status-surface/regions/stats-region';
+import type { SuperAgentRegion } from './components/chrome/status-surface/regions/superagent-region';
 import type { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
 import type { SessionRow } from './components/dialogs/session-picker';
 import type { CustomEditor } from './components/editor/custom-editor';
@@ -49,6 +50,8 @@ export interface TUIState {
   notifyPanel: NotifyPanelComponent;
   updatesRegion: UpdatesRegion;
   statsRegion: StatsRegion;
+  /** The one-line SuperAgent summary; empty while the runtime is healthy. */
+  superagentRegion: SuperAgentRegion;
   /** Inline approval prompt; empty except while a request is pending. */
   approvalRegion: ApprovalRegion;
   queueContainer: Container;

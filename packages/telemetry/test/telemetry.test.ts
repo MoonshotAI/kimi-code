@@ -22,7 +22,7 @@ import {
   shutdownTelemetry,
   track,
 } from '../src';
-import { isTelemetryDisabledByEnv } from '../src/bootstrap';
+import { isTelemetryDisabledByEnv, DISK_RETRY_MAX_RUNS } from '../src/bootstrap';
 import {
   getDefaultTelemetryClient,
   TelemetryClient,
@@ -34,6 +34,8 @@ import { SystemMetricsCollector } from '../src/systemMetrics';
 import {
   AsyncTransport,
   DISK_EVENT_MAX_AGE_MS,
+  DISK_MAX_FILES,
+  DISK_MAX_TOTAL_BYTES,
   RETRY_BACKOFFS_MS,
   SERVER_EVENT_PREFIX,
   TransientTelemetryError,
@@ -1028,6 +1030,80 @@ describe('AsyncTransport', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(() => statSync(join(homeDir, 'telemetry'))).toThrow();
   });
+
+  it('caps the number of spooled files and drops the oldest first', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    for (let index = 0; index < DISK_MAX_FILES; index += 1) {
+      const file = join(telemetryDir, `failed_${String(index).padStart(3, '0')}.jsonl`);
+      writeFileSync(file, `${JSON.stringify(sampleEvent(`old_${String(index)}`))}\n`);
+      const seconds = 1_700_000_000 + index;
+      utimesSync(file, seconds, seconds);
+    }
+    const transport = new AsyncTransport({
+      homeDir,
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: jest.fn(async () => new Response('', { status: 500 })),
+      retryBackoffsMs: [],
+    });
+
+    await transport.send([sampleEvent('newest')]);
+
+    const entries = readdirSync(telemetryDir);
+    expect(entries).toHaveLength(DISK_MAX_FILES);
+    expect(entries).not.toContain('failed_000.jsonl');
+  });
+
+  it('drops the oldest spooled files until a new batch fits the byte budget', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const blob = 'y'.repeat(4 * 1024 * 1024);
+    for (let index = 0; index < 3; index += 1) {
+      const file = join(telemetryDir, `failed_${String(index)}.jsonl`);
+      writeFileSync(
+        file,
+        `${JSON.stringify({ ...sampleEvent(`old_${String(index)}`), properties: { blob } })}\n`,
+      );
+      const seconds = 1_700_000_000 + index;
+      utimesSync(file, seconds, seconds);
+    }
+    const transport = new AsyncTransport({
+      homeDir,
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+    });
+
+    transport.saveToDisk([sampleEvent('newest')]);
+
+    const entries = readdirSync(telemetryDir);
+    expect(entries).not.toContain('failed_0.jsonl');
+    let total = 0;
+    for (const entry of entries) total += statSync(join(telemetryDir, entry)).size;
+    expect(total).toBeLessThanOrEqual(DISK_MAX_TOTAL_BYTES);
+  });
+
+  it('refuses to spool a batch larger than the whole disk budget', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const transport = new AsyncTransport({
+      homeDir,
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+    });
+
+    transport.saveToDisk([
+      {
+        ...sampleEvent('huge'),
+        properties: { blob: 'x'.repeat(DISK_MAX_TOTAL_BYTES + 1024) },
+      },
+    ]);
+
+    expect(readdirSync(telemetryDir)).toEqual([]);
+  });
 });
 
 describe('telemetry bootstrap', () => {
@@ -1145,6 +1221,61 @@ describe('telemetry bootstrap', () => {
     await shutdownTelemetry();
 
     expect(() => statSync(spool)).toThrow();
+  });
+
+  it('retries spooled disk events on a bounded interval after bootstrap', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_interval.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = jest.fn(async () => new Response('', { status: 500 }));
+    setGlobal('fetch', fetchImpl);
+
+    const handles: Array<{ callback: () => void; cleared: boolean; unref(): void }> = [];
+    const diskRetryTimers = {
+      setInterval: (callback: () => void) => {
+        const handle = { callback, cleared: false, unref: () => {} };
+        handles.push(handle);
+        return handle;
+      },
+      clearInterval: (handle: { unref?(): void }) => {
+        (handle as { cleared: boolean }).cleared = true;
+      },
+    };
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      endpoint: 'https://mock.test/events',
+      diskRetryTimers,
+    });
+
+    await waitForAssertion(() => {
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+    expect(handles).toHaveLength(1);
+    const handle = handles[0]!;
+
+    handle.callback();
+    await waitForAssertion(() => {
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    for (let run = 0; run < DISK_RETRY_MAX_RUNS + 2; run += 1) {
+      handle.callback();
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
+    expect(handle.cleared).toBe(true);
+
+    const callsWhenStopped = fetchImpl.mock.calls.length;
+    handle.callback();
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    expect(fetchImpl.mock.calls.length).toBe(callsWhenStopped);
+
+    await shutdownTelemetry();
   });
 
   it('queues singleton track calls before initialization, then flushes after bootstrap', async () => {
@@ -1585,6 +1716,33 @@ describe('crash handler', () => {
         process.on('unhandledRejection', listener as (...args: unknown[]) => void);
       }
     }
+  });
+
+  it('does not retain rejection reasons after they become unreachable', () => {
+    const client = new TelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+    installCrashHandlersForClient(client);
+    const owner = (): void => {};
+    process.on('unhandledRejection', owner);
+    let ref: WeakRef<object>;
+    try {
+      ref = ((): WeakRef<object> => {
+        const reason = { code: 'E' };
+        (process.emit as (event: string, ...args: unknown[]) => boolean)(
+          'unhandledRejection',
+          reason,
+          Promise.resolve(),
+        );
+        return new WeakRef(reason);
+      })();
+    } finally {
+      process.off('unhandledRejection', owner);
+    }
+
+    expect(transport.saved).toHaveLength(1);
+    (globalThis as { Bun?: { gc?: (force?: boolean) => void } }).Bun?.gc?.(true);
+    expect(ref.deref()).toBeUndefined();
   });
 
   it('ignores aborted-operation errors', () => {

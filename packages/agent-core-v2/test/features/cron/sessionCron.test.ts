@@ -2,8 +2,9 @@ import { describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { CronCursor } from '#/features/cron/cronOps';
-import { IAgentCronService } from '#/features/cron/cronService';
+import { CronAdd, CronCursor } from '#/features/cron/cronOps';
+import { CRON_TICK_FAILED, IAgentCronService } from '#/features/cron/cronService';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { WireRecord } from '#/wire/record';
 
 import {
@@ -194,6 +195,63 @@ describe('session cron wire persistence', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
       if (!disposed) await ctx.dispose();
+    }
+  });
+});
+
+describe('session cron tick failures', () => {
+  it('records a failing task without rejecting the tick and counts repeats per task', async () => {
+    const tracked: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track(event: string, properties?: Record<string, unknown>): void {
+        tracked.push({ event, properties: properties ?? {} });
+      },
+      track2(event: string, properties?: Record<string, unknown>): void {
+        if (event === 'cron_deleted') throw new Error('telemetry unavailable');
+        tracked.push({ event, properties: properties ?? {} });
+      },
+      withContext(): ITelemetryService {
+        return telemetry as unknown as ITelemetryService;
+      },
+    } as unknown as ITelemetryService;
+
+    const ctx = createTestAgent({ telemetry });
+    ctx.kimiConfig = {
+      ...ctx.kimiConfig,
+      cron: { debug: false, noJitter: true, noStale: false, disabled: false, manualTick: true },
+    };
+    try {
+      await ctx.restorePersisted();
+      const cron = ctx.get(IAgentCronService);
+      const task = {
+        id: 'stale-task',
+        cron: '* * * * *',
+        prompt: 'stale',
+        createdAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
+        recurring: true,
+      };
+
+      await ctx.dispatcher.dispatch(new CronAdd({ task }));
+      ctx.mockNextResponse({ type: 'text', text: 'ok' });
+      await cron.tick();
+      await ctx.get(IAgentLoopService).settled();
+
+      const first = tracked.filter((entry) => entry.event === CRON_TICK_FAILED);
+      expect(first).toHaveLength(1);
+      expect(first[0]!.properties['task_id']).toBe('stale-task');
+      expect(first[0]!.properties['failures']).toBe(1);
+
+      await ctx.dispatcher.dispatch(new CronAdd({ task }));
+      ctx.mockNextResponse({ type: 'text', text: 'ok' });
+      await cron.tick();
+      await ctx.get(IAgentLoopService).settled();
+
+      const second = tracked.filter((entry) => entry.event === CRON_TICK_FAILED);
+      expect(second).toHaveLength(2);
+      expect(second[1]!.properties['failures']).toBe(2);
+    } finally {
+      await ctx.dispose();
     }
   });
 });

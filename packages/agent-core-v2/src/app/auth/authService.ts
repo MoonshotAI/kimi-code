@@ -417,10 +417,12 @@ export class OAuthService extends Disposable implements IOAuthService {
           collectModelIdsForAliases(fresh, refreshedAliasKeys),
           collectModelIdsForAliases(next, refreshedAliasKeys),
         );
-        await this.config.replace(PROVIDERS_SECTION, next.providers);
-        await this.config.replace(MODELS_SECTION, next.models ?? {});
-        await this.config.replace(DEFAULT_MODEL_SECTION, next.defaultModel);
-        await this.config.replace(THINKING_SECTION, next.thinking);
+        await this.config.replaceSections({
+          [PROVIDERS_SECTION]: next.providers,
+          [MODELS_SECTION]: next.models ?? {},
+          [DEFAULT_MODEL_SECTION]: next.defaultModel,
+          [THINKING_SECTION]: next.thinking,
+        });
         changed.push({
           provider_id: KIMI_CODE_PROVIDER_NAME,
           provider_name: 'Kimi Code',

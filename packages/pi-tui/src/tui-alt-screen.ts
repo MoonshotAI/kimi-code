@@ -1421,7 +1421,11 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 					return;
 				}
 			}
-			if (this.copyOnSelect) void this.copySelectionToClipboard();
+			if (this.copyOnSelect) {
+				void this.copySelectionToClipboard().catch(() => {
+					this.flash("Copy failed");
+				});
+			}
 			this.requestRender();
 			return;
 		}
@@ -1553,7 +1557,13 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		// "Copied!" while leaving the system clipboard untouched (e.g. macOS Terminal.app, tmux
 		// without OSC 52 clipboard passthrough), so only report success when it actually copies.
 		if (this.copySelection) {
-			const result = await this.copySelection(text);
+			let result: boolean | string;
+			try {
+				result = await this.copySelection(text);
+			} catch {
+				this.flash("Copy failed");
+				return false;
+			}
 			if (typeof result === "string") {
 				this.flash(result);
 				return false;

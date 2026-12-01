@@ -34,12 +34,20 @@ let stubbedWindow: {
   removeEventListener: (type: string, cb: () => void) => void;
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   blocked.clear();
   owned.clear();
   windowListeners.clear();
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+  // Warm the module graph in the hook: the first import of the shortcut
+  // modules costs hundreds of milliseconds of transform and evaluation, which
+  // the per-test budget cannot pay. A bridge-less window keeps the warm
+  // instance from touching the shared registration sets.
+  vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
+  await vi.importActual('../../src/main/shell/shortcuts');
+  await import('../../src/renderer/composables/useShortcuts');
+  vi.resetModules();
 });
 
 afterEach(() => {
@@ -83,12 +91,49 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
+// Everything the composable awaits settles on the microtask queue, so poll on
+// that instead of on vi.waitFor's 50 ms interval: each poll costs a macrotask
+// turn rather than a fixed sleep.
+async function waitUntil(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (condition()) return;
+    await flushMicrotasks();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  expect(condition()).toBe(true);
+}
+
+function hasPush(pushed: Array<[string, string | null]>, action: string, binding: string | null): boolean {
+  return pushed.some(([pushedAction, pushedBinding]) => pushedAction === action && pushedBinding === binding);
+}
+
+function createFlakyResumeSuspend(healthySuspended: (value: boolean) => Promise<boolean>): {
+  attempts: number[];
+  markHealthy: () => void;
+  suspend: (value: boolean) => Promise<boolean>;
+} {
+  const attempts: number[] = [];
+  let healthy = false;
+  return {
+    attempts,
+    markHealthy: () => {
+      healthy = true;
+    },
+    suspend: async (value: boolean) => {
+      if (value) return healthySuspended(value);
+      attempts.push(1);
+      if (!healthy) throw new Error('ipc down');
+      return healthySuspended(value);
+    },
+  };
+}
+
 describe('shortcut settings with native registration', () => {
   it('waits for delayed registration replies and keeps the new shortcut when assignment fails', async () => {
     let reply!: () => void;
     const pending = new Promise<void>((done) => { reply = done; });
     const settings = await setup(pending);
-    await vi.waitFor(() => expect(owned.has('shift+mod+space')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+space'));
     const starting = settings.setGlobalShortcutRecording(true);
     reply();
     await starting;
@@ -103,7 +148,7 @@ describe('shortcut settings with native registration', () => {
 
   it('does not roll back a successful capture binding when summonApp is occupied', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     await settings.setGlobalShortcutRecording(true);
     blocked.add('shift+mod+space');
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
@@ -117,12 +162,12 @@ describe('shortcut settings with native registration', () => {
 
   it('keeps the occupied default as the binding when resetting fails, including reset all', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
-    await vi.waitFor(() => expect(owned.has('shift+mod+x')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+x'));
     blocked.add('shift+mod+s');
     settings.resetShortcutBinding('captureScreenshot');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted'));
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === 'conflicted');
     expect(settings.resolvedBinding('captureScreenshot')).toBe('shift+mod+s');
     expect(owned.has('shift+mod+x')).toBe(true);
     settings.resetAllShortcutBindings();
@@ -130,16 +175,16 @@ describe('shortcut settings with native registration', () => {
     expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted');
     expect(owned.has('shift+mod+x')).toBe(true);
     settings.setShortcutBinding('captureScreenshot', null);
-    await vi.waitFor(() => expect(owned.has('shift+mod+x')).toBe(false));
+    await waitUntil(() => !owned.has('shift+mod+x'));
     expect(settings.osGlobalFailures.captureScreenshot).toBeUndefined();
   });
 
   it('keeps the latest choice when bindings change rapidly', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+y');
-    await vi.waitFor(() => expect(owned.has('shift+mod+y')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+y'));
     expect(settings.resolvedBinding('captureScreenshot')).toBe('shift+mod+y');
     expect(owned.has('shift+mod+x')).toBe(false);
     expect(owned.has('shift+mod+s')).toBe(false);
@@ -147,7 +192,7 @@ describe('shortcut settings with native registration', () => {
 
   it('resumes both shortcuts when recording is cancelled without changing a binding', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.size).toBe(2));
+    await waitUntil(() => owned.size === 2);
     await settings.setGlobalShortcutRecording(true);
     expect(owned.size).toBe(0);
     await settings.setGlobalShortcutRecording(false);
@@ -156,19 +201,12 @@ describe('shortcut settings with native registration', () => {
 
   it('retries the failed resume before sending any further registrations', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.size).toBe(2));
+    await waitUntil(() => owned.size === 2);
     await settings.setGlobalShortcutRecording(true);
     expect(owned.size).toBe(0);
     const healthySuspended = stubbedWindow.kimiDesktop.setGlobalShortcutSuspended;
-    let resumeHealthy = false;
-    const resumeAttempts: number[] = [];
-    stubbedWindow.kimiDesktop.setGlobalShortcutSuspended = async (value: boolean) => {
-      if (!value) {
-        resumeAttempts.push(1);
-        if (!resumeHealthy) throw new Error('ipc down');
-      }
-      return healthySuspended(value);
-    };
+    const flakySuspend = createFlakyResumeSuspend(healthySuspended);
+    stubbedWindow.kimiDesktop.setGlobalShortcutSuspended = flakySuspend.suspend;
     const healthySet = stubbedWindow.kimiDesktop.setGlobalShortcut;
     const pushed: Array<[string, string | null]> = [];
     stubbedWindow.kimiDesktop.setGlobalShortcut = async (action, binding) => {
@@ -179,19 +217,19 @@ describe('shortcut settings with native registration', () => {
     expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted');
     expect(pushed).toHaveLength(0);
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
-    await vi.waitFor(() => expect(resumeAttempts.length).toBeGreaterThanOrEqual(3));
+    await waitUntil(() => flakySuspend.attempts.length >= 3);
     expect(pushed).toHaveLength(0);
     expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted');
-    resumeHealthy = true;
+    flakySuspend.markHealthy();
     dispatchWindowEvent('focus');
-    await vi.waitFor(() => expect(owned.has('shift+mod+x')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+x'));
     expect(pushed).toContainEqual(['captureScreenshot', 'shift+mod+x']);
     expect(settings.osGlobalFailures.captureScreenshot).toBeUndefined();
   });
 
   it('heals a stale failure by re-pushing the live binding', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     const healthySet = stubbedWindow.kimiDesktop.setGlobalShortcut;
     const pushed: Array<[string, string | null]> = [];
     stubbedWindow.kimiDesktop.setGlobalShortcut = async (action, binding) => {
@@ -200,21 +238,21 @@ describe('shortcut settings with native registration', () => {
     };
     blocked.add('shift+mod+x');
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted'));
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === 'conflicted');
     pushed.length = 0;
     settings.resetShortcutBinding('captureScreenshot');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBeUndefined());
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === undefined);
     expect(pushed).toContainEqual(['captureScreenshot', 'shift+mod+s']);
     expect(owned.has('shift+mod+s')).toBe(true);
     pushed.length = 0;
     settings.setShortcutBinding('summonApp', 'alt+mod+space');
-    await vi.waitFor(() => expect(pushed).toContainEqual(['summonApp', 'alt+mod+space']));
+    await waitUntil(() => hasPush(pushed, 'summonApp', 'alt+mod+space'));
     expect(pushed.some(([action]) => action === 'captureScreenshot')).toBe(false);
   });
 
   it('keeps retrying a registration the main process lost while recording was suspended', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     await settings.setGlobalShortcutRecording(true);
     blocked.add('shift+mod+s');
     await settings.setGlobalShortcutRecording(false);
@@ -227,28 +265,28 @@ describe('shortcut settings with native registration', () => {
       return healthySet(action, binding);
     };
     settings.setShortcutBinding('summonApp', 'alt+mod+space');
-    await vi.waitFor(() => expect(pushed).toContainEqual(['captureScreenshot', 'shift+mod+s']));
+    await waitUntil(() => hasPush(pushed, 'captureScreenshot', 'shift+mod+s'));
     expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted');
     expect(owned.has('shift+mod+s')).toBe(false);
     pushed.length = 0;
     settings.resetShortcutBinding('summonApp');
-    await vi.waitFor(() => expect(pushed).toContainEqual(['captureScreenshot', 'shift+mod+s']));
+    await waitUntil(() => hasPush(pushed, 'captureScreenshot', 'shift+mod+s'));
     expect(settings.osGlobalFailures.captureScreenshot).toBe('conflicted');
   });
 
   it('records the failure reason reported by the bridge and clears it after a later success', async () => {
     const settings = await setup();
-    await vi.waitFor(() => expect(owned.has('shift+mod+s')).toBe(true));
+    await waitUntil(() => owned.has('shift+mod+s'));
     const healthy = stubbedWindow.kimiDesktop.setGlobalShortcut;
     stubbedWindow.kimiDesktop.setGlobalShortcut = async () => ({ ok: false, reason: 'invalid' });
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+x');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBe('invalid'));
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === 'invalid');
     stubbedWindow.kimiDesktop.setGlobalShortcut = async () => ({ ok: false, reason: 'channel-disabled' });
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+y');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBe('channel-disabled'));
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === 'channel-disabled');
     stubbedWindow.kimiDesktop.setGlobalShortcut = healthy;
     settings.setShortcutBinding('captureScreenshot', 'shift+mod+z');
-    await vi.waitFor(() => expect(settings.osGlobalFailures.captureScreenshot).toBeUndefined());
+    await waitUntil(() => settings.osGlobalFailures.captureScreenshot === undefined);
     expect(owned.has('shift+mod+z')).toBe(true);
   });
 

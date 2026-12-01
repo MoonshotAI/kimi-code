@@ -119,7 +119,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
         host,
         localFileAddress: (url) => host.localFilesEnabled() && localFileAddressUrl(url) !== null,
       });
-      browserRegistration = registerDesktopBrowserMcp(server.core, browserMcp.config, access, host);
+      browserRegistration = registerDesktopBrowserMcp(server.core, browserMcp.config, access, host, browserMcp);
       dialogReminder = registerDesktopBrowserDialogReminder(server.core, {
         collect: (sessionId) => host.collectDialogs(sessionId),
         forgetSession: (sessionId) => host.forgetSession(sessionId),

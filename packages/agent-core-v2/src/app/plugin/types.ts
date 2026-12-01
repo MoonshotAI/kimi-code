@@ -74,6 +74,7 @@ export interface PluginManifest {
   readonly interface?: PluginInterface;
   readonly skillInstructions?: string;
   readonly systemPrompt?: string;
+  readonly persistentFiles?: readonly string[];
 }
 
 export interface PluginMcpServerState {

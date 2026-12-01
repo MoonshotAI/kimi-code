@@ -26,32 +26,32 @@ const localWorkspace = computed(() => workspacesStore().isLocalWorkspace);
 
 const isImage = computed(() => props.media.kind === 'image');
 
-const candidates: ToolMedia[] = (() => {
+const candidates = computed<ToolMedia[]>(() => {
   if (!isImage.value) return [props.media];
   const images = (props.images ?? []).filter((item) => item.kind === 'image');
   return images.length > 0 ? images : [props.media];
-})();
-const matchedIndex = (() => {
-  if (props.index !== undefined && props.index >= 0 && props.index < candidates.length) {
+});
+const matchedIndex = computed(() => {
+  if (props.index !== undefined && props.index >= 0 && props.index < candidates.value.length) {
     return props.index;
   }
-  const byRef = candidates.indexOf(props.media);
+  const byRef = candidates.value.indexOf(props.media);
   if (byRef !== -1) return byRef;
   const m = props.media;
   if (m.fileId) {
-    const byFile = candidates.findIndex((item) => item.fileId === m.fileId && item.sessionId === m.sessionId);
+    const byFile = candidates.value.findIndex((item) => item.fileId === m.fileId && item.sessionId === m.sessionId);
     if (byFile !== -1) return byFile;
   }
   if (m.url) {
-    const byUrl = candidates.findIndex((item) => item.url === m.url);
+    const byUrl = candidates.value.findIndex((item) => item.url === m.url);
     if (byUrl !== -1) return byUrl;
   }
   return -1;
-})();
-const gallery: ToolMedia[] = matchedIndex === -1 ? [props.media] : candidates;
-const initialIndex = Math.max(0, matchedIndex);
-const currentIndex = ref(initialIndex);
-const currentMedia = computed(() => gallery[currentIndex.value] ?? props.media);
+});
+const gallery = computed<ToolMedia[]>(() => (matchedIndex.value === -1 ? [props.media] : candidates.value));
+const initialIndex = computed(() => Math.max(0, matchedIndex.value));
+const currentIndex = ref(initialIndex.value);
+const currentMedia = computed(() => gallery.value[currentIndex.value] ?? props.media);
 
 const caption = computed(() => props.media.path ?? props.media.name ?? null);
 
@@ -271,8 +271,8 @@ onMounted(() => {
   if (isImage.value) {
     previewHandle = openImagePreview({
       api: getKimiWebApi(),
-      images: gallery,
-      index: initialIndex,
+      images: gallery.value,
+      index: initialIndex.value,
       thumbImg: props.originImg ?? null,
       labels: { prev: t('mediaPreview.prevImage'), next: t('mediaPreview.nextImage') },
       onOpen: () => {

@@ -397,8 +397,20 @@ export class Input implements Component, Focusable {
 		this.lastAction = null;
 		this.pushUndo();
 
-		// Clean the pasted text - remove newlines and carriage returns
-		const cleanText = pastedText.replace(/\r\n/g, "").replace(/\r/g, "").replace(/\n/g, "").replace(/\t/g, "    ");
+		// Clean the pasted text - remove newlines and carriage returns, expand tabs,
+		// then drop the control characters the typing path in handleInput rejects
+		// (C0, DEL, C1), so a paste cannot smuggle an escape sequence into the value.
+		const cleanText = pastedText
+			.replace(/\r\n/g, "")
+			.replace(/\r/g, "")
+			.replace(/\n/g, "")
+			.replace(/\t/g, "    ")
+			.split("")
+			.filter((char) => {
+				const code = char.charCodeAt(0);
+				return code >= 32 && code !== 0x7f && (code < 0x80 || code > 0x9f);
+			})
+			.join("");
 
 		// Insert at cursor position
 		this.value = this.value.slice(0, this.cursor) + cleanText + this.value.slice(this.cursor);

@@ -1,5 +1,5 @@
 // test/server.test.ts
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -186,8 +186,15 @@ test('RESP server: SET rejects a zero EX/PX instead of storing forever', async (
     expect(await send(sock, encode('SET', 'px', 'v', 'PX', '1600'))).toBe('+OK\r\n');
     expect(await send(sock, encode('TTL', 'px'))).toBe(':2\r\n');
     expect(await send(sock, encode('SET', 'ex', 'v', 'EX', '1'))).toBe('+OK\r\n');
-    await new Promise((r) => setTimeout(r, 1100));
-    expect(await send(sock, encode('GET', 'ex'))).toBe('$-1\r\n');
+    // The key really expires. Expiry reads the wall clock, so the 1.1 s wait
+    // is a clock jump instead of a real sleep: the store and the server share
+    // this process, and the restored clock keeps later tests honest.
+    setSystemTime(Date.now() + 1500);
+    try {
+      expect(await send(sock, encode('GET', 'ex'))).toBe('$-1\r\n');
+    } finally {
+      setSystemTime();
+    }
     sock.end();
   } finally {
     await srv.close();
@@ -203,8 +210,14 @@ test('RESP server: SET honors a valid EX', async () => {
     const sock = await connect(srv.port);
     expect(await send(sock, encode('SET', 'k', 'v', 'EX', '1'))).toBe('+OK\r\n');
     expect(await send(sock, encode('GET', 'k'))).toBe('$1\r\nv\r\n');
-    await new Promise((r) => setTimeout(r, 1100));
-    expect(await send(sock, encode('GET', 'k'))).toBe('$-1\r\n');
+    // Same clock jump as above: the TTL is honored without a 1.1 s wall-clock
+    // wait inside the test body.
+    setSystemTime(Date.now() + 1500);
+    try {
+      expect(await send(sock, encode('GET', 'k'))).toBe('$-1\r\n');
+    } finally {
+      setSystemTime();
+    }
     sock.end();
   } finally {
     await srv.close();

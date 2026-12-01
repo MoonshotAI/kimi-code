@@ -224,6 +224,7 @@ export function registerDesktopBrowserMcp(
   config: DesktopBrowserMcpHandle['config'],
   access: DesktopBrowserSessionAccess,
   host?: DesktopBrowserHost,
+  browserMcp?: Pick<DesktopBrowserMcpHandle, 'closeSessionsForOwner'>,
 ): IDisposable {
   const { control, kept } = access;
   const sessions = core.accessor.get(ISessionManager);
@@ -302,6 +303,7 @@ export function registerDesktopBrowserMcp(
     attached.get(sessionId)?.();
     attached.delete(sessionId);
     kept.delete(sessionId);
+    void browserMcp?.closeSessionsForOwner(sessionId).catch(() => undefined);
   };
   const onDidCreateSession = (session: ISessionScopeHandle): void => {
     attachSession(session);

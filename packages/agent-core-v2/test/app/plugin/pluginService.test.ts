@@ -54,6 +54,7 @@ function makeHost(
   providers = stubProviderService(),
   env: NodeJS.ProcessEnv = {},
   telemetry: ITelemetryService = noopTelemetryService,
+  log: ILogService = SILENT_TEST_LOGGER,
 ): ScopedTestHost {
   return createScopedTestHost([
     stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
@@ -63,7 +64,7 @@ function makeHost(
       current: () => ({ region: 'mainland-cn', source: 'default' }),
       getRegionAsync: async () => 'mainland-cn',
     } satisfies IRegionService),
-    stubPair(ILogService, SILENT_TEST_LOGGER),
+    stubPair(ILogService, log),
     stubPair(ISkillDiscovery, {
       _serviceBrand: undefined,
       discover: async () => ({
@@ -723,6 +724,52 @@ describe('PluginService (plugin boundary)', () => {
       expect(snapshots[0]).toEqual(['plugin-other-test:win']);
       expect(snapshots.at(-1)).toEqual(Object.keys(before));
       listener.dispose();
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('keeps the original task error when restoring the suspended MCP servers fails', async () => {
+    const home = await makeHome();
+    const root = await makePluginDir('restore-fail', {
+      mcpServers: { win: { command: 'example.exe', args: [] } },
+    });
+    createdDirs.push(root);
+    await writeInstalledFile(home, JSON.stringify(installedFile('restore-fail', root)));
+    const errors: unknown[] = [];
+    const capturingLog: ILogService = {
+      _serviceBrand: undefined,
+      level: 'off',
+      error: (_message: string, payload?: unknown) => {
+        errors.push(payload);
+      },
+      warn: () => {},
+      info: () => {},
+      debug: () => {},
+      child: () => capturingLog,
+      setLevel: () => {},
+      flush: async () => {},
+    };
+    const host = makeHost(home, stubProviderService(), {}, noopTelemetryService, capturingLog);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const internal = svc as unknown as { reloadAndNotify: () => Promise<unknown> };
+      const original = internal.reloadAndNotify.bind(internal);
+      let calls = 0;
+      internal.reloadAndNotify = async () => {
+        calls += 1;
+        if (calls > 1) throw new Error('reload failed');
+        return original();
+      };
+
+      const failure = await svc
+        .withMcpServersSuspended('restore-fail', async () => {
+          throw new Error('install failed');
+        })
+        .catch((error: unknown) => error);
+
+      expect((failure as Error).message).toBe('install failed');
+      expect(errors).toHaveLength(1);
     } finally {
       host.dispose();
     }

@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import lockfile from 'proper-lockfile';
@@ -36,6 +36,11 @@ const DEFAULT_DEVICE_CODE_TIMEOUT_MS = 15 * 60 * 1000;
  *  network round-trip + storage write). Prevents piggyback callers from
  *  waiting indefinitely on a hung refresh. */
 const REFRESH_TIMEOUT_MS = 180_000;
+/** Shortest / longest wait between two Windows lock acquisition attempts. */
+const MIN_BACKOFF_MS = 500;
+const MAX_BACKOFF_MS = 1_000;
+/** How often a Windows lock holder re-touches its lock file while it holds it. */
+const RENEW_INTERVAL_MS = 1_000;
 
 export function defaultRefreshThreshold(expiresIn: number): number {
   if (expiresIn > 0) {
@@ -268,27 +273,51 @@ export class OAuthManager {
    *
    * The `wx` flag atomically creates the file only if it doesn't exist
    * (maps to `O_CREAT | O_EXCL`). If the file exists, we check staleness
-   * via mtime (matching `proper-lockfile`'s 5s stale threshold) and retry
-   * with the same 120-retry / 500ms-1s back-off as the POSIX path.
+   * via mtime and retry with a back-off.
+   *
+   * The stale threshold matches the longest a single refresh can hold the
+   * lock (`REFRESH_TIMEOUT_MS`), and the holder re-touches the file while it
+   * holds it — `proper-lockfile` does the same on POSIX (`update: stale/2`),
+   * so a slow-but-alive refresh is never robbed on either platform.
    *
    * **Known TOCTOU limitation**: between the stale `stat` check and the
    * `unlink`, another process could have removed the stale lock and
    * created a fresh one — our `unlink` would then delete the new lock.
-   * The probability is low (the 5s stale window means the holder is
+   * The probability is low (the stale window means the holder is
    * likely dead), and the re-read-storage fail-safe in `doEnsureFresh`
    * prevents a double-refresh even if the race fires. A fully
    * race-free solution would require `LockFileEx` (native module). */
   private async acquireWindowsLock(target: string): Promise<() => Promise<void>> {
     const lockFile = `${target}.winlock`;
-    const maxRetries = 120;
-    const staleMs = 5_000;
+    const staleMs = REFRESH_TIMEOUT_MS;
+    // Each attempt backs off for at least `MIN_BACKOFF_MS`, so this many
+    // attempts always outlast the stale window: a lock left behind by a
+    // crashed holder is still reclaimable.
+    const maxRetries = Math.ceil(staleMs / MIN_BACKOFF_MS) + 60;
+    const renewMs = Math.min(staleMs / 2, RENEW_INTERVAL_MS);
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
         const handle = await open(lockFile, 'wx');
-        await handle.writeFile(String(process.pid));
+        try {
+          await handle.writeFile(String(process.pid));
+        } catch (error) {
+          // We own the file we just created: release the handle and drop the
+          // half-written lock so a peer is not blocked until it goes stale.
+          await handle.close().catch(() => {});
+          await unlink(lockFile).catch(() => {});
+          throw error;
+        }
         await handle.close();
+        const renew = setInterval(() => {
+          const now = new Date();
+          void utimes(lockFile, now, now).catch(() => {
+            /* the lock was released or reclaimed; nothing to renew */
+          });
+        }, renewMs);
+        renew.unref?.();
         return async () => {
+          clearInterval(renew);
           try {
             await unlink(lockFile);
           } catch {
@@ -312,7 +341,7 @@ export class OAuthManager {
             continue;
           }
           // Lock is held and fresh — wait and retry.
-          await this.sleep(Math.min(500 + attempt * 10, 1_000));
+          await this.sleep(Math.min(MIN_BACKOFF_MS + attempt * 10, MAX_BACKOFF_MS));
           continue;
         }
         throw new OAuthError(

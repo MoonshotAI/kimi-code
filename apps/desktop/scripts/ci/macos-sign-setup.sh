@@ -16,6 +16,11 @@
 #     export the env contract that apps/desktop/electron-builder.config.cjs
 #     expects (CSC_*, KIMI_DESKTOP_NOTARIZE, APPLE_API_KEY*).
 #
+# All scratch state (decoded certificate, decoded API key, temp keychain, the
+# state file cleanup reads) goes into a 0700 directory created with mktemp -d
+# OUTSIDE the repository, so a secret can never be staged or committed. Export
+# SIGN_DIR to the caller so the cleanup script can find it again.
+#
 # Required variables when signing:
 #   APPLE_CERTIFICATE_P12          base64-encoded .p12
 #   APPLE_CERTIFICATE_PASSWORD     .p12 password
@@ -52,21 +57,23 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-SIGN_DIR="$PWD/.ci-signing"
-rm -rf "$SIGN_DIR"
-mkdir -p "$SIGN_DIR"
+SIGN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kimi-desktop-signing.XXXXXX")"
+chmod 700 "$SIGN_DIR"
+export SIGN_DIR
 KEYCHAIN_PATH="$SIGN_DIR/signing.keychain-db"
 KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
 
 # 1. Decode certificate + notarization API key.
 cert_path="$SIGN_DIR/certificate.p12"
 printf '%s' "$APPLE_CERTIFICATE_P12" | base64 -d > "$cert_path"
+chmod 600 "$cert_path"
 if [ ! -s "$cert_path" ]; then
   echo "ERROR: decoded certificate is empty. APPLE_CERTIFICATE_P12 may not be valid base64."
   exit 1
 fi
 key_path="$SIGN_DIR/AuthKey.p8"
 printf '%s' "$APPLE_NOTARIZATION_KEY_P8" | base64 -d > "$key_path"
+chmod 600 "$key_path"
 if [ ! -s "$key_path" ]; then
   echo "ERROR: decoded API key is empty. APPLE_NOTARIZATION_KEY_P8 may not be valid base64."
   exit 1
@@ -127,6 +134,11 @@ export CSC_NAME="${IDENTITY#Developer ID Application: }"
 export CSC_KEYCHAIN="$KEYCHAIN_PATH"
 export CSC_IDENTITY_AUTO_DISCOVERY=true
 export KIMI_DESKTOP_NOTARIZE=true
+# APPLE_API_KEY is a FILE PATH: app-builder-lib hands it to
+# `xcrun notarytool submit --key`, which runs at the very end of packaging, so
+# the decoded key has to outlive this script. It lives only inside the 0700
+# temp dir above (never in the repository) and is deleted by the caller as soon
+# as electron-builder returns, plus by macos-sign-cleanup.sh.
 export APPLE_API_KEY="$key_path"
 export APPLE_API_KEY_ID="$APPLE_NOTARIZATION_KEY_ID"
 export APPLE_API_ISSUER="$APPLE_NOTARIZATION_ISSUER_ID"

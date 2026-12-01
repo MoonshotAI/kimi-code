@@ -57,13 +57,20 @@ export interface TranscriptGroupingHost {
   foldingChanged(): void;
 }
 
-interface ProjectionCache {
+interface ProjectionInputs {
   readonly sourceVersion: number;
   readonly options: TranscriptPresentationOptions;
   readonly componentVersions: readonly number[];
   readonly projections: readonly TranscriptProjection[];
+}
+
+interface ProjectionCache extends ProjectionInputs {
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
+}
+
+interface FoldedBashHintCache extends ProjectionInputs {
+  readonly hintAt: number | undefined;
 }
 
 /**
@@ -86,6 +93,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
   };
   private sourceVersion = 0;
   private projectionCache: ProjectionCache | undefined;
+  private foldedBashHintCache: FoldedBashHintCache | undefined;
   private globalExpanded = false;
   private timeline: TimelineReader = new TurnTimeline();
   private host: TranscriptGroupingHost | undefined;
@@ -117,6 +125,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     if (this.globalExpanded) {
       this.applyGlobalExpansion();
       this.projectionCache = undefined;
+      this.foldedBashHintCache = undefined;
     }
     this.ui.requestRender();
     this.host?.foldingChanged();
@@ -125,6 +134,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
   setTimeline(timeline: TimelineReader): void {
     this.timeline = timeline;
     this.projectionCache = undefined;
+    this.foldedBashHintCache = undefined;
     this.ui.requestRender();
   }
 
@@ -181,6 +191,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     this.openedMembers = new WeakSet();
     this.sourceChildren.splice(0);
     this.projectionCache = undefined;
+    this.foldedBashHintCache = undefined;
     this.sourceVersion += 1;
     this.gutter.clear();
   }
@@ -224,6 +235,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
       this.withScrollAnchor(toggle);
     }
     this.projectionCache = undefined;
+    this.foldedBashHintCache = undefined;
     this.host?.track('transcript_group_toggle', { expanded });
     this.ui.requestRender();
   }
@@ -247,6 +259,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     this.globalExpanded = !this.globalExpanded;
     this.applyGlobalExpansion();
     this.projectionCache = undefined;
+    this.foldedBashHintCache = undefined;
     if (transcriptGroupingActive(this.options)) {
       this.host?.track('transcript_expand_all', { expanded: this.globalExpanded });
     }
@@ -257,15 +270,31 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
 
   foldedBashHintAt(): number | undefined {
     if (!transcriptGroupingActive(this.options)) return undefined;
+    // The activity line refreshes on every streamed step, so the projection
+    // behind the hint is cached: this must not re-project a long transcript
+    // once per refresh. It reads `project()` rather than `ensureProjection()`
+    // on purpose — building the view here would settle the ctrl+o expansion of
+    // replayed groups before the replay knows the last turns.
+    const cached = this.foldedBashHintCache;
+    if (cached !== undefined && this.cacheIsFresh(cached)) return cached.hintAt;
+    const projections = this.project();
     const hidden = new Set<Component>();
-    for (const projection of this.project()) {
+    for (const projection of projections) {
       if (projection.kind === 'group') {
         for (const item of projectionItems(projection)) hidden.add(item.display);
       } else if (projection.kind === 'row') {
         hidden.add(projection.item.display);
       }
     }
-    return foregroundBashHintAt(this.sourceChildren, (call) => hidden.has(call));
+    const hintAt = foregroundBashHintAt(this.sourceChildren, (call) => hidden.has(call));
+    this.foldedBashHintCache = {
+      sourceVersion: this.sourceVersion,
+      options: this.options,
+      componentVersions: this.sourceChildren.map(transcriptProjectionVersion),
+      projections,
+      hintAt,
+    };
+    return hintAt;
   }
 
   toolOutputExpandHint(): 'expand' | 'collapse' | null {
@@ -307,24 +336,31 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
     this.ui.cancelAnimationFrame(handle);
   }
 
+  /** Whether a cached projection still describes the current source children. */
+  private cacheIsFresh(cached: ProjectionInputs): boolean {
+    if (cached.sourceVersion !== this.sourceVersion) return false;
+    if (!samePresentation(cached.options, this.options)) return false;
+    if (
+      !cached.projections.every(
+        (projection) =>
+          projection.kind !== 'group' || projection.pending.every(this.mayStillBeWritten),
+      )
+    ) {
+      return false;
+    }
+    if (!transcriptGroupingActive(this.options)) return true;
+    return (
+      cached.componentVersions.length === this.sourceChildren.length &&
+      cached.componentVersions.every((version, index) => {
+        const child = this.sourceChildren[index];
+        return child !== undefined && version === transcriptProjectionVersion(child);
+      })
+    );
+  }
+
   private ensureProjection(): ProjectionCache {
     const cached = this.projectionCache;
-    const checkComponentVersions = transcriptGroupingActive(this.options);
-    if (
-      cached !== undefined &&
-      cached.sourceVersion === this.sourceVersion &&
-      samePresentation(cached.options, this.options) &&
-      cached.projections.every((projection) => projection.kind !== 'group' || projection.pending.every(this.mayStillBeWritten)) &&
-      (!checkComponentVersions || (
-        cached.componentVersions.length === this.sourceChildren.length &&
-        cached.componentVersions.every((version, index) => {
-          const child = this.sourceChildren[index];
-          return child !== undefined && version === transcriptProjectionVersion(child);
-        })
-      ))
-    ) {
-      return cached;
-    }
+    if (cached !== undefined && this.cacheIsFresh(cached)) return cached;
 
     const projections = this.project();
     const cutoff = this.firstExpandableSourceIndex();
@@ -429,6 +465,7 @@ export class TranscriptContainer implements Component, TranscriptGroupInteractio
       this.keepMergedGroupExpanded(component, cache.projections);
     }
     this.projectionCache = undefined;
+    this.foldedBashHintCache = undefined;
     this.ui.requestRender();
     this.host?.foldingChanged();
     return { handled: true };

@@ -168,6 +168,17 @@ describe('SessionIndexMirror', () => {
     await mirror.drain();
   });
 
+  it('writes no dirty marks when the read model is disabled', async () => {
+    build(false);
+    mirror.record(summary('a'));
+    disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+
+    const dirtyDir = join(homeDir, 'sessions', '.index-dirty');
+    expect(await fsp.readdir(dirtyDir).catch(() => [])).toEqual([]);
+  });
+
   it('never blocks record on the query store', async () => {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -181,8 +192,12 @@ describe('SessionIndexMirror', () => {
     };
     queryStore = host.app.accessor.get(IQueryStore);
     const real = queryStore.getCheckpoint.bind(queryStore);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     queryStore.getCheckpoint = async (source: string) => {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await held;
       return real(source);
     };
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -194,6 +209,7 @@ describe('SessionIndexMirror', () => {
     const elapsed = performance.now() - t0;
     expect(elapsed).toBeLessThan(500);
     expect(mirror.pending().length).toBe(600);
+    release();
   }, 10_000);
 
   it('keeps entries queued when no generation is published yet', async () => {

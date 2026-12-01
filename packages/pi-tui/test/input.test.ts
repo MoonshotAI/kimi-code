@@ -99,6 +99,35 @@ describe("Input component", () => {
 		});
 	});
 
+	describe("Paste", () => {
+		it("drops the control characters the typing path rejects", () => {
+			const input = new Input();
+
+			// ESC, BEL, DEL and a C1 CSI must not survive a bracketed paste; the
+			// printable remainder is kept, exactly like Editor.handlePaste does.
+			input.handleInput("\x1b[200~a\x1b]0;pwned\x07b\u009bc\x7fd\x1b[201~");
+
+			expect(input.getValue()).toBe("a]0;pwnedbcd");
+			expect(/[\u0000-\u001f\u007f-\u009f]/.test(input.getValue())).toBe(false);
+		});
+
+		it("keeps printable text and expands tabs", () => {
+			const input = new Input();
+
+			input.handleInput("\x1b[200~hello\tworld\x1b[201~");
+
+			expect(input.getValue()).toBe("hello    world");
+		});
+
+		it("keeps printable non-ASCII text", () => {
+			const input = new Input();
+
+			input.handleInput("\x1b[200~你好 😀\x1b[201~");
+
+			expect(input.getValue()).toBe("你好 😀");
+		});
+	});
+
 	describe("Kill ring", () => {
 		it("Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it", () => {
 			const input = new Input();

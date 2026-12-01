@@ -30,7 +30,7 @@ import type { ComposerEditorApi, ComposerEditorOptions } from './contracts';
 import { notifyAttachmentEntryWatchers, notifyComposerSelectionWatchers, registerComposerEditorView } from './editorRegistry';
 import { clipboardHasFiles, composerClipboardSerializer, composerPlugins, writeComposerClipboard } from './plugins';
 import { takeComposerClipboardFlavor } from '../transcript/clipboardBridge';
-import { composerSnapshotDocument, createComposerSnapshot, parseComposerSnapshot } from '../model/snapshot';
+import { composerSnapshotDocument, createComposerSnapshot, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../model/snapshot';
 import { browserReferenceInventory, browserReferenceKey, insertBrowserReferenceTransaction, updateBrowserReferenceTransaction } from '../features/browser-reference/inventory';
 import { renderBrowserReferencePill } from '../features/browser-reference/pill';
 import type { BrowserReferenceAttrs } from '../model/wireCodec';
@@ -135,6 +135,8 @@ class QuoteNodeView {
 
 export function createComposerEditor(host: HTMLElement, options: ComposerEditorOptions): ComposerEditorApi {
   let editable = true;
+  let snapshotDirty = true;
+  let cachedSnapshot: ComposerDocumentSnapshot | null = null;
   const recognizeSlashCommands = options.recognizeSlashCommands !== false;
   let slashCommands: ReadonlyArray<SlashCommand> | undefined = options.slashCommands;
   const currentSlashCommands = (): ReadonlyArray<SlashCommand> | undefined => slashCommands;
@@ -147,6 +149,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
   const resourceEntry = (attId: string): AttachmentEntry | undefined =>
     options.attachments?.getEntries?.().find((entry) => entry.attId === attId) ?? fallbackEntries.get(attId);
   const upsertResourceEntry = (entry: AttachmentEntry): void => {
+    snapshotDirty = true;
     if (options.attachments?.upsertEntry !== undefined) options.attachments.upsertEntry(entry);
     else {
       const next = new Map(fallbackEntries);
@@ -158,6 +161,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     attId: string,
     patch: Partial<Omit<AttachmentEntry, 'attId' | 'key' | 'refCount'>>,
   ): void => {
+    snapshotDirty = true;
     if (options.attachments?.patchEntry !== undefined) options.attachments.patchEntry(attId, patch);
     else {
       const current = fallbackEntries.get(attId);
@@ -174,6 +178,13 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     return { references: [...inventory.references.values()], captures: [...inventory.captures.values()] };
   };
   const snapshotForState = (state: EditorState) => createComposerSnapshot(state.doc, resourceEntries(), attachmentInventory(state).orderedIds, referenceData(state));
+  const currentSnapshot = (): ComposerDocumentSnapshot => {
+    if (cachedSnapshot === null || snapshotDirty) {
+      cachedSnapshot = snapshotForState(view.state);
+      snapshotDirty = false;
+    }
+    return cachedSnapshot;
+  };
   const displayAttachmentName = (attrs: AttachmentAttrs): string => {
     const entry = resourceEntry(attrs.attId);
     return entry !== undefined && (attrs.kind === 'image' || attrs.kind === 'video')
@@ -193,7 +204,8 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       options.onBrowserReferencesChange?.();
     }
     if (!before.doc.eq(after.doc) || referencesChanged || attachmentInventoryKey.getState(before) !== attachmentInventoryKey.getState(after)) {
-      options.onSnapshotChange?.(snapshotForState(after));
+      snapshotDirty = true;
+      options.onSnapshotChange?.();
     }
     if (!before.selection.eq(after.selection)) notifyComposerSelectionWatchers();
   };
@@ -551,7 +563,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     },
 
     getSnapshot() {
-      return snapshotForState(view.state);
+      return currentSnapshot();
     },
 
     saveSelectionBookmark() {

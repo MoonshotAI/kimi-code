@@ -20,13 +20,17 @@ import { getLocale, setLocale } from '@moonshot-ai/kimi-i18n';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
 import { RemoteControlDeviceClient, type RemoteControlDevice } from '../src/device-client';
-import { remoteControlLockPath } from '../src/lock';
+import {
+  remoteControlLockPath,
+  removeRemoteControlLockFileIfUnchanged,
+} from '../src/lock';
 import { createRemoteControlManager } from '../src/manager';
 import {
   buildRemoteControlUrl,
   filterForwardRequestHeaders,
   HttpTunnel,
   parseRawHttpRequest,
+  requestLocalHttpFetch,
   resolveRemoteControlRelayOrigin,
   rewriteRemoteControlResponse,
   startRemoteControl,
@@ -158,6 +162,92 @@ describe('Remote Control HTTP forwarding', () => {
     expect(() =>
       parseRawHttpRequest([Buffer.from('GET //example.test/ HTTP/1.1\r\n\r\n')]),
     ).toThrow(/request line/);
+  });
+
+  it('rejects backslash request targets that URL resolution sends to another origin', () => {
+    expect(() =>
+      parseRawHttpRequest([Buffer.from('GET /\\evil.test/ HTTP/1.1\r\n\r\n')]),
+    ).toThrow(/request line/);
+    expect(() =>
+      parseRawHttpRequest([Buffer.from('GET /\\\\evil.test/x HTTP/1.1\r\n\r\n')]),
+    ).toThrow(/request line/);
+  });
+
+  it('refuses to forward a parsed request whose target leaves the local origin', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/plain' });
+      response.end('local');
+    });
+    const port = await listen(server);
+    cleanups.push(() => closeServer(server));
+    let localRequests = 0;
+    server.on('request', () => {
+      localRequests += 1;
+    });
+
+    await rejectionOf(
+      requestLocalHttpFetch(
+        `http://127.0.0.1:${port}`,
+        { method: 'GET', path: '/\\evil.test/', headers: [], body: [] },
+        'local-server-token',
+        '/devices/device-1',
+        new AbortController().signal,
+        () => true,
+        1024,
+      ),
+      /request target/,
+    );
+    expect(localRequests).toBe(0);
+  });
+
+  it('keeps a progressing local response alive and bounds a stalled one', async () => {
+    const sockets: Array<import('node:net').Socket> = [];
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/plain' });
+      if (request.url === '/stalled') {
+        response.write('first\n');
+        return;
+      }
+      let sent = 0;
+      const timer = setInterval(() => {
+        sent += 1;
+        response.write('chunk\n');
+        if (sent < 10) return;
+        clearInterval(timer);
+        response.end();
+      }, 40);
+    });
+    server.on('connection', (socket) => sockets.push(socket));
+    const port = await listen(server);
+    cleanups.push(async () => {
+      for (const socket of sockets) socket.destroy();
+      await closeServer(server);
+    });
+
+    const forward = (path: string): Promise<Buffer[]> =>
+      requestLocalHttpFetch(
+        `http://127.0.0.1:${port}`,
+        { method: 'GET', path, headers: [], body: [] },
+        'local-server-token',
+        '/devices/device-1',
+        new AbortController().signal,
+        () => true,
+        1024 * 1024,
+        150,
+      );
+
+    const progressing = await forward('/progressing');
+    expect(Buffer.concat(progressing).toString()).toContain('chunk\n'.repeat(10));
+
+    const stalled = forward('/stalled');
+    const outcome = await Promise.race([
+      stalled.then(
+        () => 'resolved',
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve('still-pending'), 3000)),
+    ]);
+    expect(outcome).toMatch(/timed out|abort/i);
   });
 
   it('rewrites HTML, JavaScript, and CSS under the device prefix', () => {
@@ -394,6 +484,21 @@ describe('Remote Control tunnel', () => {
     expect(scenario.state.localHttpRequest?.headers['accept-encoding']).toBe('identity');
     expect(response).toContain('Cache-Control: no-cache');
     expect(response).toContain(`/coding-relay/devices/${scenario.handle.deviceId}/boot.js`);
+  });
+
+  it('answers a backslash target with 400 instead of leaving the local origin', async () => {
+    const scenario = await startTunnelScenario();
+    const responsePromise = nextJsonMessage(scenario.httpConnections[0]!);
+    scenario.httpConnections[0]!.send(
+      tunnelRequestFrame(
+        'request-evil',
+        Buffer.from('GET /\\evil.test/steal HTTP/1.1\r\nHost: relay.test\r\n\r\n'),
+        true,
+      ),
+    );
+    const responseMessage = await responsePromise;
+    expect(frameBody(responseMessage).toString()).toContain('HTTP/1.1 400 Bad Request');
+    expect(scenario.state.localHttpRequest).toBeUndefined();
   });
 
   it('re-reads the local server token on every forwarded request', async () => {
@@ -972,7 +1077,7 @@ describe('Remote Control tunnel', () => {
     } as typeof WebSocket.prototype.once);
 
     try {
-      const scenario = await startTunnelScenario();
+      const scenario = await startTunnelScenario({ reconnectDelayMs: 5 });
       scenario.httpConnections[0]!.terminate();
       await waitFor(
         () => scenario.registrations.length === 2 && scenario.httpConnections.length === 2,
@@ -1133,6 +1238,36 @@ describe('Remote Control single-instance lock', () => {
       pid: number;
     };
     expect(lock.pid).toBe(process.pid);
+  });
+
+  it('does not delete a lock file whose content changed since it was read', async () => {
+    const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
+    await mkdir(join(homeDir, 'server'), { recursive: true });
+    const lockPath = remoteControlLockPath(homeDir);
+    const stale = JSON.stringify({
+      pid: await deadPid(),
+      nonce: 'stale',
+      local_origin: 'http://127.0.0.1:1',
+      device_id: 'dead-device',
+      url: 'https://code-rc.kimi.com/devices/dead-device/',
+      started_at: 0,
+    });
+    const successor = JSON.stringify({
+      pid: process.pid,
+      nonce: 'successor',
+      local_origin: 'http://127.0.0.1:58628',
+      device_id: 'device-2',
+      url: 'https://code-rc.kimi.com/devices/device-2/',
+      started_at: Date.now(),
+    });
+    await writeFile(lockPath, stale);
+    await writeFile(lockPath, successor);
+
+    expect(await removeRemoteControlLockFileIfUnchanged(lockPath, stale)).toBe(false);
+    expect(await readFile(lockPath, 'utf8')).toBe(successor);
+
+    expect(await removeRemoteControlLockFileIfUnchanged(lockPath, successor)).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
   });
 
   it('releases the lock on close and on relay-initiated shutdown', async () => {
@@ -2023,6 +2158,7 @@ async function startTunnelScenario(
     localServerToken?: string | (() => string);
     bigBytes?: number;
     alignedResponseBytes?: number;
+    reconnectDelayMs?: number;
   } = {},
 ): Promise<TunnelScenario> {
   const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
@@ -2200,6 +2336,7 @@ async function startTunnelScenario(
     relayOrigin: `http://127.0.0.1:${relayPort}/coding-relay`,
     stderr: { write: () => true },
     httpTunnelLimits: options.limits,
+    reconnectDelayMs: options.reconnectDelayMs,
   });
 
   return {

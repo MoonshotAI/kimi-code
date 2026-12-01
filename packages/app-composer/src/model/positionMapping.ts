@@ -3,13 +3,23 @@ import { TextSelection, type EditorState, type Transaction } from 'prosemirror-s
 import { composerSchema } from './schema';
 import { serializeAttachment, serializeMention, serializeQuote, type AttachmentAttrs, type MentionAttrs, type QuoteAttrs } from './wireCodec';
 import { serializeBrowserReference, serializePastedText, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
-function inlineSerializedLength(node: PMNode): number {
+const serializedLengths = new WeakMap<PMNode, number>();
+
+function computeSerializedLength(node: PMNode): number {
   if (node.isText) return node.text!.length;
   if (node.type === composerSchema.nodes.browser_reference) return serializeBrowserReference(node.attrs as BrowserReferenceAttrs).length;
   if (node.type === composerSchema.nodes.attachment) return serializeAttachment(node.attrs as AttachmentAttrs).length;
   if (node.type === composerSchema.nodes.quote) return serializeQuote(node.attrs as QuoteAttrs).length;
   if (node.type === composerSchema.nodes.pasted_text) return serializePastedText(node.attrs as PastedTextAttrs).length;
   return serializeMention(node.attrs as MentionAttrs).length;
+}
+
+function inlineSerializedLength(node: PMNode): number {
+  const cached = serializedLengths.get(node);
+  if (cached !== undefined) return cached;
+  const length = computeSerializedLength(node);
+  serializedLengths.set(node, length);
+  return length;
 }
 
 export function inlineRunStartOffset(doc: PMNode, $pos: ResolvedPos): number {

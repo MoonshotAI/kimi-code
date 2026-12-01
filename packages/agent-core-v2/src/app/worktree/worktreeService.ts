@@ -171,6 +171,8 @@ export class WorktreeService implements IWorktreeService {
     await this.claimDirectory(plan.path);
     let copiedFiles: readonly string[];
     let branchCreated = false;
+    let addStarted = false;
+    let worktreeAdded = false;
     try {
       if (plan.branch !== undefined) {
         try {
@@ -181,9 +183,12 @@ export class WorktreeService implements IWorktreeService {
           throw error;
         }
       }
+      throwIfCancelled(signal);
+      addStarted = true;
       await this.addWorktree(plan, signal, (text) => {
         emit({ type: 'output', step: 'add', text });
       });
+      worktreeAdded = true;
       emit({ type: 'step', step: 'add', status: 'finished' });
 
       emit({ type: 'step', step: 'include', status: 'started' });
@@ -191,7 +196,11 @@ export class WorktreeService implements IWorktreeService {
       throwIfCancelled(signal);
       emit({ type: 'step', step: 'include', status: 'finished' });
     } catch (error) {
-      await this.discardWorktree(plan, branchCreated).catch(() => {});
+      try {
+        await this.discardWorktree(plan, branchCreated, addStarted, worktreeAdded);
+      } catch (cleanupError) {
+        throw withCleanupFailure(error, cleanupError);
+      }
       throw error;
     }
 
@@ -302,9 +311,31 @@ export class WorktreeService implements IWorktreeService {
     this.requireEnabled();
     const checkout = await this.resolveCheckout(input.cwd);
     if (checkout === undefined) throw notGitRepo(input.cwd);
-    const repo = await this.readRepository(checkout.checkoutRoot, checkout.repoRoot, signal);
     const sourceRoot = checkout.checkoutRoot;
-    const commit = await this.resolveCommit(sourceRoot, nonEmpty(input.base), signal);
+    const requestedBranch = nonEmpty(input.branch);
+    const [repoOutcome, commitOutcome, validOutcome, existsOutcome, statusOutcome] = await Promise.all([
+      settled(this.readRepository(checkout.checkoutRoot, checkout.repoRoot, signal)),
+      settled(this.resolveCommit(sourceRoot, nonEmpty(input.base), signal)),
+      requestedBranch === undefined
+        ? undefined
+        : settled(this.git(['check-ref-format', '--branch', requestedBranch], sourceRoot, { signal })),
+      requestedBranch === undefined
+        ? undefined
+        : settled(
+            this.git(['show-ref', '--verify', '--quiet', `refs/heads/${requestedBranch}`], sourceRoot, {
+              signal,
+            }),
+          ),
+      settled(
+        this.git(['status', '--porcelain=v1', '-z', '--untracked-files=normal'], sourceRoot, {
+          signal,
+        }),
+      ),
+    ]);
+    if (!repoOutcome.ok) throw repoOutcome.error;
+    if (!commitOutcome.ok) throw commitOutcome.error;
+    const repo = repoOutcome.value;
+    const commit = commitOutcome.value;
     const requestedName = nonEmpty(input.name);
     const explicitName = requestedName === undefined ? undefined : normalizeWorktreeName(requestedName);
 
@@ -324,18 +355,17 @@ export class WorktreeService implements IWorktreeService {
     const path = join(parent, name);
     if (await taken(name)) throw alreadyExists(path);
 
-    const branch = nonEmpty(input.branch);
+    const branch = requestedBranch;
     if (branch !== undefined) {
-      const valid = await this.git(['check-ref-format', '--branch', branch], sourceRoot, { signal });
-      if (valid.exitCode !== 0) throw gitFailed(`Invalid branch name ${branch}.`, valid);
-      const exists = await this.git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], sourceRoot, {
-        signal,
-      });
-      if (exists.exitCode === 0) throw gitFailed(`Branch ${branch} already exists.`, exists);
+      const valid = validOutcome ?? raiseUnreachable();
+      const exists = existsOutcome ?? raiseUnreachable();
+      if (!valid.ok) throw valid.error;
+      if (!exists.ok) throw exists.error;
+      if (valid.value.exitCode !== 0) throw gitFailed(`Invalid branch name ${branch}.`, valid.value);
+      if (exists.value.exitCode === 0) throw gitFailed(`Branch ${branch} already exists.`, exists.value);
     }
-    const status = await this.git(['status', '--porcelain=v1', '-z', '--untracked-files=normal'], sourceRoot, {
-      signal,
-    });
+    if (!statusOutcome.ok) throw statusOutcome.error;
+    const status = statusOutcome.value;
     if (status.exitCode !== 0) throw gitFailed(`Could not read the status of ${sourceRoot}.`, status);
     return {
       repoRoot: repo.root,
@@ -434,11 +464,58 @@ export class WorktreeService implements IWorktreeService {
     }
   }
 
-  private async discardWorktree(plan: CreationPlan, branchCreated: boolean): Promise<void> {
-    await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
-    await this.fs.remove(plan.path).catch(() => {});
-    if (branchCreated && plan.branch !== undefined) {
-      await this.git(['update-ref', '-d', `refs/heads/${plan.branch}`, plan.commit], plan.sourceRoot);
+  private async discardWorktree(
+    plan: CreationPlan,
+    branchCreated: boolean,
+    addStarted: boolean,
+    worktreeAdded: boolean,
+  ): Promise<void> {
+    const failures: string[] = [];
+    const removeRegistration = (): Promise<RunResult> =>
+      this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
+    const deleteBranch = (): Promise<RunResult> =>
+      this.git(['update-ref', '-d', `refs/heads/${plan.branch}`, plan.commit], plan.sourceRoot);
+    const needsBranchDelete = branchCreated && plan.branch !== undefined;
+    let deleted: RunResult | undefined;
+    if (!addStarted) {
+      if (needsBranchDelete) deleted = await deleteBranch();
+      try {
+        await this.fs.remove(plan.path);
+      } catch (error) {
+        failures.push(
+          `could not remove ${plan.path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    } else if (worktreeAdded || !needsBranchDelete) {
+      await removeRegistration();
+      try {
+        await this.fs.remove(plan.path);
+      } catch (error) {
+        failures.push(
+          `could not remove ${plan.path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (needsBranchDelete) deleted = await deleteBranch();
+    } else {
+      const [, branchResult] = await Promise.all([removeRegistration(), deleteBranch()]);
+      deleted = branchResult;
+      try {
+        await this.fs.remove(plan.path);
+      } catch (error) {
+        failures.push(
+          `could not remove ${plan.path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (deleted !== undefined && deleted.exitCode !== 0) {
+      failures.push(`could not delete branch ${plan.branch}: ${deleted.stderr.trim()}`);
+    }
+    if (failures.length > 0) {
+      throw new Error2(
+        ErrorCodes.WORKTREE_GIT_FAILED,
+        `Cleaning up the failed worktree at ${plan.path} left state behind: ${failures.join('; ')}`,
+        { details: { path: plan.path, failures } },
+      );
     }
   }
 
@@ -461,10 +538,10 @@ export class WorktreeService implements IWorktreeService {
     entry: PorcelainWorktree,
     parentCanonical: string,
   ): Promise<LinkedEntry | undefined> {
-    const lstat = await this.fs.lstat(entry.path).catch(() => undefined);
+    const lstat = await this.fs.lstat(entry.path).catch(() => null);
     if (lstat?.isSymbolicLink === true) return undefined;
     const path =
-      lstat === undefined || sameDir(dirname(entry.path), parentCanonical)
+      lstat === null || sameDir(dirname(entry.path), parentCanonical)
         ? entry.path
         : await canonicalPath(this.fs, entry.path);
     const missing = entry.prunable || lstat?.isDirectory !== true;
@@ -543,7 +620,7 @@ export class WorktreeService implements IWorktreeService {
 
   private async findLinkedEntry(repo: Repository, path: string): Promise<LinkedEntry> {
     const normalized = resolve(path);
-    const targetStat = await this.fs.lstat(normalized).catch(() => undefined);
+    const targetStat = await this.fs.lstat(normalized).catch(() => null);
     if (targetStat?.isSymbolicLink === true) {
       throw new Error2(ErrorCodes.WORKTREE_NOT_FOUND, `${path} is not a linked worktree of ${repo.root}.`, {
         details: { path, repoRoot: repo.root },
@@ -583,21 +660,31 @@ export class WorktreeService implements IWorktreeService {
     excludeSessionId?: string,
   ): Promise<WorktreeRemovalCheck> {
     const { worktree } = target;
+    const [statusOutcome, indexOutcome, sessionsOutcome, commitsOutcome] = await Promise.all([
+      settled(
+        worktree.missing
+          ? Promise.resolve(undefined)
+          : this.git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], worktree.path),
+      ),
+      settled(worktree.missing ? Promise.resolve(undefined) : this.inspectIndex(worktree.path)),
+      settled(this.presence.sessionsUnder(worktree.path, { excludeSessionId })),
+      settled(this.countUniqueCommits(repo, target, deleteBranch)),
+    ]);
     let uncommittedFiles = 0;
     let hasSubmodules = false;
     if (!worktree.missing) {
-      const [status, indexInfo] = await Promise.all([
-        this.git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], worktree.path),
-        this.inspectIndex(worktree.path),
-      ]);
+      if (!statusOutcome.ok) throw statusOutcome.error;
+      if (!indexOutcome.ok) throw indexOutcome.error;
+      const status = statusOutcome.value ?? raiseUnreachable();
+      const indexInfo = indexOutcome.value ?? raiseUnreachable();
       if (status.exitCode !== 0) throw gitFailed(`Could not read the status of ${worktree.path}.`, status);
       uncommittedFiles = countStatusEntries(status.stdout) + indexInfo.hiddenEdits;
       hasSubmodules = indexInfo.hasSubmodules;
     }
-    const [sessions, uniqueCommits] = await Promise.all([
-      this.presence.sessionsUnder(worktree.path, { excludeSessionId }),
-      this.countUniqueCommits(repo, target, deleteBranch),
-    ]);
+    if (!sessionsOutcome.ok) throw sessionsOutcome.error;
+    if (!commitsOutcome.ok) throw commitsOutcome.error;
+    const sessions = sessionsOutcome.value;
+    const uniqueCommits = commitsOutcome.value;
     return {
       path: worktree.path,
       missing: worktree.missing,
@@ -649,12 +736,7 @@ export class WorktreeService implements IWorktreeService {
       }
     }
     if (presentFiles.length > 0) {
-      const hashed = await this.git(['hash-object', '--stdin-paths'], root, {
-        stdin: presentFiles.map((entry) => `${entry.path}\n`).join(''),
-      });
-      if (hashed.exitCode !== 0) throw gitFailed(`Could not read the files of ${root}.`, hashed);
-      const hashes = hashed.stdout.split('\n');
-      modified += presentFiles.filter((entry, i) => hashes[i] !== entry.object).length;
+      modified += await this.countModifiedFiles(root, presentFiles);
     }
     for (const entry of presentSymlinks) {
       const target = await readlink(join(root, entry.path)).catch(() => undefined);
@@ -665,6 +747,28 @@ export class WorktreeService implements IWorktreeService {
       const hashed = await this.git(['hash-object', '--stdin'], root, { stdin: target });
       if (hashed.exitCode !== 0) throw gitFailed(`Could not hash symlink ${entry.path} of ${root}.`, hashed);
       if (hashed.stdout.trim() !== entry.object) modified += 1;
+    }
+    return modified;
+  }
+
+  private async countModifiedFiles(
+    root: string,
+    entries: ReturnType<typeof hiddenIndexEntries>,
+  ): Promise<number> {
+    const lineSafe = entries.filter((entry) => !/[\r\n]/.test(entry.path));
+    const lineUnsafe = entries.filter((entry) => /[\r\n]/.test(entry.path));
+    let modified = 0;
+    if (lineSafe.length > 0) {
+      const hashed = await this.git(['hash-object', '--stdin-paths'], root, {
+        stdin: lineSafe.map((entry) => `${entry.path}\n`).join(''),
+      });
+      if (hashed.exitCode !== 0) throw gitFailed(`Could not read the files of ${root}.`, hashed);
+      const hashes = hashed.stdout.split('\n');
+      modified += lineSafe.filter((entry, i) => hashes[i] !== entry.object).length;
+    }
+    for (const entry of lineUnsafe) {
+      const hashed = await this.git(['hash-object', '--', entry.path], root);
+      if (hashed.exitCode !== 0 || hashed.stdout.trim() !== entry.object) modified += 1;
     }
     return modified;
   }
@@ -851,7 +955,7 @@ async function firstOutcome(
 }
 
 async function terminate(proc: IHostProcess, exit: Promise<number>): Promise<void> {
-  await proc.kill('SIGTERM').catch(() => {});
+  if (proc.exitCode === null) await proc.kill('SIGTERM').catch(() => {});
   if (await settlesWithin(exit, KILL_GRACE_MS)) return;
   await proc.kill('SIGKILL').catch(() => {});
 }
@@ -898,6 +1002,15 @@ function nonEmpty(value: string | undefined): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
+type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+
+function settled<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+}
+
 function validateDiscardLimits(discard: {
   readonly uncommittedFiles: number;
   readonly uniqueCommits: number;
@@ -939,6 +1052,25 @@ function alreadyExists(path: string): Error2 {
   return new Error2(ErrorCodes.WORKTREE_ALREADY_EXISTS, `A worktree already exists at ${path}.`, {
     details: { path },
   });
+}
+
+function withCleanupFailure(error: unknown, cleanup: unknown): unknown {
+  const reason = cleanup instanceof Error ? cleanup.message : String(cleanup);
+  const note = `Cleaning up after the failed worktree creation also failed: ${reason}`;
+  if (error instanceof Error2) {
+    return new Error2(error.code, `${error.message}\n${note}`, {
+      details: { ...error.details, cleanupError: reason },
+      cause: error,
+    });
+  }
+  if (error instanceof Error) {
+    return new Error(`${error.message}\n${note}`, { cause: error });
+  }
+  return new Error2(ErrorCodes.WORKTREE_GIT_FAILED, note, { cause: error });
+}
+
+function raiseUnreachable(): never {
+  throw new Error('worktree outcome missing');
 }
 
 function gitFailed(message: string, result: RunResult): Error2 {

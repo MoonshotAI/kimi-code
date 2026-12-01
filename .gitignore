@@ -69,6 +69,11 @@ graphify-out/
 *.log
 logs/
 
+# Local macOS signing scratch (apps/desktop/scripts/ci/macos-sign-setup.sh).
+# The scripts now create it outside the repository with mktemp -d; this stays
+# as a guard for anything that still drops one in a checkout.
+.ci-signing/
+
 # Legacy pnpm artifacts; Bun is the package manager. pnpm auto-installs
 # may recreate these locally — never commit them.
 /pnpm-lock.yaml
@@ -97,3 +102,4 @@ tools/review/.zig-cache/
 
 # Bun desktop backend build output
 apps/desktop/build/backend/
+/apps/kimi-code/native/superagent-host/

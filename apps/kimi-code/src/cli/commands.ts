@@ -20,6 +20,7 @@ import { registerLoginCommand } from './sub/login';
 import { registerProviderCommand } from './sub/provider-command';
 import { registerSessionCommand } from './sub/session';
 import { registerShellsCommand } from './sub/shells';
+import { registerSuperAgentCommand } from './sub/superagent';
 import { registerSnapshotCommand } from './v2/snapshot';
 import { registerVisCommand } from './sub/vis';
 import { registerWebCommand } from './sub/web';
@@ -135,6 +136,7 @@ export function createProgram(
   registerSnapshotCommand(program);
   registerAcpCommand(program);
   registerWebCommand(program);
+  registerSuperAgentCommand(program);
   registerLoginCommand(program);
   registerDoctorCommand(program);
   registerVisCommand(program);

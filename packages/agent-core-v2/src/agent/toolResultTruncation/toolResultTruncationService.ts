@@ -66,7 +66,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       rawText.length <= DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS
         ? rawText
         : sliceOnCodePointBoundary(rawText, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
-    const shaped = shapeOutput(result.output, TOOL_RESULT_MAX_LINE_CHARS);
+    const shapedChars = shapedCharCount(result.output, TOOL_RESULT_MAX_LINE_CHARS);
     const totalChars = spill?.totalChars ?? rawText.length;
     const suffix = spill?.suffix ?? '';
 
@@ -83,10 +83,11 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         DEFAULT_TOOL_RESULT_MAX_CHARS,
         suffix,
       );
-      return { ...rest, output: mergeSpillPointer(shaped.output, fallback), truncated: true } as T;
+      return { ...rest, output: mergeSpillPointer(result.output, fallback), truncated: true } as T;
     }
 
-    if (shaped.textChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+    if (shapedChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+      const shaped = shapeOutput(result.output, TOOL_RESULT_MAX_LINE_CHARS);
       const inlineSuffix = dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output));
       return {
         ...rest,
@@ -112,11 +113,11 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       totalChars,
       DEFAULT_TOOL_RESULT_MAX_CHARS,
       suffix,
-      shaped.hasMedia,
+      hasMediaPart(result.output),
     );
     return {
       ...rest,
-      output: mergeSpillPointer(shaped.output, pointer),
+      output: mergeSpillPointer(result.output, pointer),
       truncated: true,
     } as T;
   }
@@ -153,6 +154,48 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
   }
 }
 
+function shapedCharCount(output: ExecutableToolResult['output'], maxLineChars: number): number {
+  if (typeof output === 'string') return shapedStringChars(output, maxLineChars);
+  let chars = 0;
+  for (const part of output) {
+    if (part.type === 'text') {
+      chars += shapedStringChars(part.text, maxLineChars);
+    } else if (part.type === 'think') {
+      chars += part.think.length + (part.encrypted?.length ?? 0);
+    }
+  }
+  return chars;
+}
+
+function shapedStringChars(text: string, maxLineChars: number): number {
+  let chars = 0;
+  let start = 0;
+  let nextLf = text.indexOf('\n');
+  let nextCr = text.indexOf('\r');
+  while (start < text.length) {
+    if (nextLf !== -1 && nextLf < start) nextLf = text.indexOf('\n', start);
+    if (nextCr !== -1 && nextCr < start) nextCr = text.indexOf('\r', start);
+    const breakIndex =
+      nextLf === -1 ? nextCr : nextCr === -1 ? nextLf : Math.min(nextLf, nextCr);
+    const terminator =
+      breakIndex === -1
+        ? 0
+        : text.codePointAt(breakIndex) === 13 && text.codePointAt(breakIndex + 1) === 10
+          ? 2
+          : 1;
+    const lineEnd = (breakIndex === -1 ? text.length : breakIndex) + terminator;
+    const length = lineEnd - start;
+    chars += length > maxLineChars ? shapeLine(text.slice(start, lineEnd), maxLineChars).length : length;
+    start = lineEnd;
+  }
+  return chars;
+}
+
+function hasMediaPart(output: ExecutableToolResult['output']): boolean {
+  if (typeof output === 'string') return false;
+  return output.some((part) => part.type !== 'text' && part.type !== 'think');
+}
+
 function shapeOutput(output: ExecutableToolResult['output'], maxLineChars: number): ShapedOutput {
   if (typeof output === 'string') {
     const shaped = shapeStringPerLine(output, maxLineChars);
@@ -178,6 +221,14 @@ function shapeOutput(output: ExecutableToolResult['output'], maxLineChars: numbe
   return { output: out, textChars, hasMedia };
 }
 
+function shapeLine(line: string, maxLineChars: number): string {
+  if (line.length <= maxLineChars) return line;
+  const lineBreak = /[\r\n]+$/.exec(line)?.[0] ?? '';
+  const suffix = TRUNCATION_MARKER + lineBreak;
+  const effectiveMaxLength = Math.max(maxLineChars, suffix.length);
+  return sliceOnCodePointBoundary(line, effectiveMaxLength - suffix.length) + suffix;
+}
+
 function shapeStringPerLine(
   text: string,
   maxLineChars: number,
@@ -186,14 +237,8 @@ function shapeStringPerLine(
   const lines = text.match(/[^\r\n]*(?:\r\n|[\n\r])|[^\r\n]+/g) ?? [];
   const out: string[] = [];
   for (const originalLine of lines) {
-    let line = originalLine;
-    if (line.length > maxLineChars) {
-      const lineBreak = /[\r\n]+$/.exec(line)?.[0] ?? '';
-      const suffix = TRUNCATION_MARKER + lineBreak;
-      const effectiveMaxLength = Math.max(maxLineChars, suffix.length);
-      line = sliceOnCodePointBoundary(line, effectiveMaxLength - suffix.length) + suffix;
-      truncated = true;
-    }
+    const line = shapeLine(originalLine, maxLineChars);
+    if (line !== originalLine) truncated = true;
     out.push(line);
   }
   return { text: out.join(''), truncated };

@@ -41,6 +41,6 @@ function groupLength(items: readonly RecallItem[], start: number): number {
 
 function formatItem(item: RecallItem): string {
   const source = item.conceptId === undefined ? item.noteId : `${item.noteId} / ${item.conceptId}`;
-  const conflict = item.conflictGroup === undefined ? '' : ' [冲突]';
+  const conflict = item.conflictGroup === undefined ? '' : ' [conflict]';
   return `- ${item.text} (${source})${conflict}`;
 }

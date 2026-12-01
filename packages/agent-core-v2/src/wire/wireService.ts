@@ -74,6 +74,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private persistError: Error | undefined;
   private treeSnapshot: WireTree | undefined;
   private writeGeneration = 0;
+  private appendCount = 0;
   private lastReadLineCount = 0;
   private modeTwoEntries: WireLine[] = [];
   private modeTwoProfileEntries: WireLine[] = [];
@@ -367,6 +368,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     let lineCount = 0;
     let hasRecords = false;
     let legacyPlanRevisionMigrated = false;
+    const appendsAtStart = this.appendCount;
     const modeTwoEntries: WireLine[] = [];
     const modeTwoProfileEntries: WireLine[] = [];
     const modeTwoLengthAtStart = this.modeTwoEntries.length;
@@ -374,7 +376,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
     for await (const candidate of source) {
       lineCount++;
-      this.lines = lineCount;
+      if (lineCount > this.lines) this.lines = lineCount;
       const sourceRecord: unknown = candidate;
       if (!isWireRecord(sourceRecord)) {
         this.reportSkippedRecord(undefined, recordIndex, true);
@@ -443,6 +445,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       }
     }
 
+    const appendsDuringRead = this.appendCount - appendsAtStart;
+    this.lines = lineCount + appendsDuringRead;
+
     if (legacyPlanRevisionMigrated && rewrittenRecords === undefined) {
       rewrittenRecords = await this.rebuildRewriteRecords(migrations, newerWireVersion);
     }
@@ -457,18 +462,20 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         this.pendingRewrite = rewrittenRecords;
       }
     }
-    this.mergeModeTwoEntries(
-      'modeTwoEntries',
-      modeTwoEntries,
-      this.modeTwoEntries.slice(modeTwoLengthAtStart),
-      lineCount,
-    );
-    this.mergeModeTwoEntries(
-      'modeTwoProfileEntries',
-      modeTwoProfileEntries,
-      this.modeTwoProfileEntries.slice(modeTwoProfileLengthAtStart),
-      lineCount,
-    );
+    const mergedAppended =
+      this.mergeModeTwoEntries(
+        'modeTwoEntries',
+        modeTwoEntries,
+        this.modeTwoEntries.slice(modeTwoLengthAtStart),
+        lineCount,
+      ) +
+      this.mergeModeTwoEntries(
+        'modeTwoProfileEntries',
+        modeTwoProfileEntries,
+        this.modeTwoProfileEntries.slice(modeTwoProfileLengthAtStart),
+        lineCount,
+      );
+    this.lines = Math.max(this.lines, lineCount + mergedAppended);
     this.lastReadLineCount = lineCount;
   }
 
@@ -477,7 +484,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     fresh: WireLine[],
     appended: readonly WireLine[],
     lineCount: number,
-  ): void {
+  ): number {
     let line = lineCount;
     const merged = [...fresh];
     for (const entry of appended) {
@@ -486,6 +493,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       merged.push({ record: entry.record, line });
     }
     this[target] = merged;
+    return line - lineCount;
   }
 
   lineCount(): number {
@@ -677,6 +685,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       onError: onUnexpectedError,
     });
     this.lines += 1;
+    this.appendCount += 1;
     if (isHumanRecordType(record.type)) {
       this.modeTwoEntries.push({ record, line: this.lines });
     } else if (isLoopProfileRecordType(record.type)) {

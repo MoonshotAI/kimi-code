@@ -1,4 +1,5 @@
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { ServicesAccessor } from '@moonshot-ai/agent-core-v2';
 
 import type { KimiAuthFacade } from '#/auth';
 import { ErrorCodes, KimiError } from '#/errors';
@@ -140,6 +141,15 @@ export class KimiHarness {
 
   get interactiveAgentId(): string {
     return this.rpc.interactiveAgentId;
+  }
+
+  /**
+   * The in-process engine's app-scope service accessor, when this harness owns
+   * the bootstrapped scope; undefined for daemon-client hosts. App-scope
+   * services only — session and agent services need their own scope handles.
+   */
+  get engineAccessor(): ServicesAccessor | undefined {
+    return this.rpc.engineAccessor;
   }
 
   /**

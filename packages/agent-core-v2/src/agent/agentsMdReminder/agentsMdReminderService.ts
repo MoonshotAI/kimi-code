@@ -66,6 +66,7 @@ export class AgentAgentsMdReminderService
   private readonly remindQueue = new Set<string>();
   private readonly readRecently = new Set<string>();
   private readonly telemetryFired = new Set<string>();
+  private readonly projectRootByDir = new Map<string, string>();
 
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
@@ -215,7 +216,9 @@ export class AgentAgentsMdReminderService
         for (const path of untracked) this.telemetryFired.add(path);
       }
       for (const path of discovered) this.remindQueue.add(path);
-    } catch {}
+    } catch (error) {
+      this.log.warn('agentsMdReminder.probeFailed', { tool: ctx.toolCall.name, error });
+    }
   }
 
   private markKnown(paths: readonly string[]): void {
@@ -312,7 +315,7 @@ export class AgentAgentsMdReminderService
       const anchor = await this.nearestExistingDir(fs, dir);
       if (anchor === undefined) return [];
       const deps = { fs };
-      const projectRoot = await findProjectRoot(deps, anchor);
+      const projectRoot = await this.resolveProjectRoot(deps, anchor);
       const chain = dirsRootToLeaf(anchor, projectRoot);
       const found: string[] = [];
       for (const chainDir of chain) {
@@ -326,6 +329,17 @@ export class AgentAgentsMdReminderService
     } finally {
       lease.dispose();
     }
+  }
+
+  private async resolveProjectRoot(
+    deps: { readonly fs: IHostFileSystem },
+    anchor: string,
+  ): Promise<string> {
+    const cached = this.projectRootByDir.get(anchor);
+    if (cached !== undefined) return cached;
+    const projectRoot = await findProjectRoot(deps, anchor);
+    this.projectRootByDir.set(anchor, projectRoot);
+    return projectRoot;
   }
 
   private async nearestExistingDir(fs: IHostFileSystem, path: string): Promise<string | undefined> {

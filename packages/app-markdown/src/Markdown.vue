@@ -229,7 +229,7 @@ function queueImageResolution(): void {
         resolvedImages.set(src, '');
       })
       .finally(() => {
-        pendingImages.delete(src);
+        if (epoch === imageResolutionEpoch) pendingImages.delete(src);
       });
   }
 }

@@ -10,7 +10,6 @@ export default defineConfig({
   clean: true,
   plugins: [rawTextPlugin()],
   deps: {
-    alwaysBundle: [/^@moonshot-ai\//],
     neverBundle: ['@moonshot-ai/kimi-i18n'],
   },
 });

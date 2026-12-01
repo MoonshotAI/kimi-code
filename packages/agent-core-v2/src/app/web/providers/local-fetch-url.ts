@@ -95,8 +95,14 @@ export class LocalFetchURLProvider implements UrlFetcher {
       }
     }
 
-    const response = await this.requestWithRedirects(url, options?.signal);
-    const { rawContent, kind, contentType, title } = await this.readResponse(response, url);
+    const deadline = Date.now() + this.timeoutMs;
+    const response = await this.requestWithRedirects(url, options?.signal, deadline);
+    const { rawContent, kind, contentType, title } = await this.readResponse(
+      response,
+      url,
+      deadline,
+      options?.signal,
+    );
     if (this.cache !== undefined) {
       this.cache.put({
         url,
@@ -144,6 +150,8 @@ export class LocalFetchURLProvider implements UrlFetcher {
   private async readResponse(
     response: Response,
     url: string,
+    deadline: number,
+    signal: AbortSignal | undefined,
   ): Promise<{ rawContent: string; kind: UrlFetchKind; contentType: string; title: string }> {
     if (response.status >= 400) {
       await response.body?.cancel().catch(() => {});
@@ -163,7 +171,30 @@ export class LocalFetchURLProvider implements UrlFetcher {
     }
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    const rawBytes = await readBytesWithCap(response.body, this.maxBytes);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      await response.body?.cancel().catch(() => {});
+      throw fetchTimeoutError(url, this.timeoutMs);
+    }
+    const bodyController = new AbortController();
+    const bodyTimer: IHostTimerHandle = this.timers.setTimeout(() => {
+      bodyController.abort();
+    }, remaining);
+    let rawBytes: Uint8Array;
+    try {
+      const bodySignal =
+        signal !== undefined
+          ? AbortSignal.any([bodyController.signal, signal])
+          : bodyController.signal;
+      rawBytes = await readBytesWithCap(response.body, this.maxBytes, bodySignal);
+    } catch (error) {
+      if (bodyController.signal.aborted && signal?.aborted !== true) {
+        throw fetchTimeoutError(url, this.timeoutMs);
+      }
+      throw error;
+    } finally {
+      this.timers.clearTimeout(bodyTimer);
+    }
 
     if (
       contentType.includes('application/pdf') ||
@@ -215,8 +246,8 @@ export class LocalFetchURLProvider implements UrlFetcher {
   private async requestWithRedirects(
     url: string,
     signal: AbortSignal | undefined,
+    deadline: number,
   ): Promise<Response> {
-    const deadline = Date.now() + this.timeoutMs;
     let currentUrl = url;
     let redirects = 0;
     for (;;) {
@@ -330,6 +361,7 @@ function fetchTimeoutError(url: string, timeoutMs: number): Error2 {
 async function readBytesWithCap(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
+  signal: AbortSignal,
 ): Promise<Uint8Array> {
   if (body === null) return new Uint8Array(0);
   const reader = body.getReader();
@@ -337,7 +369,7 @@ async function readBytesWithCap(
   let total = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readWithSignal(reader.read(), signal);
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) throw tooLargeError(total, maxBytes);
@@ -348,6 +380,31 @@ async function readBytesWithCap(
     throw error;
   }
   return Buffer.concat(chunks);
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new Error('The operation was aborted.');
+}
+
+function readWithSignal<T>(read: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    read.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function stripBom(text: string): string {

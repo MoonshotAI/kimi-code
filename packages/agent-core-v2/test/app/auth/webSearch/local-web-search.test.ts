@@ -427,6 +427,7 @@ describe('vertical search engines', () => {
       fetchImpl,
       concurrency: 4,
       engineTimeoutMs: 12_000,
+      quorumGraceMs: 0,
     });
     const startedAt = Date.now();
     const results = await provider.search('retrieval', { scope: 'academic', limit: 3 });

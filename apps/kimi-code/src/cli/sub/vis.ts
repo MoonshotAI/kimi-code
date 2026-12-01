@@ -126,14 +126,19 @@ export function registerVisCommand(parent: Command, overrides?: Partial<VisDeps>
         sessionId: string | undefined,
         options: { port?: number; host?: string; open?: boolean },
       ) => {
-        await handleVis(await createDefaultVisDeps(overrides), {
-          open: options.open !== false,
-          ...(options.port === undefined || Number.isNaN(options.port)
-            ? {}
-            : { port: options.port }),
-          ...(options.host === undefined ? {} : { host: options.host }),
-          ...(sessionId === undefined ? {} : { sessionId }),
-        });
+        try {
+          await handleVis(await createDefaultVisDeps(overrides), {
+            open: options.open !== false,
+            ...(options.port === undefined || Number.isNaN(options.port)
+              ? {}
+              : { port: options.port }),
+            ...(options.host === undefined ? {} : { host: options.host }),
+            ...(sessionId === undefined ? {} : { sessionId }),
+          });
+        } catch (error) {
+          process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+          process.exit(1);
+        }
       },
     );
 }

@@ -123,6 +123,11 @@ export class Store {
   /** Approximate bytes held by live + expired-not-yet-reaped records. In
    *  valueMode:'disk' this counts keys/metadata/refs, not the value bulk. */
   bytes = 0;
+  /** Bumped by every rollback that rewinds a key outside the op stream (a
+   *  failed WAL write restoring the pre-op record). A snapshot taken across
+   *  such a rollback no longer describes the live set, so compaction compares
+   *  this counter across its run and abandons the rotation when it moved. */
+  rollbacks = 0;
   /** Number of records with an expiry set. Enables an O(1) size fast path when
    *  TTL is not in use. */
   private expiring = 0;

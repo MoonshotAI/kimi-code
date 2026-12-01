@@ -10,7 +10,6 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { WebSearchProvider } from '#/agent/tools/web-search/web-search';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IOAuthService } from '#/app/auth/auth';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
 import { CONFIG_INVALID_ERROR_CODE } from '#/llm-adapter/contract/errors';
@@ -37,7 +36,6 @@ export class WebSearchProviderService implements IWebSearchProviderService {
   constructor(
     @IProviderService private readonly providers: IProviderService,
     @IOAuthService private readonly oauth: IOAuthService,
-    @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService private readonly config: IConfigService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @IModelService private readonly models: IModelService,
@@ -181,7 +179,7 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     return new MoonshotWebSearchProvider({
       baseUrl,
       tokenProvider,
-      defaultHeaders: { ...this.bootstrap.args.requestHeaders },
+      defaultHeaders: { ...this.identity.current().requestHeaders },
       customHeaders: provider.customHeaders,
     });
   }

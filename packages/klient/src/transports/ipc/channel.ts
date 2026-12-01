@@ -27,6 +27,8 @@ export interface IpcChannelOptions {
   readonly token?: string;
   /** Per-call deadline (ms). Default `30000`; `0` disables. */
   readonly callTimeoutMs?: number;
+  /** Byte cap on a single incoming frame; the connection is dropped past it. */
+  readonly maxFrameBytes?: number;
 }
 
 interface PendingCall {
@@ -55,7 +57,7 @@ function scopeKindOf(scope: ScopeRef): 'core' | 'workspace' | 'session' | 'agent
 
 export class IpcChannel implements KlientChannel {
   private readonly socket: Socket;
-  private readonly decoder = new NdjsonDecoder();
+  private readonly decoder: NdjsonDecoder;
   private readonly callTimeoutMs: number;
   private readonly pending = new Map<string, PendingCall>();
   private readonly streams = new Map<string, PendingStream>();
@@ -70,6 +72,9 @@ export class IpcChannel implements KlientChannel {
 
   constructor(options: IpcChannelOptions) {
     this.callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+    this.decoder = new NdjsonDecoder(
+      options.maxFrameBytes === undefined ? {} : { maxFrameBytes: options.maxFrameBytes },
+    );
     this.socket = createConnection(options.socketPath);
     this.ready = new Promise<void>((resolve, reject) => {
       const onError = (error: Error): void => {
@@ -87,7 +92,16 @@ export class IpcChannel implements KlientChannel {
     this.ready.catch(() => {});
 
     this.socket.on('data', (chunk) => {
-      for (const frame of this.decoder.push(chunk)) {
+      let frames: IpcFrame[];
+      try {
+        frames = this.decoder.push(chunk);
+      } catch {
+        // An over-long frame means the peer is broken or hostile: drop the
+        // connection instead of buffering without bound.
+        this.socket.destroy();
+        return;
+      }
+      for (const frame of frames) {
         this.onFrame(frame);
       }
     });
@@ -155,6 +169,7 @@ export class IpcChannel implements KlientChannel {
           reject: (err: Error) => void;
         }> = [];
         let done = false;
+        let cancelled = false;
         let streamId: string | undefined;
 
         // Bound the whole iteration when the caller asked for a deadline. A
@@ -182,9 +197,13 @@ export class IpcChannel implements KlientChannel {
           },
           end: () => {
             clearDeadline();
+            // Drop the registry entry before the `done` short-circuit: a
+            // terminal frame that arrives after the iteration already settled
+            // (`return()`, a deadline, a closed socket) must still release the
+            // entry, or it stays in `streams` for the channel's lifetime.
+            if (streamId !== undefined) this.streams.delete(streamId);
             if (done) return;
             done = true;
-            if (streamId !== undefined) this.streams.delete(streamId);
             const terminal: IteratorResult<unknown> = { done: true, value: undefined };
             const waiter = waiters.shift();
             if (waiter !== undefined) {
@@ -200,9 +219,9 @@ export class IpcChannel implements KlientChannel {
           },
           error: (err: Error) => {
             clearDeadline();
+            if (streamId !== undefined) this.streams.delete(streamId);
             if (done) return;
             done = true;
-            if (streamId !== undefined) this.streams.delete(streamId);
             const waiter = waiters.shift();
             if (waiter !== undefined) {
               waiter.reject(err);
@@ -231,6 +250,12 @@ export class IpcChannel implements KlientChannel {
           started = true;
           void this.ready.then(
             () => {
+              // The consumer gave up (or the iteration already failed) while
+              // the handshake was in flight: never allocate an id, never
+              // register the entry and never send `stream` — the host would
+              // otherwise run the whole stream to completion into a dead
+              // iterator and the entry would leak in `streams` forever.
+              if (cancelled || done) return;
               if (this.closed) {
                 pending.error(new Error('ipc closed'));
                 return;
@@ -275,6 +300,7 @@ export class IpcChannel implements KlientChannel {
             });
           },
           return: (): Promise<IteratorResult<unknown>> => {
+            cancelled = true;
             if (!done) {
               done = true;
               if (streamId !== undefined) {

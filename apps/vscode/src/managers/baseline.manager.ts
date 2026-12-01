@@ -17,12 +17,14 @@ import {
 } from 'node:fs/promises';
 import * as path from 'node:path';
 
-import type { FileChange } from '../../shared/types';
+import type { FileChange, RecoveryCopy } from '../../shared/types';
 import { relativeFsPath } from '../utils/fs-path';
 
 const MANIFEST_VERSION = 1;
 const DEFAULT_RESTORED_FILE_MODE = 0o644;
 const SNAPSHOT_HASH = /^[a-f0-9]{64}$/;
+const MAX_RECOVERY_COPIES = 50;
+const MAX_CHANGE_CACHE_ENTRIES = 1024;
 
 export interface BaselineSession {
   readonly id: string;
@@ -59,6 +61,12 @@ interface BaselineValue {
   readonly existedBefore: boolean;
 }
 
+interface ChangeCacheEntry {
+  readonly snapshot: string;
+  readonly statKey: string;
+  readonly change: FileChange | undefined;
+}
+
 export class BaselineError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -69,6 +77,7 @@ export class BaselineError extends Error {
 export class BaselineManager {
   private readonly baselinesRoot: string;
   private readonly updates = new Map<string, Promise<void>>();
+  private readonly changeCache = new Map<string, ChangeCacheEntry>();
 
   constructor(globalStorageRoot: string, homeNamespace = 'default') {
     if (globalStorageRoot.length === 0) {
@@ -111,6 +120,7 @@ export class BaselineManager {
       };
       next.acceptedLegacyPaths = uniquePaths(session, accepted);
       await this.writeManifest(next);
+      await this.removeUnreferencedSnapshots(session.id, next);
     });
   }
 
@@ -121,42 +131,61 @@ export class BaselineManager {
     const changes: FileChange[] = [];
 
     for (const relativePath of relativePaths) {
+      const resolved = resolveSessionFile(session, relativePath);
+      const localPath = equivalentPath(session, Object.keys(manifest.entries), relativePath);
+      const local = localPath === undefined ? undefined : manifest.entries[localPath];
+      const statKey = await currentFileStatKey(resolved.absolutePath);
+      const cacheKey = `${session.id}\u0000${relativePath}`;
+
+      if (local !== undefined && statKey !== undefined) {
+        const cached = this.changeCache.get(cacheKey);
+        if (
+          cached !== undefined &&
+          cached.snapshot === local.snapshot &&
+          cached.statKey === statKey
+        ) {
+          if (cached.change !== undefined) changes.push(cached.change);
+          continue;
+        }
+      }
+
       const baseline = await this.readEffectiveBaseline(session, relativePath, manifest);
       if (baseline === undefined) continue;
 
-      const resolved = resolveSessionFile(session, relativePath);
       const currentContent = await readCurrentFile(resolved.absolutePath);
+      let change: FileChange | undefined;
+
       if (currentContent === undefined) {
         if (baseline.existedBefore) {
-          changes.push({
+          change = {
             path: relativePath,
             status: 'Deleted',
             additions: 0,
             deletions: countLines(baseline.content),
-          });
+          };
         }
-        continue;
-      }
-
-      if (!baseline.existedBefore) {
-        changes.push({
+      } else if (!baseline.existedBefore) {
+        change = {
           path: relativePath,
           status: 'Added',
           additions: countLines(currentContent),
           deletions: 0,
-        });
-        continue;
-      }
-
-      if (currentContent !== baseline.content) {
+        };
+      } else if (currentContent !== baseline.content) {
         const diff = computeLineDiff(baseline.content, currentContent);
-        changes.push({
+        change = {
           path: relativePath,
           status: 'Modified',
           additions: diff.additions,
           deletions: diff.deletions,
-        });
+        };
       }
+
+      if (local !== undefined && statKey !== undefined) {
+        if (this.changeCache.size >= MAX_CHANGE_CACHE_ENTRIES) this.changeCache.clear();
+        this.changeCache.set(cacheKey, { snapshot: local.snapshot, statKey, change });
+      }
+      if (change !== undefined) changes.push(change);
     }
 
     return changes;
@@ -185,6 +214,7 @@ export class BaselineManager {
           `No baseline exists for "${resolved.relativePath}" in session "${session.id}"`,
         );
       }
+      await this.saveRecoveryCopy(session.id, resolved.relativePath, resolved.absolutePath);
       await restoreFile(session.workDir, resolved.absolutePath, baseline);
     });
   }
@@ -196,13 +226,74 @@ export class BaselineManager {
       for (const relativePath of relativePaths) {
         const baseline = await this.readEffectiveBaseline(session, relativePath, manifest);
         if (baseline === undefined) continue;
-        await restoreFile(
-          session.workDir,
-          resolveSessionFile(session, relativePath).absolutePath,
-          baseline,
-        );
+        const resolved = resolveSessionFile(session, relativePath);
+        await this.saveRecoveryCopy(session.id, relativePath, resolved.absolutePath);
+        await restoreFile(session.workDir, resolved.absolutePath, baseline);
       }
     });
+  }
+
+  /**
+   * The content an undo overwrote, newest first. These copies are written by
+   * `saveRecoveryCopy` before every restore and are the only way back to work
+   * the panel's Undo replaced.
+   */
+  async listRecoveryCopies(session: BaselineSession): Promise<RecoveryCopy[]> {
+    requireSession(session);
+    await this.waitForUpdates([session.id]);
+    const root = this.recoveryRoot(session.id);
+    const names = await this.listSnapshotNames(session.id, root);
+    const copies: RecoveryCopy[] = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      let text: string;
+      try {
+        text = await readFile(path.join(root, name), 'utf-8');
+      } catch (error) {
+        if (isErrorCode(error, 'ENOENT')) continue;
+        throw new BaselineError(
+          `Unable to read recovery copy "${name}" for session "${session.id}"`,
+          { cause: error },
+        );
+      }
+      const copy = parseRecoveryCopy(text, session);
+      if (copy !== undefined) copies.push(copy);
+    }
+    return copies.toSorted((a, b) => b.savedAt - a.savedAt);
+  }
+
+  async restoreRecoveryCopy(session: BaselineSession, filePath: string): Promise<void> {
+    const resolved = resolveSessionFile(session, filePath);
+    const copy = await this.readRecoveryCopy(session, resolved.relativePath);
+    if (copy === undefined) {
+      throw new BaselineError(
+        `No recovery copy exists for "${resolved.relativePath}" in session "${session.id}"`,
+      );
+    }
+    await this.serialize([session.id], async () => {
+      await this.saveRecoveryCopy(session.id, resolved.relativePath, resolved.absolutePath);
+      await restoreFile(session.workDir, resolved.absolutePath, {
+        content: copy.content,
+        existedBefore: true,
+      });
+    });
+  }
+
+  private async readRecoveryCopy(
+    session: BaselineSession,
+    relativePath: string,
+  ): Promise<RecoveryCopy | undefined> {
+    let text: string;
+    try {
+      text = await readFile(this.recoveryPath(session.id, relativePath), 'utf-8');
+    } catch (error) {
+      if (isErrorCode(error, 'ENOENT')) return undefined;
+      throw new BaselineError(
+        `Unable to read the recovery copy of "${relativePath}" in session "${session.id}"`,
+        { cause: error },
+      );
+    }
+    return parseRecoveryCopy(text, session);
   }
 
   async keep(session: BaselineSession, filePath: string): Promise<void> {
@@ -289,6 +380,50 @@ export class BaselineManager {
     await this.serialize([sessionId], async () => {
       await rm(this.sessionRoot(sessionId), { recursive: true, force: true });
     });
+    this.changeCache.clear();
+  }
+
+  /**
+   * Keeps what the file holds right before an undo overwrites it, so a
+   * full revert never destroys work the user made after the agent's first
+   * write. `listRecoveryCopies` / `restoreRecoveryCopy` are the read side;
+   * the bound on `MAX_RECOVERY_COPIES` keeps them a safety net rather than a
+   * second history.
+   */
+  private async saveRecoveryCopy(
+    sessionId: string,
+    relativePath: string,
+    absolutePath: string,
+  ): Promise<void> {
+    const current = await readCurrentFile(absolutePath);
+    if (current === undefined) return;
+
+    await atomicWrite(
+      this.recoveryPath(sessionId, relativePath),
+      JSON.stringify({ path: relativePath, savedAt: Date.now(), content: current }),
+    );
+    await this.pruneRecoveryCopies(sessionId);
+  }
+
+  private async pruneRecoveryCopies(sessionId: string): Promise<void> {
+    const root = this.recoveryRoot(sessionId);
+    const names = await this.listSnapshotNames(sessionId, root);
+    if (names.length <= MAX_RECOVERY_COPIES) return;
+
+    const aged = await Promise.all(
+      names.map(async (name) => {
+        try {
+          const info = await stat(path.join(root, name));
+          return { name, mtimeMs: info.mtimeMs };
+        } catch (error) {
+          if (!isErrorCode(error, 'ENOENT')) throw error;
+          return { name, mtimeMs: 0 };
+        }
+      }),
+    );
+    aged.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    const excess = aged.slice(0, aged.length - MAX_RECOVERY_COPIES);
+    await Promise.all(excess.map((entry) => rm(path.join(root, entry.name), { force: true })));
   }
 
   private async effectivePaths(
@@ -409,15 +544,7 @@ export class BaselineManager {
     manifest: BaselineManifestV1,
   ): Promise<void> {
     const snapshotsDir = this.snapshotsRoot(sessionId);
-    let names: string[];
-    try {
-      names = await readdir(snapshotsDir);
-    } catch (error) {
-      if (isErrorCode(error, 'ENOENT')) return;
-      throw new BaselineError(`Unable to clean baseline snapshots for session "${sessionId}"`, {
-        cause: error,
-      });
-    }
+    const names = await this.listSnapshotNames(sessionId, snapshotsDir);
 
     const referenced = new Set(Object.values(manifest.entries).map((entry) => entry.snapshot));
     await Promise.all(
@@ -426,6 +553,17 @@ export class BaselineManager {
         await rm(path.join(snapshotsDir, name), { force: true });
       }),
     );
+  }
+
+  private async listSnapshotNames(sessionId: string, directory: string): Promise<string[]> {
+    try {
+      return await readdir(directory);
+    } catch (error) {
+      if (isErrorCode(error, 'ENOENT')) return [];
+      throw new BaselineError(`Unable to clean baseline snapshots for session "${sessionId}"`, {
+        cause: error,
+      });
+    }
   }
 
   private async listLegacyPaths(session: BaselineSession): Promise<string[]> {
@@ -526,6 +664,14 @@ export class BaselineManager {
     return path.join(this.sessionRoot(sessionId), 'snapshots');
   }
 
+  private recoveryRoot(sessionId: string): string {
+    return path.join(this.sessionRoot(sessionId), 'recovery');
+  }
+
+  private recoveryPath(sessionId: string, relativePath: string): string {
+    return path.join(this.recoveryRoot(sessionId), `${hash(relativePath)}.json`);
+  }
+
   private snapshotPath(sessionId: string, snapshot: string): string {
     if (!SNAPSHOT_HASH.test(snapshot)) {
       throw new BaselineError(`Invalid baseline snapshot hash "${snapshot}"`);
@@ -544,6 +690,35 @@ function mutableManifest(manifest: BaselineManifestV1): MutableManifest {
     sessionId: manifest.sessionId,
     entries: { ...manifest.entries },
     acceptedLegacyPaths: [...manifest.acceptedLegacyPaths],
+  };
+}
+
+function parseRecoveryCopy(text: string, session: BaselineSession): RecoveryCopy | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+
+  const rawPath = parsed['path'];
+  const content = parsed['content'];
+  const savedAt = parsed['savedAt'];
+  if (typeof rawPath !== 'string' || typeof content !== 'string') return undefined;
+
+  let relativePath: string;
+  try {
+    relativePath = resolveSessionFile(session, rawPath).relativePath;
+  } catch {
+    return undefined;
+  }
+  if (relativePath !== rawPath) return undefined;
+
+  return {
+    path: relativePath,
+    savedAt: typeof savedAt === 'number' && Number.isFinite(savedAt) ? savedAt : 0,
+    content,
   };
 }
 
@@ -737,6 +912,20 @@ async function readCurrentFile(absolutePath: string): Promise<string | undefined
   } catch (error) {
     if (isErrorCode(error, 'ENOENT')) return undefined;
     throw new BaselineError(`Unable to read current file "${absolutePath}"`, { cause: error });
+  }
+}
+
+/**
+ * A cheap fingerprint of the file on disk, used to skip re-reading and
+ * re-diffing an unchanged path. `undefined` means the file could not be
+ * inspected, so the caller falls back to the full read.
+ */
+async function currentFileStatKey(absolutePath: string): Promise<string | undefined> {
+  try {
+    const info = await stat(absolutePath);
+    return `${info.mtimeMs}:${info.size}`;
+  } catch (error) {
+    return isErrorCode(error, 'ENOENT') ? 'missing' : undefined;
   }
 }
 

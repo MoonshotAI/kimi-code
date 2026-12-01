@@ -605,6 +605,7 @@ describe('CLI options parsing', () => {
         'acp',
         'web',
         'rc',
+        'superagent',
         'login',
         'doctor',
         'vis',

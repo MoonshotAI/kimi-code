@@ -408,7 +408,6 @@ describe('context-projector', () => {
         raw: {},
       },
     ];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const proj = projectContext(entries as any);
     expect(proj.contextTokens).toBe(200); // step1 fill 200, kept across the zero step
   });

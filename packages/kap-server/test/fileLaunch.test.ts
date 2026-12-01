@@ -52,6 +52,32 @@ describe('fileLaunch', () => {
     });
   });
 
+  describe('editor launches', () => {
+    it('hands the editor an argv instead of a command interpreter', () => {
+      const cmd = openFileCommandFor('C:\\proj\\%USERNAME%&calc.exe', undefined, { EDITOR: 'code' }, 'win32');
+      expect(cmd.shell).not.toBe(true);
+      expect(cmd.command.toLowerCase()).not.toMatch(/^cmd(\.exe)?$/);
+      expect(cmd.args).toEqual(['C:\\proj\\%USERNAME%&calc.exe']);
+    });
+
+    it('keeps a quoted editor path and its own arguments', () => {
+      expect(
+        openFileCommandFor('/tmp/a.txt', undefined, { EDITOR: '"/opt/my editor/bin/ed" --wait' }, 'linux'),
+      ).toEqual({
+        command: '/opt/my editor/bin/ed',
+        args: ['--wait', '/tmp/a.txt'],
+        shell: false,
+      });
+    });
+
+    it('passes open-in editor targets as argv', () => {
+      const cmd = openInAppCommandFor('vscode', 'C:\\proj\\%USERNAME%.txt', { line: 3 }, 'win32');
+      expect(cmd.shell).not.toBe(true);
+      expect(cmd.command.toLowerCase()).not.toMatch(/^cmd(\.exe)?$/);
+      expect(cmd.args).toEqual(['-g', 'C:\\proj\\%USERNAME%.txt:3']);
+    });
+  });
+
   describe('win32 explorer /select, quoting', () => {
     it('revealFileCommandFor quotes only the path and uses verbatim arguments', () => {
       const cmd = revealFileCommandFor('C:\\some dir\\sub\\file.txt', 'win32');

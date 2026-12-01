@@ -3,6 +3,7 @@ import { ErrorCodes, Error2, IFileService, type Scope } from '@moonshot-ai/agent
 import { z } from 'zod';
 
 import { buildContentDisposition } from '../lib/contentDisposition';
+import { parseRangeHeader } from '../lib/httpRange';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { errEnvelope, okEnvelope } from '../protocol/envelope';
@@ -141,13 +142,13 @@ export function registerFilesRoutes(app: FilesRouteHost, core: Scope): void {
           .header('accept-ranges', 'bytes')
           .header('etag', `"${meta.id}-${size}"`);
 
-        const range = parseRange(
+        const range = parseRangeHeader(
           readRangeHeader((req as unknown as FastifyRequestLike).headers['range']),
           size,
         );
         if (range) {
           r.header('content-range', `bytes ${range.start}-${range.end}/${size}`)
-            .header('content-length', range.end - range.start + 1)
+            .header('content-length', range.length)
             .code(206);
           return r.send(file.stream(range)) as unknown as void;
         }
@@ -203,13 +204,7 @@ function sendMappedError(reply: FilesReply, req: { id: string }, err: unknown): 
   requestLog(req)?.error({ err }, 'file request failed');
   reply
     .code(500)
-    .send(
-      errEnvelope(
-        ErrorCode.INTERNAL_ERROR,
-        err instanceof Error ? err.message : 'internal error',
-        requestId,
-      ),
-    );
+    .send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'internal error', requestId));
 }
 
 const fieldValueSchema = z.object({ value: z.unknown() });
@@ -235,34 +230,4 @@ function readFieldNumber(field: unknown): number | undefined {
 
 function readRangeHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-interface ByteRange {
-  start: number;
-  end: number;
-}
-
-function parseRange(header: string | undefined, size: number): ByteRange | undefined {
-  if (!header || size <= 0) return undefined;
-  const m = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
-  if (!m) return undefined;
-  const startStr = m[1]!;
-  const endStr = m[2]!;
-  if (startStr === '' && endStr === '') return undefined;
-
-  let start: number;
-  let end: number;
-  if (startStr === '') {
-    const suffix = Number(endStr);
-    if (!Number.isFinite(suffix) || suffix <= 0) return undefined;
-    start = Math.max(size - suffix, 0);
-    end = size - 1;
-  } else {
-    start = Number(startStr);
-    if (!Number.isFinite(start) || start < 0 || start >= size) return undefined;
-    end = endStr === '' ? size - 1 : Number(endStr);
-    if (!Number.isFinite(end) || end < 0) return undefined;
-  }
-  if (start > end) return undefined;
-  return { start, end: Math.min(end, size - 1) };
 }

@@ -39,7 +39,12 @@ import {
   type SessionListQuery,
   type SessionSummary,
 } from './sessionIndex';
-import { markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
+import {
+  MAX_DIRTY_MARKS,
+  markSessionDirty,
+  listDirtyMarks,
+  pruneDirtyMarks,
+} from './sessionIndexDirtyJournal';
 import {
   PARENT_INDEX_NAME,
   SESSION_INDEX_MANIFEST,
@@ -168,6 +173,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest !== undefined && manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
         this.markSchemaMismatch();
+        await this.pruneDirty(0);
       } else if (manifest === undefined) {
         const projection = this.ensureProjection();
         if (deadlineMs === undefined) {
@@ -330,9 +336,16 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   private async tick(): Promise<void> {
-    if (!this.readModelEnabled()) return;
-    if (this.statusReason === SCHEMA_MISMATCH_REASON) return;
+    if (!this.readModelEnabled()) {
+      await this.pruneDirty(0);
+      return;
+    }
+    if (this.statusReason === SCHEMA_MISMATCH_REASON) {
+      await this.pruneDirty(0);
+      return;
+    }
     if (this.state === 'degraded') {
+      await this.pruneDirty(MAX_DIRTY_MARKS);
       void this.prepare();
       return;
     }
@@ -370,6 +383,20 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     this.markDegraded(SCHEMA_MISMATCH_REASON);
     this.nextPrepareRetryAt = Number.POSITIVE_INFINITY;
     this.reconcileTimer.cancel();
+  }
+
+  private async pruneDirty(keep: number): Promise<void> {
+    try {
+      const pruned = await pruneDirtyMarks(this.storage, this.sessionsScope, keep);
+      if (pruned > 0) {
+        this.log.warn('pruned session index dirty marks the read model cannot consume', {
+          pruned,
+          keep,
+        });
+      }
+    } catch (error) {
+      this.log.warn('session index dirty mark prune failed', { error: String(error) });
+    }
   }
 
   private markDegraded(reason: string, error?: unknown): void {
@@ -443,6 +470,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
           : this.queryStore.delete(sessionCollection(generation), id),
       () => Promise.resolve(),
     );
+    if (!this.readModelEnabled()) return;
     try {
       await markSessionDirty(this.storage, this.sessionsScope, id);
     } catch (error) {

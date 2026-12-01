@@ -13,7 +13,6 @@ const probeState = (page: Page): Promise<ProbeState> => page.evaluate(async () =
   notifications: (await navigator.permissions.query({ name: 'notifications' })).state === 'granted' && Notification.permission === 'granted',
   location: (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted',
   cookie: document.cookie,
-  // eslint-disable-next-line no-restricted-globals
   stored: localStorage.getItem('bench-draft'),
 }));
 
@@ -44,7 +43,6 @@ test('site permissions are set from the address bar, reach the page, clear site 
     const page = await openProbe();
     await page.evaluate(() => {
       document.cookie = 'crew=seven; max-age=3600; path=/';
-      // eslint-disable-next-line no-restricted-globals
       localStorage.setItem('bench-draft', 'centrifuge seal');
     });
     expect(await probeState(page)).toEqual({ notifications: false, location: false, cookie: 'crew=seven', stored: 'centrifuge seal' });

@@ -139,7 +139,7 @@ describe('runMeasureTurn', () => {
       return responseOf('Done.');
     };
 
-    const response = await runMeasureTurn({ ...OPTIONS, cwd: root, turn });
+    const response = await runMeasureTurn({ ...OPTIONS, cwd: root, turn, sleep: async () => {} });
 
     expect(response.content).toBe('Done.');
     expect(messageCounts).toEqual([2, 4, 4]);

@@ -8,11 +8,8 @@ export interface GitHubToolSpec<Input extends z.ZodTypeAny = z.ZodTypeAny> {
   readonly description: string;
   readonly schema: Input;
   readonly method: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly path: (args: z.infer<Input>) => string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly query?: (args: z.infer<Input>) => Record<string, unknown>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly body?: (args: z.infer<Input>) => unknown;
   readonly accept?: string;
   readonly mutating?: boolean;
@@ -22,7 +19,6 @@ export interface GitHubToolSpec<Input extends z.ZodTypeAny = z.ZodTypeAny> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     args: any,
   ) => string | undefined;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly subject: (args: z.infer<Input>) => string;
 }
 

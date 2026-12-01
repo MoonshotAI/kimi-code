@@ -1,5 +1,6 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
@@ -12,6 +13,8 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { PlanModeEnter, planKey } from '#/features/plan/planOps';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { SpecModeEnter, specKey } from '#/features/spec/specOps';
+import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
+import { SuperAgentModeEnter } from '#/features/superAgent/mode/superAgentModeOps';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { SwarmModeEnter } from '#/features/swarm/swarmOps';
 import { IAgentTowerService } from '#/features/tower/tower';
@@ -21,11 +24,12 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentModeMutexService, type ExclusiveReviewMode } from './modeMutex';
 
 const CONFLICTS: Record<ExclusiveReviewMode, readonly ExclusiveReviewMode[]> = {
-  'hello-world': ['spec', 'swarm', 'tower'],
-  plan: ['spec', 'tower'],
-  spec: ['hello-world', 'plan', 'swarm', 'tower'],
-  swarm: ['hello-world', 'spec', 'tower'],
-  tower: ['hello-world', 'plan', 'spec', 'swarm'],
+  'hello-world': ['spec', 'swarm', 'tower', 'superagent'],
+  plan: ['spec', 'tower', 'superagent'],
+  spec: ['hello-world', 'plan', 'swarm', 'tower', 'superagent'],
+  swarm: ['hello-world', 'spec', 'tower', 'superagent'],
+  tower: ['hello-world', 'plan', 'spec', 'swarm', 'superagent'],
+  superagent: ['hello-world', 'plan', 'spec', 'swarm', 'tower'],
 };
 
 export class AgentModeMutexService extends Disposable implements IAgentModeMutexService {
@@ -37,10 +41,12 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     @IAgentSwarmService private readonly swarm: IAgentSwarmService,
     @IAgentHelloWorldService private readonly helloWorld: IAgentHelloWorldService,
     @IAgentTowerService private readonly tower: IAgentTowerService,
+    @IAgentSuperAgentModeService private readonly superAgent: IAgentSuperAgentModeService,
     @IAgentGoalService private readonly goal: IAgentGoalService | undefined,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus eventBus: IEventBus,
+    @ILogService private readonly log: ILogService,
   ) {
     super();
     this._register(
@@ -67,27 +73,39 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
       eventBus.subscribe(TowerModeEnter, () => {
         this.evictConflictsOf('tower');
         if (this.goal?.getGoal().goal?.status === 'active') {
-          void this.goal.pauseGoal({ reason: 'Paused after tower mode entered' }, 'system');
+          void this.goal
+            .pauseGoal({ reason: 'Paused after tower mode entered' }, 'system')
+            .catch((error: unknown) => this.reportFailure('pause the active goal', error));
         }
+      }),
+    );
+    this._register(
+      eventBus.subscribe(SuperAgentModeEnter, () => {
+        this.evictConflictsOf('superagent');
       }),
     );
     this._register(
       eventBus.subscribe(GoalUpdated, (event) => {
         if (event.snapshot?.status !== 'active') return;
         if (!this.tower.isActive) return;
-        void this.dispatcher.dispatch(
-          new AgentStatusUpdated({
-            agentId: event.agentId,
-            towerMode: false,
-            towerExitReason: 'mode-mutex',
-          }),
-        );
-        void this.tower.exit('mode-mutex');
+        void this.dispatcher
+          .dispatch(
+            new AgentStatusUpdated({
+              agentId: event.agentId,
+              towerMode: false,
+              towerExitReason: 'mode-mutex',
+            }),
+          )
+          .catch((error: unknown) => this.reportFailure('publish the tower exit status', error));
+        void this.tower
+          .exit('mode-mutex')
+          .catch((error: unknown) => this.reportFailure('exit tower mode', error));
       }),
     );
   }
 
   activeMode(): ExclusiveReviewMode | null {
+    if (this.superAgent.isActive) return 'superagent';
     if (this.agentState.get(planKey).active) return 'plan';
     if (this.agentState.get(specKey).active) return 'spec';
     if (this.swarm.isActive) return 'swarm';
@@ -110,7 +128,9 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
       if (previous !== null) {
         try {
           await this.enter(previous);
-        } catch {}
+        } catch (restoreError) {
+          this.reportFailure(`restore the previous mode ${previous}`, restoreError);
+        }
       }
       throw error;
     }
@@ -133,6 +153,9 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
       case 'tower':
         if (this.tower.isActive) await this.tower.exit();
         return;
+      case 'superagent':
+        if (this.superAgent.isActive) await this.superAgent.exit();
+        return;
     }
   }
 
@@ -153,6 +176,13 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
       case 'tower':
         if (!this.tower.isActive) await this.tower.enter();
         return;
+      case 'superagent': {
+        const result = await this.superAgent.enter();
+        if (!result.entered) {
+          throw new Error(`superagent mode refused entry: ${result.reason ?? 'unknown'}`);
+        }
+        return;
+      }
     }
   }
 
@@ -172,10 +202,27 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
           if (this.swarm.isActive) this.swarm.exit();
           break;
         case 'tower':
-          if (this.tower.isActive) void this.tower.exit('mode-mutex');
+          if (this.tower.isActive) {
+            void this.tower
+              .exit('mode-mutex')
+              .catch((error: unknown) => this.reportFailure('exit tower mode', error));
+          }
+          break;
+        case 'superagent':
+          if (this.superAgent.isActive) {
+            void this.superAgent
+              .exit()
+              .catch((error: unknown) => this.reportFailure('exit superagent mode', error));
+          }
           break;
       }
     }
+  }
+
+  private reportFailure(what: string, error: unknown): void {
+    this.log.error(`mode mutex could not ${what}`, {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 

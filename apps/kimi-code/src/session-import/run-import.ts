@@ -111,7 +111,7 @@ export async function scanImportableSessions(input: {
   let missingFolder = 0;
   for (const session of await findSessions({ claudeHome: input.claudeHome, codexHome: input.codexHome, since })) {
     const sessionId = importedSessionId(session);
-    if (isSessionImported(input.kimiHome, sessionId)) alreadyImported++;
+    if (await isSessionImported(input.kimiHome, sessionId)) alreadyImported++;
     else if (!isDirectory(session.cwd)) missingFolder++;
     else candidates.push({ ...session, sessionId });
   }
@@ -132,7 +132,7 @@ type Outcome = 'imported' | 'alreadyImported' | 'missingFolder' | 'inUse' | 'emp
 async function importOne(candidate: ImportCandidate, options: ImportOptions): Promise<Outcome> {
   const { harness } = options;
   if (!isDirectory(candidate.cwd)) return 'missingFolder';
-  if (isSessionImported(harness.homeDir, candidate.sessionId)) return 'alreadyImported';
+  if (await isSessionImported(harness.homeDir, candidate.sessionId)) return 'alreadyImported';
   let sessionDir: string | undefined;
   try {
     const { projectId, projectRoot, workDir, environmentCwd } = await harness.resolveSessionPlacement(candidate.cwd);

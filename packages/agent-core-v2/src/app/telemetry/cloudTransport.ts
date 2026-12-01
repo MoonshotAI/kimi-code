@@ -75,6 +75,8 @@ export class CloudTransport {
   private readonly requestTimeoutMs: number;
   private readonly sleepImpl: (ms: number, signal?: AbortSignal) => Promise<void>;
   private readonly now: () => number;
+  readonly maxDiskFiles: number;
+  readonly maxDiskBytes: number;
 
   constructor(options: CloudTransportOptions) {
     this.storage = options.storage;
@@ -87,6 +89,8 @@ export class CloudTransport {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.sleepImpl = options.sleep ?? abortableSleep;
     this.now = options.now ?? Date.now;
+    this.maxDiskFiles = options.maxDiskFiles ?? DISK_EVENT_MAX_FILES;
+    this.maxDiskBytes = options.maxDiskBytes ?? DISK_EVENT_MAX_BYTES;
   }
 
   private currentEndpoint(): string | undefined {
@@ -192,9 +196,6 @@ export class CloudTransport {
       }
     }
   }
-
-  readonly maxDiskFiles: number = DISK_EVENT_MAX_FILES;
-  readonly maxDiskBytes: number = DISK_EVENT_MAX_BYTES;
 
   async pruneExpiredDiskEvents(): Promise<void> {
     const listed = await this.storage.list(TELEMETRY_SCOPE, FAILED_PREFIX);

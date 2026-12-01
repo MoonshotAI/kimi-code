@@ -149,7 +149,13 @@ A 股 `.SH/.SZ/.BJ`，港股 `.HK`，美股 `.US` 等。用户通常只说中文
 
 ## 5. `watchlist.json` — 用户自选股
 
-`${KIMI_SKILL_DIR}/watchlist.json` 是用户的自选股列表。用户问"看一下我的自选股"时，读这个文件，再走标准 `get_data_source_desc("stock_finance_data") → call_data_source_tool` 流程查实时行情；文档里的实时接口最多 3 个 ticker 一批，多了分批调。
+自选股是用户数据，**不要放进插件目录**：插件更新 / 重装 / 卸载时整个插件目录会被替换，目录里的文件会静默丢失。统一读写这个路径：
+
+`$KIMI_CODE_HOME/plugins/data/kimi-datasource/watchlist.json`
+
+`KIMI_CODE_HOME` 没设置时就是 `~/.kimi-code`，即 `~/.kimi-code/plugins/data/kimi-datasource/watchlist.json`（拿不准就 `echo "$KIMI_CODE_HOME"` 确认）。MCP server 启动时会把旧的 `${KIMI_SKILL_DIR}/watchlist.json` 一次性复制到新路径（新路径已存在就不动）；如果新路径还不存在而旧文件还在，也可以手动复制一次。
+
+用户问"看一下我的自选股"时，读这个文件，再走标准 `get_data_source_desc("stock_finance_data") → call_data_source_tool` 流程查实时行情；文档里的实时接口最多 3 个 ticker 一批，多了分批调。
 
 格式：
 
@@ -162,7 +168,7 @@ A 股 `.SH/.SZ/.BJ`，港股 `.HK`，美股 `.US` 等。用户通常只说中文
 
 - `code` 和 `name` 必填；`hold_cost` 和 `hold_quantity` 可选
 - 两者都有时顺便算盈亏：`(当前价 - hold_cost) * hold_quantity`
-- 用户说"帮我加 XX 到自选股"时：先 web_search 核对代码，再追加到 JSON 数组
+- 用户说"帮我加 XX 到自选股"时：先 web_search 核对代码，再追加到 JSON 数组（写新路径，不要写回插件目录）
 
 ## 6. 注意事项
 

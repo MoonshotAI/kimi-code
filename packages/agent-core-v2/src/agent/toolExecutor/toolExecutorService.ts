@@ -350,6 +350,25 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       if (snapshot.prepared !== undefined || snapshot.status !== 'running') return snapshot.prepared;
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    await new Promise<void>((resolve) => {
+      let done = false;
+      let dispose: () => void = () => {};
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        dispose();
+        resolve();
+      };
+      const check = (): void => {
+        const snapshot = handler.snapshot();
+        if (snapshot.prepared !== undefined || snapshot.status !== 'running') finish();
+      };
+      dispose = handler.observe((event) => {
+        if (event.type === 'change') check();
+      });
+      void handler.then(finish, finish);
+      check();
+    });
     return handler.snapshot().prepared;
   }
 

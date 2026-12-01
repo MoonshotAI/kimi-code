@@ -15,7 +15,14 @@ import {
 } from '../src/benchmark/runner';
 import type { BenchmarkCase } from '../src/types';
 
-const runner: RunnerConfig = { model: 'test-model', apiBaseUrl: '', apiKey: '', concurrency: 2 };
+const runner: RunnerConfig = {
+  model: 'test-model',
+  apiBaseUrl: '',
+  apiKey: '',
+  concurrency: 2,
+  // The retry backoff is real time; a case that fails here must not spend it.
+  retrySleep: async () => {},
+};
 
 function benchCase(overrides: Partial<BenchmarkCase> & Pick<BenchmarkCase, 'id'>): BenchmarkCase {
   return {
@@ -172,7 +179,7 @@ describe('runRenderedSuite', () => {
     expect(run.apiErrors[0]!.caseId).toBe('boom');
     expect(run.apiErrors[0]!.category).toBe('provider_failure');
     expect(run.apiErrors[0]!.message).toContain('503');
-  }, 10000);
+  });
 
   test('an unusable answer is classified as a model failure, not a provider one', () => {
     expect(classifyCallFailure(new ModelFailureError('empty response'))).toBe('model_failure');

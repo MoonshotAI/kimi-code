@@ -15,6 +15,7 @@ import type {
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { AgentPlanService } from '#/features/plan/planService';
@@ -195,6 +196,15 @@ describe('ExitPlanMode approval branches end to end', () => {
             appendedInjectionCount: 0,
           }),
         } as unknown as IAgentContextMemoryService);
+        reg.defineInstance(IAgentToolPolicyService, {
+          isToolActive: () => true,
+          isToolDenied: () => false,
+          getPolicyFingerprint: () => 'test',
+          isToolActiveForDisclosure: () => true,
+          isToolActiveForProfile: () => true,
+          setSessionDisabledTools: async () => {},
+          setSessionAllowedTools: async () => {},
+        } as unknown as IAgentToolPolicyService);
         reg.define(IAgentPlanService, AgentPlanService);
       },
       strict: true,

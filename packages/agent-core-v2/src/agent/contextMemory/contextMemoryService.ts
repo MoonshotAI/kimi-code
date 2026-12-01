@@ -1,7 +1,9 @@
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -38,6 +40,7 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IAgentStateService private readonly agentState: IAgentStateService,
+    @ILogService private readonly log: ILogService,
   ) {
     super();
     this.agentState.contributeState(contextMemoryKey);
@@ -68,17 +71,13 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
     if (messages.length === 0) return;
     const start = this.get().length;
     for (const message of messages) {
-      void this.dispatcher.dispatch(
-        new ContextAppendMessage({ agentId: this.scopeContext.agentId, message }),
-      );
+      this.dispatch(new ContextAppendMessage({ agentId: this.scopeContext.agentId, message }));
     }
     this.publishSplice({ start, deleteCount: 0, messages: [...messages] });
   }
 
   appendLoopEvent(event: LoopRecordedEvent): void {
-    void this.dispatcher.dispatch(
-      new ContextAppendLoopEvent({ agentId: this.scopeContext.agentId, event }),
-    );
+    this.dispatch(new ContextAppendLoopEvent({ agentId: this.scopeContext.agentId, event }));
   }
 
   publishTrailingRemoval(previous: readonly ContextMessage[]): boolean {
@@ -99,19 +98,20 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
   clear(): void {
     const deleteCount = this.get().length;
     if (deleteCount === 0) return;
-    void this.dispatcher.dispatch(new ContextClear({ agentId: this.scopeContext.agentId }));
-    this.tokenCounting.rebase(this.scopeContext.agentContext, {
-      length: 0,
-      tokens: 0,
-      measured: true,
+    this.dispatchApplied(new ContextClear({ agentId: this.scopeContext.agentId }), () => {
+      this.tokenCounting.rebase(this.scopeContext.agentContext, {
+        length: 0,
+        tokens: 0,
+        measured: true,
+      });
+      this.publishSplice({ start: 0, deleteCount, messages: [] });
     });
-    this.publishSplice({ start: 0, deleteCount, messages: [] });
   }
 
   applyCompaction(input: ContextCompactionInput): ContextCompactionResult {
     const history = this.get();
     const result = buildContextCompactionShape(history, input, this.tokenEstimateFns);
-    void this.dispatcher.dispatch(
+    this.dispatchApplied(
       new ContextApplyCompaction({
         agentId: this.scopeContext.agentId,
         summary: result.summary,
@@ -126,27 +126,50 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
         droppedCount: result.droppedCount,
         wireLines: input.wireLines,
       }),
+      () => {
+        this.tokenCounting.rebase(this.scopeContext.agentContext, {
+          length: result.messages.length,
+          tokens: result.tokensAfter,
+          measured: false,
+        });
+        this.publishSplice({
+          start: 0,
+          deleteCount: history.length,
+          messages: [...result.messages],
+          tokens: result.tokensAfter,
+        });
+      },
     );
-    this.tokenCounting.rebase(this.scopeContext.agentContext, {
-      length: result.messages.length,
-      tokens: result.tokensAfter,
-      measured: false,
-    });
-    this.publishSplice({
-      start: 0,
-      deleteCount: history.length,
-      messages: [...result.messages],
-      tokens: result.tokensAfter,
-    });
     const { messages, ...publicResult } = result;
     return { ...publicResult, messages };
   }
 
   private publishSplice(input: Omit<ContextSplicedPayload, 'agentId'>): void {
     if (input.deleteCount > 0) this.revision += 1;
-    void this.dispatcher.dispatch(
-      new ContextSpliced({ agentId: this.scopeContext.agentId, ...input }),
-    );
+    this.dispatch(new ContextSpliced({ agentId: this.scopeContext.agentId, ...input }));
+  }
+
+  private dispatch(event: Event2<any>): void {
+    void this.dispatcher
+      .dispatch(event)
+      .catch((error: unknown) => this.reportDispatchFailure(event, error));
+  }
+
+  private dispatchApplied(event: Event2<any>, followUp: () => void): void {
+    const before = this.get();
+    const pending = this.dispatcher.dispatch(event);
+    if (this.get() !== before) {
+      followUp();
+      void pending.catch((error: unknown) => this.reportDispatchFailure(event, error));
+      return;
+    }
+    void pending
+      .then(followUp)
+      .catch((error: unknown) => this.reportDispatchFailure(event, error));
+  }
+
+  private reportDispatchFailure(event: Event2<any>, error: unknown): void {
+    this.log.warn('contextMemory.dispatchFailed', { event: event.type, error });
   }
 
   private dispatchCutEvents(cutIndex: number): void {

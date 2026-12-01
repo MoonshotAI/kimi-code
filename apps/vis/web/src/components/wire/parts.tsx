@@ -11,6 +11,7 @@
 import type { ReactNode } from 'react';
 
 import { t } from '../../i18n';
+import { MISSING_TOOL_RESULT, idSuffix, readToolResult } from '../../lib/recordGuards';
 import type { ContentPart, ContextMessage, LoopRecordedEvent, ToolCall } from '../../types';
 import { ImagePreview } from '../shared/ImagePreview';
 import { JsonViewer } from '../shared/JsonViewer';
@@ -65,9 +66,12 @@ export function loopEventSummary(ev: LoopRecordedEvent): string {
       return `${ev.part.type}${len ? ` (${len}b)` : ''}`;
     }
     case 'tool.call':
-      return `${ev.name}#${ev.toolCallId.slice(-8)}`;
+      return `${ev.name}#${idSuffix(ev.toolCallId)}`;
     case 'tool.result':
-      return `result#${ev.toolCallId.slice(-8)}${ev.result.isError === true ? ' (error)' : ''}`;
+      // `result` is type-asserted only; an imported / hand-edited wire can
+      // carry a null or non-object payload, which used to throw here and
+      // unmount the React root (blank app).
+      return `result#${idSuffix(ev.toolCallId)}${readToolResult(ev)?.isError === true ? ' (error)' : ''}`;
     default: {
       const exhaustive: never = ev;
       return String((exhaustive as { type?: string }).type ?? 'unknown');
@@ -113,6 +117,11 @@ export function FieldRow({
 }
 
 export function ContentPartView({ part }: { part: ContentPart }) {
+  // Content parts are read off untrusted wire records; a null / non-object
+  // entry must render as a JSON dump instead of throwing on `part.type`.
+  if (part === null || typeof part !== 'object') {
+    return <JsonViewer value={part ?? null} defaultOpenDepth={1} />;
+  }
   switch (part.type) {
     case 'text':
       return (
@@ -296,10 +305,11 @@ export function LoopEventDetail({ event }: { event: LoopRecordedEvent }) {
       );
     }
     case 'tool.result': {
-      const isError = event.result.isError === true;
-      const output = event.result.output;
-      // v1 persisted `truncated` / `message`; v2 persists `note` instead.
-      const result = event.result as { truncated?: boolean; message?: string; note?: string };
+      // Read-then-check: a null / non-object `result` renders as missing
+      // instead of throwing during render (which unmounted the React root).
+      const result = readToolResult(event);
+      const isError = result?.isError === true;
+      const output = result?.output;
       return (
         <div className="space-y-2">
           <div className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]">
@@ -318,19 +328,24 @@ export function LoopEventDetail({ event }: { event: LoopRecordedEvent }) {
                 {String(isError)}
               </span>
             </FieldRow>
-            {result.truncated === true ? (
+            {result === undefined ? (
+              <FieldRow label="result" wide>
+                <Dim>{MISSING_TOOL_RESULT}</Dim>
+              </FieldRow>
+            ) : null}
+            {result?.truncated === true ? (
               <FieldRow label="truncated">
                 <span className="text-[var(--color-sev-warning)]">
                   {t('wirePart.truncatedHint')}
                 </span>
               </FieldRow>
             ) : null}
-            {result.message !== undefined ? (
+            {result?.message !== undefined ? (
               <FieldRow label="message" wide>
                 <pre className="whitespace-pre-wrap break-words text-fg-1">{result.message}</pre>
               </FieldRow>
             ) : null}
-            {result.note !== undefined ? (
+            {result?.note !== undefined ? (
               <FieldRow label="note" wide>
                 <pre className="whitespace-pre-wrap break-words text-fg-1">{result.note}</pre>
               </FieldRow>
@@ -342,12 +357,14 @@ export function LoopEventDetail({ event }: { event: LoopRecordedEvent }) {
               <SizePreview label="output" sizeBytes={output.length} preview={output}>
                 <pre className="whitespace-pre-wrap break-words text-fg-1">{output}</pre>
               </SizePreview>
-            ) : (
+            ) : Array.isArray(output) ? (
               <div className="space-y-1">
                 {output.map((p, i) => (
                   <ContentPartView key={i} part={p} />
                 ))}
               </div>
+            ) : (
+              <JsonViewer value={output ?? null} defaultOpenDepth={1} />
             )}
           </div>
         </div>

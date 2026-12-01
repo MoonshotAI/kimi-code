@@ -153,3 +153,95 @@ describe('computeIssues — malformed approval records (a37/F2)', () => {
     expect(computeIssues(entries, [])).toEqual([]);
   });
 });
+
+// `tool.result.result` is asserted by the type only, and the server's
+// blob-resolver deliberately tolerates a null / non-object payload (warning
+// only). `computeIssues` used to dereference `ev.result.isError`, which threw
+// during render and unmounted the React root — a blank app that a refresh
+// could not recover from (the wire query never goes stale).
+describe('computeIssues — malformed tool.result records', () => {
+  it.each([
+    ['null result', null],
+    ['missing result', undefined],
+    ['string result', 'broken'],
+    ['numeric result', 42],
+  ])('does not throw on a tool.result with a %s', (_label, result) => {
+    line = 0;
+    const entries = [
+      loop({
+        type: 'tool.call',
+        uuid: 'a',
+        turnId: 'T',
+        step: 0,
+        stepUuid: 's1',
+        toolCallId: 'c1',
+        name: 'Bash',
+      }),
+      loop({ type: 'tool.result', parentUuid: 'a', toolCallId: 'c1', result }),
+    ] as unknown as WireEntry[];
+
+    let issues: ReturnType<typeof computeIssues> | undefined;
+    expect(() => {
+      issues = computeIssues(entries, []);
+    }).not.toThrow();
+    expect(issues!.some((i) => i.kind === 'tool_error' || i.kind === 'tool_truncated')).toBe(false);
+  });
+
+  it('does not throw on a tool.result without a toolCallId', () => {
+    line = 0;
+    const entries = [
+      loop({ type: 'tool.call', uuid: 'a', turnId: 'T', step: 0, stepUuid: 's1', name: 'Bash' }),
+      loop({ type: 'tool.result', parentUuid: 'a', result: { output: 'x' } }),
+    ] as unknown as WireEntry[];
+
+    expect(() => computeIssues(entries, [])).not.toThrow();
+  });
+
+  it('still reports an error and truncation on a well-formed result', () => {
+    line = 0;
+    const entries = [
+      loop({
+        type: 'tool.call',
+        uuid: 'a',
+        turnId: 'T',
+        step: 0,
+        stepUuid: 's1',
+        toolCallId: 'call-12345678',
+        name: 'Bash',
+      }),
+      loop({
+        type: 'tool.result',
+        parentUuid: 'a',
+        toolCallId: 'call-12345678',
+        result: { output: 'boom', isError: true, truncated: true, message: 'exit 1' },
+      }),
+    ] as unknown as WireEntry[];
+
+    const issues = computeIssues(entries, []);
+    expect(issues.find((i) => i.kind === 'tool_error')).toMatchObject({
+      severity: 'error',
+      summary: 'Bash#12345678 returned an error',
+      detail: 'exit 1',
+    });
+    expect(issues.find((i) => i.kind === 'tool_truncated')).toMatchObject({ severity: 'info' });
+  });
+});
+
+describe('computeIssues — malformed loop events', () => {
+  it.each([
+    ['null event', null],
+    ['missing event', undefined],
+    ['scalar event', 'broken'],
+    ['numeric event', 7],
+  ])('does not throw on context.append_loop_event with a %s', (_label, event) => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_loop_event', event }, raw: {} },
+    ] as unknown as WireEntry[];
+
+    let issues: ReturnType<typeof computeIssues> | undefined;
+    expect(() => {
+      issues = computeIssues(entries, []);
+    }).not.toThrow();
+    expect(issues).toEqual([]);
+  });
+});

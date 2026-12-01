@@ -33,7 +33,11 @@ import {
   ISessionIndexMirror,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
-import { markSessionDirty } from '#/app/sessionIndex/sessionIndexDirtyJournal';
+import {
+  SESSION_INDEX_DIRTY_DIR,
+  markSessionDirty,
+  pruneDirtyMarks,
+} from '#/app/sessionIndex/sessionIndexDirtyJournal';
 import {
   drainSessionIndexMirror,
   SessionIndexMirror,
@@ -2001,6 +2005,9 @@ describe('FileSessionIndex (read model)', () => {
       schemaVersion: 1,
       sourceSessionCount: 2,
     });
+    const fileStorage = new FileStorageService(homeDir);
+    await markSessionDirty(fileStorage, 'sessions', 'a');
+    await markSessionDirty(fileStorage, 'sessions', 'b');
     const projector = (
       store as unknown as { projector: { scanAuthoritative: () => Promise<unknown> } }
     ).projector;
@@ -2018,6 +2025,9 @@ describe('FileSessionIndex (read model)', () => {
       degradedCount: 1,
     });
     expect(scans).toBe(0);
+    expect(await fsp.readdir(join(sessionsDir, SESSION_INDEX_DIRTY_DIR)).catch(() => [])).toEqual(
+      [],
+    );
     expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
       seq: 4,
       schemaVersion: 1,
@@ -2034,6 +2044,18 @@ describe('FileSessionIndex (read model)', () => {
       seq: 4,
       schemaVersion: 1,
     });
+  });
+
+  it('prunes the oldest dirty marks beyond the kept count', async () => {
+    const fileStorage = new FileStorageService(homeDir);
+    const scope = `sessions/${SESSION_INDEX_DIRTY_DIR}`;
+    for (const name of ['a.100', 'b.200', 'c.300']) {
+      await fileStorage.append(scope, name, new Uint8Array(0), { durable: false });
+    }
+
+    expect(await pruneDirtyMarks(fileStorage, 'sessions', 1)).toBe(2);
+    expect((await fileStorage.list(scope)).toSorted()).toEqual(['c.300']);
+    expect(await pruneDirtyMarks(fileStorage, 'sessions', 1)).toBe(0);
   });
 
   it('reconciliation reads only the journaled sessions and refreshes the checkpoint', async () => {

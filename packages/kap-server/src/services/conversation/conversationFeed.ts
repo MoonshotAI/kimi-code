@@ -128,6 +128,7 @@ const COMPACTION_CANCELLED_NOTICE: Notice = {
 export class ConversationFeed implements IDisposable {
   private state: ConversationState;
   private sent: readonly ConversationTurn[] = [];
+  private readonly sentById = new Map<string, ConversationTurn>();
   private started = false;
   private beforeReplay: ConversationState | undefined;
   private flushQueued = false;
@@ -334,6 +335,8 @@ export class ConversationFeed implements IDisposable {
       else this.disposables.push(attached);
     }
     this.sent = this.state.turns;
+    this.sentById.clear();
+    for (const turn of this.sent) this.sentById.set(turn.turn_id, turn);
     this.started = true;
   }
 
@@ -377,22 +380,33 @@ export class ConversationFeed implements IDisposable {
     const next = this.state.turns;
     if (previous === next) return;
     this.sent = next;
-    const nextById = new Map(next.map((turn) => [turn.turn_id, turn]));
-    const removed = previous
-      .filter((turn) => !nextById.has(turn.turn_id))
-      .map((turn) => turn.turn_id);
-    if (removed.length > 0) {
+
+    const changed: [ConversationTurn | undefined, ConversationTurn][] = [];
+    let matched = 0;
+    for (const turn of next) {
+      const before = this.sentById.get(turn.turn_id);
+      if (before !== undefined) matched += 1;
+      if (before !== turn) changed.push([before, turn]);
+    }
+
+    if (this.sentById.size > matched) {
+      const nextIds = new Set(next.map((turn) => turn.turn_id));
+      const removed: string[] = [];
+      for (const id of this.sentById.keys()) {
+        if (!nextIds.has(id)) removed.push(id);
+      }
       const gone = new Set(removed);
+      for (const id of removed) this.sentById.delete(id);
       this.dropLive((entry) => gone.has(entry.turnId), false);
       for (const [toolCallId, tool] of this.tools) {
         if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
       }
       this.emit({ type: 'turns.removed', turn_ids: removed });
     }
-    const previousById = new Map(previous.map((turn) => [turn.turn_id, turn]));
-    for (const turn of next) {
-      const before = previousById.get(turn.turn_id);
-      if (before !== turn) this.emitTurnChanges(before, turn);
+
+    for (const [before, turn] of changed) {
+      this.sentById.set(turn.turn_id, turn);
+      this.emitTurnChanges(before, turn);
     }
   }
 

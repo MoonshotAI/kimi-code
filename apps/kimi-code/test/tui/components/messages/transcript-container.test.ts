@@ -493,3 +493,54 @@ describe('TranscriptContainer measurement', () => {  it('reports the rendered vi
     expect(container.getRenderedLayout()?.children[0]?.component).toBe(component);
   });
 });
+
+describe('TranscriptContainer foldedBashHintAt', () => {
+  it('projects once across repeated activity refreshes and again after a change', () => {
+    const { container } = makeContainer();
+    container.addChild(tool('Read', { path: 'a.ts' }));
+    container.addChild(runningTool('Bash', { command: 'ls -la' }));
+
+    const internals = container as unknown as { project: () => unknown };
+    const project = internals.project.bind(container);
+    let projections = 0;
+    internals.project = () => {
+      projections += 1;
+      return project();
+    };
+
+    const first = container.foldedBashHintAt();
+    expect(first).toBeDefined();
+    expect(projections).toBe(1);
+    expect(container.foldedBashHintAt()).toBe(first);
+    expect(container.foldedBashHintAt()).toBe(first);
+    expect(projections).toBe(1);
+
+    container.addChild(user('next'));
+    container.foldedBashHintAt();
+    expect(projections).toBe(2);
+  });
+
+  it('re-reads the hint when a tool call lands its result', () => {
+    const { container } = makeContainer();
+    container.addChild(tool('Read', { path: 'a.ts' }));
+    const call = runningTool('Bash', { command: 'ls -la' });
+    container.addChild(call);
+
+    const internals = container as unknown as { project: () => unknown };
+    const project = internals.project.bind(container);
+    let projections = 0;
+    internals.project = () => {
+      projections += 1;
+      return project();
+    };
+
+    expect(container.foldedBashHintAt()).toBeDefined();
+    call.setResult({
+      tool_call_id: call.toolCallView.id as string,
+      output: 'done',
+      is_error: false,
+    });
+    expect(container.foldedBashHintAt()).toBeUndefined();
+    expect(projections).toBe(2);
+  });
+});

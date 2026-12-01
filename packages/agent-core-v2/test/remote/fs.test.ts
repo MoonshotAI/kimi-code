@@ -8,7 +8,8 @@ import { FileEditService } from '#/app/edit/fileEditService';
 import { HostFsError } from '#/os/interface/hostFsErrors';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
-import { requireAbsolutePath } from '#/remote/server/fsHandler';
+import { FsHandler, requireAbsolutePath } from '#/remote/server/fsHandler';
+import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { RemoteFileSystem } from '#/os/backends/remote/remoteFileSystem';
 import {
   FS_READ_DIRECTORY_MAX_ENTRIES,
@@ -344,6 +345,40 @@ describe('remote fs text decoding', () => {
       connection.close();
       await loopback.host.done;
       await rm(workDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('fs/readFile handler', () => {
+  it('reads the whole file when maxBytes is omitted', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readfile-'));
+    try {
+      const path = join(dir, 'whole.txt');
+      await writeFile(path, 'alpha\nbeta\n', 'utf8');
+      const handler = new FsHandler(new HostFileSystem());
+
+      const result = await handler.readFile({ path });
+
+      expect(Buffer.from(result.dataBase64, 'base64').toString('utf8')).toBe('alpha\nbeta\n');
+      expect(result.eof).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('still honours an explicit maxBytes window', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readfile-window-'));
+    try {
+      const path = join(dir, 'window.txt');
+      await writeFile(path, 'alpha\nbeta\n', 'utf8');
+      const handler = new FsHandler(new HostFileSystem());
+
+      const result = await handler.readFile({ path, maxBytes: 5 });
+
+      expect(Buffer.from(result.dataBase64, 'base64').toString('utf8')).toBe('alpha');
+      expect(result.eof).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

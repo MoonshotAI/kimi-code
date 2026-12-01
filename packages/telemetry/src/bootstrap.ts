@@ -5,8 +5,26 @@ import { AsyncTransport } from './transport';
 import type { TelemetryRegion, TelemetryRegionResolution } from './types';
 
 export const TELEMETRY_DISABLE_ENV = 'KIMI_DISABLE_TELEMETRY';
+export const DISK_RETRY_INTERVAL_MS = 5 * 60 * 1000;
+export const DISK_RETRY_MAX_RUNS = 24;
 
 const TRUE_ENV_VALUES = new Set(['1', 'true', 't', 'yes', 'y']);
+
+export interface TelemetryDiskRetryTimerHandle {
+  unref?(): void;
+}
+
+export interface TelemetryDiskRetryTimers {
+  setInterval(callback: () => void, intervalMs: number): TelemetryDiskRetryTimerHandle;
+  clearInterval(handle: TelemetryDiskRetryTimerHandle): void;
+}
+
+const DEFAULT_DISK_RETRY_TIMERS: TelemetryDiskRetryTimers = {
+  setInterval: (callback, intervalMs) => setInterval(callback, intervalMs),
+  clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+};
+
+let activeDiskRetryStop: (() => void) | undefined;
 
 export interface TelemetryBootstrapOptions {
   readonly enabled?: boolean;
@@ -32,6 +50,7 @@ export interface TelemetryBootstrapOptions {
    * process timers; a host that owns its own scheduler passes one here.
    */
   readonly systemMetricsTimers?: SystemMetricsTimers;
+  readonly diskRetryTimers?: TelemetryDiskRetryTimers;
 }
 
 export function isTelemetryDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -92,5 +111,43 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   client.setSystemMetricsCollector(systemMetricsCollector);
   systemMetricsCollector.start();
 
-  if (intakeEnabled) void sink.retryDiskEvents().catch(() => {});
+  activeDiskRetryStop?.();
+  activeDiskRetryStop = undefined;
+  if (intakeEnabled) {
+    void sink.retryDiskEvents().catch(() => {});
+    activeDiskRetryStop = startDiskRetryLoop(
+      sink,
+      options.diskRetryTimers ?? DEFAULT_DISK_RETRY_TIMERS,
+    );
+  }
+}
+
+function startDiskRetryLoop(
+  sink: { retryDiskEvents(): Promise<void> },
+  timers: TelemetryDiskRetryTimers,
+): () => void {
+  let runs = 0;
+  let inFlight = false;
+  let stopped = false;
+  const handle = timers.setInterval(() => {
+    if (stopped || inFlight) return;
+    runs += 1;
+    if (runs > DISK_RETRY_MAX_RUNS) {
+      stopped = true;
+      timers.clearInterval(handle);
+      return;
+    }
+    inFlight = true;
+    void sink
+      .retryDiskEvents()
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+      });
+  }, DISK_RETRY_INTERVAL_MS);
+  handle.unref?.();
+  return () => {
+    stopped = true;
+    timers.clearInterval(handle);
+  };
 }

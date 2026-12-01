@@ -1826,7 +1826,6 @@ describe('OpenAILegacyChatProvider', () => {
       makeChunk([], { finishReason: 'tool_calls', usage: true }),
     ];
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (provider as any)._client.chat.completions.create = mock().mockResolvedValue(
       mockStream(chunks),
     );
@@ -1869,7 +1868,6 @@ describe('OpenAILegacyChatProvider', () => {
       makeChunk([], { finishReason: 'tool_calls', usage: true }),
     ];
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (provider as any)._client.chat.completions.create = mock().mockResolvedValue(
       mockStream(chunks),
     );

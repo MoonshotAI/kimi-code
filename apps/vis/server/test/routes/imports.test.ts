@@ -132,6 +132,38 @@ describe('imports + logs routes', () => {
     expect(res.status).toBe(400);
   });
 
+  it('rejects an oversized upload without buffering it whole', async () => {
+    home = await mkdtemp(join(tmpdir(), 'vis-imp-route-'));
+    // A declared content-length over the cap is refused up front.
+    const declared = await importsRoute(home, 1024).request('/', {
+      method: 'POST',
+      headers: { 'content-length': String(2048) },
+      body: Buffer.from('not a zip'),
+    });
+    expect(declared.status).toBe(400);
+    expect(await declared.json()).toMatchObject({ code: 'BAD_REQUEST' });
+
+    // A lying / absent content-length must still be stopped while streaming:
+    // the route may not pull the whole body into memory before deciding.
+    let produced = 0;
+    const chunk = Buffer.alloc(512, 0x41);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        produced += 1;
+        controller.enqueue(new Uint8Array(chunk));
+        // Never ends on its own: only an early abort stops this producer.
+        if (produced > 10_000) controller.close();
+      },
+    });
+    const res = await importsRoute(home, 1024).request(
+      new Request('http://localhost/', { method: 'POST', body: stream, duplex: 'half' }),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'BAD_REQUEST' });
+    // 1024-byte cap over 512-byte chunks: aborted after ~3 chunks, not 10 000.
+    expect(produced).toBeLessThan(10);
+  });
+
   it('falls back to disk agent discovery when an imported bundle state omits agents', async () => {
     home = await mkdtemp(join(tmpdir(), 'vis-imp-route-'));
     // Readable state.json, but no `agents` map (best-effort bundle). The main

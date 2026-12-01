@@ -97,11 +97,16 @@ function isGroups(page: Page): page is ListSessionsGroupedResponse {
   return 'groups' in page;
 }
 
+export interface SessionsAcrossHostsOptions {
+  readonly hostProjectsTimeoutMs?: number;
+}
+
 async function collectSources(
   query: Query,
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
   unavailable: string[],
+  options: SessionsAcrossHostsOptions = {},
 ): Promise<{ sources: Source[]; hostIds: string[] }> {
   const filter = query.workspace_id === undefined ? undefined : new Set([query.workspace_id].flat());
   const configured = hosts.sources();
@@ -113,7 +118,7 @@ async function collectSources(
     }
     let projectIds: string[];
     try {
-      projectIds = (await hostProjects<{ id: string; kind: string }>(session)).map((project) => project.id);
+      projectIds = (await hostProjects<{ id: string; kind: string }>(session, options.hostProjectsTimeoutMs)).map((project) => project.id);
     } catch (error) {
       if (error instanceof HostSourceError && error.code !== undefined) throw error;
       unavailable.push(host.id);
@@ -281,6 +286,7 @@ export async function listSessionsAcrossHosts(
   query: ListSessionsQuery,
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
+  options: SessionsAcrossHostsOptions = {},
 ): Promise<SessionsListOutcome> {
   const { hosts: _hosts, ...base } = query;
   if (base.archived_only === true) base.archived = 'true';
@@ -288,7 +294,7 @@ export async function listSessionsAcrossHosts(
   if (base.exclude_empty === true) base.has_prompt = true;
   const context = contextFor(base);
   try {
-    const { sources, hostIds } = await collectSources(base, hosts, local, context.unavailable);
+    const { sources, hostIds } = await collectSources(base, hosts, local, context.unavailable, options);
     let data: Page;
     if (context.query.page === undefined || context.query.page === 1) {
       data = await mergePage(context, sources, hostIds);
@@ -315,10 +321,11 @@ export async function listAllSessionsAcrossHosts(
   query: Query,
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
+  options: SessionsAcrossHostsOptions = {},
 ): Promise<SessionsListOutcome> {
   const context = contextFor({ ...query, fields: undefined });
   try {
-    const { sources } = await collectSources(context.query, hosts, local, context.unavailable);
+    const { sources } = await collectSources(context.query, hosts, local, context.unavailable, options);
     const items: Session[] = [];
     for (const source of sources) {
       let buffer = await load(source, context);

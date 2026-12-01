@@ -114,6 +114,34 @@ export function foldWireRecords(
   return { replay: fold.replay, toolStore: fold.toolStore };
 }
 
+export function foldWireRecordsSalvaging(
+  records: readonly WireRecord[],
+  matchingRecords?: readonly WireRecord[],
+): WireReplayFold {
+  const turnIdByAppend = new Map<WireRecord, number>();
+  for (const match of matchWireTurnInputRecords(matchingRecords ?? records, true)) {
+    if (match.turnId !== undefined) {
+      turnIdByAppend.set((matchingRecords ?? records)[match.appendIndex]!, match.turnId);
+    }
+  }
+  const annotated = records.map((record) =>
+    record.type === 'context.append_message'
+      ? { ...record, [REPLAY_TURN_ID]: turnIdByAppend.get(record) }
+      : record,
+  );
+  const migrations = salvageJournalMigrations(annotated[0]);
+  const fold = new WireReplayFoldState();
+  for (const record of annotated) {
+    try {
+      fold.apply(migrateWireRecord(record, migrations));
+    } catch {
+      continue;
+    }
+  }
+  fold.finish();
+  return { replay: fold.replay, toolStore: fold.toolStore };
+}
+
 export function selectFoldableWireRecords<T extends { readonly record: WireRecord }>(
   entries: readonly T[],
 ): { readonly kept: readonly T[]; readonly skipped: readonly T[] } {
@@ -144,6 +172,15 @@ function journalMigrations(first: WireRecord): readonly WireMigration[] {
   return isNewerWireVersion(first.protocol_version)
     ? []
     : resolveWireMigrations(first.protocol_version);
+}
+
+function salvageJournalMigrations(first: WireRecord | undefined): readonly WireMigration[] {
+  if (first === undefined) return [];
+  try {
+    return journalMigrations(first);
+  } catch {
+    return [migrateV1_4ToV1_5];
+  }
 }
 
 function migrateJournalRecords(records: readonly WireRecord[]): WireRecord[] {
@@ -199,7 +236,7 @@ class WireReplayFoldState {
         this.appendLoopEvent(record['event'] as LoopRecordedEvent, time);
         return;
       case 'context.undo':
-        this.undo(record['count'] as number);
+        this.undo(readNumber(record, 'count') ?? 0);
         return;
       case 'context.clear':
         this.clearContext();
@@ -425,7 +462,7 @@ class WireReplayFoldState {
   }
 
   private undo(count: number): void {
-    if (count <= 0 || this.history.length === 0) return;
+    if (!Number.isSafeInteger(count) || count <= 0 || this.history.length === 0) return;
     const removed = new Set<ContextMessage>();
     let removedUserCount = 0;
     for (let i = this.history.length - 1; i >= 0; i--) {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Fragment, Slice } from 'prosemirror-model';
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import {
@@ -617,6 +617,19 @@ describe('stashComposerFlavor + resolveComposerClipboardMime — the OS-clipboar
     for (let i = 1; i <= 51; i++) latest = stashComposerFlavor(`flavor-${i}`);
     expect(resolveComposerClipboardMime(first)).toBeUndefined();
     expect(resolveComposerClipboardMime(latest)).toBe('flavor-51');
+  });
+
+  it('rejects an oversized clipboard payload on length before parsing it', () => {
+    const oversized = `${JSON.stringify({ v: 2, ref: 'nosuchref0000000' })}${' '.repeat(1024 * 1024)}`;
+    expect(oversized.length).toBeGreaterThan(1024 * 1024);
+
+    const parse = vi.spyOn(JSON, 'parse');
+    const resolved = resolveComposerClipboardMime(oversized);
+    const parseCalls = parse.mock.calls.length;
+    parse.mockRestore();
+
+    expect(resolved).toBe(oversized);
+    expect(parseCalls).toBe(0);
   });
 });
 

@@ -5867,6 +5867,22 @@ describe('WireRecordCache', () => {
     }
   });
 
+  it('charges cached records by their in-memory footprint, not their disk bytes', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'wire-cache-memory-'));
+    try {
+      const a = join(home, 'a.jsonl');
+      const b = join(home, 'b.jsonl');
+      await writeFile(a, wireText([{ type: 'turn.tick', index: 0 }]));
+      await writeFile(b, wireText([{ type: 'turn.tick', index: 1 }]));
+      const cache = new WireRecordCache({ maxTotalBytes: 600 });
+      await cache.read(a);
+      await cache.read(b);
+      expect(cache.size).toBe(1);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('readColdSnapshot matches a fresh full read across appended turns and undo', async () => {
     const home = await mkdtemp(join(tmpdir(), 'wire-cache-heals-'));
     try {

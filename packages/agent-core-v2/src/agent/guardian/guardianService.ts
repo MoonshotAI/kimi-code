@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -15,6 +15,7 @@ export const GUARDIAN_REVIEW_MAX_TOKENS = 256;
 export const GUARDIAN_CIRCUIT_CONSECUTIVE_DENIALS = 3;
 export const GUARDIAN_CIRCUIT_RECENT_DENIALS = 10;
 export const GUARDIAN_CIRCUIT_RECENT_WINDOW = 50;
+export const GUARDIAN_CIRCUIT_COOLDOWN_MS = 60_000;
 export const GUARDIAN_TRANSCRIPT_CHARS = 4000;
 export const GUARDIAN_ARGS_CHARS = 2000;
 
@@ -74,6 +75,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
   private recentDenials: boolean[] = [];
   private _circuitOpen = false;
   private circuitReason = '';
+  private circuitOpenedAt = 0;
 
   constructor(
     @IAgentLoopService private readonly loopService: IAgentLoopService,
@@ -95,7 +97,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
     ctx: ResolvedToolExecutionHookContext,
     signal?: AbortSignal,
   ): Promise<GuardianVerdict> {
-    if (this._circuitOpen) {
+    if (this._circuitOpen && !this.cooldownElapsed()) {
       return { verdict: 'bypass', reason: this.circuitReason };
     }
     const messages = this.buildReviewMessages(ctx);
@@ -115,6 +117,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
         .map((part) => part.text)
         .join('');
     } catch {
+      if (this._circuitOpen) this.circuitOpenedAt = Date.now();
       return { verdict: 'bypass', reason: 'guardian review failed' };
     }
 
@@ -188,6 +191,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
       this.recentDenials.filter(Boolean).length >= GUARDIAN_CIRCUIT_RECENT_DENIALS
     ) {
       this._circuitOpen = true;
+      this.circuitOpenedAt = Date.now();
       this.circuitReason = `guardian circuit open (${this.consecutiveDenials} consecutive / recent denials)`;
     }
   }
@@ -196,6 +200,12 @@ export class GuardianService extends Disposable implements IAgentGuardianService
     this.consecutiveDenials = 0;
     this.recentDenials.push(false);
     this.trimRecent();
+    this._circuitOpen = false;
+    this.circuitReason = '';
+  }
+
+  private cooldownElapsed(): boolean {
+    return Date.now() - this.circuitOpenedAt >= GUARDIAN_CIRCUIT_COOLDOWN_MS;
   }
 
   private trimRecent(): void {

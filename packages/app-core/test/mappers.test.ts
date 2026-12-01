@@ -12,6 +12,15 @@ import {
 } from '../src/api/daemon/mappers';
 import type { WireInteraction } from '../src/api/daemon/wire';
 
+function envelope(type: string, payload: Record<string, unknown>, sessionId = '__global__'): never {
+  return {
+    type,
+    session_id: sessionId,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    payload,
+  } as never;
+}
+
 describe('toAppFsEntry symlink directories', () => {
   it('maps the directory target marker without changing the symlink kind', () => {
     const entry = toAppFsEntry({
@@ -115,14 +124,169 @@ describe('toAppEvent session', () => {
   it('keeps the session host and maps host status events', () => {
     expect(toAppEvent({ ...frame('updated'), session: { ...frame('updated').session, host_id: 'dev' } }))
       .toMatchObject({ session: { hostId: 'dev' } });
-    expect(toAppEvent({
-      type: 'event.host.changed',
-      event_created_at: '2026-01-01T00:00:00.000Z',
+    expect(toAppEvent(envelope('event.host.changed', {
       hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
-    })).toEqual({
+    }))).toEqual({
       type: 'hostsChanged',
       hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
     });
+  });
+});
+
+describe('toAppEvent envelope frames', () => {
+  const base = {
+    event_created_at: '2026-01-01T00:00:00.000Z',
+    agentId: 'main',
+  };
+
+  it('maps a host snapshot carried in the payload', () => {
+    expect(toAppEvent(envelope('event.host.changed', {
+      ...base,
+      hosts: [
+        { id: 'dev', host: 'dev@example.test', status: 'ready', remote_version: '2.8.0' },
+        { id: 'off', host: 'off@example.test', status: 'disconnected', connect_error: 'reset' },
+      ],
+    }))).toEqual({
+      type: 'hostsChanged',
+      hosts: [
+        {
+          id: 'dev',
+          host: 'dev@example.test',
+          identityFile: undefined,
+          remoteBin: undefined,
+          name: undefined,
+          enabled: undefined,
+          status: 'ready',
+          remoteVersion: '2.8.0',
+          connectError: undefined,
+          connectFailure: undefined,
+        },
+        {
+          id: 'off',
+          host: 'off@example.test',
+          identityFile: undefined,
+          remoteBin: undefined,
+          name: undefined,
+          enabled: undefined,
+          status: 'disconnected',
+          remoteVersion: undefined,
+          connectError: 'reset',
+          connectFailure: undefined,
+        },
+      ],
+    });
+  });
+
+  it('never turns a malformed host frame into an empty snapshot', () => {
+    expect(toAppEvent(envelope('event.host.changed', { ...base }))).toMatchObject({ type: 'unknown' });
+  });
+
+  it('maps a capability install progress carried in the payload', () => {
+    expect(toAppEvent(envelope('event.capability.changed', {
+      ...base,
+      capability_id: 'notify',
+      install: { running: true, step: 'download', percent: 40, confirmationRequired: 'stop-processes' },
+    }))).toEqual({
+      type: 'capabilityChanged',
+      capabilityId: 'notify',
+      install: {
+        running: true,
+        step: 'download',
+        percent: 40,
+        error: undefined,
+        note: undefined,
+        confirmationRequired: 'stop-processes',
+      },
+    });
+  });
+
+  it('maps session lifecycle events that name their session inside the payload', () => {
+    expect(toAppEvent(envelope('event.session.archived', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' })))
+      .toEqual({ type: 'sessionArchived', sessionId: 'sess_9', workspaceId: 'wd_9' });
+    expect(toAppEvent(envelope('event.session.restored', { ...base, sessionId: 'sess_9' })))
+      .toEqual({ type: 'sessionRestored', sessionId: 'sess_9' });
+    expect(toAppEvent(envelope('event.session.deleted', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' })))
+      .toEqual({ type: 'sessionDeleted', sessionId: 'sess_9' });
+  });
+
+  it('maps a created session and keeps it idle when the wire carries no activity', () => {
+    const event = toAppEvent(envelope('event.session.created', {
+      ...base,
+      sessionId: 'sess_9',
+      session: {
+        id: 'sess_9',
+        workspace_id: 'wd_9',
+        cwd: '/work/app',
+        title: 'New',
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+        busy: false,
+        archived: false,
+      },
+    }));
+    expect(event).toMatchObject({ type: 'sessionCreated', session: { id: 'sess_9', busy: false, workspaceId: 'wd_9' } });
+  });
+
+  it('maps workspace lifecycle events carried in the payload', () => {
+    const workspace = {
+      id: 'wm_1',
+      root: '/srv/app',
+      name: 'app',
+      kind: 'managed',
+      additional_dirs: [],
+      session_count: 2,
+    };
+    expect(toAppEvent(envelope('event.workspace.created', { ...base, workspace })))
+      .toMatchObject({ type: 'workspaceCreated', workspace: { id: 'wm_1', sessionCount: 2 } });
+    expect(toAppEvent(envelope('event.workspace.updated', { ...base, workspace })))
+      .toMatchObject({ type: 'workspaceUpdated', workspace: { id: 'wm_1' } });
+    expect(toAppEvent(envelope('event.workspace.deleted', { ...base, workspace_id: 'wm_1', root: '/srv/app' })))
+      .toEqual({ type: 'workspaceDeleted', workspaceId: 'wm_1', root: '/srv/app' });
+  });
+
+  it('maps config and model catalog events carried in the payload', () => {
+    expect(toAppEvent(envelope('event.config.changed', {
+      ...base,
+      changedFields: ['providers'],
+      changed_fields: ['providers'],
+      config: { providers: {}, default_provider: 'kimi', default_model: 'k2' },
+    }))).toMatchObject({
+      type: 'configChanged',
+      changedFields: ['providers'],
+      config: { defaultProvider: 'kimi', defaultModel: 'k2' },
+    });
+
+    expect(toAppEvent(envelope('event.model_catalog.changed', {
+      ...base,
+      changed: [{ provider_id: 'p1', provider_name: 'P1', added: 2, removed: 1 }],
+      unchanged: ['p2'],
+      failed: [{ provider: 'p3', reason: 'boom' }],
+    }))).toEqual({
+      type: 'modelCatalogChanged',
+      changed: [{ providerId: 'p1', providerName: 'P1', added: 2, removed: 1 }],
+      unchanged: ['p2'],
+      failed: [{ provider: 'p3', reason: 'boom' }],
+    });
+  });
+
+  it('maps plugin changes and session meta updates', () => {
+    expect(toAppEvent(envelope('event.plugin.changed', { ...base }))).toEqual({ type: 'pluginsChanged' });
+    expect(toAppEvent(envelope('session.meta.updated', {
+      ...base,
+      sessionId: 'sess_9',
+      title: 'Generated',
+      patch: { title: 'Generated', lastPrompt: 'hello' },
+    }, 'sess_9'))).toEqual({
+      type: 'sessionMetaUpdated',
+      sessionId: 'sess_9',
+      title: 'Generated',
+      lastPrompt: 'hello',
+    });
+  });
+
+  it('leaves an unrecognized event frame unknown', () => {
+    expect(toAppEvent(envelope('event.config.warning', { ...base, warnings: [{ message: 'x' }] })))
+      .toMatchObject({ type: 'unknown' });
   });
 });
 

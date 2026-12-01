@@ -393,7 +393,14 @@ export class HostRouter implements HostRoutingControls {
   }
 
   private fanOut(handlers: KimiEventHandlers): KimiEventConnection {
-    const local = this.local.connectEvents(handlers);
+    let localConnected = false;
+    const local = this.local.connectEvents({
+      ...handlers,
+      onConnectionChange: (connected) => {
+        localConnected = connected;
+        handlers.onConnectionChange(connected);
+      },
+    });
     const remote = new Map<string, KimiEventConnection>();
     const subscriptions = new Map<string, Set<string>>();
     const taskWatches = new Map<string, { sessionId: string; agentId: string; taskId: string }>();
@@ -420,7 +427,15 @@ export class HostRouter implements HostRoutingControls {
       }
       for (const [id, host] of this.hosts) {
         if (host.record.status !== 'ready' || remote.has(id)) continue;
-        const connection = host.api.connectEvents(this.hostHandlers(id, handlers));
+        const connection = host.api.connectEvents(
+          this.hostHandlers(id, {
+            ...handlers,
+            onConnectionChange: (connected) => {
+              if (connected && !localConnected) return;
+              handlers.onConnectionChange(connected);
+            },
+          }),
+        );
         remote.set(id, connection);
         for (const [sessionId, agents] of subscriptions) {
           if (this.sessionHost.get(sessionId) !== id) continue;
@@ -494,7 +509,9 @@ export class HostRouter implements HostRoutingControls {
       onEvent: (event, meta) => {
         handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
       },
-      onError: () => {},
+      onError: (code, msg, fatal) => {
+        handlers.onError(code, msg, fatal);
+      },
       onConnectionChange: (connected) => {
         if (!connected) stale = true;
         else if (stale) {

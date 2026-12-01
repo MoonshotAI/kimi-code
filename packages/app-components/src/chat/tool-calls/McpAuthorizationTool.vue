@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Card, Link } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { isMcpAuthorizationUrl } from '@moonshot-ai/app-core/client';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import {
   chatMcpOpenBlocked,
@@ -36,7 +37,7 @@ const serverLabel = computed(() => card.value?.serverName.replace(/^plugin-[^:]+
 
 function openPage(event: MouseEvent) {
   const current = active.value;
-  if (!current || current.expiresAt <= Date.now()) {
+  if (!current || current.expiresAt <= Date.now() || !isMcpAuthorizationUrl(current.authorizationUrl)) {
     event.preventDefault();
     return;
   }
@@ -64,11 +65,13 @@ async function copyLink() {
     <template v-if="active">
       <div class="mcp-auth-url" dir="ltr">
         <Link
+          v-if="isMcpAuthorizationUrl(active.authorizationUrl)"
           :href="active.authorizationUrl"
           variant="muted"
           external
           @click="openPage"
         >{{ active.authorizationUrl }}</Link>
+        <span v-else>{{ active.authorizationUrl }}</span>
       </div>
       <p v-if="chatMcpOpenBlocked(active.waitId)" class="mcp-auth-notice" role="alert">
         {{ t('tools.mcpAuth.blocked') }}

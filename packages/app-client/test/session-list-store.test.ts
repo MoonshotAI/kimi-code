@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
 import type { AppConfig, AppSession, AppWorkspace, KimiWebApi, ReadRequestOptions, SessionsPage } from '@moonshot-ai/app-core/api';
@@ -9,6 +9,11 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionsStore } from '../src/stores/sessions';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 function makeSession(id: string, updatedAt: string): AppSession {
   return { id, title: `Session ${id}`, createdAt: updatedAt, updatedAt, cwd: '/workspace' } as AppSession;

@@ -64,7 +64,10 @@ import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTok
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
-import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
+import {
+  AgentLifecycleService,
+  agentLifecycleTiming,
+} from '#/session/agentLifecycle/agentLifecycleService';
 import {
   cancelInteractionsForTurn,
   detachInteractionAgent,
@@ -505,6 +508,8 @@ describe('AgentLifecycleService', () => {
       onDidChange: Event.None,
       disabledTools: () => [],
       setDisabledTools: () => Promise.resolve(),
+      allowedTools: () => [],
+      setAllowedTools: () => Promise.resolve(),
     } as unknown as ISessionToolPolicy);
     ix.stub(ISessionToolPolicyGate, {
       _serviceBrand: undefined,
@@ -874,12 +879,21 @@ describe('AgentLifecycleService', () => {
     const disposed: string[] = [];
     disposables.add(svc.onDidClose((agent) => disposed.push(agent.agentId)));
     loopSettled.mockImplementation(() => new Promise<LoopRunResult | undefined>(() => {}));
-    const removal = svc.remove(main);
+    const previousTimeout = agentLifecycleTiming.removePromptQuiesceTimeoutMs;
+    const previousPoll = agentLifecycleTiming.removePromptQuiescePollMs;
+    agentLifecycleTiming.removePromptQuiesceTimeoutMs = 20;
+    agentLifecycleTiming.removePromptQuiescePollMs = 1;
+    try {
+      const removal = svc.remove(main);
 
-    await waitForAssertion(() => {
-      expect(disposed).toEqual(['main']);
-    }, { timeout: 10_000 });
-    await removal;
+      await waitForAssertion(() => {
+        expect(disposed).toEqual(['main']);
+      }, { timeout: 10_000 });
+      await removal;
+    } finally {
+      agentLifecycleTiming.removePromptQuiesceTimeoutMs = previousTimeout;
+      agentLifecycleTiming.removePromptQuiescePollMs = previousPoll;
+    }
   });
 
   it('remove cancels queued turns before waiting for the active turn to settle', async () => {

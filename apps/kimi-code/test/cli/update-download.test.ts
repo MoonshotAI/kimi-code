@@ -18,6 +18,13 @@ async function advanceAsync(clock: FakeClock, byMs: number): Promise<void> {
   await settle();
 }
 
+async function advanceUntil(clock: FakeClock, byMs: number, maxPolls: number, reached: () => boolean): Promise<void> {
+  for (let poll = 0; poll < maxPolls; poll += 1) {
+    await advanceAsync(clock, byMs);
+    if (reached()) break;
+  }
+}
+
 const mocks = (() => ({
   detectNativeInstall: mock((): NativeInstallDetection => ({
     native: true,
@@ -229,7 +236,12 @@ describe('runUpdateDownloadCommand', () => {
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await expect(runUpdateDownloadCommand('0.7.0', true)).resolves.toBe(0);
+    const clock = createFakeClock();
+    const pending = runUpdateDownloadCommand('0.7.0', true, 'upgrade', 'stable', { clock });
+    // The failed promotion costs one 2 s poll; drive it on the injected clock
+    // so the wait never becomes a real sleep.
+    await advanceUntil(clock, 2_000, 8, () => mocks.promoteStagedUpdateToManual.mock.calls.length >= 2);
+    await expect(pending).resolves.toBe(0);
     expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
     expect(mocks.promoteStagedUpdateToManual).toHaveBeenCalledTimes(2);
   });
@@ -247,7 +259,12 @@ describe('runUpdateDownloadCommand', () => {
     // publishes); second poll: the repaired generation verifies.
     mocks.hashFileSha256.mockResolvedValueOnce('corrupt').mockResolvedValue(STAGED_HASH);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await expect(runUpdateDownloadCommand('0.7.0')).resolves.toBe(0);
+    const clock = createFakeClock();
+    const pending = runUpdateDownloadCommand('0.7.0', false, 'upgrade', 'stable', { clock });
+    // The corrupt first poll costs one 2 s poll; drive it on the injected clock
+    // so the wait never becomes a real sleep.
+    await advanceUntil(clock, 2_000, 8, () => mocks.hashFileSha256.mock.calls.length >= 2);
+    await expect(pending).resolves.toBe(0);
     expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
     expect(mocks.hashFileSha256).toHaveBeenCalledTimes(2);
   });
@@ -309,10 +326,7 @@ describe('runUpdateDownloadCommand', () => {
     expect(mocks.readStagedNativeUpdate.mock.calls.length).toBeGreaterThan(4);
     expect(mocks.hashFileSha256).toHaveBeenCalledTimes(1);
     // The rest of the bounded wait still costs no further hashing.
-    for (let window = 0; window < 120; window += 1) {
-      await advanceAsync(clock, 4 * 60 * 1000);
-      if (mocks.readStagedNativeUpdate.mock.calls.length > 200) break;
-    }
+    await advanceUntil(clock, 4 * 60 * 1000, 120, () => mocks.readStagedNativeUpdate.mock.calls.length > 200);
     await expect(pending).resolves.toBe(1);
     expect(mocks.hashFileSha256).toHaveBeenCalledTimes(1);
     expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('already downloading'));

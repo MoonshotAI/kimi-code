@@ -2,7 +2,7 @@ import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens } f
 
 import { renderLatex } from "../latex.ts";
 import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
-import { hasUnsafeTerminalChars } from "../terminal-sanitize.ts";
+import { hasUnsafeTerminalChars, sanitizeTerminalPayload, sanitizeTerminalText } from "../terminal-sanitize.ts";
 import type { Component } from "../tui.ts";
 import { applyBackgroundToLine, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
 
@@ -558,10 +558,10 @@ export class Markdown implements Component {
 	 */
 	private applyDefaultStyle(text: string): string {
 		if (!this.defaultTextStyle) {
-			return text;
+			return sanitizeTerminalText(text);
 		}
 
-		let styled = text;
+		let styled = sanitizeTerminalText(text);
 
 		// Apply foreground color (NOT background - that's applied at padding stage)
 		if (this.defaultTextStyle.color) {
@@ -712,15 +712,16 @@ export class Markdown implements Component {
 
 			case "code": {
 				const indent = this.theme.codeBlockIndent ?? "  ";
-				lines.push(this.theme.codeBlockBorder(`\`\`\`${token.lang || ""}`));
+				lines.push(this.theme.codeBlockBorder(`\`\`\`${sanitizeTerminalText(token.lang || "")}`));
+				const codeText = sanitizeTerminalText(token.text);
 				if (this.theme.highlightCode) {
-					const highlightedLines = this.theme.highlightCode(token.text, token.lang);
+					const highlightedLines = this.theme.highlightCode(codeText, token.lang);
 					for (const hlLine of highlightedLines) {
 						lines.push(`${indent}${hlLine}`);
 					}
 				} else {
 					// Split code by newlines and style each line
-					const codeLines = token.text.split("\n");
+					const codeLines = codeText.split("\n");
 					for (const codeLine of codeLines) {
 						lines.push(`${indent}${this.theme.codeBlock(codeLine)}`);
 					}
@@ -817,7 +818,7 @@ export class Markdown implements Component {
 			default:
 				// Handle any other token types as plain text
 				if ("text" in token && typeof token.text === "string") {
-					lines.push(token.text);
+					lines.push(sanitizeTerminalText(token.text));
 				}
 		}
 
@@ -829,7 +830,7 @@ export class Markdown implements Component {
 		const resolvedStyleContext = styleContext ?? this.getDefaultInlineStyleContext();
 		const { applyText, stylePrefix } = resolvedStyleContext;
 		const applyTextWithNewlines = (text: string): string => {
-			const segments: string[] = text.split("\n");
+			const segments: string[] = sanitizeTerminalText(text).split("\n");
 			return segments.map((segment: string) => applyText(segment)).join("\n");
 		};
 
@@ -876,7 +877,7 @@ export class Markdown implements Component {
 				}
 
 				case "codespan":
-					result += this.theme.code(token.text) + stylePrefix;
+					result += this.theme.code(sanitizeTerminalText(token.text)) + stylePrefix;
 					break;
 
 				case "link": {
@@ -899,7 +900,7 @@ export class Markdown implements Component {
 						if (token.text === token.href || token.text === hrefForComparison) {
 							result += styledLink + stylePrefix;
 						} else {
-							result += styledLink + this.theme.linkUrl(` (${token.href})`) + stylePrefix;
+							result += styledLink + this.theme.linkUrl(` (${sanitizeTerminalPayload(token.href)})`) + stylePrefix;
 						}
 					}
 					break;
@@ -1055,7 +1056,7 @@ export class Markdown implements Component {
 		const availableForCells = availableWidth - borderOverhead;
 		if (availableForCells < numCols) {
 			// Too narrow to render a stable table. Fall back to raw markdown.
-			const fallbackLines = token.raw ? wrapTextWithAnsi(token.raw, availableWidth) : [];
+			const fallbackLines = token.raw ? wrapTextWithAnsi(sanitizeTerminalText(token.raw), availableWidth) : [];
 			if (nextTokenType && nextTokenType !== "space") {
 				fallbackLines.push("");
 			}

@@ -3,10 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
 
-import { buildHookSpawnOptions, runHook } from '#/features/externalHooks/internal/runHook';
+import { runHook } from '#/features/externalHooks/internal/runHook';
 import { renderUserPromptHookResult } from '#/features/externalHooks/internal/userPrompt';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import type {
+  HostProcessOptions,
+  IHostProcess,
+  IHostProcessService,
+} from '#/os/interface/hostProcess';
 
 const hostProcess = new HostProcessService();
 
@@ -14,6 +20,51 @@ const MAX_HOOK_OUTPUT_CHARS = 64 * 1024;
 const TRUNCATED_MARKER = '\n[hook output truncated]';
 const HOOK_BIN = process.execPath;
 const quotedPath = (value: string): string => (/\s/.test(value) ? `"${value}"` : value);
+
+interface SpawnCall {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly options: HostProcessOptions | undefined;
+}
+
+function stubProcess(wait: () => Promise<number>): IHostProcess {
+  const stdout = new Readable({ read() {} });
+  const stderr = new Readable({ read() {} });
+  queueMicrotask(() => {
+    stdout.push(null);
+    stderr.push(null);
+  });
+  return {
+    _serviceBrand: undefined,
+    pid: 4321,
+    exitCode: null,
+    stdin: new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    }),
+    stdout,
+    stderr,
+    wait,
+    kill: () => Promise.resolve(),
+    dispose: () => {},
+  };
+}
+
+function stubHostProcess(wait: () => Promise<number> = () => Promise.resolve(0)): {
+  readonly service: IHostProcessService;
+  readonly calls: SpawnCall[];
+} {
+  const calls: SpawnCall[] = [];
+  const service = {
+    _serviceBrand: undefined,
+    spawn: async (command: string, args: readonly string[] = [], options?: HostProcessOptions) => {
+      calls.push({ command, args, options });
+      return stubProcess(wait);
+    },
+  } as unknown as IHostProcessService;
+  return { service, calls };
+}
 
 function nodeCommand(source: string): string {
   const file = join(tmpdir(), `kimi-hook-${randomUUID()}.mjs`);
@@ -251,20 +302,66 @@ describe('runHook bounded output accumulation', () => {
   });
 });
 
-describe('buildHookSpawnOptions (Windows console-window regression)', () => {
-  it('sets windowsHide:true so hooks do not flash a console on Windows', () => {
-    expect(buildHookSpawnOptions({}).windowsHide).toBe(true);
+describe('runHook spawn options (Windows console-window regression)', () => {
+  it('spawns through the shell with a hidden window and forwards cwd and env', async () => {
+    const { service, calls } = stubHostProcess();
+
+    const result = await runHook(service, 'echo hi', {}, {
+      timeout: 5,
+      cwd: '/repo',
+      env: { FOO: 'bar' },
+    });
+
+    expect(result.action).toBe('allow');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.command).toBe('echo hi');
+    expect(calls[0]?.args).toEqual([]);
+    expect(calls[0]?.options).toEqual({
+      shell: true,
+      cwd: '/repo',
+      env: { FOO: 'bar' },
+      windowsHide: true,
+    });
+  });
+});
+
+describe('runHook fail-closed paths', () => {
+  it('blocks when the hook process cannot be spawned and the trigger fails closed', async () => {
+    const result = await runHook(
+      hostProcess,
+      nodeCommand('process.exit(0);'),
+      { tool_name: 'Bash' },
+      {
+        timeout: 5,
+        cwd: join(tmpdir(), `kimi-hook-missing-${randomUUID()}`),
+        failClosed: true,
+      },
+    );
+
+    expect(result.action).toBe('block');
+    expect(result.errored).toBe(true);
+    expect(result.reason).toContain('failed to run');
   });
 
-  it('runs through the shell with stdio piped', () => {
-    const options = buildHookSpawnOptions({});
-    expect(options.shell).toBe(true);
-    expect(options.stdio).toBe('pipe');
+  it('still allows when the hook process cannot be spawned and the trigger fails open', async () => {
+    const result = await runHook(
+      hostProcess,
+      nodeCommand('process.exit(0);'),
+      { tool_name: 'Bash' },
+      { timeout: 5, cwd: join(tmpdir(), `kimi-hook-missing-${randomUUID()}`) },
+    );
+
+    expect(result.action).toBe('allow');
+    expect(result.errored).toBe(true);
   });
 
-  it('merges hook env onto process.env and forwards cwd', () => {
-    const options = buildHookSpawnOptions({ cwd: '/repo', env: { FOO: 'bar' } });
-    expect(options.cwd).toBe('/repo');
-    expect(options.env).toMatchObject({ FOO: 'bar' });
+  it('blocks when waiting for the hook process rejects and the trigger fails closed', async () => {
+    const { service } = stubHostProcess(() => Promise.reject(new Error('wait failed')));
+
+    const result = await runHook(service, 'echo hi', {}, { timeout: 5, failClosed: true });
+
+    expect(result.action).toBe('block');
+    expect(result.errored).toBe(true);
+    expect(result.error).toContain('wait failed');
   });
 });

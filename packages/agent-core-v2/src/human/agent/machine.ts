@@ -36,7 +36,7 @@ import type {
   TurnOutput,
   UserEntry,
 } from './turn';
-import { createWaitForTasks, type ToolActorRef } from './wait-for';
+import { createWaitForTasks, type ToolActorRef, type WaitForTimers } from './wait-for';
 
 export interface AgentInput {
   request: LlmRequestConfig;
@@ -292,6 +292,7 @@ function mirrorPatch(
 export interface CreateAgentMachineOptions {
   abortTimeoutMs?: number;
   maxStepsPerTurn?: number;
+  waitForTimers?: WaitForTimers;
 }
 
 export function dispatchTools(tools: readonly ToolDefinition[]): ToolExecutor {
@@ -316,7 +317,11 @@ export function dispatchTools(tools: readonly ToolDefinition[]): ToolExecutor {
   };
 }
 
-export function createAgentMachine({ abortTimeoutMs, maxStepsPerTurn }: CreateAgentMachineOptions) {
+export function createAgentMachine({
+  abortTimeoutMs,
+  maxStepsPerTurn,
+  waitForTimers,
+}: CreateAgentMachineOptions) {
   return setup({
     types: {
       input: {} as AgentInput,
@@ -424,7 +429,7 @@ export function createAgentMachine({ abortTimeoutMs, maxStepsPerTurn }: CreateAg
         if (event.type !== 'turn.spawn_tools') {
           return {};
         }
-        const waitForTasks = createWaitForTasks(self);
+        const waitForTasks = createWaitForTasks(self, waitForTimers);
         const turnTools = { ...context.turnTools };
         for (const toolCall of event.toolCalls) {
           const scope = withAbort(context.scope.signal);

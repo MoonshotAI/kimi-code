@@ -4,6 +4,7 @@ import {
   FOLD_CARRYOVER_WIRE_TYPES,
   FOLD_RELEVANT_WIRE_TYPES,
   foldWireRecords,
+  foldWireRecordsSalvaging,
   isRealUserInput,
   selectFoldableWireRecords,
   type AgentReplayRecord as V2AgentReplayRecord,
@@ -366,7 +367,7 @@ class WireReplayScan {
     const matchingRecords = [...matchingByStart.entries()]
       .toSorted((a, b) => a[0] - b[0])
       .map((entry) => entry[1]);
-    const folded = foldWireRecords(records, matchingRecords);
+    const folded = foldWireRecordsSalvaging(records, matchingRecords);
     if (!boundaryFound || windowStart <= 0) {
       return {
         replay: limitAgentReplayByTurns(folded.replay.map(mapReplayRecord), this.turnLimit),

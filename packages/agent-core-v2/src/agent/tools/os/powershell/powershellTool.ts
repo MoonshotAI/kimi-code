@@ -2,7 +2,7 @@ import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
 import { renderPrompt } from '#/_base/utils/render-prompt';
-import { acquireOrWhenReady, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -127,6 +127,7 @@ export class PowerShellTool implements IPowerShellTool {
   }
 
   resolveExecution(args: PowerShellInput): ToolExecution {
+    const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
     return {
       description: args.run_in_background
@@ -135,14 +136,31 @@ export class PowerShellTool implements IPowerShellTool {
       display: {
         kind: 'command',
         command: args.command,
-        cwd: args.cwd ?? this.ctx.cwd,
+        cwd: this.executionCwd(args),
         description: args.description,
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
       execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId }) =>
-        this.execution(args, signal, toolCallId, onUpdate, onForegroundTaskStart),
+        this.execution(args, signal, toolCallId, onUpdate, onForegroundTaskStart, expectedGeneration),
     };
+  }
+
+  private reviewedGeneration(): string | undefined {
+    try {
+      return pinnedGeneration(this.environment.inspect());
+    } catch {
+      return undefined;
+    }
+  }
+
+  private executionCwd(args: PowerShellInput): string {
+    try {
+      const view = new EnvironmentWorkspaceView(this.environment.inspect(), this.workspaceCtx);
+      return view.resolve(args.cwd ?? view.workDir);
+    } catch {
+      return args.cwd ?? this.ctx.cwd;
+    }
   }
 
   private resolveExecutableDeps(): PowerShellResolveDeps {
@@ -187,6 +205,7 @@ export class PowerShellTool implements IPowerShellTool {
     toolCallId: string,
     onUpdate?: (update: ToolUpdate) => void,
     onForegroundTaskStart?: (taskId: string) => void,
+    expectedGeneration?: string,
   ): Promise<ExecutableToolResult> {
     const validationError = this.results.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
@@ -194,6 +213,10 @@ export class PowerShellTool implements IPowerShellTool {
     const startsInBackground = args.run_in_background === true;
     const foregroundTimeoutMs = normalizeTimeoutMs(args.timeout, false);
     const lease = await acquireOrWhenReady(this.environment, ['process']);
+    if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+      lease.dispose();
+      return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+    }
     const view = new EnvironmentWorkspaceView(lease.environment, this.workspaceCtx);
     const effectiveCwd = view.resolve(args.cwd ?? view.workDir);
     const description = startsInBackground

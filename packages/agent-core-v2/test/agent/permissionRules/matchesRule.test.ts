@@ -156,6 +156,7 @@ describe('permissionRules/matchPermissionRule', () => {
           matchesPathRuleSubject(ruleArgs, '/repo/Secrets.env', {
             cwd: '/repo',
             pathClass: 'posix',
+            caseInsensitivePaths: true,
           }),
       }),
     ).toBe(true);
@@ -163,6 +164,37 @@ describe('permissionRules/matchPermissionRule', () => {
       matches(rule('Edit(/repo/Sub/**)'), 'Edit', {
         matchesRule: (ruleArgs) =>
           matchesPathRuleSubject(ruleArgs, '/repo/sub/a.ts', {
+            cwd: '/repo',
+            pathClass: 'posix',
+            caseInsensitivePaths: true,
+          }),
+      }),
+    ).toBe(true);
+  });
+
+  it('matches path rule subjects case-sensitively on posix by default', () => {
+    expect(
+      matches(rule('Edit(/repo/secrets.env)'), 'Edit', {
+        matchesRule: (ruleArgs) =>
+          matchesPathRuleSubject(ruleArgs, '/repo/Secrets.env', {
+            cwd: '/repo',
+            pathClass: 'posix',
+          }),
+      }),
+    ).toBe(false);
+    expect(
+      matches(rule('Edit(/repo/Sub/**)'), 'Edit', {
+        matchesRule: (ruleArgs) =>
+          matchesPathRuleSubject(ruleArgs, '/repo/sub/a.ts', {
+            cwd: '/repo',
+            pathClass: 'posix',
+          }),
+      }),
+    ).toBe(false);
+    expect(
+      matches(rule('Edit(/repo/secrets.env)'), 'Edit', {
+        matchesRule: (ruleArgs) =>
+          matchesPathRuleSubject(ruleArgs, '/repo/secrets.env', {
             cwd: '/repo',
             pathClass: 'posix',
           }),

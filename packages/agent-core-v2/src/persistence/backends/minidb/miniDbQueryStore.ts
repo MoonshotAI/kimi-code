@@ -26,6 +26,10 @@ const CHECKPOINT_COLLECTION = '__checkpoint__';
 const STORE_SUBDIR = 'query-store';
 const SHARD_COUNT = 16;
 const LOCK_ACQUIRE_TIMEOUT_MS = 1000;
+
+export const miniDbQueryStoreTiming = {
+  lockAcquireTimeoutMs: LOCK_ACQUIRE_TIMEOUT_MS,
+};
 const DROP_BATCH_SIZE = 500;
 const TRANSIENT_ESCALATION_LIMIT = 5;
 
@@ -89,7 +93,7 @@ export class MiniDbQueryStore extends Disposable implements IQueryStore {
       valueCodec: 'json',
       valueMode: 'memory',
       fsyncPolicy: 'everysec',
-      lockAcquireTimeoutMs: LOCK_ACQUIRE_TIMEOUT_MS,
+      lockAcquireTimeoutMs: miniDbQueryStoreTiming.lockAcquireTimeoutMs,
     });
   }
 
@@ -108,7 +112,7 @@ export class MiniDbQueryStore extends Disposable implements IQueryStore {
       }
       const outcome = await wipeCluster({
         dir: this.dir,
-        lockAcquireTimeoutMs: LOCK_ACQUIRE_TIMEOUT_MS,
+        lockAcquireTimeoutMs: miniDbQueryStoreTiming.lockAcquireTimeoutMs,
       });
       if (outcome === 'locked') throw cause;
       this.storeEpochCounter += 1;

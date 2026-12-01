@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { copyFile, mkdir, readdir, rename, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { sourceUserHistoryDir, targetUserHistoryDir } from '../paths.js';
@@ -65,8 +65,13 @@ export async function migrateUserHistoryStep(
       // Copy atomically: a crash mid-copy leaves only the temp file, never a
       // truncated final file that the next run would skip as complete.
       const tmpPath = `${tgtPath}.${process.pid}.tmp`;
-      await copyFile(srcPath, tmpPath);
-      await rename(tmpPath, tgtPath);
+      try {
+        await copyFile(srcPath, tmpPath);
+        await rename(tmpPath, tgtPath);
+      } catch (error) {
+        await rm(tmpPath, { force: true }).catch(() => {});
+        throw error;
+      }
     } catch (error) {
       failures.push({
         sourcePath: srcPath,

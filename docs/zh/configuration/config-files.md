@@ -656,6 +656,116 @@ mode = "read-only"
 | --- | --- | --- | --- |
 | `micro_compaction` | `boolean` | `false` | 提示词缓存未命中后，把出站请求里较旧的大型工具结果替换为标记，让重建的前缀保持较小 |
 | `operation_log` | `boolean` | `false` | 在本地 Git 仓库中记录前台工具操作，启用 `/operation` 以及 `/undo` 的仓库恢复；详见 [Operation Log](../reference/slash-commands.md#operation-log实验性) |
+| `superagent` | `boolean` | `false` | 在 `kimi web` 中运行实验性 [SuperAgent 模式](../guides/superagent.md)；只有服务启动时该开关已开启，运行时、对应路由与 `/superagent` 命令才存在 |
+
+## `superagent`
+
+`superagent` 配置实验性 [SuperAgent 模式](../guides/superagent.md)。该段在运行时启动时读取，修改后需要重启服务；只有同时设置 `[experimental] superagent = true`（或 `KIMI_CODE_EXPERIMENTAL_SUPERAGENT=1`）时才生效。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `workspace_id` | `string` | — | 运行时绑定的工作区。未设置时使用包含服务工作目录的项目，没有记录时就从该目录建出隐式项目；启动时不会回落到其他已注册项目 |
+| `accept_mode` | `string` | `observe` | `off` 不接任何 inferred 候选，但显式请求（allowlist 中的发送者点名 Agent、显式配置的 admission 单元格，或 allowlist 中的发送者继续已参与的线程）仍会通过；`observe` 只记录 would-accept 候选、不建单；`auto` 允许 inferred 候选在命中规则时建单 |
+| `max_workers` | `integer` | `3` | 同时运行的 worker 会话上限；人的消息可以额外占一个槽位 |
+| `poll_interval_ms` | `integer` | `30000` | 事件源轮询间隔，最小 `50` |
+| `drain_interval_ms` | `integer` | `1000` | Effect 排空间隔，最小 `20` |
+| `source_stale_ms` | `integer` | `poll_interval_ms` × 3 | 事件源超过该窗口未轮询就报告为不健康，最小 `1` |
+| `worker_inactive_ms` | `integer` | `900000` | 运行中的 worker 超过该时长没有任何产出就生成待决问题（`15` 分钟），最小 `1` |
+| `attention_ttl_ms` | `integer` | `86400000` | 待决问题的可回答时长，超时后过期（`24` 小时），最小 `1` |
+| `inbox_dir` | `string` | 状态目录 | 本地 inbox 事件源读取 JSON 触发文件的目录 |
+| `allowed` | `string[]` | `[]` | 允许发起工作的 actor id，作用于所有事件源。列表为空只是移除了 allowlist：显式配置的 admission 单元格仍可发起，且在 `accept_mode` 不是 `off` 时，列出的 bot 或已参与线程中非直接定向的 follow-up 也可发起 |
+| `rules` | `table[]` | 内置的 `copy` 与 `bug-report` | 模型研判逐条判断的主动规则；见 [`superagent.rules`](#superagent-rules) |
+
+状态目录为 `<KIMI_CODE_HOME>/superagent/<workspace-id>/`。
+
+### `superagent.rules`
+
+`[[superagent.rules]]` 添加一条主动规则。研判会连同候选一起收到所有启用的规则，对每条规则恰好判断一次，并报告命中的规则。在 `auto` 模式下，命中规则且方向与意图证据明确时，inferred 候选会变成工单。
+
+未配置 `rules` 时使用内置的两条规则：`copy`（明确的文案、错别字、标点或既有翻译修正）与 `bug-report`（可复现的缺陷报告：复现、定位原因并给出修复或精确诊断）。一旦配置了 `[[superagent.rules]]`，它会**整体替换**内置规则；写 `rules = []` 则一条规则都没有，此时不会命中任何规则，`auto` 本身不会接受 inferred 候选。默认 `accept_mode` 是 `observe`，内置规则只会产生 would-accept 记录。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `string` | — | 规则 id：由 `a-z`、`0-9`、`-`、`_` 组成的小写 slug，最长 64 个字符；id 必须唯一 |
+| `name` | `string` | — | 显示名称，最长 80 个字符 |
+| `enabled` | `boolean` | `true` | 研判是否必须判断这条规则。禁用的规则仍会保存，之后可通过策略 API 或 TUI 重新启用 |
+| `instruction` | `string` | — | 规则要求研判关注什么，最长 2000 个字符 |
+
+```toml
+[superagent]
+accept_mode = "observe"
+
+[[superagent.rules]]
+id = "triage"
+name = "Triage new issues"
+instruction = "Label and route new issue reports without changing code"
+```
+
+先在 `observe` 模式下检查 would-accept 列表，再把 `accept_mode` 切换为 `auto`。`PATCH /policy` 会替换这里定义的规则，直到 `POST /policy:reset` 按配置文件重建策略。参见 [SuperAgent 模式](../guides/superagent.md#规则与先观察后自动的流程)。
+
+### `superagent.github`
+
+添加 GitHub 事件源。省略该表时只运行本地 inbox。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `repo` | `string` | — | `owner/name` 形式的仓库；只有设置后该事件源才存在 |
+| `token_env` | `string` | — | 保存 token 的环境变量名。token 在轮询时读取，不会写入工单、prompt 或日志 |
+| `base_url` | `string` | `https://api.github.com` | GitHub Enterprise Server 的 REST 基地址 |
+| `me` | `string` | — | Agent 自己的登录名，用于过滤自己发出的消息 |
+| `mention` | `string` | — | address Agent 的 handle，例如 `@kimi-agent` |
+| `bots` | `string[]` | — | 其消息可以成为 inferred 候选的机器人登录名 |
+| `allowed` | `string[]` | 继承 `superagent.allowed` | 允许在该事件源发起工作的 GitHub 登录名 |
+| `comments` | `boolean` | `true` | 轮询 Issue 评论，以及已跟踪 Pull Request 的 review 评论与 review |
+| `comments_on` | `string` | `thread` | 读取哪些评论：`mention`、`thread` 或 `all` |
+| `issues` | `boolean` | `true` | 轮询新 Issue |
+| `pull_requests` | `boolean` | `true` | 轮询新 Pull Request，并跟踪 Pull Request 线程的状态与 head commit 的 check run |
+| `per_page` | `integer` | `50` | 每页数量，最大 `100` |
+| `backfill` | `boolean` | `false` | 从头读取历史，而不是从第一次轮询开始 |
+| `timeout_ms` | `integer` | `30000` | 该事件源每次 GitHub API 请求的 HTTP 超时，单位毫秒；必须为正整数 |
+
+### `superagent.feishu`
+
+添加飞书（Lark）事件源。它由 webhook 驱动，运行时不轮询飞书；省略该表则不启用。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `app_id` | `string` | — | 飞书应用 id；只有设置后该事件源才存在 |
+| `app_secret_env` | `string` | — | 保存应用密钥的环境变量名 |
+| `verification_token_env` | `string` | — | 保存校验 token 的环境变量名；webhook 只在 token 匹配时返回 challenge 并接收事件 |
+| `encrypt_key_env` | `string` | — | 保存 Encrypt Key 的环境变量名，用于启用请求签名与正文解密。飞书会对每个回调签名，并在设置 Encrypt Key 后用 AES-256-CBC 加密事件正文，路由负责解密 |
+| `mention` | `string` | — | 把群消息标记为 address 的机器人显示名或 id；未设置时任何 @ 都算 |
+| `allowed_chats` | `string[]` | — | 事件可以进入 Gate 的会话 id（`oc_...`）；其他会话的消息会被丢弃 |
+| `allowed_users` | `string[]` | 继承 `superagent.allowed` | 允许发起工作的发送者 open id（`ou_...`）；其他发送者会被丢弃 |
+| `base_url` | `string` | `https://open.feishu.cn` | 开放平台基地址，例如 `https://open.larksuite.com` |
+| `timeout_ms` | `integer` | `30000` | 获取 tenant token 与发送回复的 HTTP 超时 |
+| `timestamp_tolerance_ms` | `integer` | `300000` | `X-Lark-Request-Timestamp` 签名头与服务器时钟之间允许的最大偏差，单位毫秒 |
+
+每个字段也可以来自环境变量：`KIMI_SUPERAGENT_FEISHU_APP_ID` 以及对应的 `*_ENV` 变量名。密钥不再从配置文件读取：应用密钥来自 `app_secret_env` 指定的变量或 `FEISHU_APP_SECRET`；webhook 的校验 token 来自 `verification_token_env` 或 `FEISHU_VERIFICATION_TOKEN`，Encrypt Key 来自 `encrypt_key_env` 或 `FEISHU_ENCRYPT_KEY`。它们只在运行时注入事件源，不会写入状态目录或工单。
+
+配置 Encrypt Key 后，webhook 还会校验 `X-Lark-Request-Timestamp`：时间戳（秒）与服务器时钟相差超过容差窗口的回调会以 `40001` 拒绝。窗口默认五分钟；`timestamp_tolerance_ms` 用于设置它，`FEISHU_TIMESTAMP_TOLERANCE_MS` 可以按毫秒覆盖该值。未配置 Encrypt Key 时 webhook 只校验静态的 verification token，并在第一次接受事件时打印一条一次性警告；只要回调地址可能被你不掌控的来源访问，就应配置 Encrypt Key。
+
+```toml
+[experimental]
+superagent = true
+
+[superagent]
+accept_mode = "observe"
+max_workers = 3
+allowed = ["alice"]
+
+[superagent.github]
+repo = "owner/name"
+token_env = "SUPERAGENT_GITHUB_TOKEN"
+mention = "@kimi-agent"
+
+[superagent.feishu]
+app_id = "cli_xxxxxxxxxxxx"
+app_secret_env = "FEISHU_APP_SECRET"
+verification_token_env = "FEISHU_VERIFICATION_TOKEN"
+mention = "@kimi-agent"
+allowed_users = ["ou_xxxxxxxxxxxxxxxx"]
+```
 
 ## `operationLog`
 

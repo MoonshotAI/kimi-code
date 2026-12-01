@@ -173,7 +173,7 @@ kimi -S "$SID" -p "Run the unit tests and fix any failures"
 
 ## Subcommands
 
-`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `doctor` (validate configuration files), `export` (export a session), `fork` (fork a session), `session` (list sessions non-interactively), `migrate` (migrate legacy data), `upgrade` (check for updates), `provider` (manage providers), `vis` (open the session visualizer), and `install-desktop` (open the desktop app page).
+`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `superagent` (run and inspect the SuperAgent host without the TUI), `doctor` (validate configuration files), `export` (export a session), `fork` (fork a session), `session` (list sessions non-interactively), `migrate` (migrate legacy data), `upgrade` (check for updates), `provider` (manage providers), `vis` (open the session visualizer), and `install-desktop` (open the desktop app page).
 
 ### `kimi login`
 
@@ -248,6 +248,35 @@ Deprecated — only stops a server started by a version before 0.28.0. Those ver
 #### `kimi web rotate-token`
 
 Generate a new persistent bearer token (written to `~/.kimi-code/server.token`); the previous token stops working immediately. The token is shared by the whole home directory, so every running instance picks the new one up on its next auth check — no restart needed.
+
+### `kimi superagent`
+
+Run and inspect the SuperAgent host (see [SuperAgent mode](../guides/superagent.md)) without keeping the TUI open. The command drives the same local server as `kimi web`: there is no second service, and every action uses `/api/v1/superagent` on the live instance registered under `~/.kimi-code/server/instances/`, authenticated with the token from `~/.kimi-code/server.token`.
+
+```sh
+kimi superagent start              # run the server in the foreground with the experiment on
+kimi superagent start --daemon     # run the same server detached and wait until it is up
+kimi superagent start --daemon --port 59000
+kimi superagent status             # runtime state, workspace, ticket counts, health
+kimi superagent stop               # pause dispatch and new evaluations
+kimi superagent stop --server      # pause, then stop the daemon this command started
+kimi superagent logs               # tail the daemon log
+```
+
+If a live `kimi web` server is already running, `start` and `status` report its status instead of starting another server. `start` enables the experiment for the server it launches (`KIMI_CODE_EXPERIMENTAL_SUPERAGENT=1`), so no `config.toml` change is needed.
+
+| Command or option | Description |
+| --- | --- |
+| `kimi superagent start` | Run `kimi web` in the foreground for the current directory |
+| `--daemon` | Run the same foreground command detached; its server logs go to `<KIMI_CODE_HOME>/superagent/daemon.log` |
+| `--port <port>` | Preferred port; defaults to `58627`, and a busy port is retried with `+1` |
+| `kimi superagent status` | Print the `GET /api/v1/superagent/status` fields; exits `1` when no server is running |
+| `kimi superagent stop` | Pause dispatch and new evaluations (`POST /api/v1/superagent/pause`) |
+| `--server` | Also shut down the detached server, but only when this command started it (the pid file matches the live instance) |
+| `kimi superagent logs` | Print the last 50 lines of the daemon log |
+| `--lines <n>` | Change how many trailing log lines `logs` prints |
+
+`start --daemon` records the server pid in `<KIMI_CODE_HOME>/superagent/daemon.pid` and returns once `/api/v1/superagent/status` reports `started`. If that does not happen in time, it prints the tail of the daemon log and exits non-zero. `stop` never stops a server you started yourself with `kimi web`; only `stop --server` stops a server whose pid matches the recorded daemon.
 
 ### `kimi app`
 

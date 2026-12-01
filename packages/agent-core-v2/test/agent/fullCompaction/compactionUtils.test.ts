@@ -65,4 +65,22 @@ describe('snipLargeToolResults', () => {
       (big.content[0] as { text: string }).text,
     );
   });
+
+  it('keeps the non-text parts of a tool result when it snips the text part', () => {
+    const message = {
+      role: 'tool' as const,
+      content: [
+        { type: 'image' as const, url: 'file://shot.png' },
+        { type: 'text' as const, text: bigOutput(200) },
+      ],
+    };
+
+    const [result] = snipLargeToolResults([message], { minBytes: 10, headLines: 5, tailLines: 3 });
+
+    expect(result!.content).toHaveLength(2);
+    expect(result!.content[0]).toEqual({ type: 'image', url: 'file://shot.png' });
+    const text = result!.content[1] as { type: 'text'; text: string };
+    expect(text.text.startsWith(SNIPPED_TOOL_RESULT_MARKER)).toBe(true);
+    expect(text.text).toContain('192 lines omitted');
+  });
 });

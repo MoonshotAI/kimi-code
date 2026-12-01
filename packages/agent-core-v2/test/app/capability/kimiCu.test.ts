@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,24 @@ import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService'
 import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
 import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+
+const WINDOWS_SETUP_BODY = "Write-Host 'official setup'";
+
+function windowsSetupFetch(): FetchLike {
+  const bytes = new TextEncoder().encode(WINDOWS_SETUP_BODY);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  return ((url: string) => {
+    const payload = url.endsWith('.sha256')
+      ? new TextEncoder().encode(`${digest}  setup_windows.ps1\n`)
+      : bytes;
+    return Promise.resolve(
+      new Response(payload, {
+        status: 200,
+        headers: { 'content-length': String(payload.length) },
+      }),
+    );
+  }) as FetchLike;
+}
 
 function fakeProc(code: number, stdout = '', stderr = ''): IHostProcess {
   return {
@@ -583,15 +602,7 @@ describe('kimi-cu entry', () => {
         return Promise.resolve(fakeProc(1));
       },
     } as IHostProcessService;
-    const fetchImpl = (() => {
-      const bytes = new TextEncoder().encode("Write-Host 'official setup'");
-      return Promise.resolve(
-        new Response(bytes, {
-          status: 200,
-          headers: { 'content-length': String(bytes.length) },
-        }),
-      );
-    }) as FetchLike;
+    const fetchImpl = windowsSetupFetch();
     const entry = createKimiCuEntry(
       makeCtx({
         platform: 'win32',
@@ -673,6 +684,84 @@ describe('kimi-cu entry', () => {
     expect(calls.some((call) => call.includes('setup_windows.ps1'))).toBe(false);
   });
 
+  it('refuses to run the Windows setup script when its checksum file cannot be downloaded', async () => {
+    const plugins = fakePlugins([]);
+    const calls: string[] = [];
+    const hostProcess = {
+      _serviceBrand: undefined,
+      spawn: (command: string, args: readonly string[] = []) => {
+        calls.push(`${command} ${args.join(' ')}`);
+        if (args.some((arg) => arg.includes('$matched ='))) return Promise.resolve(fakeProc(0, '0'));
+        if (args.some((arg) => arg.includes('Get-FileHash'))) {
+          return Promise.resolve(fakeProc(0, 'PowerShell 5.1'));
+        }
+        return Promise.resolve(fakeProc(0));
+      },
+    } as IHostProcessService;
+    const fetchImpl = ((url: string) => {
+      if (url.endsWith('.sha256')) {
+        return Promise.reject(new Error('checksum host unreachable'));
+      }
+      const bytes = new TextEncoder().encode(WINDOWS_SETUP_BODY);
+      return Promise.resolve(
+        new Response(bytes, {
+          status: 200,
+          headers: { 'content-length': String(bytes.length) },
+        }),
+      );
+    }) as FetchLike;
+    const entry = createKimiCuEntry(
+      makeCtx({
+        platform: 'win32',
+        arch: 'x64',
+        plugins: plugins.service,
+        hostProcess,
+        fetchImpl,
+      }),
+    );
+
+    await expect(entry.install(() => {})).rejects.toThrow(/published SHA-256 checksum/);
+    expect(calls.some((call) => call.includes('setup_windows.ps1'))).toBe(false);
+  });
+
+  it('refuses to run the Windows setup script when the published checksum is malformed', async () => {
+    const plugins = fakePlugins([]);
+    const calls: string[] = [];
+    const hostProcess = {
+      _serviceBrand: undefined,
+      spawn: (command: string, args: readonly string[] = []) => {
+        calls.push(`${command} ${args.join(' ')}`);
+        if (args.some((arg) => arg.includes('$matched ='))) return Promise.resolve(fakeProc(0, '0'));
+        if (args.some((arg) => arg.includes('Get-FileHash'))) {
+          return Promise.resolve(fakeProc(0, 'PowerShell 5.1'));
+        }
+        return Promise.resolve(fakeProc(0));
+      },
+    } as IHostProcessService;
+    const fetchImpl = ((url: string) => {
+      const body = url.endsWith('.sha256') ? 'not-a-digest' : WINDOWS_SETUP_BODY;
+      const bytes = new TextEncoder().encode(body);
+      return Promise.resolve(
+        new Response(bytes, {
+          status: 200,
+          headers: { 'content-length': String(bytes.length) },
+        }),
+      );
+    }) as FetchLike;
+    const entry = createKimiCuEntry(
+      makeCtx({
+        platform: 'win32',
+        arch: 'x64',
+        plugins: plugins.service,
+        hostProcess,
+        fetchImpl,
+      }),
+    );
+
+    await expect(entry.install(() => {})).rejects.toThrow(/published SHA-256 checksum/);
+    expect(calls.some((call) => call.includes('setup_windows.ps1'))).toBe(false);
+  });
+
   it('uses trusted PowerShell 7 when system PowerShell cannot run the installer', async () => {
     const exe = await fakeWindowsExe();
     const plugins = fakePlugins([]);
@@ -712,12 +801,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as FetchLike,
+        fetchImpl: windowsSetupFetch(),
       }),
     );
 
@@ -766,12 +850,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as FetchLike,
+        fetchImpl: windowsSetupFetch(),
       }),
     );
 
@@ -917,12 +996,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as FetchLike,
+        fetchImpl: windowsSetupFetch(),
       }),
     );
 
@@ -975,12 +1049,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as FetchLike,
+        fetchImpl: windowsSetupFetch(),
       }),
     );
 
@@ -1423,6 +1492,7 @@ describe('kimi-cu entry', () => {
         plugins: plugins.service,
         hostProcess: host.service,
         detectProbeTimeoutMs: 5,
+        serviceStartSettleMs: 0,
       }),
     );
 
@@ -1540,6 +1610,8 @@ describe('kimi-cu entry', () => {
         hostProcess,
         fetchImpl,
         commandTimeoutMs: 5,
+        processStopSettleMs: 0,
+        serviceStartSettleMs: 0,
       }),
     );
 
@@ -1738,6 +1810,8 @@ describe('kimi-cu entry', () => {
         plugins: plugins.service,
         hostProcess: offendingHost,
         fetchImpl: macFetchImpl,
+        processStopSettleMs: 0,
+        serviceStartSettleMs: 0,
       }),
     );
 
@@ -1768,6 +1842,8 @@ describe('kimi-cu entry', () => {
         plugins: plugins.service,
         hostProcess,
         fetchImpl: macFetchImpl,
+        processStopSettleMs: 0,
+        serviceStartSettleMs: 0,
       }),
     );
 

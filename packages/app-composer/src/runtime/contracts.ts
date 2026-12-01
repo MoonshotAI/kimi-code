@@ -12,7 +12,7 @@ export interface ComposerEditorOptions {
   initialText: string;
   initialSnapshot?: ComposerDocumentSnapshot;
   onChange: (text: string) => void;
-  onSnapshotChange?: (snapshot: ComposerDocumentSnapshot) => void;
+  onSnapshotChange?: () => void;
   onBrowserReferenceOpen?: (refId: string, anchor: HTMLElement) => void;
   onBrowserReferencesChange?: () => void;
   handleKeyDown: (event: KeyboardEvent) => boolean;

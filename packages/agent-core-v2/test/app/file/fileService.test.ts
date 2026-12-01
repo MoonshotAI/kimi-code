@@ -275,4 +275,47 @@ describe('FileServiceImpl', () => {
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
   });
+
+  it('treats an unparsable expires_at as expired', async () => {
+    await backend.write('files', 'f_bad_expiry', Buffer.from('payload'));
+    await backend.write(
+      'file',
+      'index.json',
+      textEncoder.encode(
+        JSON.stringify({
+          version: 1,
+          files: [
+            {
+              id: 'f_bad_expiry',
+              name: 'bad.bin',
+              media_type: 'application/octet-stream',
+              size: 7,
+              created_at: new Date(0).toISOString(),
+              expires_at: 'not-a-date',
+            },
+          ],
+        }),
+      ),
+    );
+
+    await expect(store().get('f_bad_expiry')).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+    expect(await backend.list('files')).not.toContain('f_bad_expiry');
+  });
+
+  it('backs up a corrupted index, rebuilds it and removes the orphaned blobs', async () => {
+    await backend.write('files', 'f_orphan', Buffer.from('orphan'));
+    await backend.write('file', 'index.json', textEncoder.encode('{"version":1,"files":['));
+
+    await expect(store().get('f_orphan')).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+
+    expect(await backend.list('files')).toHaveLength(0);
+    const indexKeys = await backend.list('file');
+    expect(indexKeys.some((key) => key.startsWith('index.json.corrupt-'))).toBe(true);
+    const rebuilt = await backend.read('file', 'index.json');
+    expect(JSON.parse(new TextDecoder().decode(rebuilt))).toEqual({ version: 1, files: [] });
+  });
 });

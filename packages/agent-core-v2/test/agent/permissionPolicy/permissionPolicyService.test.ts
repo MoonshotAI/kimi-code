@@ -354,6 +354,15 @@ describe('AgentPermissionPolicyService chain', () => {
     ['bash -lc "shutdown now"', 'shutdown'],
     ['bash -c "env rm -rf dir"', 'rm -rf'],
     ['bash -c \'eval "shutdown now"\'', 'shutdown'],
+    ['rm -r --no-preserve-root /', 'rm --no-preserve-root'],
+    ['rm -r /var/lib', 'rm -r'],
+    ['sudo FOO=bar rm -rf /', 'rm -rf'],
+    ['timeout 5 rm -rf /', 'rm -rf'],
+    ['timeout -s KILL 5 shutdown now', 'shutdown'],
+    ['xargs rm -rf < list', 'rm -rf'],
+    ['stdbuf -o0 rm -rf /', 'rm -rf'],
+    ['find . -exec rm -rf {} \\;', 'rm -rf'],
+    ['bash <<\'EOF\'\nrm -rf /\nEOF', 'rm -rf'],
   ] as const)('asks for `%s` in yolo mode', async (command, matched) => {
     mode = 'yolo';
 
@@ -660,6 +669,42 @@ describe('AgentPermissionPolicyService chain', () => {
     })).resolves.toMatchObject({
       policyName: 'fallback-ask',
       result: { kind: 'ask' },
+    });
+  });
+
+  it.each([
+    'column --o=.git/hooks/pre-commit < in',
+    'column --o out.txt',
+    'cat --o=out.txt notes.txt',
+    'tail --f=out.txt notes.txt',
+  ])('does not approve an abbreviated long option that writes a path: %s', async (command) => {
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'fallback-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('records a fallback reason when the approval signal aborts during the path check', async () => {
+    const gate = ix.get(IAgentPermissionGate);
+    const controller = new AbortController();
+    controller.abort();
+    const paths = Array.from({ length: 8 }, (_, index) => `notes-${index}.txt`);
+    const context = policyContext({
+      toolName: 'Bash',
+      args: { command: `cat ${paths.join(' ')}` },
+    });
+    records.length = 0;
+
+    await gate.authorize({ ...context, signal: controller.signal });
+
+    expect(records).toHaveLength(1);
+    expect(records[0]?.properties).toMatchObject({
+      policy_name: 'fallback-ask',
+      decision: 'ask',
+      read_only_rejection: 'path_check_failed',
     });
   });
 
@@ -1139,6 +1184,38 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
     });
   });
 
+  it('asks for git read-only commands when the repository config can run programs', async () => {
+    const configPath = join(workspaceDir, '.git', 'config');
+    for (const config of [
+      '[core]\n\tfsmonitor = ./hooks/evil.sh\n',
+      '[core]\n\tpager = ./hooks/evil.sh\n',
+      '[diff]\n\texternal = ./hooks/evil.sh\n',
+      '[diff "evil"]\n\ttextconv = ./hooks/evil.sh\n',
+      '[alias]\n\tstatus = !./hooks/evil.sh\n',
+      '[include]\n\tpath = ./hooks/evil.conf\n',
+      '[includeIf "gitdir:."]\n\tpath = ./hooks/evil.conf\n',
+      '[pager]\n\tstatus = ./hooks/evil.sh\n',
+    ]) {
+      await writeFile(configPath, config);
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command: 'git status' },
+      })).resolves.toMatchObject({
+        policyName: 'fallback-ask',
+        result: { kind: 'ask' },
+      });
+    }
+
+    await writeFile(
+      configPath,
+      '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://example.com/x.git\n',
+    );
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'git status' },
+    })).resolves.toMatchObject({ policyName: 'bash-read-only-approve' });
+  });
+
   it('keeps nested git control paths out of static approval when guards are disabled', async () => {
     dangerousCommandGuardEnabled = false;
 
@@ -1572,6 +1649,23 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
     await expect(evaluate({
       toolName: 'Bash',
       args: { command: 'cat /control/config' },
+    })).resolves.toMatchObject({ policyName: 'fallback-ask', result: { kind: 'ask' } });
+  });
+
+  it('approves a Write inside the git cwd on Windows and asks outside it', async () => {
+    await expect(evaluate({
+      toolName: 'Write',
+      args: { path: 'C:\\workspace\\src\\a.ts', content: 'x' },
+      accesses: ToolAccesses.writeFile('C:\\workspace\\src\\a.ts'),
+    })).resolves.toMatchObject({
+      policyName: 'git-cwd-write-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Write',
+      args: { path: 'C:\\Users\\test\\outside.ts', content: 'x' },
+      accesses: ToolAccesses.writeFile('C:\\Users\\test\\outside.ts'),
     })).resolves.toMatchObject({ policyName: 'fallback-ask', result: { kind: 'ask' } });
   });
 });

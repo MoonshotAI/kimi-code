@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 2 keys · Session: 9 keys · Agent: 76 keys)
+// Index (App: 0 keys · Workspace: 2 keys · Session: 9 keys · Agent: 77 keys)
 //   App
 //   Workspace
 //     workspaceSkillCatalog.contributions  src/features/skill/project/projectSkillCatalogService.ts
@@ -93,6 +93,7 @@
 //     shellCommand.tasks                              src/agent/shellCommand/shellCommandService.ts
 //     spec                                            src/features/spec/specOps.ts
 //     spec.wasActive                                  src/features/spec/injection/specModeInjection.ts
+//     superagentMode                                  src/features/superAgent/mode/superAgentModeOps.ts
 //     swarm                                           src/features/swarm/swarmOps.ts
 //     task                                            src/agent/task/taskOps.ts
 //     task.activeTaskReminderPending                  src/agent/task/taskService.ts
@@ -908,6 +909,7 @@ export interface SessionStateSnapshot {
   // src/session/sessionToolPolicy/sessionToolPolicyService.ts
   'sessionToolPolicy.state': /* SessionToolPolicyState — packages/agent-core-v2/src/session/sessionToolPolicy/sessionToolPolicyService.ts */ {
     readonly disabledTools: readonly string[];
+    readonly allowedTools: readonly string[];
   };
   // src/session/workspaceContext/workspaceContextService.ts
   'workspaceContext.additionalDirs': string[];
@@ -1666,6 +1668,9 @@ export interface AgentStateSnapshot {
     readonly revisionCount?: Readonly<Record<string, number>>;
     readonly lastTransition?: 'cancel' | 'exit';
   };
+  // src/features/superAgent/mode/superAgentModeOps.ts
+  // replayable · durable — folds: SuperAgentModeEnter, SuperAgentModeExit
+  'superagentMode': boolean;
   // src/features/swarm/swarmOps.ts
   // replayable · durable — folds: SwarmModeEnter, SwarmModeExit
   'swarm': 'tool' | 'task' | 'manual' | null;

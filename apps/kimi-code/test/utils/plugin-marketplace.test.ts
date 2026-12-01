@@ -219,8 +219,9 @@ describe('loadPluginMarketplace', () => {
         id: 'superpowers',
         displayName: 'Superpowers',
         tier: 'curated',
-        source: 'https://github.com/obra/superpowers',
-        version: '6.0.3',
+        source: 'https://github.com/obra/superpowers/archive/refs/tags/v7.0.2.zip',
+        sha256sum: '545c2ed04b1d690c17dc9cec6c87dfb409f885c9e809f29b85fe886449ad1ff0',
+        version: '7.0.2',
       }),
     );
     expect(marketplace.plugins).toContainEqual(
@@ -230,6 +231,7 @@ describe('loadPluginMarketplace', () => {
         source: join(REPO_ROOT, 'plugins/official/kimi-datasource'),
       }),
     );
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('loads the default CDN marketplace with injectable fetch', async () => {
@@ -282,7 +284,7 @@ describe('loadPluginMarketplace', () => {
       expect(marketplace.plugins).toContainEqual(
         expect.objectContaining({
           id: 'superpowers',
-          source: 'https://github.com/obra/superpowers',
+          source: 'https://github.com/obra/superpowers/archive/refs/tags/v7.0.2.zip',
         }),
       );
     } finally {

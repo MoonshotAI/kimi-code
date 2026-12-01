@@ -40,6 +40,7 @@ import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegis
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
+  isDiscoveredAgentProfileSource,
   subagentAllowlistFor,
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
@@ -101,6 +102,7 @@ import { buildSubagentBackendDescriptions } from '#/session/subagent/backend/con
 import { BACKENDS_EXPERIMENTAL_UNAVAILABLE } from '#/session/subagent/backend/configSection';
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
+const MAX_LISTED_DISCOVERED_AGENT_TYPES = 40;
 const MCP_GLOB_MAGIC = /[*?[\]{}!@+()]/;
 
 function isToolNamePattern(name: string): boolean {
@@ -169,8 +171,9 @@ export class SubagentTool implements ISubagentTool {
         : catalogProfiles.filter((profile) => allowlist.includes(profile.name));
     const knownTools = this.availableToolReferences();
     const available = new Set(knownTools.map((ref) => ref.name));
+    const { listed, omitted } = this.boundedProfiles(profiles);
     const typeLines = buildProfileDescriptions(
-      profiles.map((profile) => ({
+      listed.map((profile) => ({
         ...profile,
         tools: profile.tools?.filter((name) => isToolNamePattern(name) || available.has(name)),
       })),
@@ -180,10 +183,35 @@ export class SubagentTool implements ISubagentTool {
     if (typeLines) {
       description += `\n\nAvailable agent types (pass via subagent_type):\n${typeLines}`;
     }
+    if (omitted > 0) {
+      description += `\n\n${String(omitted)} more agent types are available by exact name through subagent_type; they are not listed here to keep this description bounded.`;
+    }
     if (exposesSubagentBackends(this.flags)) {
       description += `\n\n${buildSubagentBackendDescriptions(this.backends.list())}`;
     }
     return description;
+  }
+
+  private boundedProfiles(profiles: readonly AgentProfile[]): {
+    readonly listed: readonly AgentProfile[];
+    readonly omitted: number;
+  } {
+    const listed: AgentProfile[] = [];
+    let discovered = 0;
+    let omitted = 0;
+    for (const profile of profiles) {
+      if (!isDiscoveredAgentProfileSource(this.catalog.inspect(profile.name)?.sourceId)) {
+        listed.push(profile);
+        continue;
+      }
+      discovered += 1;
+      if (discovered <= MAX_LISTED_DISCOVERED_AGENT_TYPES) {
+        listed.push(profile);
+      } else {
+        omitted += 1;
+      }
+    }
+    return { listed, omitted };
   }
 
   invalidateProfileDescriptions(): void {

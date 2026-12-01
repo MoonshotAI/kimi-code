@@ -35,6 +35,12 @@ function normalizeWarning(warning: AppWarning): AppNotice {
   return { ...warning, position: warning.position ?? 'bottom-right' };
 }
 
+const MAX_WARNINGS = 50;
+
+function withWarningLimit(list: AppNotice[]): AppNotice[] {
+  return list.length > MAX_WARNINGS ? list.slice(list.length - MAX_WARNINGS) : list;
+}
+
 export function warningDetail(labelKey: string, value: unknown): AppNoticeDetail | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   return { label: t(`warnings.details.${labelKey}`), value: formatDetailValue(value) };
@@ -157,11 +163,14 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   }
 
   function setWarnings(next: AppWarning[]): void {
-    warnings.value = next.map(normalizeWarning);
+    warnings.value = withWarningLimit(next.map(normalizeWarning));
   }
 
   function pushWarning(warning: AppWarning): void {
-    warnings.value = [...warnings.value, normalizeWarning(warning)];
+    const notice = normalizeWarning(warning);
+    const key = warningKey(notice);
+    if (warnings.value.some((existing) => warningKey(existing) === key)) return;
+    warnings.value = withWarningLimit([...warnings.value, notice]);
   }
 
   function dismissWarning(target: AppNotice): void {

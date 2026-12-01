@@ -155,7 +155,7 @@ describe('AgentTitlePromptSource', () => {
     ]);
   });
 
-  it('returns no title prompts when history contains only slash activations', async () => {
+  it('returns the slash label for a user-slash skill activation and nothing for a plugin command', async () => {
     liveMessages = [
       userMessage('skill', 'expanded skill instructions', {
         kind: 'skill_activation',
@@ -172,7 +172,7 @@ describe('AgentTitlePromptSource', () => {
       }),
     ];
 
-    await expect(ix.get(IAgentTitlePromptSource).firstUserPrompts(3)).resolves.toEqual([]);
+    await expect(ix.get(IAgentTitlePromptSource).firstUserPrompts(3)).resolves.toEqual(['/compact']);
   });
 
   it('counts a queued prompt already appended to the context only once', async () => {

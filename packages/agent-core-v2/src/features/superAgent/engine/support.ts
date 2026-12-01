@@ -262,6 +262,14 @@ export function isRetryableFailure(error: unknown): boolean {
   return !(error instanceof SourceSendError) || error.retryable;
 }
 
+export function isPermanentWorkerFailure(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { readonly permanent?: unknown }).permanent === true
+  );
+}
+
 export function retryAfterOf(error: unknown): number | undefined {
   return error instanceof SourceSendError ? error.retryAfterMs : undefined;
 }

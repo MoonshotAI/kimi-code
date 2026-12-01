@@ -103,8 +103,19 @@ export function subagentTypeNotAllowedMessage(name: string, allowlist: readonly 
   return `Subagent type "${name}" is not allowed for this agent. Allowed subagent types: ${allowed}.`;
 }
 
-const WINDOWS_NOTES =
+const WINDOWS_GIT_BASH_NOTES =
   'IMPORTANT: You are on Windows. The Bash tool runs through Git Bash, so use Unix shell syntax inside Bash commands — `/dev/null` not `NUL`, and forward slashes in paths. For file operations, always prefer the built-in tools (Read, Write, Edit, Glob, Grep) over Bash commands — they work reliably across all platforms.';
+
+function windowsNotesFor(osKind: string | undefined, shellName: string | undefined): string {
+  if (osKind !== 'Windows') return '';
+  const lowerShell = (shellName ?? '').toLowerCase();
+  const isNonBashShell =
+    lowerShell.includes('powershell') || lowerShell.includes('pwsh') || lowerShell === 'cmd';
+  const notes = isNonBashShell
+    ? `IMPORTANT: You are on Windows. Match command syntax to the active shell (${shellName}), and always prefer the built-in tools (Read, Write, Edit, Glob, Grep) over shell commands for file operations — they work reliably across all platforms.`
+    : WINDOWS_GIT_BASH_NOTES;
+  return `\n\n${notes}\n\n`;
+}
 
 const BUN_STDLIB_NOTES =
   'Bun 1.4 and newer ship built-in modules that replace common npm dependencies: `Bun.Image` (image processing), `Bun.markdown`, `Bun.Terminal` (PTY), `Bun.cron()`, `Bun.WebView` (headless browser). Before installing an npm package for one of these tasks, check whether Bun already provides it. Scripts using these APIs must be executed with the `bun` interpreter.';
@@ -188,7 +199,8 @@ export function systemPromptVars(
   const modelAdaptation = context.modelAdaptation ?? '';
   const additionalDirsInfo = context.additionalDirsInfo ?? '';
   const agentsMd = context.agentsMd ?? '';
-  const todoListGuidance = context.todoListActive === true ? `${TODO_LIST_GUIDANCE}\n\n` : '';
+  const todoListGuidance =
+    options.readOnly === true || context.todoListActive !== true ? '' : `${TODO_LIST_GUIDANCE}\n\n`;
   const deliveringWorkSection =
     options.readOnly === true
       ? READ_ONLY_DELIVERING_WORK_SECTION
@@ -202,10 +214,10 @@ export function systemPromptVars(
     reply_style_guide: context.replyStyleGuide ?? DEFAULT_REPLY_STYLE_GUIDE,
     notify_user_guidance: context.notifyUserActive === true ? ` ${NOTIFY_USER_GUIDANCE}` : '',
     todo_list_guidance: todoListGuidance,
-    coding_section: options.readOnly === true ? '' : `${CODING_SECTION}\n`,
-    delivering_work_section: `${deliveringWorkSection}\n`,
+    coding_section: options.readOnly === true ? '' : `${CODING_SECTION.trimEnd()}\n\n`,
+    delivering_work_section: `${deliveringWorkSection.trimEnd()}\n\n`,
     os: context.osKind ?? '',
-    windows_notes: context.osKind === 'Windows' ? `\n\n${WINDOWS_NOTES}\n\n` : '',
+    windows_notes: windowsNotesFor(context.osKind, context.shellName),
     runtime_notes: runtimeNotesFor(context.jsRuntimes),
     shell: shellName.length > 0 ? `${shellName} (\`${shellPath}\`)` : '',
     cwd: context.cwd ?? '',

@@ -75,6 +75,29 @@ describe('migrateUserHistoryStep', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'win32' && process.getuid?.() === 0)(
+    'removes the temp file it created when the copy fails',
+    async () => {
+      await mkdir(join(src, 'user-history'), { recursive: true });
+      await writeFile(join(src, 'user-history', 'aaa.jsonl'), '{"content":"echo"}\n');
+      await writeFile(join(src, 'user-history', 'bbb.jsonl'), '{"content":"ls"}\n');
+      const tgtDir = join(tgt, 'user-history');
+      await mkdir(tgtDir, { recursive: true });
+      // Occupy the exact temp path the step copies into with a read-only file,
+      // so `copyFile` fails once the step is already working on its temp file.
+      const tmpPath = join(tgtDir, `aaa.jsonl.${process.pid}.tmp`);
+      await writeFile(tmpPath, 'leftover');
+      await chmod(tmpPath, 0o400);
+
+      const r = await migrateUserHistoryStep({ sourceHome: src, targetHome: tgt });
+
+      expect(r.copied).toBe(1);
+      expect(r.failures).toHaveLength(1);
+      expect(r.failures[0]?.sourcePath).toBe(join(src, 'user-history', 'aaa.jsonl'));
+      expect(await readdir(tgtDir)).toEqual(['bbb.jsonl']);
+    },
+  );
+
   it.skipIf(!POSIX_PERMS)('throws only when EVERY entry fails', async () => {
     await mkdir(join(src, 'user-history'), { recursive: true });
     const a = join(src, 'user-history', 'aaa.jsonl');

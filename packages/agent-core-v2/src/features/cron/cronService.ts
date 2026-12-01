@@ -2,6 +2,7 @@ import { ulid } from 'ulid';
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IntervalTimer } from '#/_base/utils/timer';
 import {
   AgentActorService,
@@ -59,6 +60,7 @@ export const CRON_SCHEDULED = 'cron_scheduled' as const;
 export const CRON_FIRED = 'cron_fired' as const;
 export const CRON_MISSED = 'cron_missed' as const;
 export const CRON_DELETED = 'cron_deleted' as const;
+export const CRON_TICK_FAILED = 'cron_tick_failed' as const;
 
 const CRON_FORK_CLEARED_REMINDER = [
   'This fork does not have any scheduled cron tasks.',
@@ -98,6 +100,7 @@ interface CronEffectState {
   readonly lastSeenAt: Map<string, number>;
   readonly seededFromStore: Set<string>;
   readonly inFlight: Set<string>;
+  readonly tickFailures: Map<string, number>;
 }
 
 function configOf(runtime: AgentActorContext<CronModelState>): IConfigService {
@@ -186,8 +189,37 @@ function removeTasks(
   ids: readonly string[],
 ): readonly string[] {
   const removed = ids.filter((id) => runtime.getState().tasks.has(id));
-  if (removed.length > 0) void runtime.dispatch(new CronDelete({ ids: removed }));
+  if (removed.length > 0) {
+    void runtime.dispatch(new CronDelete({ ids: removed })).catch(onUnexpectedError);
+  }
   return removed;
+}
+
+function recordTickFailure(
+  runtime: AgentActorContext<CronModelState>,
+  state: CronEffectState,
+  taskId: string | undefined,
+  error: unknown,
+): void {
+  const message = error instanceof Error ? error.message : String(error);
+  let failures: number | undefined;
+  if (taskId !== undefined) {
+    failures = (state.tickFailures.get(taskId) ?? 0) + 1;
+    state.tickFailures.set(taskId, failures);
+  }
+  try {
+    debugLog(
+      runtime,
+      `tick failed${taskId === undefined ? '' : ` for task ${taskId}`}: ${message}`,
+    );
+  } catch {}
+  try {
+    telemetryOf(runtime).track(CRON_TICK_FAILED, {
+      task_id: taskId,
+      failures,
+      error: message,
+    });
+  } catch {}
 }
 
 function deliverFire(
@@ -222,7 +254,7 @@ function deliverFire(
     );
     return Promise.resolve(false);
   }
-  void runtime.dispatch(new CronFired({ origin, prompt: task.prompt }));
+  void runtime.dispatch(new CronFired({ origin, prompt: task.prompt })).catch(onUnexpectedError);
   telemetryOf(runtime).track2(CRON_FIRED, {
     recurring: task.recurring !== false,
     coalesced_count: context.coalescedCount,
@@ -298,7 +330,9 @@ async function processDue(
   const advancedTo = lastDueMs ?? now;
   state.lastSeenAt.set(task.id, advancedTo);
   if (runtime.getState().tasks.has(task.id)) {
-    void runtime.dispatch(new CronCursor({ id: task.id, lastFiredAt: advancedTo }));
+    void runtime
+      .dispatch(new CronCursor({ id: task.id, lastFiredAt: advancedTo }))
+      .catch(onUnexpectedError);
   }
 }
 
@@ -315,7 +349,11 @@ async function tickCron(
   if (runtime.get(IAgentLoopService).snapshot().state === 'running') return;
   const now = state.clocks.wallNow();
   await Promise.all(
-    [...runtime.getState().tasks.values()].map((task) => processDue(runtime, state, task, now)),
+    [...runtime.getState().tasks.values()].map((task) =>
+      processDue(runtime, state, task, now).catch((error: unknown) => {
+        recordTickFailure(runtime, state, task.id, error);
+      }),
+    ),
   );
 }
 
@@ -345,6 +383,7 @@ const cronEffects = fromCallback(
       lastSeenAt: new Map(),
       seededFromStore: new Set(),
       inFlight: new Set(),
+      tickFailures: new Map(),
     };
     let disposed = false;
     let signalHandler: NodeJS.SignalsListener | undefined;
@@ -354,6 +393,7 @@ const cronEffects = fromCallback(
           event.resolve?.();
         },
         (error: unknown) => {
+          recordTickFailure(input.runtime, state, undefined, error);
           event.reject?.(error);
         },
       );
@@ -386,6 +426,7 @@ const cronEffects = fromCallback(
       state.lastSeenAt.clear();
       state.seededFromStore.clear();
       state.parsedCache.clear();
+      state.tickFailures.clear();
     };
   },
 );
@@ -564,7 +605,7 @@ export class AgentCronService
       );
     }
     const task: CronTask = { ...init, id, createdAt: this.now() };
-    void this.actor.dispatch(new CronAdd({ task }));
+    void this.actor.dispatch(new CronAdd({ task })).catch(onUnexpectedError);
     return task;
   }
 

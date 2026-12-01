@@ -170,4 +170,51 @@ describe('cron-store', () => {
     const cron = await listCronTasks(sessionDir);
     expect(cron.map((t) => t.id)).toEqual(['01ARZ3NDEKTSV4RRFFQ69G5FAV']);
   });
+
+  it('folds cron records out of a wire without parsing the non-cron lines', async () => {
+    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const task = { id: 'a1b2c3d4', cron: '0 9 * * *', prompt: 'daily', createdAt: 1000 };
+    // A large non-cron body: the fold must not materialize the whole wire.
+    const filler = JSON.stringify({
+      type: 'turn.prompt',
+      input: [{ type: 'text', text: 'x'.repeat(200_000) }],
+      origin: { kind: 'user' },
+      time: 1,
+    });
+    const lines = [
+      JSON.stringify({ type: 'metadata', protocol_version: '1.5', created_at: 1 }),
+      filler,
+      // Mentions `cron.` in a payload but is not a cron record — must not fold.
+      JSON.stringify({
+        type: 'context.append_message',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'please cron.add something' }],
+          toolCalls: [],
+        },
+        time: 2,
+      }),
+      JSON.stringify({ type: 'cron.add', agentId: 'main', task, time: 3 }),
+      filler,
+      JSON.stringify({ type: 'cron.cursor', agentId: 'main', id: task.id, lastFiredAt: 77, time: 4 }),
+    ];
+    await writeFile(join(sessionDir, 'wire.jsonl'), lines.join('\n') + '\n');
+
+    const cron = await listCronTasks(sessionDir);
+    expect(cron).toHaveLength(1);
+    expect(cron[0]).toMatchObject({ ...task, lastFiredAt: 77 });
+  });
+
+  it('folds cron records from a wire with no metadata header', async () => {
+    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const task = { id: 'beefbeef', cron: '* * * * *', prompt: 'p', createdAt: 5 };
+    await writeFile(
+      join(sessionDir, 'wire.jsonl'),
+      JSON.stringify({ type: 'cron.add', agentId: 'main', task, time: 1 }) + '\n',
+    );
+
+    expect(await listCronTasks(sessionDir)).toEqual([task]);
+  });
 });

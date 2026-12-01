@@ -47,13 +47,20 @@ export class MessageDecoder {
 }
 
 function parseContentLength(header: string): number {
-  const match = /^Content-Length:\s*(\d+)\s*$/i.exec(header);
-  if (match === null) {
+  let raw: string | undefined;
+  for (const line of header.split(/\r?\n/)) {
+    const match = /^Content-Length:\s*(\d+)\s*$/i.exec(line);
+    if (match !== null) {
+      raw = match[1];
+      break;
+    }
+  }
+  if (raw === undefined) {
     throw new LspFramingError(`malformed LSP frame header: ${JSON.stringify(header)}`);
   }
-  const length = Number(match[1]);
+  const length = Number(raw);
   if (!Number.isSafeInteger(length) || length < 0 || length > MAX_FRAME_BYTES) {
-    throw new LspFramingError(`invalid Content-Length: ${match[1]}`);
+    throw new LspFramingError(`invalid Content-Length: ${raw}`);
   }
   return length;
 }

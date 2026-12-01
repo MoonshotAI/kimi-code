@@ -69,12 +69,12 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
 
   record(summary: SessionSummary): void {
     if (this.disposed) return;
+    if (!databaseBaseEnabled(this.config)) return;
     const mark = markSessionDirty(this.storage, this.sessionsScope, summary.id).catch((error) => {
       this.log.debug('session index dirty mark failed', { error: String(error) });
     });
     this.pendingMarks.add(mark);
     void mark.finally(() => this.pendingMarks.delete(mark));
-    if (!databaseBaseEnabled(this.config)) return;
     if (this.pendingMap.size >= MAX_PENDING && !this.pendingMap.has(summary.id)) {
       if (!this.overflowLogged) {
         this.overflowLogged = true;

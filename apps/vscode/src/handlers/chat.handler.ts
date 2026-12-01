@@ -33,6 +33,11 @@ interface RespondQuestionParams {
 }
 
 const injectedEditorContextSessions = new Map<string, string>();
+const MAX_EDITOR_CONTEXT_SESSIONS = 64;
+
+export function forgetEditorContextSession(sessionId: string): void {
+  injectedEditorContextSessions.delete(sessionId);
+}
 
 async function buildSystemContext(sessionId: string, ctx: Parameters<Handler>[1]): Promise<string> {
   const mode = VSCodeSettings.editorContext;
@@ -54,6 +59,13 @@ async function buildSystemContext(sessionId: string, ctx: Parameters<Handler>[1]
   if (mode === 'onConversationStart' && lastPath !== undefined) return '';
   if (mode === 'onFileChange' && lastPath === relativePath) return '';
 
+  if (
+    injectedEditorContextSessions.size >= MAX_EDITOR_CONTEXT_SESSIONS &&
+    !injectedEditorContextSessions.has(sessionId)
+  ) {
+    const oldest = injectedEditorContextSessions.keys().next();
+    if (oldest.done !== true) injectedEditorContextSessions.delete(oldest.value);
+  }
   injectedEditorContextSessions.set(sessionId, relativePath);
   const selection = editor.selection;
   const selectionInfo = selection.isEmpty
@@ -189,7 +201,7 @@ const steerChat: Handler<{ content: string | ContentPart[] }, { ok: boolean }> =
 
 const resetSession: Handler<void, { ok: boolean }> = async (_, ctx) => {
   const runtime = ctx.getSession();
-  if (runtime !== undefined) injectedEditorContextSessions.delete(runtime.id);
+  if (runtime !== undefined) forgetEditorContextSession(runtime.id);
   await ctx.closeSession();
   ctx.fileManager.clearTracked(ctx.webviewId);
   return { ok: true };

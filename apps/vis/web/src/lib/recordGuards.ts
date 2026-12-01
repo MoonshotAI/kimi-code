@@ -39,3 +39,41 @@ export function readApprovalResult(r: unknown): ApprovalResultView | undefined {
 
 /** Placeholder rendered where a guarded field is missing entirely. */
 export const MISSING_APPROVAL_RESULT = '<missing result>';
+export const MISSING_TOOL_RESULT = '<missing result>';
+
+/** The `result` payload of a `tool.result` loop event, read defensively.
+ *  Same contract as `readApprovalResult`: returns `undefined` when the event
+ *  carries no usable `result` (missing, `null`, or not an object), so the
+ *  timeline / issues / renderer paths treat it as absent instead of
+ *  dereferencing it during render. `output` keeps its raw value — the
+ *  renderers stringify it anyway. */
+export interface ToolResultView {
+  isError: boolean;
+  truncated: boolean;
+  message?: string;
+  note?: string;
+  output: unknown;
+}
+
+export function readToolResult(event: unknown): ToolResultView | undefined {
+  if (event === null || typeof event !== 'object') return undefined;
+  const result = (event as { result?: unknown }).result;
+  if (result === null || typeof result !== 'object') return undefined;
+  const raw = result as Record<string, unknown>;
+  const str = (value: unknown): string | undefined =>
+    typeof value === 'string' ? value : undefined;
+  return {
+    isError: raw['isError'] === true,
+    truncated: raw['truncated'] === true,
+    message: str(raw['message']),
+    note: str(raw['note']),
+    output: raw['output'],
+  };
+}
+
+/** Last 8 characters of a record id (tool call id / step uuid) for one-line
+ *  summaries. Ids are read off untrusted wire records, so a missing /
+ *  non-string id must not throw on `.slice` during render. */
+export function idSuffix(id: unknown): string {
+  return typeof id === 'string' ? id.slice(-8) : 'unknown';
+}

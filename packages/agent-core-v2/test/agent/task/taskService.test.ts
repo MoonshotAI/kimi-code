@@ -58,6 +58,8 @@ import { stubContextMemory, type StubContextMemory } from '../contextMemory/stub
 import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 import type { TaskServiceTestManager } from './stubs';
 
+import { systemHostTimers } from '../../helpers/hostTimers';
+
 function fakeProcessTask(): AgentTask {
   return {
     idPrefix: 'test',
@@ -509,6 +511,7 @@ describe('AgentTaskService', () => {
       stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
+      systemHostTimers,
     );
     const childTool = new WaitForTool(
       childSvc,
@@ -516,6 +519,7 @@ describe('AgentTaskService', () => {
       stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'child-1', agentScope: 'child-1' }),
+      systemHostTimers,
     );
 
     const leaf = pendingSubagentTask('agent-grandchild', 'leaf work');
@@ -571,6 +575,7 @@ describe('AgentTaskService', () => {
       stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
+      systemHostTimers,
     );
     const childTool = new WaitForTool(
       childSvc,
@@ -578,6 +583,7 @@ describe('AgentTaskService', () => {
       stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'child-1', agentScope: 'child-1' }),
+      systemHostTimers,
     );
 
     const parent = pendingSubagentTask('agent-parent', 'parent work');

@@ -20,6 +20,7 @@ const COLOR_ONLY_PATTERN = new RegExp(
   `(${HEX_COLOR.source}|${RGB_COLOR.source}|${HSL_COLOR.source})`,
   'g',
 );
+const COLOR_ONLY_PROBE = new RegExp(COLOR_ONLY_PATTERN.source);
 
 export type Segment =
   | { type: 'text'; value: string }
@@ -114,11 +115,12 @@ export function parseColorSegments(text: string): Segment[] {
 }
 
 export function hasColors(text: string): boolean {
-  return COLOR_ONLY_PATTERN.test(text);
+  return COLOR_ONLY_PROBE.test(text);
 }
 
 // File Existence Cache
 const CACHE_TTL = 10_000;
+const CACHE_MAX_ENTRIES = 500;
 const fileExistsCache = new Map<string, { exists: boolean; ts: number }>();
 
 export async function checkFilesExist(paths: string[]): Promise<Record<string, boolean>> {
@@ -135,6 +137,7 @@ export async function checkFilesExist(paths: string[]): Promise<Record<string, b
     if (entry && now - entry.ts < CACHE_TTL) {
       result[p] = entry.exists;
     } else {
+      if (entry !== undefined) fileExistsCache.delete(p);
       uncached.push(p);
     }
   }
@@ -146,6 +149,11 @@ export async function checkFilesExist(paths: string[]): Promise<Record<string, b
         const exists = fetched[p] ?? false;
         fileExistsCache.set(p, { exists, ts: now });
         result[p] = exists;
+      }
+      while (fileExistsCache.size > CACHE_MAX_ENTRIES) {
+        const oldest = fileExistsCache.keys().next();
+        if (oldest.done === true) break;
+        fileExistsCache.delete(oldest.value);
       }
     } catch {
       for (const p of uncached) {

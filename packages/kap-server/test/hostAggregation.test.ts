@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { describe, expect, it, mock, spyOn, jest } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, mock, spyOn, jest } from 'bun:test';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 
@@ -12,7 +12,7 @@ import { advanceTimersByTimeAsync } from './helpers/waitFor';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from '../src/routes/sessionsAcrossHosts';
 import type { ListSessionsQuery } from '../src/protocol/rest-session';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
-import { collectFromHosts, hostProjects, HostSourceError, type HostSources } from '../src/services/hosts/hostFanout';
+import { collectFromHosts, hostProjects, HOST_PROJECTS_TIMEOUT_MS, HostSourceError, type HostSources } from '../src/services/hosts/hostFanout';
 import type { HostHttpRequest, HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
 import { startServer } from '../src/start';
@@ -139,8 +139,9 @@ async function list(
   query: Partial<ListSessionsQuery>,
   hosts: HostSources,
   local: FakeSession[],
+  options?: { hostProjectsTimeoutMs?: number },
 ): Promise<Record<string, unknown>> {
-  const outcome = await listSessionsAcrossHosts({ hosts: 'include', ...query } as ListSessionsQuery, hosts, localList(local));
+  const outcome = await listSessionsAcrossHosts({ hosts: 'include', ...query } as ListSessionsQuery, hosts, localList(local), options);
   if (!outcome.ok) throw new Error(outcome.message);
   return outcome.data as Record<string, unknown>;
 }
@@ -338,7 +339,8 @@ describe('sessions across hosts', () => {
 });
 
 describe('projects across hosts', () => {
-  it('returns projects and session groups within five seconds even if an SSH host stops answering', async () => {
+  it('returns projects and session groups even if an SSH host stops answering', async () => {
+    expect(HOST_PROJECTS_TIMEOUT_MS).toBe(5_000);
     const transport = new PassThrough();
     const stalled = new StdioHostSession(transport);
     const project = { id: 'wm_healthy', kind: 'managed' } as const;
@@ -348,8 +350,13 @@ describe('projects across hosts', () => {
     ]);
     try {
       const [projects, groups] = await Promise.all([
-        collectFromHosts(hosts, hostProjects),
-        list({ view: 'by_workspace' }, hosts, [{ id: 'local', workspace: 'wm_local', updated: 20 }]),
+        collectFromHosts(hosts, (session) => hostProjects(session, 150)),
+        list(
+          { view: 'by_workspace' },
+          hosts,
+          [{ id: 'local', workspace: 'wm_local', updated: 20 }],
+          { hostProjectsTimeoutMs: 150 },
+        ),
       ]);
 
       expect(projects).toEqual({
@@ -431,13 +438,24 @@ function sessionHost(projects: FakeProject[], sessions: Array<Record<string, unk
 }
 
 describe('v1 sessions across hosts', () => {
+  let home: string;
+  let server: Awaited<ReturnType<typeof startServer>>;
+
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-host-sessions-'));
+    server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent' });
+  });
+
+  afterAll(async () => {
+    await server.close();
+    await rm(home, { recursive: true, force: true });
+  });
+
   it('lists flat and grouped sessions across hosts and finds a session by id on the host that owns it', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'kimi-host-sessions-'));
     const remote: Array<Record<string, unknown>> = [];
     const requests: string[] = [];
     const dev = { id: 'dev', entry: { host: 'dev' }, bridge: { session: sessionHost([{ id: 'wm_dev', kind: 'managed' }], remote, requests) } as never };
     const list = spyOn(HostBridgeManager.prototype, 'list').mockReturnValue([dev, { id: 'off', entry: { host: 'off' }, bridge: undefined }]);
-    const server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent' });
     const call = (path: string, body?: unknown) =>
       fetch(`http://127.0.0.1:${server.port}${path}`, {
         method: body === undefined ? 'GET' : 'POST',
@@ -501,8 +519,6 @@ describe('v1 sessions across hosts', () => {
       expect((await call('/api/v1/sessions/session_missing?hosts=include')).code).toBe(40401);
     } finally {
       list.mockRestore();
-      await server.close();
-      await rm(home, { recursive: true, force: true });
     }
   });
 });

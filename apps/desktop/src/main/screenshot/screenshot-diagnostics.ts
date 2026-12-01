@@ -9,6 +9,7 @@ import { registerRendererProtocol } from '../app/protocol';
 import { listScreenshotWindows } from './screenshot-windows';
 import { encodeScreenshotBitmap, screenshotBitmapFrame } from './screenshot-frame';
 import { findSingleDisplaySourceFallback } from './screenshot-source';
+import { parseNativeWindowInspection } from './native-inspect';
 
 function edgeDifference(page: Electron.NativeImage, desktop: Electron.NativeImage): number {
   const { width, height } = page.getSize();
@@ -97,7 +98,7 @@ export async function runScreenshotDiagnostics(): Promise<void> {
               const hwnd = (handle.length >= 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString();
               const executable = app.isPackaged ? join(process.resourcesPath, 'screenshot-window-list', 'screenshot-window-list.exe') : join(app.getAppPath(), 'native', 'screenshot-window-list', 'dist', 'screenshot-window-list.exe');
               const { stdout } = await promisify(execFile)(executable, ['inspect', hwnd, String(process.pid)], { windowsHide: true, timeout: 2_000 });
-              const inspection = JSON.parse(stdout) as { covered: boolean };
+              const inspection = parseNativeWindowInspection(stdout);
               native = inspection;
               if (!inspection.covered) exitCode = 1;
             }

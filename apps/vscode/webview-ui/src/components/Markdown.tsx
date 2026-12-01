@@ -16,6 +16,8 @@ import {
   ImageLoadFail,
 } from '@/components/MediaPreviewModal';
 import { getMediaTypeFromSrc } from '@/lib/media-utils';
+import { t } from '@/i18n';
+import { toast } from '@/components/ui/sonner';
 import {
   parseSegments,
   parseColorSegments,
@@ -56,11 +58,19 @@ function ColorSwatch({ color }: { color: string }) {
   );
 }
 
+function reportBridgeFailure(error: unknown): void {
+  toast.error(
+    t('bridgeErrors.requestFailed', {
+      detail: error instanceof Error ? error.message : String(error),
+    }),
+  );
+}
+
 export function FileLink({ path, display }: { path: string; display: string }) {
   const onClick = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      void bridge.openFile(path);
+      void bridge.openFile(path).catch(reportBridgeFailure);
     },
     [path],
   );
@@ -81,7 +91,7 @@ function VideoLink({ src }: { src: string }) {
     <button
       type="button"
       onClick={() => {
-        void bridge.openFile(src);
+        void bridge.openFile(src).catch(reportBridgeFailure);
       }}
       className="inline-flex items-center gap-1.5 px-2 py-1 my-1 rounded bg-muted hover:bg-muted/80 text-xs cursor-pointer"
     >

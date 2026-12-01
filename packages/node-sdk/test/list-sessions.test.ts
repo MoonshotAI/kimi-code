@@ -341,6 +341,35 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
     }
   });
 
+  it('hides SuperAgent router and worker sessions unless asked for them', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const plain = await client.createSession({ id: 'ses_plain', workDir });
+      await client.closeSession({ sessionId: plain.id });
+      const worker = await client.createSession({
+        id: 'ses_superagent_worker',
+        workDir,
+        metadata: { superagentRole: 'worker' },
+      });
+      await client.closeSession({ sessionId: worker.id });
+      await drainSessionIndexMirror();
+
+      const visible = await client.listSessions({ workDir });
+      expect(visible.map((item) => item.id)).toEqual(['ses_plain']);
+
+      const all = await client.listSessions({ workDir, includeSuperAgent: true });
+      expect(all.map((item) => item.id).toSorted()).toEqual(
+        ['ses_plain', 'ses_superagent_worker'].toSorted(),
+      );
+    } finally {
+      await client.close();
+      await drainSessionIndexMirror();
+    }
+  });
+
   it('answers an empty terminal page for an unknown cursor', async () => {
     setEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     setEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
@@ -402,6 +431,40 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
       restoreEnvs();
+    }
+  });
+
+  it('fills a scoped page past hidden SuperAgent sessions instead of an empty page with a cursor', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      for (const id of ['ses_scoped_plain_a', 'ses_scoped_plain_b']) {
+        const created = await client.createSession({ id, workDir });
+        await client.closeSession({ sessionId: created.id });
+      }
+      // Newest first: these two fill the first keyset page and are hidden by
+      // the default SuperAgent filter.
+      for (const id of ['ses_scoped_worker_a', 'ses_scoped_worker_b']) {
+        const created = await client.createSession({
+          id,
+          workDir,
+          metadata: { superagentRole: 'worker' },
+        });
+        await client.closeSession({ sessionId: created.id });
+      }
+      await drainSessionIndexMirror();
+
+      const page = await client.listSessionsPage({ workDir, scope: 'project', limit: 2 });
+      expect(page.items.map((item) => item.id).toSorted()).toEqual(
+        ['ses_scoped_plain_a', 'ses_scoped_plain_b'].toSorted(),
+      );
+      expect(page.items).toHaveLength(2);
+      expect(page.items.every((item) => item.metadata?.['superagentRole'] === undefined)).toBe(true);
+    } finally {
+      await client.close();
+      await drainSessionIndexMirror();
     }
   });
 });

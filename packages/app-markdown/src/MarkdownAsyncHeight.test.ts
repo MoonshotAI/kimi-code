@@ -45,19 +45,29 @@ function codeBlockForms(): string[] {
   );
 }
 
+async function settleCodeBlocks(count: number): Promise<void> {
+  for (let attempt = 0; attempt < 200 && host.querySelectorAll('.code-block-container').length < count; attempt++) {
+    await vi.advanceTimersByTimeAsync(100);
+    await nextTick();
+  }
+}
+
 it('keeps the code block structure when a large answer finishes streaming', async () => {
   const text = Array.from({ length: 34 }, (_, k) => `Block ${k}\n\n\`\`\`ts\nconst value_${k} = ${k};\n\`\`\``).join('\n\n');
   const streaming = ref(true);
-  mount(() => h(Markdown, { text, streaming: streaming.value }));
-  await vi.waitFor(async () => {
-    await nextTick();
+  vi.useFakeTimers();
+  try {
+    mount(() => h(Markdown, { text, streaming: streaming.value }));
+    await settleCodeBlocks(34);
     expect(host.querySelectorAll('.code-block-container')).toHaveLength(34);
-  }, { timeout: 10_000 });
-  const streamed = codeBlockForms();
-  streaming.value = false;
-  await nextTick();
-  await nextTick();
-  expect(codeBlockForms()).toEqual(streamed);
+    const streamed = codeBlockForms();
+    streaming.value = false;
+    await nextTick();
+    await nextTick();
+    expect(codeBlockForms()).toEqual(streamed);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 function deferredResolver() {

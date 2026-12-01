@@ -1126,6 +1126,7 @@ export abstract class TuiBase extends Container implements TUI {
 			this.imageCapabilityQueryTimer = undefined;
 			this.imageCapabilityQueryPending = false;
 		}
+		this.settlePendingOsc11BackgroundQueries();
 		if (this.terminalColorSchemeNotificationsEnabled) {
 			this.terminal.write("\x1b[?2031l");
 		}
@@ -1355,7 +1356,14 @@ export abstract class TuiBase extends Container implements TUI {
 
 		const rgb = parseOsc11BackgroundColor(data);
 		this.pendingOsc11BackgroundReplies -= 1;
-		const query = this.pendingOsc11BackgroundQueries.shift();
+		// A query that already timed out keeps its slot at the head of the queue until
+		// a reply arrives. Drop those stale entries first so a reply that belongs to a
+		// still-pending query is not swallowed by an expired one; a late reply with no
+		// pending query left is still consumed here.
+		let query: PendingOsc11BackgroundQuery | undefined;
+		while ((query = this.pendingOsc11BackgroundQueries.shift()) !== undefined) {
+			if (!query.settled) break;
+		}
 		if (query && !query.settled) {
 			query.settled = true;
 			if (query.timer) {
@@ -1698,6 +1706,22 @@ export abstract class TuiBase extends Container implements TUI {
 			}
 		}
 		return null;
+	}
+
+	private settlePendingOsc11BackgroundQueries(): void {
+		for (const query of this.pendingOsc11BackgroundQueries) {
+			if (query.timer) {
+				clearTimeout(query.timer);
+				query.timer = undefined;
+			}
+			if (!query.settled) {
+				query.settled = true;
+				query.resolve?.(undefined);
+			}
+			query.resolve = undefined;
+		}
+		this.pendingOsc11BackgroundQueries = [];
+		this.pendingOsc11BackgroundReplies = 0;
 	}
 
 	/**

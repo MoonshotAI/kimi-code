@@ -7,6 +7,7 @@ import {
   IAtomicDocumentStore,
   IAtomicTomlDocumentStore,
   type DocumentCodec,
+  type TomlDocumentSnapshot,
 } from '#/persistence/interface/atomicDocumentStore';
 import {
   IFileSystemStorageService,
@@ -98,6 +99,24 @@ export class TomlAtomicDocumentStore
   async getText(scope: string, key: string): Promise<string | undefined> {
     const bytes = await this.storage.read(scope, key);
     return bytes === undefined ? undefined : textDecoder.decode(bytes);
+  }
+
+  async getWithText(scope: string, key: string): Promise<TomlDocumentSnapshot | undefined> {
+    const bytes = await this.storage.read(scope, key);
+    if (bytes === undefined) return undefined;
+    const text = textDecoder.decode(bytes);
+    try {
+      return { value: tomlDocumentCodec.decode(bytes), text };
+    } catch (error) {
+      throw new StorageError(
+        StorageErrors.codes.STORAGE_DECODE_FAILED,
+        `failed to decode ${scope}/${key} as ${tomlDocumentCodec.format}`,
+        {
+          details: { scope, key, format: tomlDocumentCodec.format },
+          cause: error,
+        },
+      );
+    }
   }
 
   async setText(scope: string, key: string, text: string): Promise<void> {

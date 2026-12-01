@@ -10,6 +10,8 @@ export type HostQuery = Readonly<Record<string, string | number | boolean | read
 
 const HOST_PROJECTS_TIMEOUT_MS = 5_000;
 
+export { HOST_PROJECTS_TIMEOUT_MS };
+
 export interface HostSource {
   readonly id: string;
   getSession(): Promise<HostSession | undefined>;
@@ -98,8 +100,11 @@ export async function hostGet<T>(
   return body.data;
 }
 
-export async function hostProjects<T extends { readonly kind: string }>(session: HostSession): Promise<T[]> {
-  const data = await hostGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, HOST_PROJECTS_TIMEOUT_MS);
+export async function hostProjects<T extends { readonly kind: string }>(
+  session: HostSession,
+  timeoutMs: number = HOST_PROJECTS_TIMEOUT_MS,
+): Promise<T[]> {
+  const data = await hostGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, timeoutMs);
   return data.items.filter((workspace) => workspace.kind === 'managed');
 }
 

@@ -1,4 +1,5 @@
 import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { linkAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -28,7 +29,7 @@ import {
 } from '#/session/subagent/mirrorAgentRun';
 import { type AgentRunHandle, ISessionSubagentService } from '#/session/subagent/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { TokenUsage } from '#human/llm/usage';
 
 import {
@@ -151,7 +152,7 @@ export class SessionSwarmService implements ISessionSwarmService {
 
   private dispatchSubagentEvent(callerAgentId: string, event: Event2): void {
     const caller = this.agentLifecycle.handleOf(callerAgentId);
-    void caller?.accessor.get(IEventDispatcher)?.dispatch(event);
+    void caller?.accessor.get(IEventDispatcher)?.dispatch(event).catch(onUnexpectedError);
   }
 
   private async spawnAttempt(

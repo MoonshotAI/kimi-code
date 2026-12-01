@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -418,6 +419,60 @@ describe('migrateOneSession todo list migration', () => {
     });
     const state = JSON.parse(await readFile(join(targetDir, 'state.json'), 'utf-8'));
     expect(state.custom.imported_from_kimi_cli).toBe(true);
+  });
+});
+
+describe('migrateOneSession when the debris archive rename fails', () => {
+  it('reports failed and leaves the pre-existing directory untouched', async () => {
+    const workdirPath = '/Users/me/proj';
+    const targetDir = join(
+      targetSessionsDir(targetHome),
+      computeWorkdirBucket(workdirPath),
+      'ses_tiny-uuid',
+    );
+    await mkdir(join(targetDir, 'agents', 'main'), { recursive: true });
+    await writeFile(join(targetDir, 'agents', 'main', 'wire.jsonl'), '{"type":"metadata"}\n');
+
+    // Pin the archive name so a non-empty directory can occupy it, which makes
+    // the `rename` in `archiveDebrisTarget` fail on every platform.
+    const RealDate = Date;
+    const fixedMs = RealDate.parse('2026-01-02T03:04:05.678Z');
+    class FixedDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(fixedMs);
+        else super(...(args as [number]));
+      }
+      static override now(): number {
+        return fixedMs;
+      }
+    }
+    globalThis.Date = FixedDate as unknown as DateConstructor;
+
+    try {
+      const archivePath = `${targetDir}.debris-2026-01-02T03-04-05-678Z`;
+      await mkdir(join(archivePath, 'occupied'), { recursive: true });
+      await writeFile(join(archivePath, 'occupied', 'keep.txt'), 'keep');
+
+      const result = await migrateOneSession({
+        source: {
+          uuid: 'tiny-uuid',
+          sessionDir: join(FIXTURES, 'tiny-hello-world'),
+          contextPath: join(join(FIXTURES, 'tiny-hello-world'), 'context.jsonl'),
+        },
+        workdirPath,
+        targetHome,
+      });
+
+      expect(result.outcome).toBe('failed');
+      // The directory this run did not create survives with its contents.
+      expect(await readFile(join(targetDir, 'agents', 'main', 'wire.jsonl'), 'utf-8')).toBe(
+        '{"type":"metadata"}\n',
+      );
+      expect(existsSync(join(targetDir, 'state.json'))).toBe(false);
+      expect(await readFile(join(archivePath, 'occupied', 'keep.txt'), 'utf-8')).toBe('keep');
+    } finally {
+      globalThis.Date = RealDate;
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppSession,
   KimiEventConnection,
@@ -9,6 +9,11 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 function listedOf(s: AppSession): AppSession {
   return { ...s, lastPrompt: s.lastPrompt ?? 'prompt' };

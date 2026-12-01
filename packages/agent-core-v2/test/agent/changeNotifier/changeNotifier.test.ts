@@ -211,6 +211,7 @@ function createHarness(options: {
       reg.defineInstance(ISessionToolPolicy, {
         _serviceBrand: undefined,
         disabledTools: () => sessionDisabledTools.value,
+        allowedTools: () => [],
       } as unknown as ISessionToolPolicy);
       reg.defineInstance(ISessionToolPolicyGate, {
         _serviceBrand: undefined,

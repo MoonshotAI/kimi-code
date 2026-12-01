@@ -167,6 +167,10 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       );
       context.signal.throwIfAborted();
     } catch (error) {
+      interactions.respond(
+        approvalRequest.id,
+        { decision: 'cancelled' } satisfies ApprovalResponse,
+      );
       if (isUserCancellation(error)) throw error;
       this.telemetry.track2('permission_approval_result', {
         turn_id: context.turnId,

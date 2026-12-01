@@ -2183,7 +2183,6 @@ export class AgentTestContext {
         await resumed.dispatchRecordsOnly(nextRecords);
       }
 
-      // oxlint-disable-next-line jest/no-standalone-expect
       expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
     } finally {
       await resumed.waitForSessionMetadata();

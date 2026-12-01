@@ -5,6 +5,7 @@ import { limitSelfToCpus, resolveTestCpuLimit } from './lib/cpu-limit.mjs';
 import { killProcessTree } from './lib/kill-process-tree.mjs';
 import { listTestProjects } from './lib/test-projects.mjs';
 import { acquireTestSuiteLock } from './lib/test-suite-lock.mjs';
+import { TEST_TIMEOUT_EXIT_CODE } from './lib/test-timeout-guard.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -118,6 +119,12 @@ for (const pkg of selected) {
   timer?.unref?.();
   const status = await child.exited;
   if (timer !== undefined) clearTimeout(timer);
+  if (status === TEST_TIMEOUT_EXIT_CODE) {
+    process.stdout.write(
+      `TEST TIMEOUT ${pkg.name} — aborted on the first timed-out test; stopping the run\n`,
+    );
+    process.exit(1);
+  }
   if (timedOut) {
     process.stdout.write(
       `TIMEOUT ${pkg.name} — still running after ${String(packageTimeoutMs)}ms; process tree killed. ` +

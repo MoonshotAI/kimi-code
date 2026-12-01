@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 
 import { errorMessage } from '#/_base/utils/errorMessage';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 type ProcessHandle = Omit<IHostProcess, '_serviceBrand'>;
@@ -108,7 +109,8 @@ export class ProcessTask implements AgentTask {
   private async disposeProcess(): Promise<void> {
     try {
       await this.proc.dispose();
-    } catch {
+    } catch (error) {
+      onUnexpectedError(error);
     } finally {
       this.release?.();
       this.release = undefined;
@@ -134,7 +136,9 @@ async function waitForStreamDrain(streamDrained: Promise<void>): Promise<void> {
 async function waitForStreamDrainSettled(streamDrained: Promise<void>): Promise<void> {
   try {
     await waitForStreamDrain(streamDrained);
-  } catch {}
+  } catch (error) {
+    onUnexpectedError(error);
+  }
 }
 
 function observeProcessStream(
@@ -308,7 +312,9 @@ function observeProcessStreamRaw(
 async function disposeProcess(proc: ProcessHandle): Promise<void> {
   try {
     await proc.dispose();
-  } catch {}
+  } catch (error) {
+    onUnexpectedError(error);
+  }
 }
 
 function createPrematureCloseError(): Error {

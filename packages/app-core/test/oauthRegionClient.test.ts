@@ -107,4 +107,39 @@ describe('DaemonKimiWebApi.getOAuthRegion timeout', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('cancels the losing request when the probe times out', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+        signal = init.signal as AbortSignal;
+        return new Promise<Response>(() => {});
+      }));
+      const result = makeApi().getOAuthRegion();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(result).resolves.toBeNull();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('clears the probe timer once the request answers', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+        signal = init.signal as AbortSignal;
+        return Promise.resolve(envelope({ region: 'global' }));
+      }));
+      await expect(makeApi().getOAuthRegion()).resolves.toBe('global');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

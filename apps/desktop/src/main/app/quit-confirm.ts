@@ -19,6 +19,7 @@ import type { TrayLocale } from '../shell/tray';
 import { addMainWindowCloseInterceptor, isQuitConfirmSkipped, isRendererReady, onMainWindowGone, sendToRenderer, showMainWindow } from '../window/main-window';
 
 const BUSY_SESSIONS_QUERY_TIMEOUT_MS = 1_500;
+const RENDERER_CONFIRM_TIMEOUT_MS = 12_000;
 
 interface QuitConfirmPrompt extends QuitConfirmDetails {
   readonly reasons: QuitBlockReason[];
@@ -267,7 +268,21 @@ function enqueueQuitConfirm<T>(task: () => Promise<T>): Promise<T> {
 function confirmQuitInApp(win: BaseWindow, prompt: QuitConfirmPrompt): Promise<QuitConfirmAnswer | null> {
   return new Promise<QuitConfirmAnswer | null>((resolve) => {
     const requestId = ++quitConfirmRequestSeq;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      pendingQuitConfirmResolve = null;
+      pendingQuitConfirmRequestId = null;
+      sendToRenderer(IPC.quitConfirmCancel, requestId);
+      log.warn('[kimi-desktop] quit confirmation: renderer did not answer in time, falling back to native dialog');
+      void confirmQuitNative(win, prompt).then(resolve);
+    }, RENDERER_CONFIRM_TIMEOUT_MS);
+    timer.unref?.();
     pendingQuitConfirmResolve = (choice, continueSessions) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (choice === 'unavailable') {
         sendToRenderer(IPC.quitConfirmCancel, requestId);
         log.warn('[kimi-desktop] quit confirmation: renderer unavailable, falling back to native dialog');

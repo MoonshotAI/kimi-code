@@ -1199,11 +1199,15 @@ export class MiniDb<V = unknown> {
         if (poison.failedAtOffset <= st.size)
           await fs.truncate(this.walPath, poison.failedAtOffset);
       });
+      // Re-sync the live WAL's bookkeeping INSIDE the guarded region: a
+      // refreshSize() failure leaves the poison in place with size/nextOffset
+      // still describing the torn tail, so publishing pointers against it would
+      // read the wrong frames — the same terminal state as a failed truncate.
+      await this.wal.refreshSize();
     } catch (error) {
       this.writeDisabled = error;
       return;
     }
-    await this.wal.refreshSize();
     wal.clearPoison();
   }
 

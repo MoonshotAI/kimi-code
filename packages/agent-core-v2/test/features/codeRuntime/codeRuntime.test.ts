@@ -1,4 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { IConfigService } from '#/app/config/config';
 import { classifyCodeExit, runCodeInSubprocess } from '#/features/codeRuntime/codeExecutor';
@@ -209,6 +213,14 @@ describe('runCodeInSubprocess', () => {
   it('terminates a runaway program after the timeout', async () => {
     const outcome = await runCodeInSubprocess('await new Promise(() => {});', {
       timeoutMs: 1_000,
+      timers: {
+        _serviceBrand: undefined,
+        setClampedTimeout: (callback) => globalThis.setTimeout(callback, 0),
+        setTimeout: (callback) => globalThis.setTimeout(callback, 0),
+        clearTimeout: (handle) => {
+          globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>);
+        },
+      },
     });
     expect(outcome.error?.kind).toBe('timeout');
     expect(outcome.error?.message).toContain('1000ms');
@@ -257,7 +269,7 @@ describe('runCodeInSubprocess', () => {
   it('terminates a runaway allocation with memory-limit before the timeout', async () => {
     const started = Date.now();
     const outcome = await runCodeInSubprocess(
-      'const a = []; while (true) a.push(new Array(100000).fill(1));',
+      'const a = []; while (true) a.push(new ArrayBuffer(2 ** 40));',
       { timeoutMs: 60_000 },
     );
     expect(Date.now() - started).toBeLessThan(30_000);
@@ -266,7 +278,7 @@ describe('runCodeInSubprocess', () => {
 
   it('keeps the host usable after a subprocess dies from memory pressure', async () => {
     const crashed = await runCodeInSubprocess(
-      'const a = []; while (true) a.push(new Array(100000).fill(1));',
+      'const a = []; while (true) a.push(new ArrayBuffer(2 ** 40));',
       { timeoutMs: 60_000 },
     );
     expect(crashed.error).toBeDefined();
@@ -274,6 +286,33 @@ describe('runCodeInSubprocess', () => {
     expect(after.error).toBeUndefined();
     expect(after.value).toBe(3);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'kills a grandchild process that would otherwise outlive the run',
+    async () => {
+      const marker = join(tmpdir(), `kimi-code-grandchild-${randomUUID()}.txt`);
+      const outcome = await runCodeInSubprocess(
+        `
+        const { spawn } = require('node:child_process');
+        spawn(
+          process.execPath,
+          ['-e', 'const fs = require("node:fs"); let n = 0; setInterval(() => { fs.writeFileSync(${JSON.stringify(marker)}, String(n++)); }, 20);'],
+          { stdio: 'ignore' },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return 'spawned';
+        `,
+        { timeoutMs: 10_000 },
+      );
+      expect(outcome.error).toBeUndefined();
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const first = readFileSync(marker, 'utf8');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(readFileSync(marker, 'utf8')).toBe(first);
+    },
+    30_000,
+  );
 });
 
 describe('RunCodeTool', () => {

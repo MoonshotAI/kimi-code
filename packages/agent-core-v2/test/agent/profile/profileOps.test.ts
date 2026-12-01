@@ -240,6 +240,8 @@ function buildHost(key: string): {
     onDidChange: () => ({ dispose: () => {} }),
     disabledTools: () => [],
     setDisabledTools: () => Promise.resolve(),
+    allowedTools: () => [],
+    setAllowedTools: () => Promise.resolve(),
   });
   host.stub(IProviderDiscoveryService, discovery);
   host.set(IAgentStateService, new AgentStateService());

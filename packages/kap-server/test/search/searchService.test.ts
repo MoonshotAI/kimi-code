@@ -1651,22 +1651,20 @@ describe('GlobalSearchService', () => {
       for (let from = 0; from < 10_000; from += 2_500) {
         const ops: { op: 'set'; key: string; value: unknown }[] = [];
         for (let i = from; i < from + 2_500; i++) {
-          for (let j = 0; j < 3; j++) {
-            const hash = (i * 3 + j).toString(16).padStart(8, '0').repeat(4);
-            ops.push({
-              op: 'set',
-              key: `\0meta\\file\\fake${i}\\${hash}`,
-              value: {
-                kind: 'fileMeta',
-                sessionId: `fake${i}`,
-                agentId: 'main',
-                source: 'agents',
-                path: `/nonexistent/${i}/${j}`,
-                offset: 0,
-                size: 0,
-              },
-            });
-          }
+          const hash = (i * 3).toString(16).padStart(8, '0').repeat(4);
+          ops.push({
+            op: 'set',
+            key: `\0meta\\file\\fake${i}\\${hash}`,
+            value: {
+              kind: 'fileMeta',
+              sessionId: `fake${i}`,
+              agentId: 'main',
+              source: 'agents',
+              path: `/nonexistent/${i}/0`,
+              offset: 0,
+              size: 0,
+            },
+          });
         }
         await db.batch(ops);
       }

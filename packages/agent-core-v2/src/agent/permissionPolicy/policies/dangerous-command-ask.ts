@@ -77,18 +77,49 @@ const LAUNCH_WRAPPERS: ReadonlySet<string> = new Set([
   'nohup',
   'builtin',
   'nice',
+  'timeout',
+  'xargs',
+  'stdbuf',
 ]);
 
-const WRAPPER_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  '-u',
-  '--unset',
-  '-C',
-  '--chdir',
-  '-S',
-  '--split-string',
-  '-a',
-  '-n',
-  '--adjustment',
+const NO_VALUE_OPTIONS: ReadonlySet<string> = new Set();
+
+const WRAPPER_VALUE_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
+  exec: new Set(['-a']),
+  nice: new Set(['-n', '--adjustment']),
+  timeout: new Set(['-s', '--signal', '-k', '--kill-after']),
+  xargs: new Set([
+    '-a',
+    '--arg-file',
+    '-d',
+    '--delimiter',
+    '-E',
+    '-e',
+    '--eof',
+    '--eof-str',
+    '-I',
+    '-i',
+    '--replace',
+    '-L',
+    '-l',
+    '--max-lines',
+    '-n',
+    '--max-args',
+    '-P',
+    '--max-procs',
+    '-s',
+    '--max-chars',
+    '--process-slot-var',
+  ]),
+  stdbuf: new Set(['-i', '--input', '-o', '--output', '-e', '--error']),
+};
+
+const FIND_EXEC_ACTIONS: ReadonlySet<string> = new Set([
+  '-exec',
+  '-execdir',
+  '-ok',
+  '-okdir',
 ]);
 
 const SYSTEMCTL_DANGEROUS_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -164,7 +195,7 @@ function analyzeSource(
 ): DangerousVerdict | undefined {
   const parsed = parse(source);
   if (!parsed.ok || parsed.hasError) return { kind: 'unanalyzable' };
-  const commands: BashSyntaxNode[] = [];
+  const commands: CollectedCommand[] = [];
   collectCommands(parsed.root, commands);
   for (const command of commands) {
     const verdict = analyzeCommand(command, depth, parse);
@@ -173,24 +204,31 @@ function analyzeSource(
   return undefined;
 }
 
-function collectCommands(node: BashSyntaxNode, out: BashSyntaxNode[]): void {
-  if (node.type === 'command') out.push(node);
+interface CollectedCommand {
+  readonly node: BashSyntaxNode;
+  readonly heredocs: BashSyntaxNode[];
+}
+
+function collectCommands(node: BashSyntaxNode, out: CollectedCommand[]): void {
+  if (node.type === 'command') out.push({ node, heredocs: [] });
+  if (node.type === 'heredoc_redirect') out.at(-1)?.heredocs.push(node);
   for (const child of node.children) collectCommands(child, out);
 }
 
 function analyzeCommand(
-  command: BashSyntaxNode,
+  command: CollectedCommand,
   depth: number,
   parse: (source: string) => BashParseResult,
 ): DangerousVerdict | undefined {
-  const nameIndex = command.children.findIndex((child) => child.type === 'command_name');
-  const nameNode = nameIndex >= 0 ? command.children[nameIndex] : undefined;
+  const nameIndex = command.node.children.findIndex((child) => child.type === 'command_name');
+  const nameNode = nameIndex >= 0 ? command.node.children[nameIndex] : undefined;
   const nameWord = nameNode?.children.find((child) => child.isNamed);
   const rawName = nameWord === undefined ? undefined : literalText(nameWord);
   if (rawName === undefined || rawName.length === 0) return { kind: 'unanalyzable' };
   const args: string[] = [];
+  const heredocs: string[] = [];
   let dropped = false;
-  for (const child of command.children.slice(nameIndex + 1)) {
+  for (const child of command.node.children.slice(nameIndex + 1)) {
     if (SKIPPED_COMMAND_CHILDREN.has(child.type)) continue;
     const value = literalText(child);
     if (value === undefined) {
@@ -199,7 +237,11 @@ function analyzeCommand(
       args.push(value);
     }
   }
-  return analyzeInvocation(normalizeCommandName(rawName), args, dropped, depth, parse);
+  for (const heredoc of command.heredocs) {
+    const body = heredoc.children.find((child) => child.type === 'heredoc_body');
+    if (body !== undefined) heredocs.push(body.text);
+  }
+  return analyzeInvocation(normalizeCommandName(rawName), args, dropped, depth, parse, heredocs);
 }
 
 function analyzeInvocation(
@@ -208,12 +250,20 @@ function analyzeInvocation(
   dropped: boolean,
   depth: number,
   parse: (source: string) => BashParseResult,
+  heredocs: readonly string[],
 ): DangerousVerdict | undefined {
   if (PRIVILEGE_WRAPPERS.has(name)) {
-    const rest = dropLeadingOptions(args, PRIVILEGE_VALUE_OPTIONS);
+    const rest = dropLeadingAssignments(dropLeadingOptions(args, PRIVILEGE_VALUE_OPTIONS));
     const inner = rest[0];
     if (inner === undefined) return dropped ? { kind: 'unanalyzable' } : undefined;
-    return analyzeInvocation(normalizeCommandName(inner), rest.slice(1), dropped, depth, parse);
+    return analyzeInvocation(
+      normalizeCommandName(inner),
+      rest.slice(1),
+      dropped,
+      depth,
+      parse,
+      heredocs,
+    );
   }
   if (LAUNCH_WRAPPERS.has(name)) {
     if (name === 'command') {
@@ -225,9 +275,17 @@ function analyzeInvocation(
       }
     }
     const rest = dropLaunchWrapperOperands(name, args);
-    const inner = rest[0];
+    const innerArgs = name === 'timeout' ? rest.slice(1) : rest;
+    const inner = innerArgs[0];
     if (inner === undefined) return dropped ? { kind: 'unanalyzable' } : undefined;
-    return analyzeInvocation(normalizeCommandName(inner), rest.slice(1), dropped, depth, parse);
+    return analyzeInvocation(
+      normalizeCommandName(inner),
+      innerArgs.slice(1),
+      dropped,
+      depth,
+      parse,
+      heredocs,
+    );
   }
   if (NESTED_SHELLS.has(name)) {
     let payloadIndex = -1;
@@ -244,7 +302,15 @@ function analyzeInvocation(
       }
       break;
     }
-    if (payloadIndex < 0) return dropped ? { kind: 'unanalyzable' } : undefined;
+    if (payloadIndex < 0) {
+      if (heredocs.length === 0) return dropped ? { kind: 'unanalyzable' } : undefined;
+      if (dropped || depth >= MAX_NESTED_SHELL_DEPTH) return { kind: 'unanalyzable' };
+      for (const body of heredocs) {
+        const verdict = analyzeSource(body, depth + 1, parse);
+        if (verdict !== undefined) return verdict;
+      }
+      return undefined;
+    }
     const payload = args[payloadIndex];
     if (payload === undefined || depth >= MAX_NESTED_SHELL_DEPTH) {
       return { kind: 'unanalyzable' };
@@ -261,7 +327,37 @@ function analyzeInvocation(
     if (applet === undefined || applet.startsWith('-')) {
       return dropped ? { kind: 'unanalyzable' } : undefined;
     }
-    return analyzeInvocation(normalizeCommandName(applet), args.slice(1), dropped, depth, parse);
+    return analyzeInvocation(
+      normalizeCommandName(applet),
+      args.slice(1),
+      dropped,
+      depth,
+      parse,
+      heredocs,
+    );
+  }
+  if (name === 'find') {
+    for (let index = 0; index < args.length; index += 1) {
+      if (!FIND_EXEC_ACTIONS.has(args[index]!)) continue;
+      const inner: string[] = [];
+      for (let next = index + 1; next < args.length; next += 1) {
+        const token = args[next]!;
+        if (token === ';' || token === '+') break;
+        inner.push(token);
+      }
+      const innerName = inner[0];
+      if (innerName === undefined) continue;
+      const verdict = analyzeInvocation(
+        normalizeCommandName(innerName),
+        inner.slice(1),
+        dropped,
+        depth,
+        parse,
+        heredocs,
+      );
+      if (verdict?.kind === 'dangerous') return verdict;
+    }
+    return undefined;
   }
   if (SIMPLE_DANGEROUS_COMMANDS.has(name) || name.startsWith('mkfs.')) {
     return { kind: 'dangerous', command: name };
@@ -292,6 +388,7 @@ function analyzeInvocation(
   if (name === 'rm') {
     let recursive = false;
     let force = false;
+    let noPreserveRoot = false;
     const operands: string[] = [];
     let optionsEnded = false;
     for (const arg of args) {
@@ -307,6 +404,8 @@ function analyzeInvocation(
         recursive = true;
       } else if (arg === '--force') {
         force = true;
+      } else if (arg === '--no-preserve-root') {
+        noPreserveRoot = true;
       } else if (/^-[a-zA-Z]+$/.test(arg)) {
         if (/[rR]/.test(arg)) recursive = true;
         if (arg.includes('f')) force = true;
@@ -314,11 +413,19 @@ function analyzeInvocation(
         operands.push(arg);
       }
     }
-    if (recursive && force) {
-      if (!dropped && operands.length > 0 && operands.every(isSafeTempRmOperand)) {
+    if (noPreserveRoot || recursive) {
+      if (
+        !noPreserveRoot &&
+        !dropped &&
+        operands.length > 0 &&
+        operands.every(isSafeTempRmOperand)
+      ) {
         return undefined;
       }
-      return { kind: 'dangerous', command: 'rm -rf' };
+      return {
+        kind: 'dangerous',
+        command: noPreserveRoot ? 'rm --no-preserve-root' : force ? 'rm -rf' : 'rm -r',
+      };
     }
     return dropped ? { kind: 'unanalyzable' } : undefined;
   }
@@ -339,12 +446,17 @@ function dropLeadingOptions(args: readonly string[], valueOptions: ReadonlySet<s
   return [];
 }
 
+function dropLeadingAssignments(args: readonly string[]): string[] {
+  let index = 0;
+  while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index]!)) index += 1;
+  return args.slice(index);
+}
+
 function dropLaunchWrapperOperands(name: string, args: readonly string[]): string[] {
-  let rest = dropLeadingOptions(args, WRAPPER_VALUE_OPTIONS);
+  let rest = dropLeadingOptions(args, WRAPPER_VALUE_OPTIONS[name] ?? NO_VALUE_OPTIONS);
   if (name === 'env') {
-    let i = rest[0] === '-' ? 1 : 0;
-    while (i < rest.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[i]!)) i += 1;
-    rest = rest.slice(i);
+    const bare = rest[0] === '-' ? rest.slice(1) : rest;
+    rest = dropLeadingAssignments(bare);
   }
   return rest;
 }

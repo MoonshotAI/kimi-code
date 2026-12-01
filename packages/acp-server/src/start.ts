@@ -47,6 +47,7 @@ import { acpClientFromContext } from './acp-client';
 // connection.
 import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
+import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
@@ -208,9 +209,13 @@ export async function runAcpServerWithStream(
     return closePromise;
   };
 
-  void conn.closed.then(() => {
-    void close();
-  });
+  void conn.closed
+    .then(() => close())
+    .catch((error: unknown) => {
+      log.error('acp: server close after the connection ended failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
 
   return { core, klient, conn, close };
 }

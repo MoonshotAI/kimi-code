@@ -17,11 +17,19 @@ import {
   type SnapshotRecordInput,
 } from './snapshot';
 
-const LOCK_RETRY_MS = 25;
+const LOCK_RETRY_MS = 2;
 const LOCK_TIMEOUT_MS = 30_000;
 const LOCK_STALE_MS = 30_000;
 const LOCK_HEARTBEAT_MS = 10_000;
-const localStoreLocks = new Map<string, Promise<void>>();
+const UNLINK_BATCH = 64;
+
+interface RootLockQueue {
+  tail: Promise<void>;
+  holders: number;
+  open: Promise<() => Promise<void>> | undefined;
+}
+
+const localStoreLocks = new Map<string, RootLockQueue>();
 
 function sha256Hex(value: Uint8Array | string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -52,6 +60,9 @@ export class FileSnapshotStore implements ISnapshotStore {
   private readonly objectsDir: string;
   private readonly pathsDir: string;
   private readonly agentsDir: string;
+  private readonly ensuredDirs = new Set<string>();
+  private readonly newestIds = new Map<string, string | undefined>();
+  private rootReady: Promise<void> | undefined;
 
   constructor(private readonly root: string) {
     this.objectsDir = join(root, 'objects');
@@ -60,34 +71,63 @@ export class FileSnapshotStore implements ISnapshotStore {
   }
 
   async record(input: SnapshotRecordInput): Promise<SnapshotRecord> {
-    return this.withLock(async () => {
-      const dir = this.pathDir(input.path);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const previousId = await this.newestId(dir);
-      const hash = input.bytes === undefined ? '' : sha256Hex(input.bytes);
-      if (input.bytes !== undefined && hash !== '') await this.writeObject(hash, input.bytes);
-      const id = `${String(input.at.getTime()).padStart(13, '0')}-${randomUUID().slice(0, 8)}`;
-      const record: SnapshotRecord = {
-        version: SNAPSHOT_RECORD_VERSION,
-        id,
-        path: input.path,
-        hash,
-        size: input.size,
-        at: input.at.toISOString(),
-        tool: input.tool,
-        mode: input.mode,
-        ...(input.mtimeMs === undefined ? {} : { mtimeMs: input.mtimeMs }),
-        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
-        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-        ...(previousId === undefined ? {} : { previousId }),
-        ...(input.skipped === undefined ? {} : { skipped: input.skipped }),
-      };
-      await this.writeAtomic(join(dir, `${id}.json`), `${JSON.stringify(record)}\n`);
-      return record;
+    const queue = this.lockQueue();
+    const previous = queue.tail;
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    queue.tail = previous.then(() => current);
+    queue.holders += 1;
+    await previous;
+    let record: SnapshotRecord;
+    let dir: string;
+    let hash: string;
+    let id: string;
+    let joined = false;
+    try {
+      try {
+        await this.joinFileLock(queue);
+        joined = true;
+        dir = this.pathDir(input.path);
+        await this.ensureDir(dir);
+        const previousId = this.newestIds.has(dir)
+          ? this.newestIds.get(dir)
+          : await this.newestId(dir);
+        hash = input.bytes === undefined ? '' : sha256Hex(input.bytes);
+        id = `${String(input.at.getTime()).padStart(13, '0')}-${randomUUID().slice(0, 8)}`;
+        record = {
+          version: SNAPSHOT_RECORD_VERSION,
+          id,
+          path: input.path,
+          hash,
+          size: input.size,
+          at: input.at.toISOString(),
+          tool: input.tool,
+          mode: input.mode,
+          ...(input.mtimeMs === undefined ? {} : { mtimeMs: input.mtimeMs }),
+          ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+          ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+          ...(previousId === undefined ? {} : { previousId }),
+          ...(input.skipped === undefined ? {} : { skipped: input.skipped }),
+        };
+        this.newestIds.set(dir, id);
+      } finally {
+        release();
+      }
+      await Promise.all([
+        input.bytes !== undefined && hash !== '' ? this.writeObject(hash, input.bytes) : undefined,
+        this.writeNew(join(dir, `${id}.json`), `${JSON.stringify(record)}\n`),
+      ]);
+      return record;
+    } finally {
+      if (joined) await this.leaveFileLock(queue);
+      else this.dropHolder(queue);
+    }
   }
 
   remove(path: string, id: string): Promise<boolean> {
+    this.newestIds.delete(this.pathDir(path));
     return this.unlinkSafe(join(this.pathDir(path), `${id}.json`));
   }
 
@@ -117,11 +157,11 @@ export class FileSnapshotStore implements ISnapshotStore {
       if (errorCode(error) === 'ENOENT') return [];
       throw error;
     }
+    const jsonNames = names.filter((name) => name.endsWith('.json'));
+    const parsed = await Promise.all(jsonNames.map((name) => this.readJson(join(dir, name))));
     const records: SnapshotRecord[] = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      const parsed = await this.readJson(join(dir, name));
-      if (isSnapshotRecord(parsed)) records.push(parsed);
+    for (const value of parsed) {
+      if (isSnapshotRecord(value)) records.push(value);
     }
     return records.toSorted((left, right) => right.id.localeCompare(left.id));
   }
@@ -137,7 +177,7 @@ export class FileSnapshotStore implements ISnapshotStore {
   async markAgent(input: SnapshotAgentMarkInput): Promise<void> {
     await this.withLock(async () => {
       const dir = join(this.agentsDir, encodeSegment(input.sessionId));
-      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await this.ensureDir(dir);
       const mark: SnapshotAgentMark = {
         version: SNAPSHOT_RECORD_VERSION,
         agentId: input.agentId,
@@ -174,61 +214,85 @@ export class FileSnapshotStore implements ISnapshotStore {
   }
 
   async prune(options: SnapshotPruneOptions): Promise<SnapshotPruneResult> {
-    return this.withLock(async () => {
+    const result = await this.withLock(async () => {
       const startedAt = options.now.getTime();
       const sweepStartedAt = Date.now();
       const oldestKept = startedAt - options.maxAgeMs;
       const referenced = new Set<string>();
       let recordsRemoved = 0;
+      const head = Math.max(1, options.maxPerPath);
       for (const dir of await this.pathDirs()) {
         const names = (await this.readdirSafe(dir))
           .filter((name) => name.endsWith('.json'))
           .toSorted()
           .toReversed();
+        const parsedHead = await Promise.all(
+          names.slice(0, head).map((name) => this.readJson(join(dir, name))),
+        );
+        const doomed: string[] = [];
         let keptBytes = 0;
         for (const [index, name] of names.entries()) {
-          const parsed = await this.readJson(join(dir, name));
+          if (index >= head) {
+            doomed.push(name);
+            continue;
+          }
+          const parsed = parsedHead[index];
           if (!isSnapshotRecord(parsed)) {
-            if (index > 0 && (await this.unlinkSafe(join(dir, name)))) recordsRemoved += 1;
+            if (index > 0) doomed.push(name);
             continue;
           }
           const expired = Date.parse(parsed.at) < oldestKept;
           const overBudget = index > 0 && keptBytes + parsed.size > options.maxBytesPerPath;
           if (index >= options.maxPerPath || (expired && index > 0) || overBudget) {
-            if (await this.unlinkSafe(join(dir, name))) recordsRemoved += 1;
+            doomed.push(name);
             continue;
           }
           keptBytes += parsed.size;
           if (parsed.hash !== '') referenced.add(parsed.hash);
         }
+        recordsRemoved += await this.unlinkBatch(doomed.map((name) => join(dir, name)));
       }
       let objectsRemoved = 0;
       for (const dir of await this.objectDirs()) {
-        for (const name of await this.readdirSafe(dir)) {
+        const names = await this.readdirSafe(dir);
+        const ages = await Promise.all(
+          names.map((name) =>
+            stat(join(dir, name)).then(
+              (info) => info.mtimeMs,
+              (error: unknown) => {
+                if (errorCode(error) !== 'ENOENT') throw error;
+                return void 0;
+              },
+            ),
+          ),
+        );
+        const doomed: string[] = [];
+        for (const [index, name] of names.entries()) {
           if (referenced.has(name)) continue;
-          const path = join(dir, name);
-          try {
-            const info = await stat(path);
-            if (sweepStartedAt - info.mtimeMs < options.minObjectAgeMs) continue;
-          } catch (error) {
-            if (errorCode(error) !== 'ENOENT') throw error;
-            continue;
-          }
-          if (await this.unlinkSafe(path)) objectsRemoved += 1;
+          const mtimeMs = ages[index];
+          if (mtimeMs === undefined) continue;
+          if (sweepStartedAt - mtimeMs < options.minObjectAgeMs) continue;
+          doomed.push(name);
         }
+        objectsRemoved += await this.unlinkBatch(doomed.map((name) => join(dir, name)));
       }
       let agentMarksRemoved = 0;
       for (const bucket of await this.readdirSafe(this.agentsDir)) {
         const dir = join(this.agentsDir, bucket);
-        for (const name of await this.readdirSafe(dir)) {
-          if (!name.endsWith('.json')) continue;
-          const parsed = await this.readJson(join(dir, name));
+        const names = (await this.readdirSafe(dir)).filter((name) => name.endsWith('.json'));
+        const parsedAll = await Promise.all(names.map((name) => this.readJson(join(dir, name))));
+        const doomed: string[] = [];
+        for (const [index, name] of names.entries()) {
+          const parsed = parsedAll[index];
           if (isSnapshotAgentMark(parsed) && Date.parse(parsed.at) >= oldestKept) continue;
-          if (await this.unlinkSafe(join(dir, name))) agentMarksRemoved += 1;
+          doomed.push(name);
         }
+        agentMarksRemoved += await this.unlinkBatch(doomed.map((name) => join(dir, name)));
       }
       return { recordsRemoved, objectsRemoved, agentMarksRemoved };
     });
+    this.newestIds.clear();
+    return result;
   }
 
   private async pathDirs(): Promise<string[]> {
@@ -254,6 +318,18 @@ export class FileSnapshotStore implements ISnapshotStore {
     }
   }
 
+  private async unlinkBatch(paths: readonly string[]): Promise<number> {
+    let removed = 0;
+    for (let index = 0; index < paths.length; index += UNLINK_BATCH) {
+      const chunk = paths.slice(index, index + UNLINK_BATCH);
+      const results = await Promise.all(chunk.map((path) => this.unlinkSafe(path)));
+      for (const ok of results) {
+        if (ok) removed += 1;
+      }
+    }
+    return removed;
+  }
+
   private async unlinkSafe(path: string): Promise<boolean> {
     try {
       await unlink(path);
@@ -273,24 +349,44 @@ export class FileSnapshotStore implements ISnapshotStore {
     return join(this.objectsDir, hash.slice(0, 2), hash);
   }
 
+  private async ensureDir(dir: string): Promise<void> {
+    if (this.ensuredDirs.has(dir)) return;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    this.ensuredDirs.add(dir);
+  }
+
   private async writeObject(hash: string, bytes: Uint8Array): Promise<void> {
     const target = this.objectPath(hash);
-    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-    const file = Bun.file(target);
-    if (await file.exists()) {
-      if ((await this.content(hash)) !== undefined) return;
-      await this.unlinkSafe(target);
+    await this.ensureDir(dirname(target));
+    try {
+      await writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
+      return;
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'ENOENT') {
+        const dir = dirname(target);
+        this.ensuredDirs.delete(dir);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        this.ensuredDirs.add(dir);
+        await writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
+        return;
+      }
+      if (code !== 'EEXIST' && code !== 'EPERM') throw error;
     }
+    if ((await this.content(hash)) !== undefined) return;
+    await this.unlinkSafe(target);
     const temp = `${target}.${randomUUID()}.tmp`;
+    let renamed = false;
     try {
       await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
       try {
         await rename(temp, target);
+        renamed = true;
       } catch (error) {
         if (errorCode(error) !== 'EEXIST') throw error;
       }
     } finally {
-      await rm(temp, { force: true }).catch(() => undefined);
+      if (!renamed) await rm(temp, { force: true }).catch(() => null);
     }
   }
 
@@ -320,24 +416,66 @@ export class FileSnapshotStore implements ISnapshotStore {
   }
 
   private async withLock<T>(run: () => Promise<T>): Promise<T> {
-    const previous = localStoreLocks.get(this.root) ?? Promise.resolve();
+    const queue = this.lockQueue();
+    const previous = queue.tail;
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const tail = previous.then(() => current);
-    localStoreLocks.set(this.root, tail);
+    queue.tail = previous.then(() => current);
+    queue.holders += 1;
     await previous;
     try {
-      return await this.withFileLock(run);
+      await this.joinFileLock(queue);
+      return await run();
     } finally {
       release();
-      if (localStoreLocks.get(this.root) === tail) localStoreLocks.delete(this.root);
+      await this.leaveFileLock(queue);
     }
   }
 
-  private async withFileLock<T>(run: () => Promise<T>): Promise<T> {
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
+  private lockQueue(): RootLockQueue {
+    let queue = localStoreLocks.get(this.root);
+    if (queue === undefined) {
+      queue = { tail: Promise.resolve(), holders: 0, open: undefined };
+      localStoreLocks.set(this.root, queue);
+    }
+    return queue;
+  }
+
+  private async joinFileLock(queue: RootLockQueue): Promise<void> {
+    if (queue.open === undefined) {
+      const opening = this.openFileLock();
+      queue.open = opening;
+      this.newestIds.clear();
+      opening.catch(() => {
+        if (queue.open === opening) queue.open = undefined;
+      });
+    }
+    await queue.open;
+  }
+
+  private dropHolder(queue: RootLockQueue): void {
+    queue.holders -= 1;
+    if (queue.holders === 0 && localStoreLocks.get(this.root) === queue) {
+      localStoreLocks.delete(this.root);
+    }
+  }
+
+  private async leaveFileLock(queue: RootLockQueue): Promise<void> {
+    if (queue.holders > 1) {
+      this.dropHolder(queue);
+      return;
+    }
+    const close = await queue.open;
+    queue.open = undefined;
+    this.dropHolder(queue);
+    await close?.();
+  }
+
+  private async openFileLock(): Promise<() => Promise<void>> {
+    this.rootReady ??= mkdir(this.root, { recursive: true, mode: 0o700 }).then(() => void 0);
+    await this.rootReady;
     const path = join(this.root, '.lock');
     const token = randomUUID();
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
@@ -366,20 +504,46 @@ export class FileSnapshotStore implements ISnapshotStore {
       void utimes(path, at, at).catch(() => undefined);
     }, LOCK_HEARTBEAT_MS);
     heartbeat.unref();
-    try {
-      return await run();
-    } finally {
+    return async () => {
       clearInterval(heartbeat);
       const owner = await Bun.file(path)
         .text()
         .catch(() => undefined);
       if (owner === token) await rm(path, { force: true });
+    };
+  }
+
+  private async writeNew(path: string, data: string): Promise<void> {
+    try {
+      await writeFile(path, data, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return;
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'ENOENT') {
+        const dir = dirname(path);
+        this.ensuredDirs.delete(dir);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        this.ensuredDirs.add(dir);
+        await writeFile(path, data, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        return;
+      }
+      if (code !== 'EEXIST') throw error;
     }
+    await this.writeAtomic(path, data);
   }
 
   private async writeAtomic(path: string, data: string): Promise<void> {
     const temp = `${path}.${randomUUID().slice(0, 8)}.tmp`;
-    await writeFile(temp, data, { encoding: 'utf8', mode: 0o600 });
+    try {
+      await writeFile(temp, data, { encoding: 'utf8', mode: 0o600 });
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+      const dir = dirname(path);
+      this.ensuredDirs.delete(dir);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      this.ensuredDirs.add(dir);
+      await writeFile(temp, data, { encoding: 'utf8', mode: 0o600 });
+    }
     await rename(temp, path);
   }
 }

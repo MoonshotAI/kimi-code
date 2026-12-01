@@ -786,6 +786,38 @@ describe('WsConnectionV1 outbound buffer', () => {
     conn.close();
   });
 
+  it('keeps deferring while the peer stays above the watermark instead of force-flushing', async () => {
+    const socket = new FakeSocket();
+    const conn = makeConn(socket, {
+      clock,
+      flushIntervalMs: 16,
+      highWaterMarkBytes: 100,
+    });
+    socket.sent = [];
+
+    socket.bufferedAmount = 200;
+    conn.send(delta('s1', 'main', 1, 'Hello', 0));
+    await clock.advanceAsync(1000);
+    expect(socket.sent).toHaveLength(0);
+
+    socket.bufferedAmount = 0;
+    await clock.advanceAsync(16);
+    expect(socket.sent).toHaveLength(1);
+    conn.close();
+  });
+
+  it('closes the connection once the outbound buffer exceeds its cap', () => {
+    const socket = new FakeSocket();
+    const conn = makeConn(socket, { clock, flushIntervalMs: 1000, maxPendingFrames: 3 });
+    socket.sent = [];
+
+    for (let index = 0; index < 4; index += 1) conn.send(durable('transcript.ops', 's1', index));
+
+    expect(socket.closeCalls).toHaveLength(1);
+    expect(socket.closeCalls[0]?.code).toBe(1013);
+    expect(socket.sent).toHaveLength(0);
+  });
+
   it('force-flushes buffered subscription frames on close', () => {
     const socket = new FakeSocket();
     const conn = makeConn(socket, { clock, flushIntervalMs: 1000 });

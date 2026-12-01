@@ -73,6 +73,7 @@ import {
 } from './session';
 import type { SkillListSession } from './skills';
 import { handleSwarmCommand } from './swarm';
+import { handleSuperagentCommand, type SuperAgentClient } from './superagent';
 import { handleTowerCommand } from './tower';
 import { handleUndoCommand } from './undo';
 import { handleOperationCommand } from './operation';
@@ -107,6 +108,7 @@ export {
 } from './config';
 export { handleSwarmCommand } from './swarm';
 export { handleHelloWorldCommand } from './hello-world';
+export { handleSuperagentCommand } from './superagent';
 export { handleTowerCommand } from './tower';
 export { handleFeedbackCommand, showMcpServers, showStatusReport, showUsage } from './info';
 export { handlePluginsCommand } from './plugins';
@@ -133,6 +135,7 @@ export interface SlashCommandHost {
   readonly harness: KimiHarness;
   cancelInFlight: (() => void) | undefined;
   deferUserMessages: boolean;
+  createSuperAgentClient?: () => Promise<SuperAgentClient>;
 
   setAppState(patch: Partial<AppState>): void;
   resetLivePane(): void;
@@ -586,6 +589,17 @@ async function handleBuiltInSlashCommand(
     case 'tower':
       await handleTowerCommand(host, args);
       return;
+    case 'superagent': {
+      const createSuperAgentClient = host.createSuperAgentClient;
+      await handleSuperagentCommand(
+        host,
+        args,
+        createSuperAgentClient === undefined
+          ? {}
+          : { createClient: () => createSuperAgentClient.call(host) },
+      );
+      return;
+    }
     case 'workflow':
       await handleWorkflowCommand(host, args);
       return;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { foldWireRecords, selectFoldableWireRecords } from '#/agent/replayBuilder/fold';
+import { foldWireRecords, foldWireRecordsSalvaging, selectFoldableWireRecords } from '#/agent/replayBuilder/fold';
 import type { AgentReplayRecord } from '#/agent/replayBuilder/types';
 import type { WireRecord } from '#/wire/record';
 
@@ -529,6 +529,52 @@ describe('foldWireRecords', () => {
     const [remaining] = messages;
     if (remaining?.type !== 'message') throw new Error('expected message record');
     expect(remaining.message.content[0]).toMatchObject({ text: 'before' });
+  });
+
+  it('ignores a context.undo record whose count is not a positive integer', () => {
+    const stringCount = fold([
+      appendMessage(userMessage('first', { kind: 'user' }), 1),
+      appendMessage(userMessage('second', { kind: 'user' }), 2),
+      { type: 'context.undo', count: '1', time: 3 } as unknown as WireRecord,
+    ]);
+    expect(messageRecords(stringCount.replay)).toHaveLength(2);
+
+    const missingCount = fold([
+      appendMessage(userMessage('first', { kind: 'user' }), 1),
+      appendMessage(userMessage('second', { kind: 'user' }), 2),
+      { type: 'context.undo', time: 3 },
+    ]);
+    expect(messageRecords(missingCount.replay)).toHaveLength(2);
+
+    const fractionalCount = fold([
+      appendMessage(userMessage('first', { kind: 'user' }), 1),
+      appendMessage(userMessage('second', { kind: 'user' }), 2),
+      { type: 'context.undo', count: 1.5, time: 3 },
+    ]);
+    expect(messageRecords(fractionalCount.replay)).toHaveLength(2);
+  });
+
+  it('salvages a window fold around a record that cannot be folded', () => {
+    const records: WireRecord[] = [
+      METADATA,
+      appendMessage(userMessage('hi', { kind: 'user' }), 1),
+      loopEvent({ type: 'step.begin', uuid: 's1' }, 2),
+      loopEvent(
+        { type: 'content.part', stepUuid: 'missing-step', part: { type: 'text', text: 'orphan' } },
+        3,
+      ),
+      loopEvent({ type: 'content.part', stepUuid: 's1', part: { type: 'text', text: 'valid' } }, 4),
+      loopEvent({ type: 'step.end', uuid: 's1' }, 5),
+    ];
+
+    expect(() => foldWireRecords(records)).toThrow();
+
+    const salvaged = foldWireRecordsSalvaging(records);
+    const messages = messageRecords(salvaged.replay);
+    expect(messages).toHaveLength(2);
+    const assistant = messages[1];
+    if (assistant?.type !== 'message') throw new Error('expected message record');
+    expect(assistant.message.content).toEqual([{ type: 'text', text: 'valid' }]);
   });
 });
 

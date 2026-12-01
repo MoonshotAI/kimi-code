@@ -104,6 +104,13 @@ describe('server-v2 /api/v1/remote-control', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
+      remoteControlTimings: {
+        lockReleaseTimeoutMs: 600,
+        lockReleasePollMs: 25,
+        startGateTimeoutMs: 5_000,
+        logoutTeardownDelayMs: 25,
+        logoutTeardownRetryBaseMs: 50,
+      },
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -487,10 +494,10 @@ describe('server-v2 /api/v1/remote-control', () => {
     const body = (await res.json()) as Envelope<null>;
     expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(body.msg).toContain('did not stop in time');
-    expect(elapsed).toBeGreaterThanOrEqual(4900);
+    expect(elapsed).toBeGreaterThanOrEqual(500);
     await rm(remoteControlLockPath(home as string), { force: true });
     await cloud.close();
-  }, 12000);
+  });
 
   it('treats the deterministic device id as local before the lock file exists', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-server-v2-rc-prelock-'));
@@ -939,6 +946,7 @@ describe('oauth logout remote-control cleanup', () => {
     remoteControlDevices: Pick<RemoteControlDeviceClient, 'clear' | 'deactivateDevice'>,
     logout: (provider?: string) => Promise<{ logged_out: true; provider: string }>,
     homeDir?: string,
+    timings?: Parameters<typeof registerOAuthRoutes>[5],
   ): Promise<(body: { provider?: string }) => Promise<unknown>> {
     let handler:
       | ((
@@ -959,7 +967,14 @@ describe('oauth logout remote-control cleanup', () => {
       },
     } as unknown as Scope;
     const resolvedHomeDir = homeDir ?? (await mkdtemp(join(tmpdir(), 'kimi-server-v2-logout-')));
-    registerOAuthRoutes(app as never, core, remoteControl, remoteControlDevices, resolvedHomeDir);
+    registerOAuthRoutes(
+      app as never,
+      core,
+      remoteControl,
+      remoteControlDevices,
+      resolvedHomeDir,
+      timings,
+    );
     return async (body) => {
       let payload: unknown;
       await handler!(
@@ -1380,10 +1395,16 @@ describe('oauth logout remote-control cleanup', () => {
       clear: () => {},
       deactivateDevice: async () => {},
     };
-    const post = await logoutHandler(remoteControl, remoteControlDevices, async (provider) => ({
-      logged_out: true,
-      provider: provider ?? 'managed:kimi-code',
-    }));
+    const post = await logoutHandler(
+      remoteControl,
+      remoteControlDevices,
+      async (provider) => ({
+        logged_out: true,
+        provider: provider ?? 'managed:kimi-code',
+      }),
+      undefined,
+      { logoutTeardownDelayMs: 10, logoutTeardownRetryBaseMs: 20 },
+    );
 
     const payload = (await post({ provider: 'managed:kimi-code' })) as Envelope<{
       logged_out: true;

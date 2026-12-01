@@ -421,6 +421,21 @@ describe('connect', () => {
     expect(mocks.continueSessionsAfterRestart).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:5555', 'launch-secret');
   });
 
+  it('keeps the renderer token out of the failure log and the failure screen', async () => {
+    const { connect } = await importConnect();
+    mocks.startDesktopServer.mockResolvedValue(fakeHandle());
+    const win = fakeWindow();
+    win.loadURL.mockRejectedValueOnce(
+      new Error("ERR_CONNECTION_REFUSED (-102) loading 'app://renderer/index.html?kimi_desktop=1#token=s3cr3t'"),
+    );
+
+    await connect(win as unknown as MainWindow);
+
+    expect(mocks.errorHtml).toHaveBeenCalledWith(expect.not.stringContaining('s3cr3t'), expect.anything());
+    const { recentLogLines } = await import('../../../src/main/diagnostics/log');
+    expect(recentLogLines().join('\n')).not.toContain('s3cr3t');
+  });
+
   it('connects to an external server (KIMI_SERVER_URL) without starting the embedded one', async () => {
     const { connect } = await importConnect();
     process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';

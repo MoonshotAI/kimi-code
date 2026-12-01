@@ -25,7 +25,7 @@ export class GitCwdWriteApprovePermissionPolicyService implements PermissionPoli
     if (lease === undefined) return undefined;
     try {
       const pathClass = lease.environment.host?.pathClass;
-      if (pathClass !== 'posix') return undefined;
+      if (pathClass === undefined) return undefined;
       const fs = lease.environment.fs;
       if (fs === undefined) return undefined;
 
@@ -39,7 +39,7 @@ export class GitCwdWriteApprovePermissionPolicyService implements PermissionPoli
           isWithinWorkspace(
             access.path,
             { workspaceDir: cwd, additionalDirs: this.workspace.additionalDirs },
-            'posix',
+            pathClass,
           ),
         )
       ) {

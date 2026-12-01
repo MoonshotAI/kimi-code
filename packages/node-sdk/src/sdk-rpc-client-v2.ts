@@ -150,7 +150,7 @@ import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configL
 import { ILogService } from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
+import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
 import {
@@ -203,6 +203,8 @@ import {
   type WaiveHelloWorldRunItemRpcInput,
   type SetSessionThinkingRpcInput,
   type SetSessionTowerModeRpcInput,
+  type SetSessionSuperAgentModeRpcInput,
+  type SessionSuperAgentModeResult,
   type UpdateSessionMetadataRpcInput,
 } from '#/rpc';
 import { noopTelemetryClient } from '#/telemetry';
@@ -646,7 +648,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * - every use should name the klient facade method it stands in for, and
    *   move onto the facade once one exists. Remove when the migration ends.
    */
-  get engineAccessor(): ServicesAccessor {
+  override get engineAccessor(): ServicesAccessor {
     return this.app.accessor;
   }
 
@@ -1517,18 +1519,38 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     }
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
       items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);
+    const visible = (summary: SessionSummary): boolean =>
+      input.includeSuperAgent === true || summary.metadata?.['superagentRole'] === undefined;
     if (workDir !== undefined && input.sessionId === undefined && input.scope !== undefined) {
       const projectSessions = this.engineAccessor.get(IProjectSessions);
-      const query = {
-        includeArchived: input.includeArchived,
-        limit: input.limit,
-        before: input.before,
-      };
-      const page =
-        input.scope === 'project'
-          ? await projectSessions.listForProject(workDir, query)
-          : await projectSessions.listForWorkdir(workDir, query);
-      return { items: toSummaries(page.items), nextCursor: page.nextCursor };
+      const scoped: SessionSummary[] = [];
+      let scopedBefore = input.before;
+      // Entries dropped by the mapping or hidden by the SuperAgent filter
+      // shrink the page; keep pulling keyset pages until the requested size is
+      // filled so callers never see a short or empty page that still carries a
+      // cursor — the same invariant the unscoped branch below upholds.
+      for (;;) {
+        const remaining = input.limit === undefined ? undefined : input.limit - scoped.length;
+        if (remaining !== undefined && remaining <= 0) break;
+        const query = {
+          includeArchived: input.includeArchived,
+          limit: remaining,
+          before: scopedBefore,
+        };
+        const page =
+          input.scope === 'project'
+            ? await projectSessions.listForProject(workDir, query)
+            : await projectSessions.listForWorkdir(workDir, query);
+        if (page.items.length === 0) return { items: scoped, nextCursor: undefined };
+        for (const summary of toSummaries(page.items)) {
+          if (!visible(summary)) continue;
+          scoped.push(summary);
+        }
+        if (page.nextCursor === undefined) return { items: scoped, nextCursor: undefined };
+        scopedBefore = page.nextCursor;
+        if (input.limit === undefined) return { items: scoped, nextCursor: scopedBefore };
+      }
+      return { items: scoped, nextCursor: scopedBefore };
     }
     const collected: SessionSummary[] = [];
     let before = input.before;
@@ -1549,6 +1571,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       for (const item of page.items) {
         const summary = this.mapIndexSummary(item, workspacesById);
         if (summary === undefined) continue;
+        if (!visible(summary)) continue;
         if (workDir !== undefined && !memberIds.has(item.workspaceId) && !isAncestorOrSelf(workDir, normalizeWorkDir(summary.workDir))) continue;
         collected.push(summary);
       }
@@ -2341,6 +2364,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       helloWorldStage: helloWorldRun?.stage,
       helloWorldRun: helloWorldRun ?? undefined,
       towerMode: agent.accessor.get(IAgentTowerService).isActive,
+      superagentMode: agent.accessor.get(IAgentSuperAgentModeService).isActive,
       contextTokens,
       maxContextTokens,
       contextUsage,
@@ -2818,6 +2842,19 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     } else {
       await tower.exit();
     }
+  }
+
+  override async setSuperAgentMode(
+    input: SetSessionSuperAgentModeRpcInput,
+  ): Promise<SessionSuperAgentModeResult> {
+    const agent = await this.agentScope(input.sessionId);
+    const mode = agent.accessor.get(IAgentSuperAgentModeService);
+    if (!input.enabled) {
+      await mode.exit();
+      return { entered: false };
+    }
+    const result = await mode.enter();
+    return { entered: result.entered, ...(result.reason === undefined ? {} : { reason: result.reason }) };
   }
 
   /** Reads the shared tower status summary; the main agent's tower service is authoritative. */

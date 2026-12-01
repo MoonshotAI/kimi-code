@@ -130,7 +130,7 @@ export function adaptSdkEvent(
   if (sdkEvent.type === 'turn.ended') {
     if (sdkEvent.agentId !== mainAgentId) return { state };
     return {
-      state,
+      state: endTurnState(state),
       terminal: {
         key: `${sdkEvent.sessionId}:${sdkEvent.agentId}:${sdkEvent.turnId}`,
         sessionId: sdkEvent.sessionId,
@@ -434,6 +434,23 @@ function resetTurnUsage(state: EventAdapterState, agentId: string): EventAdapter
   const nextUsage = { ...state.turnUsageByAgent };
   delete nextUsage[agentId];
   return { ...state, turnUsageByAgent: nextUsage };
+}
+
+/**
+ * A main-agent turn end closes the turn's display stream, so the per-turn
+ * routing state goes with it: `subagentParents` is only written, never
+ * deleted, and `toolDisplays` keeps an entry for every tool call that never
+ * received a result (cancelled / failed turn). `SessionRuntime.close()` resets
+ * them too, but a long-lived session runs many turns before it closes.
+ */
+function endTurnState(state: EventAdapterState): EventAdapterState {
+  if (
+    Object.keys(state.subagentParents).length === 0 &&
+    Object.keys(state.toolDisplays).length === 0
+  ) {
+    return state;
+  }
+  return { ...state, subagentParents: {}, toolDisplays: {} };
 }
 
 function routeSubagentEvent(

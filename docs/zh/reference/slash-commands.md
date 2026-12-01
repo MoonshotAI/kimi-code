@@ -132,6 +132,25 @@ kimi -p "/goal 修复 checkout 测试失败"
 
 Prompt 模式在目标完成时以退出码 `0` 退出，在目标阻塞时以 `3` 退出，在目标暂停时以 `6` 退出。其它 `/goal` 子命令，包括 `next`，都是 TUI 控制命令，不由 `kimi -p` 处理。
 
+## SuperAgent（实验性）
+
+`/superagent` 用于查看和控制实验性的 [SuperAgent 模式](../guides/superagent.md)。它优先使用当前窗口内的进程内运行时，没有时才回退到 `kimi web` 的 REST 接口；两者都不可用时，它会说明如何启用。
+
+| 命令 | 作用 | 始终可用 |
+| --- | --- | --- |
+| `/superagent` 或 `/superagent status` | 显示工作区、运行状态、准入模式、工单计数与健康状态 | 是 |
+| `/superagent tickets` | 列出进行中的工单及其阶段与 id | 是 |
+| `/superagent ticket <ticket-id>` | 显示一张工单的授权、worker 会话、最新汇报、PR 与结束状态 | 是 |
+| `/superagent sources` | 列出事件源、失败次数与最后一次错误 | 是 |
+| `/superagent poll <source-id>` | 立即轮询一个事件源 | 是 |
+| `/superagent policy` | 显示策略版本、准入模式、启用规则数与事件源 | 是 |
+| `/superagent policy reset` | 按配置文件重建策略，并把所有权交还给配置 | 是 |
+| `/superagent stop <ticket-id>` | 停止一张工单并撤回其 Mandate | 是 |
+| `/superagent pause` 或 `/superagent resume` | 暂停或恢复 dispatch 与新研判 | 是 |
+| `/superagent panel` | 打开全屏面板：概览、工单、事件源、策略、健康 | 是 |
+| `/superagent start` | 报告运行时是否可达，或说明如何启用并启动 | 是 |
+| `/superagent mode on\|off\|status` | 进入、退出或查询协调模式：主智能体只协调，执行交给工单 worker | 是 |
+
 ## 信息与状态
 
 | 命令 | 别名 | 说明 | 随时可用 |

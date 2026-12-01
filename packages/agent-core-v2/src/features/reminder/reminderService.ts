@@ -36,7 +36,29 @@ interface ReminderEntry {
   readonly variant: string;
 }
 
-const REMINDER_VARIANT_PRIORITY = new Map<string, number>([['date_change', -1]]);
+const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
+  ['date_change', -20],
+  ['missing_workdir', -18],
+  ['session_start', -15],
+  ['subagent_models', -12],
+  ['loadable-tools', -11],
+  ['retrieved-tools', -11],
+  ['dynamic_tool_schema', -10],
+  ['knowledge', -5],
+  ['associative_memory_signal', -4],
+  ['git_memory_signal', -3],
+  ['agents_md', -2],
+  ['permission_mode', 5],
+  ['plan_mode', 6],
+  ['spec_mode', 6],
+  ['tower_mode', 6],
+  ['swarm_mode', 6],
+  ['hello_world_mode', 6],
+  ['active_background_tasks', 8],
+  ['subagent_background_task', 8],
+  ['goal', 10],
+  ['goal_tail', 20],
+]);
 
 interface ReminderActorContext {
   readonly entries: Set<ReminderEntry>;

@@ -15,6 +15,7 @@
 
 import type { TokenUsage, WireEntry } from '../types';
 import { recordTime } from '../util/time';
+import { readToolResult } from './recordGuards';
 
 export interface ContentSummary {
   textChars: number;
@@ -532,18 +533,19 @@ export function analyzeWire(entries: readonly WireEntry[]): Analysis {
           }
         } else if (ev.type === 'tool.result') {
           const node = toolByCallId.get(ev.toolCallId);
-          const isError = ev.result.isError === true;
-          // v1 persisted `truncated` / `message`; v2 persists `note` instead.
-          const result = ev.result as { truncated?: boolean; message?: string; note?: string };
-          const truncated = result.truncated === true;
-          const bytes = outputSize(ev.result.output);
+          // `result` is type-asserted only; an imported / hand-edited wire can
+          // carry a null or non-object payload, which must not throw here.
+          const result = readToolResult(ev);
+          const isError = result?.isError === true;
+          const truncated = result?.truncated === true;
+          const bytes = outputSize(result?.output);
           if (node) {
             node.resultLineNo = entry.lineNo;
             node.resultTime = t;
             node.isError = isError;
             node.truncated = truncated;
             node.outputBytes = bytes;
-            node.resultMessage = result.message ?? result.note;
+            node.resultMessage = result?.message ?? result?.note;
             if (node.callTime !== undefined && t !== undefined) node.durationMs = t - node.callTime;
             if (isError && current) current.toolErrorCount += 1;
             recordToolStat(toolStatMap, node);

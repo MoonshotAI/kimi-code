@@ -308,3 +308,34 @@ test('npm canary lookup stays enabled for stale-publish protection', () => {
   expect(readNpmCanaryVersion(() => '')).toBe('');
   expect(() => readNpmCanaryVersion(() => '2.4.0')).toThrow(/npm canary tag is malformed/);
 });
+
+test('green main shas are paged until the pushed commit shows up', () => {
+  const firstPage = Array.from({ length: 100 }, (_, index) => `sha-${String(index)}`).join('\n');
+  const pages = [`${firstPage}\n`, 'target\n'];
+  const calls: string[] = [];
+  const shas = listSuccessfulMainCiShas(
+    'MoonshotAI/kimi-code',
+    (_command, args) => {
+      calls.push(String(args[1]));
+      return pages[calls.length - 1] as string;
+    },
+    { stopAt: 'target' },
+  );
+
+  expect(shas).toContain('target');
+  expect(calls).toEqual([
+    'repos/MoonshotAI/kimi-code/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100',
+    'repos/MoonshotAI/kimi-code/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100&page=2',
+  ]);
+});
+
+test('paging stops on the first short page', () => {
+  let invocations = 0;
+  const shas = listSuccessfulMainCiShas('MoonshotAI/kimi-code', () => {
+    invocations += 1;
+    return 'a\nb\n';
+  });
+
+  expect(shas).toEqual(['a', 'b']);
+  expect(invocations).toBe(1);
+});

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { ILogService } from '#/_base/log/log';
 import { WorkflowTool, WorkflowToolInputSchema } from '#/app/workflow/tools/workflow';
@@ -156,6 +158,14 @@ function makeEntry(events?: string[]): WorkflowRunEntry {
 
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 4; i++) await Promise.resolve();
+}
+
+async function runScriptInWorkspace(script: string, workspaceRoot: string): Promise<unknown> {
+  return executeWorkflow({
+    script,
+    deps: makeRuntimeDeps(workspaceRoot),
+    entry: makeEntry(),
+  });
 }
 
 function makeService(): WorkflowService {
@@ -845,4 +855,160 @@ describe('workflow sandbox primitives', () => {
     const results = await searchHook('test query');
     expect(results).toEqual([]);
   });
+});
+
+describe('workflow glob patterns', () => {
+  it('matches nested files for a brace pattern with a globstar', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wf-glob-'));
+    try {
+      await mkdir(join(root, 'src', 'deep'), { recursive: true });
+      await mkdir(join(root, 'node_modules'), { recursive: true });
+      await writeFile(join(root, 'a.ts'), '');
+      await writeFile(join(root, 'src', 'b.js'), '');
+      await writeFile(join(root, 'src', 'deep', 'c.tsx'), '');
+      await writeFile(join(root, 'README.md'), '');
+      await writeFile(join(root, 'node_modules', 'd.ts'), '');
+
+      const matched = await runScriptInWorkspace(
+        'return await glob("**/*.{ts,js,tsx,jsx,mjs,cjs}");',
+        root,
+      );
+
+      expect((matched as string[]).toSorted()).toEqual(['a.ts', 'src/b.js', 'src/deep/c.tsx']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('anchors a single-segment pattern to the whole relative path', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wf-glob-'));
+    try {
+      await mkdir(join(root, 'src', 'deep'), { recursive: true });
+      await mkdir(join(root, 'other', 'src'), { recursive: true });
+      await writeFile(join(root, 'src', 'one.ts'), '');
+      await writeFile(join(root, 'src', 'deep', 'two.ts'), '');
+      await writeFile(join(root, 'other', 'src', 'three.ts'), '');
+
+      const matched = await runScriptInWorkspace('return await glob("src/*.ts");', root);
+
+      expect(matched).toEqual(['src/one.ts']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('expands braces without letting a single star cross a separator', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wf-glob-'));
+    try {
+      await mkdir(join(root, 'src'), { recursive: true });
+      await writeFile(join(root, 'a.ts'), '');
+      await writeFile(join(root, 'b.js'), '');
+      await writeFile(join(root, 'c.md'), '');
+      await writeFile(join(root, 'src', 'd.ts'), '');
+
+      const matched = await runScriptInWorkspace('return await glob("*.{ts,js}");', root);
+
+      expect((matched as string[]).toSorted()).toEqual(['a.ts', 'b.js']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+const POST_AWAIT_BUSY_LOOP = [
+  "phase('looping');",
+  'await Promise.resolve();',
+  'const until = Date.now() + 5000;',
+  'while (Date.now() < until) {}',
+].join('\n');
+
+describe('workflow worker termination', () => {
+  it(
+    'stops a post-await busy loop when the deadline fires',
+    { timeout: 30_000 },
+    async () => {
+      const entry = makeEntry();
+      const startedAt = Date.now();
+      const outcome = await captureRun(
+        executeWorkflow({
+          script: POST_AWAIT_BUSY_LOOP,
+          deps: makeRuntimeDeps(tmpdir()),
+          entry,
+          deadlineMs: 1_000,
+        }),
+        [],
+        'deadline',
+      );
+      const elapsed = Date.now() - startedAt;
+
+      expect(outcome.error).toBeInstanceOf(Error);
+      expect((outcome.error as Error).message).toBe(WORKFLOW_DEADLINE_ERROR_MESSAGE);
+      expect(elapsed).toBeLessThan(4_000);
+      expect(entry.abortController.signal.aborted).toBe(true);
+    },
+  );
+
+  it(
+    'stops a post-await busy loop when the run is cancelled',
+    { timeout: 30_000 },
+    async () => {
+      const entry = makeEntry();
+      const run = captureRun(
+        executeWorkflow({
+          script: POST_AWAIT_BUSY_LOOP,
+          deps: makeRuntimeDeps(tmpdir()),
+          entry,
+          deadlineMs: 60_000,
+        }),
+        [],
+        'cancel',
+      );
+
+      const waitUntil = Date.now() + 10_000;
+      while (entry.currentPhase !== 'looping' && Date.now() < waitUntil) {
+        await Bun.sleep(10);
+      }
+      expect(entry.currentPhase).toBe('looping');
+
+      const abortedAt = Date.now();
+      entry.abortController.abort(new Error(WORKFLOW_CANCELLED_ERROR_MESSAGE));
+      const outcome = await run;
+
+      expect(outcome.error).toBeInstanceOf(Error);
+      expect((outcome.error as Error).message).toBe(WORKFLOW_CANCELLED_ERROR_MESSAGE);
+      expect(Date.now() - abortedAt).toBeLessThan(4_000);
+    },
+  );
+});
+
+describe('workflow run retention', () => {
+  it(
+    'evicts the oldest finished runs once the history bound is exceeded',
+    { timeout: 120_000 },
+    async () => {
+      const svc = makeService();
+      const runIds: string[] = [];
+
+      for (let i = 0; i < 60; i++) {
+        const { runId } = await svc.start({
+          script: 'return 1;',
+          callerAgentId: 'main',
+          sessionContext: { cwd: tmpdir() } as never,
+          lifecycle: {} as never,
+          subagents: {} as never,
+        });
+        runIds.push(runId);
+
+        const settleBy = Date.now() + 10_000;
+        while (Date.now() < settleBy) {
+          const status = svc.status(runId);
+          if (status !== undefined && status.status !== 'running') break;
+          await Bun.sleep(5);
+        }
+      }
+
+      expect(svc.status(runIds[0]!)).toBeUndefined();
+      expect(svc.status(runIds.at(-1)!)?.status).toBe('completed');
+    },
+  );
 });

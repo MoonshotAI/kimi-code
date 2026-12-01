@@ -253,7 +253,9 @@ export const useFilesStore = defineStore('kimi.files', () => {
       sessionsStore().updateSession(sessionId, (s) =>
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
-    } catch {}
+    } catch (err) {
+      logWarn('[kimi-code] loadGitStatus failed for', sessionId, err);
+    }
   }
 
   function gitStatusForRoot(sessionId: string, root: string): GitStatusEntry | undefined {

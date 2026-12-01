@@ -49,6 +49,15 @@ import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution'
 
 const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
 const RG_MAX_THREADS = 4;
+const SCAN_CACHE_MAX_PATHS = 100_000;
+
+interface GlobScan {
+  readonly searchRoot: string;
+  readonly truncatedOutput: boolean;
+  readonly stdoutText: string;
+  readonly kept: readonly string[];
+  readonly filteredSensitive: number;
+}
 
 const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
 const SENSITIVE_GLOBS_TO_EXCLUDE: readonly string[] = [
@@ -70,6 +79,7 @@ export class GlobTool implements IGlobTool {
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(GlobInputSchema);
+  private lastScan: GlobScan | undefined;
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
@@ -248,24 +258,48 @@ export class GlobTool implements IGlobTool {
       return { isError: true, output: 'Glob aborted' };
     }
 
-    const rawPaths = splitCompletePaths(stdoutText, bufferTruncated || timedOut).map((p) =>
-      resolve(searchRoot, p),
-    );
-
-    const kept: string[] = [];
-    let filteredSensitive = 0;
-    for (const p of rawPaths) {
-      if (isSensitiveFile(p)) {
-        filteredSensitive++;
-      } else {
-        kept.push(p);
+    const truncatedOutput = bufferTruncated || timedOut;
+    const cachedScan =
+      this.lastScan !== undefined &&
+      this.lastScan.searchRoot === searchRoot &&
+      this.lastScan.truncatedOutput === truncatedOutput &&
+      this.lastScan.stdoutText === stdoutText
+        ? this.lastScan
+        : undefined;
+    let kept: readonly string[];
+    let filteredSensitive: number;
+    if (cachedScan === undefined) {
+      const rootPrefix = rootPrefixOf(searchRoot);
+      const scanned: string[] = [];
+      let sensitive = 0;
+      for (const entry of splitCompletePaths(stdoutText, truncatedOutput)) {
+        const p = isPlainRelativeEntry(entry) ? rootPrefix + entry.slice(2) : resolve(searchRoot, entry);
+        if (isSensitiveFile(p)) {
+          sensitive++;
+        } else {
+          scanned.push(p);
+        }
       }
+      kept = scanned;
+      filteredSensitive = sensitive;
+      if (scanned.length <= SCAN_CACHE_MAX_PATHS) {
+        this.lastScan = {
+          searchRoot,
+          truncatedOutput,
+          stdoutText,
+          kept: scanned,
+          filteredSensitive: sensitive,
+        };
+      }
+    } else {
+      kept = cachedScan.kept;
+      filteredSensitive = cachedScan.filteredSensitive;
     }
 
     const offset = args.offset ?? 0;
     const headLimit = args.head_limit ?? DEFAULT_HEAD_LIMIT;
     const limited = headLimit === 0 ? kept.slice(offset) : kept.slice(offset, offset + headLimit);
-    const partial = bufferTruncated || timedOut || traversalWarning !== undefined;
+    const partial = truncatedOutput || traversalWarning !== undefined;
 
     const pathClass = env.pathClass;
     const shouldRelativize = isWithinDirectory(searchRoot, workspace.workspaceDir, pathClass);
@@ -376,6 +410,18 @@ function createRgProbe(processService: IHostProcessService, cwd: string): RgProb
       return { exitCode };
     },
   };
+}
+
+function rootPrefixOf(searchRoot: string): string {
+  const normalized = resolve(searchRoot);
+  return normalized.endsWith('/') ? normalized : `${normalized}/`;
+}
+
+function isPlainRelativeEntry(entry: string): boolean {
+  if (!entry.startsWith('./')) return false;
+  const segment = entry.slice(2);
+  if (segment.length === 0 || segment === '.' || segment === '..') return false;
+  return !segment.includes('/') && !segment.includes('\\');
 }
 
 function globSearchCwd(searchRoot: string, pathClass: PathClass): string {

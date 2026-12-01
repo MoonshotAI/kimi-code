@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -83,7 +84,7 @@ export async function provisionShellPayloadWithPin(
   }
 
   const root = shellPayloadsDir(kimiHome);
-  const tmpDir = join(root, `.tmp-${kind}-${String(now().getTime())}`);
+  const tmpDir = join(root, `.tmp-${kind}-${String(now().getTime())}-${randomUUID()}`);
   await mkdir(tmpDir, { recursive: true });
   try {
     const archivePath = join(tmpDir, `payload.${archiveFileExtension(pin.archive)}`);
@@ -96,23 +97,104 @@ export async function provisionShellPayloadWithPin(
       throw new ShellPayloadExtractError(pin, `expected executable not found: ${pin.exeRelPath}`);
     }
     const installDir = shellPayloadInstallDir(kimiHome, pin);
-    await rm(installDir, { recursive: true, force: true });
-    await rename(stageDir, installDir);
-    const exePath = shellPayloadExePath(kimiHome, pin);
-    const exeSha256 = await hashFileSha256(exePath);
-    const status: ShellPayloadStatus = {
-      kind,
-      version: pin.version,
-      sha256: pin.sha256,
-      exePath,
-      exeSha256,
-      verifiedAt: now().toISOString(),
-    };
-    await writeShellPayloadStatus(kimiHome, status);
-    return { status, installed: true };
+    return await withInstallLock(root, kind, async () => {
+      await swapInstallDir(stageDir, installDir, root, kind);
+      const exePath = shellPayloadExePath(kimiHome, pin);
+      const exeSha256 = await hashFileSha256(exePath);
+      const status: ShellPayloadStatus = {
+        kind,
+        version: pin.version,
+        sha256: pin.sha256,
+        exePath,
+        exeSha256,
+        verifiedAt: now().toISOString(),
+      };
+      await writeShellPayloadStatus(kimiHome, status);
+      return { status, installed: true };
+    });
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+}
+
+const INSTALL_LOCK_RETRY_MS = 100;
+const INSTALL_LOCK_TIMEOUT_MS = 30 * 60 * 1000;
+const INSTALL_LOCK_UNPARSEABLE_MS = 10 * 60 * 1000;
+
+async function withInstallLock<T>(
+  root: string,
+  kind: ShellPayloadKind,
+  run: () => Promise<T>,
+): Promise<T> {
+  const lockPath = join(root, `.lock-${kind}`);
+  const deadline = Date.now() + INSTALL_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const handle = await open(lockPath, 'wx');
+      try {
+        await handle.writeFile(String(process.pid), 'utf8');
+      } finally {
+        await handle.close();
+      }
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (await installLockAbandoned(lockPath)) {
+        await rm(lockPath, { force: true }).catch(() => undefined);
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`Timed out waiting for the shell payload install lock: ${lockPath}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, INSTALL_LOCK_RETRY_MS));
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    await rm(lockPath, { force: true }).catch(() => undefined);
+  }
+}
+
+async function installLockAbandoned(lockPath: string): Promise<boolean> {
+  const info = await stat(lockPath).catch(() => undefined);
+  if (info === undefined) return true;
+  const raw = await readFile(lockPath, 'utf8').catch(() => undefined);
+  const pid = raw === undefined ? Number.NaN : Number.parseInt(raw.trim(), 10);
+  if (Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'EPERM';
+    }
+  }
+  return Date.now() - info.mtimeMs > INSTALL_LOCK_UNPARSEABLE_MS;
+}
+
+async function swapInstallDir(
+  stageDir: string,
+  installDir: string,
+  root: string,
+  kind: ShellPayloadKind,
+): Promise<void> {
+  const backupDir = join(root, `.old-${kind}-${randomUUID()}`);
+  let backedUp = false;
+  try {
+    await rename(installDir, backupDir).then(
+      () => {
+        backedUp = true;
+      },
+      (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      },
+    );
+    await rename(stageDir, installDir);
+  } catch (error) {
+    if (backedUp) await rename(backupDir, installDir).catch(() => undefined);
+    throw error;
+  }
+  if (backedUp) await rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
 }
 
 export interface WindowsShellProvisionDepsOptions {

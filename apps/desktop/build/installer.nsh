@@ -13,9 +13,7 @@
       StrCpy $0 1
     ${EndIf}
     ${If} $0 != 0
-      MessageBox MB_OK|MB_ICONSTOP "Could not restore lid-close power settings. Open ${PRODUCT_NAME}, turn off Keep awake when lid is closed, then retry uninstalling." /SD IDOK
-      SetErrorLevel 1
-      Abort
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Could not restore lid-close power settings. Open ${PRODUCT_NAME}, turn off Keep awake when lid is closed, then restore them manually." /SD IDOK
     ${EndIf}
   ${EndIf}
   !ifmacrodef uninstallKimiProtocol

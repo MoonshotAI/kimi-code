@@ -27,6 +27,8 @@ import { advanceTimersByTimeAsync, waitForAssertion } from './helpers/waitFor';
 import {
   HostConnectError,
   SshKapBridge,
+  SSH_STDERR_TAIL_CHARS,
+  appendStderrTail,
   classifySshFailure,
   checkBootstrapOutput,
   remoteBinCommand,
@@ -491,6 +493,37 @@ describe('host HTTP session', () => {
     const pending = session.request({ method: 'GET', path: '/held', headers: {} });
     stream.destroy();
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+  });
+
+  it('keeps a request that asks for no timeout pending instead of timing out at once', async () => {
+    let stream: Duplex;
+    stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    });
+    const session = new StdioHostSession(stream);
+    const pending = session.request({
+      method: 'GET', path: '/held', headers: {}, timeoutMs: Infinity,
+    });
+    const outcome = await Promise.race([
+      pending.then(() => 'resolved', () => 'rejected'),
+      sleep(60).then(() => 'pending'),
+    ]);
+    expect(outcome).toBe('pending');
+
+    stream.push(`${JSON.stringify({ type: 'http.res', id: '1', status: 200, headers: {} })}\n`);
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+  });
+
+  it('keeps only the tail of an unbounded ssh stderr stream', () => {
+    expect(appendStderrTail('', 'abc')).toBe('abc');
+    const tail = appendStderrTail('', 'x'.repeat(SSH_STDERR_TAIL_CHARS + 10));
+    expect(tail).toHaveLength(SSH_STDERR_TAIL_CHARS);
+    const grown = appendStderrTail(tail, 'y');
+    expect(grown).toHaveLength(SSH_STDERR_TAIL_CHARS);
+    expect(grown.endsWith('y')).toBe(true);
   });
 
   it.skipIf(process.platform === 'win32')('cancels a timed out request and ignores its late response', () =>
@@ -966,6 +999,23 @@ function rpcClient(socketPath: string) {
 }
 
 describe('stdio rpc transport', () => {
+  it('refuses to replace a socket path that is not a socket', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-guard-'));
+    const socketPath = join(dir, 'daemon.sock');
+    writeFileSync(socketPath, 'not a socket');
+    try {
+      await expect(
+        startUnixRpcServer(socketPath, {
+          app: Fastify(),
+          wssV1: new WebSocketServer({ noServer: true }),
+        }),
+      ).rejects.toThrow(/not a socket/);
+      expect(readFileSync(socketPath, 'utf8')).toBe('not a socket');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform === 'win32')('routes HTTP requests and WebSocket frames over a unix domain socket', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-sock-'));
     const socketPath = join(dir, 'daemon.sock');

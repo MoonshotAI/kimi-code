@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
@@ -83,9 +84,11 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this._register(
       eventBus.subscribe(ContextUndone, () => {
         this.restoreTelemetryMode();
-        void this.dispatcher.dispatch(
-          new AgentStatusUpdated({ agentId: this.agentCtx.agentId, planMode: this.isActive }),
-        );
+        void this.dispatcher
+          .dispatch(
+            new AgentStatusUpdated({ agentId: this.agentCtx.agentId, planMode: this.isActive }),
+          )
+          .catch(onUnexpectedError);
       }),
     );
 
@@ -208,7 +211,9 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   cancel(id?: string): void {
-    void this.dispatcher.dispatch(new PlanModeCancel({ agentId: this.agentCtx.agentId, id }));
+    void this.dispatcher
+      .dispatch(new PlanModeCancel({ agentId: this.agentCtx.agentId, id }))
+      .catch(onUnexpectedError);
     this.telemetry.setContext({ mode: 'agent' });
   }
 
@@ -221,8 +226,10 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   exit(id?: string): void {
-    void this.maybeSeedTodoFromPlan();
-    void this.dispatcher.dispatch(new PlanModeExit({ agentId: this.agentCtx.agentId, id }));
+    void this.maybeSeedTodoFromPlan().catch(onUnexpectedError);
+    void this.dispatcher
+      .dispatch(new PlanModeExit({ agentId: this.agentCtx.agentId, id }))
+      .catch(onUnexpectedError);
     this.telemetry.setContext({ mode: 'agent' });
   }
 

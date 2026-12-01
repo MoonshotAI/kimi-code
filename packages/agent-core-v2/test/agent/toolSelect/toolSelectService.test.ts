@@ -83,6 +83,8 @@ const MCP_GAMMA = 'mcp__srv__gamma';
 const MCP_GONE = 'mcp__srv__gone';
 const USER_DEFERRED = 'dashboard_create';
 const USER_INLINE = 'echo_inline';
+const RUNTIME_INLINE = 'runtime_inline';
+const RUNTIME_UNDECLARED = 'runtime_undeclared';
 const UNKNOWN_SELECTION_REASON =
   'This name is not in the current loadable tool list. ' +
   'Call select_tools with a query to search by capability, then load an exact name; ' +
@@ -917,6 +919,34 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     const announcement = announcementContentText(h.sut.loadableToolsAnnouncement());
     expect(announcement).toContain(MCP_BETA);
     expect(announcement).not.toContain(MCP_ALPHA);
+  });
+
+  it('keeps a runtime tool registered as inline callable without select_tools', async () => {
+    const h = createHarness();
+    registerBuiltin(h, new EchoTool());
+    await h.sut.prepareForRequest();
+    const frozenBase = h.sut.defaultTools();
+
+    disposables.add(
+      h.registry.register(new EchoTool(RUNTIME_INLINE), {
+        source: 'builtin',
+        disclosure: 'inline',
+      }),
+    );
+    disposables.add(h.registry.register(new EchoTool(RUNTIME_UNDECLARED), { source: 'builtin' }));
+    await h.sut.prepareForRequest();
+
+    const tools = h.sut.defaultTools();
+    expect(tools.map((tool) => tool.name)).toContain(RUNTIME_INLINE);
+    expect(tools.find((tool) => tool.name === RUNTIME_INLINE)?.deferred).toBeUndefined();
+    expect(tools.map((tool) => tool.name)).not.toContain(RUNTIME_UNDECLARED);
+
+    const request = h.sut.requestTools(frozenBase, true);
+    expect(request.map((tool) => tool.name)).toContain(RUNTIME_INLINE);
+    expect(request.map((tool) => tool.name)).not.toContain(RUNTIME_UNDECLARED);
+
+    const loadable = announcementContentText(h.sut.loadableToolsAnnouncement());
+    expect(loadable).not.toContain(RUNTIME_INLINE);
   });
 
   it('defers only opted-in user tools and restores them after selection', () => {

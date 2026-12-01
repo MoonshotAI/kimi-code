@@ -145,6 +145,12 @@ jobs:
         # (synced from the code-app repo) — just verify it is in place.
         run: bun apps/kimi-code/scripts/check-web-assets.mjs
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the SuperAgent background host
+        run: cd apps/kimi-code && bun run build:superagent-host
+
       - name: Build native executable (Bun, release profile, macOS signed)
         if: runner.os == 'macOS' && inputs.sign-macos && env.APPLE_SECRETS_CONFIGURED == 'true'
         run: cd apps/kimi-code && bun run build:native:bun:release

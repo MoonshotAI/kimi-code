@@ -89,7 +89,6 @@ describe('repoMutation declarations', () => {
         'TaskOutput',
         'TaskStop',
         'TodoList',
-        'TowerStatus',
         'UpdateGoal',
         'WaitFor',
         'WebSearch',

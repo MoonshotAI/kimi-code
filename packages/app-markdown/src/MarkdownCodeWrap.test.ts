@@ -135,6 +135,26 @@ function computeShadowStyles(
 let app: App | null = null;
 let host: HTMLDivElement;
 
+beforeAll(async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const warmHost = document.createElement('div');
+  document.body.append(warmHost);
+  const warmApp = createApp({ render: () => h(Markdown, { text: '```ts\nconst warm = 0;\n```' }) });
+  warmApp.use(createKimiI18n({ locale: 'en' }));
+  warmApp.mount(warmHost);
+  await vi.waitFor(
+    async () => {
+      await nextTick();
+      expect(warmHost.querySelector('diffs-container')?.shadowRoot?.querySelector('pre[data-overflow]')).not.toBeNull();
+    },
+    { timeout: 10_000 },
+  );
+  warmApp.unmount();
+  warmHost.remove();
+  vi.unstubAllGlobals();
+});
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -194,21 +214,27 @@ describe('Markdown code block word-wrap cascade', () => {
     const wrapBtn = container.querySelector<HTMLButtonElement>(`button.${CODE_WRAP_TOGGLE_CLASS}`)!;
 
     expect(pre.getAttribute('data-overflow')).toBe('scroll');
-    expect(computeShadowStyles(shadow, '[data-code]')[0]!.overflowX).toBe('auto');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.whiteSpace).toBe('pre');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.overflowWrap).toBe('normal');
+    const scrollCode = computeShadowStyles(shadow, '[data-code]')[0]!;
+    const scrollLine = computeShadowStyles(shadow, '[data-line]')[0]!;
+    expect(scrollCode.overflowX).toBe('auto');
+    expect(scrollLine.whiteSpace).toBe('pre');
+    expect(scrollLine.overflowWrap).toBe('normal');
 
     wrapBtn.click();
     expect(pre.getAttribute('data-overflow')).toBe('wrap');
-    expect(computeShadowStyles(shadow, '[data-code]')[0]!.overflowX).toBe('hidden');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.whiteSpace).toBe('pre-wrap');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.overflowWrap).toBe('anywhere');
+    const wrapCode = computeShadowStyles(shadow, '[data-code]')[0]!;
+    const wrapLine = computeShadowStyles(shadow, '[data-line]')[0]!;
+    expect(wrapCode.overflowX).toBe('hidden');
+    expect(wrapLine.whiteSpace).toBe('pre-wrap');
+    expect(wrapLine.overflowWrap).toBe('anywhere');
 
     wrapBtn.click();
     expect(pre.getAttribute('data-overflow')).toBe('scroll');
-    expect(computeShadowStyles(shadow, '[data-code]')[0]!.overflowX).toBe('auto');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.whiteSpace).toBe('pre');
-    expect(computeShadowStyles(shadow, '[data-line]')[0]!.overflowWrap).toBe('normal');
+    const unwrapCode = computeShadowStyles(shadow, '[data-code]')[0]!;
+    const unwrapLine = computeShadowStyles(shadow, '[data-line]')[0]!;
+    expect(unwrapCode.overflowX).toBe('auto');
+    expect(unwrapLine.whiteSpace).toBe('pre');
+    expect(unwrapLine.overflowWrap).toBe('normal');
   });
 
   it('preserves 1lh min-height on empty lines in plain-text blocks when wrapped without line numbers', async () => {

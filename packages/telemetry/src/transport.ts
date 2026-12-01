@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -17,6 +17,8 @@ export const SERVER_EVENT_PREFIX = 'kfc_';
 export const USER_ID_PREFIX = 'kfc_device_id_';
 export const DISK_EVENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const RETRY_BACKOFFS_MS = [1_000, 4_000, 16_000] as const;
+export const DISK_MAX_FILES = 64;
+export const DISK_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 
 export interface AsyncTransportOptions {
   readonly homeDir: string;
@@ -121,13 +123,53 @@ export class AsyncTransport {
 
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void {
     if (events.length === 0) return;
-    const path = join(this.telemetryDir(), `failed_${randomBytes(6).toString('hex')}.jsonl`);
+    const dir = this.telemetryDir();
     const text = events.map((event) => JSON.stringify(event)).join('\n') + '\n';
+    const bytes = Buffer.byteLength(text, 'utf-8');
+    if (bytes > DISK_MAX_TOTAL_BYTES) return;
+    this.pruneDiskFiles(dir, bytes);
+    const path = join(dir, `failed_${randomBytes(6).toString('hex')}.jsonl`);
     writeFileSync(path, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
     try {
       chmodSync(path, 0o600);
     } catch {
       // best effort on platforms that do not support chmod.
+    }
+  }
+
+  private pruneDiskFiles(dir: string, incomingBytes: number): void {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    const files: Array<{ path: string; name: string; size: number; mtimeMs: number }> = [];
+    let totalBytes = 0;
+    for (const name of entries) {
+      if (!name.startsWith('failed_') || !name.endsWith('.jsonl')) continue;
+      const path = join(dir, name);
+      try {
+        const stats = statSync(path);
+        files.push({ path, name, size: stats.size, mtimeMs: stats.mtimeMs });
+        totalBytes += stats.size;
+      } catch {
+        continue;
+      }
+    }
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
+    let remaining = files.length;
+    for (const file of files) {
+      if (remaining + 1 <= DISK_MAX_FILES && totalBytes + incomingBytes <= DISK_MAX_TOTAL_BYTES) {
+        return;
+      }
+      try {
+        unlinkSync(file.path);
+      } catch {
+        continue;
+      }
+      totalBytes -= file.size;
+      remaining -= 1;
     }
   }
 

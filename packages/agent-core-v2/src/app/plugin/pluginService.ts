@@ -146,12 +146,19 @@ export class PluginService extends Service implements IPluginService {
       return await task();
     } finally {
       if (suspended) {
-        await this.runNotifiedMutation(async () => {
-          const remaining = (this.mcpSuspensions.get(key) ?? 1) - 1;
-          if (remaining === 0) this.mcpSuspensions.delete(key);
-          else this.mcpSuspensions.set(key, remaining);
-          return { result: undefined, notification: await this.reloadAndNotify() };
-        });
+        try {
+          await this.runNotifiedMutation(async () => {
+            const remaining = (this.mcpSuspensions.get(key) ?? 1) - 1;
+            if (remaining === 0) this.mcpSuspensions.delete(key);
+            else this.mcpSuspensions.set(key, remaining);
+            return { result: undefined, notification: await this.reloadAndNotify() };
+          });
+        } catch (error) {
+          this.log.error('failed to restore suspended plugin MCP servers', {
+            pluginId: key,
+            error,
+          });
+        }
       }
     }
   }

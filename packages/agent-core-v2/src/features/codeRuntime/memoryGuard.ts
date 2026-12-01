@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 export class MemoryCapUnavailableError extends Error {
@@ -127,6 +127,46 @@ function parseLinuxStatusRss(text: string): number | undefined {
   return Number(match[1]) * 1024;
 }
 
+function parseProcStatPgrp(text: string): number | undefined {
+  const close = text.lastIndexOf(')');
+  if (close === -1) return undefined;
+  const fields = text.slice(close + 1).trim().split(/\s+/);
+  if (fields.length < 3) return undefined;
+  const pgrp = Number(fields[2]);
+  return Number.isInteger(pgrp) ? pgrp : undefined;
+}
+
+function linuxRssOf(pid: number): number | undefined {
+  try {
+    return parseLinuxStatusRss(readFileSync(`/proc/${String(pid)}/status`, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function linuxGroupRssBytes(pgid: number): number {
+  let names: readonly string[];
+  try {
+    names = readdirSync('/proc');
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    let statText: string;
+    try {
+      statText = readFileSync(`/proc/${name}/stat`, 'utf8');
+    } catch {
+      continue;
+    }
+    if (parseProcStatPgrp(statText) !== pgid) continue;
+    const rss = linuxRssOf(Number(name));
+    if (rss !== undefined) total += rss;
+  }
+  return total;
+}
+
 function createLinuxGuard(pid: number, capBytes: number, kill: () => void): MemoryGuard {
   const statusPath = `/proc/${String(pid)}/status`;
   try {
@@ -138,13 +178,13 @@ function createLinuxGuard(pid: number, capBytes: number, kill: () => void): Memo
   let disposed = false;
   const timer = setInterval(() => {
     if (disposed || hit) return;
-    let text: string;
+    let pgrp: number | undefined;
     try {
-      text = readFileSync(statusPath, 'utf8');
+      pgrp = parseProcStatPgrp(readFileSync(`/proc/${String(pid)}/stat`, 'utf8'));
     } catch {
       return;
     }
-    const rss = parseLinuxStatusRss(text);
+    const rss = pgrp === pid ? linuxGroupRssBytes(pid) : linuxRssOf(pid);
     if (rss !== undefined && rss > capBytes) {
       hit = true;
       kill();
@@ -161,6 +201,30 @@ function createLinuxGuard(pid: number, capBytes: number, kill: () => void): Memo
   };
 }
 
+function darwinRssBytes(output: string, pid: number): number {
+  let leaderPgrp: number | undefined;
+  let leaderRss = 0;
+  const members: Array<readonly [number, number]> = [];
+  for (const line of output.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match === null) continue;
+    const entryPid = Number(match[1]);
+    const pgrp = Number(match[2]);
+    const rss = Number(match[3]) * 1024;
+    if (entryPid === pid) {
+      leaderPgrp = pgrp;
+      leaderRss = rss;
+    }
+    members.push([pgrp, rss]);
+  }
+  if (leaderPgrp === undefined || leaderPgrp !== pid) return leaderRss;
+  let total = 0;
+  for (const [pgrp, rss] of members) {
+    if (pgrp === leaderPgrp) total += rss;
+  }
+  return total;
+}
+
 function createDarwinGuard(pid: number, capBytes: number, kill: () => void): MemoryGuard {
   try {
     const probe = Bun.spawnSync({ cmd: ['ps', '-o', 'rss=', '-p', String(pid)], stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
@@ -175,11 +239,11 @@ function createDarwinGuard(pid: number, capBytes: number, kill: () => void): Mem
     if (polling) return;
     polling = true;
     try {
-      const proc = Bun.spawn({ cmd: ['ps', '-o', 'rss=', '-p', String(pid)], stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
+      const proc = Bun.spawn({ cmd: ['ps', '-axo', 'pid=,pgid=,rss='], stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
       const out = await new Response(proc.stdout).text();
       await proc.exited;
-      const kb = Number.parseInt(out.trim(), 10);
-      if (Number.isFinite(kb) && kb * 1024 > capBytes) {
+      const rss = darwinRssBytes(out, pid);
+      if (rss > capBytes) {
         hit = true;
         kill();
       }

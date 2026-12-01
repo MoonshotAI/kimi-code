@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { toast } from '@/components/ui/sonner';
 import { t } from '@/i18n';
 import { Content } from '@/lib/content';
 import { cn } from '@/lib/utils';
@@ -100,12 +101,24 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
     }
     const newState = !planMode;
     useChatStore.setState({ planMode: newState }); // optimistic
-    void bridge.setPlanMode(newState);
+    void bridge.setPlanMode(newState).catch((error: unknown) => {
+      toast.error(
+        t('bridgeErrors.requestFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    });
   };
 
   const handleConfirmExitPlanMode = () => {
     useChatStore.setState({ planMode: false });
-    void bridge.setPlanMode(false);
+    void bridge.setPlanMode(false).catch((error: unknown) => {
+      toast.error(
+        t('bridgeErrors.requestFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    });
     setShowPlanModeConfirm(false);
   };
 

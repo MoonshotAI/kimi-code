@@ -82,6 +82,7 @@ import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/mod
 let app: App | undefined;
 let host: HTMLDivElement;
 let storage: Map<string, string>;
+let warmed = false;
 
 beforeEach(async () => {
   await import('@moonshot-ai/app-client/client');
@@ -117,7 +118,14 @@ beforeEach(async () => {
   }));
   host = document.createElement('div');
   document.body.append(host);
-});
+  if (!warmed) {
+    warmed = true;
+    await Promise.all([
+      import('../src/composer/Composer.vue'),
+      import('@moonshot-ai/app-client/composables'),
+    ]);
+  }
+}, 60_000);
 
 afterEach(() => {
   app?.unmount();

@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { protocol } from 'electron';
 
 import { log } from '../diagnostics/log';
@@ -91,6 +91,10 @@ export function rendererDevBase(raw: string | undefined): string | undefined {
   }
 }
 
+function hasTraversalSegment(path: string): boolean {
+  return path.split(/[\\/]/).some((seg) => seg === '..');
+}
+
 export async function handleRendererRequest(
   request: Request,
   getDistRoot: () => string | null,
@@ -98,11 +102,11 @@ export async function handleRendererRequest(
   const url = new URL(request.url);
   const rawTarget = request.url.slice(`${url.protocol}//${url.host}`.length);
   const rawPath = rawTarget.split(/[?#]/)[0] ?? '/';
-  if (rawPath.split('/').some((seg) => seg === '..')) {
+  if (hasTraversalSegment(rawPath)) {
     return new Response('forbidden', { status: 403 });
   }
   const decodedPathname = decodeURIComponent(url.pathname);
-  if (decodedPathname.split('/').some((seg) => seg === '..')) {
+  if (hasTraversalSegment(decodedPathname)) {
     return new Response('forbidden', { status: 403 });
   }
   const root = getDistRoot();
@@ -111,7 +115,8 @@ export async function handleRendererRequest(
   }
   const rel = decodedPathname === '/' ? '/index.html' : decodedPathname;
   const filePath = resolve(join(root, rel));
-  if (!filePath.startsWith(root)) {
+  const rootPrefix = root.endsWith(sep) ? root : root + sep;
+  if (filePath !== root && !filePath.startsWith(rootPrefix)) {
     return new Response('forbidden', { status: 403 });
   }
   let target = filePath;

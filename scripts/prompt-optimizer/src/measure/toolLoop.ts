@@ -14,8 +14,7 @@
  */
 
 import type { WireMessage } from '../llm-caller';
-import type { ModelResponse, ToolDefinition } from '../benchmark/runner';
-import { callWithRetryFn } from '../benchmark/runner';
+import { callWithRetryFn, type ModelResponse, type RetrySleep, type ToolDefinition } from '../benchmark/runner';
 
 import { executeMeasureTool } from './tools';
 
@@ -68,6 +67,8 @@ export async function runMeasureTurn(options: {
   readonly turn: MeasureTurn;
   /** Names the run in a retry message; the caller already knows the draft. */
   readonly label: string;
+  /** Replaces the real backoff wait between attempts; see `RetrySleep`. */
+  readonly sleep?: RetrySleep;
 }): Promise<ModelResponse> {
   const messages: WireMessage[] = [
     { role: 'system', content: options.systemPrompt },
@@ -85,6 +86,7 @@ export async function runMeasureTurn(options: {
     const response = await callWithRetryFn(
       () => options.turn(messages, options.tools),
       `${options.label} round ${String(round + 1)}`,
+      options.sleep,
     );
     inputTokens += response.usage.input;
     outputTokens += response.usage.output;

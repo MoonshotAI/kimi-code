@@ -13,7 +13,11 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import {
+  buildAgentIdentitySnapshot,
+  IAgentIdentity,
+  type AgentIdentitySnapshot,
+} from '#/app/agentIdentity/agentIdentity';
 import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from '#/app/auth/auth';
 import { AuthSummaryService, OAuthService } from '#/app/auth/authService';
 import {
@@ -45,7 +49,6 @@ import {
 import { setEnv, restoreEnvs, setGlobal, restoreGlobals } from '#test/helpers/stubs';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
-import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { registerBootstrapServices } from '../bootstrap/stubs';
 import { registerTelemetryServices } from '../telemetry/stubs';
 
@@ -110,6 +113,10 @@ describe('OAuthService', () => {
   >;
   let configSet: ReturnType<typeof jest.fn>;
   let configReplace: ReturnType<typeof jest.fn<(domain: string, value: unknown) => Promise<void>>>;
+  let configReplaceSections: ReturnType<
+    typeof jest.fn<(sections: Record<string, unknown>) => Promise<void>>
+  >;
+  let replaceSectionsError: Error | undefined;
   let events: Event2[];
   let providerChangedEmitter: Emitter<ProvidersChangedEvent>;
 
@@ -143,27 +150,14 @@ describe('OAuthService', () => {
       throw new Error(`unexpected config set: ${domain}`);
     });
     configReplace = jest.fn(async (domain: string, value: unknown) => {
-      if (domain === 'providers') {
-        providers = value as Record<string, ProviderConfig>;
-        return;
+      applyConfigSection(domain, value);
+    });
+    replaceSectionsError = undefined;
+    configReplaceSections = jest.fn(async (sections: Record<string, unknown>) => {
+      if (replaceSectionsError !== undefined) throw replaceSectionsError;
+      for (const [domain, value] of Object.entries(sections)) {
+        applyConfigSection(domain, value);
       }
-      if (domain === 'models') {
-        models = value as Record<string, ModelRecord>;
-        return;
-      }
-      if (domain === 'services') {
-        services = value as Record<string, unknown> | undefined;
-        return;
-      }
-      if (domain === 'defaultModel') {
-        defaultModel = value as string | undefined;
-        return;
-      }
-      if (domain === 'thinking') {
-        thinking = value as { enabled?: boolean; effort?: string } | undefined;
-        return;
-      }
-      throw new Error(`unexpected config replace: ${domain}`);
     });
     events = [];
     toolkit = {
@@ -195,6 +189,8 @@ describe('OAuthService', () => {
           })) as IConfigService['inspect'],
           set: configSet as unknown as IConfigService['set'],
           replace: configReplace as unknown as IConfigService['replace'],
+          replaceSections:
+            configReplaceSections as unknown as IConfigService['replaceSections'],
           reload: jest.fn().mockResolvedValue(undefined) as unknown as IConfigService['reload'],
           onDidChangeConfiguration: (() => ({
             dispose: () => {},
@@ -232,6 +228,30 @@ describe('OAuthService', () => {
 
   function configBacking(): Record<string, unknown> {
     return { providers, models, services, defaultModel, thinking };
+  }
+
+  function applyConfigSection(domain: string, value: unknown): void {
+    if (domain === 'providers') {
+      providers = value as Record<string, ProviderConfig>;
+      return;
+    }
+    if (domain === 'models') {
+      models = value as Record<string, ModelRecord>;
+      return;
+    }
+    if (domain === 'services') {
+      services = value as Record<string, unknown> | undefined;
+      return;
+    }
+    if (domain === 'defaultModel') {
+      defaultModel = value as string | undefined;
+      return;
+    }
+    if (domain === 'thinking') {
+      thinking = value as { enabled?: boolean; effort?: string } | undefined;
+      return;
+    }
+    throw new Error(`unexpected config replace: ${domain}`);
   }
 
   function stubManagedModelsFetch(): ReturnType<typeof jest.fn> {
@@ -614,7 +634,9 @@ describe('OAuthService', () => {
       }),
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
+    expect(configReplaceSections).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultModel: 'kimi-code/kimi-k2' }),
+    );
   });
 
   it('startLogin returns authenticated when model refresh fails on the already-authenticated fast path', async () => {
@@ -637,7 +659,7 @@ describe('OAuthService', () => {
         oauth: EXAMPLE_COM_SCOPED_REF,
       }),
     );
-    expect(configReplace).not.toHaveBeenCalledWith('defaultModel', expect.any(String));
+    expect(configReplaceSections).not.toHaveBeenCalled();
   });
 
   it('keeps a device-code login authenticated when model fetch is unavailable after authorization', async () => {
@@ -655,7 +677,7 @@ describe('OAuthService', () => {
     });
     await waitForAssertion(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(configReplace).not.toHaveBeenCalledWith('defaultModel', expect.any(String));
+    expect(configReplaceSections).not.toHaveBeenCalled();
   });
 
   it('refreshes managed models and sets the default model after a device-code login succeeds', async () => {
@@ -677,13 +699,14 @@ describe('OAuthService', () => {
         oauth: EXAMPLE_COM_SCOPED_REF,
       }),
     );
-    expect(configReplace).toHaveBeenCalledWith(
-      'models',
+    expect(configReplaceSections).toHaveBeenCalledWith(
       expect.objectContaining({
-        'kimi-code/kimi-k2': expect.objectContaining({ model: 'kimi-k2' }),
+        models: expect.objectContaining({
+          'kimi-code/kimi-k2': expect.objectContaining({ model: 'kimi-k2' }),
+        }),
+        defaultModel: 'kimi-code/kimi-k2',
       }),
     );
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
   });
 
   it('keeps an in-flight OAuth flow alive when unrelated providers change', async () => {
@@ -1013,24 +1036,42 @@ describe('OAuthService', () => {
         removed: 0,
       },
     ]);
-    expect(configReplace).toHaveBeenCalledWith(
-      'providers',
-      expect.objectContaining({ [OAUTH_PROVIDER]: expect.objectContaining({ type: 'kimi' }) }),
-    );
-    expect(configReplace).toHaveBeenCalledWith(
-      'models',
+    expect(configReplaceSections).toHaveBeenCalledTimes(1);
+    expect(configReplaceSections).toHaveBeenCalledWith(
       expect.objectContaining({
-        'kimi-code/kimi-k2': expect.objectContaining({ model: 'kimi-k2' }),
+        providers: expect.objectContaining({
+          [OAUTH_PROVIDER]: expect.objectContaining({ type: 'kimi' }),
+        }),
+        models: expect.objectContaining({
+          'kimi-code/kimi-k2': expect.objectContaining({ model: 'kimi-k2' }),
+        }),
+        defaultModel: 'kimi-code/kimi-k2',
+        thinking: { enabled: true },
       }),
     );
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
-    expect(configReplace).toHaveBeenCalledWith('thinking', { enabled: true });
     expect(events).toEqual([
       expect.objectContaining({
         type: 'event.model_catalog.changed',
         payload: result,
       }),
     ]);
+  });
+
+  it('leaves no half-written config when the atomic section write fails', async () => {
+    stubManagedModelsFetch();
+    const svc = createService();
+    const providersBefore = providers;
+    const modelsBefore = models;
+    replaceSectionsError = new Error('disk full');
+
+    const result = await svc.refreshOAuthProviderModels();
+
+    expect(result.failed).toHaveLength(1);
+    expect(result.changed).toEqual([]);
+    expect(providers).toBe(providersBefore);
+    expect(models).toBe(modelsBefore);
+    expect(defaultModel).toBeUndefined();
+    expect(configReplace).not.toHaveBeenCalled();
   });
 
   it('serializes concurrent refreshOAuthProviderModels runs so they never overlap', async () => {
@@ -1102,6 +1143,7 @@ describe('OAuthService', () => {
 
     await expect(pending).resolves.toEqual({ changed: [], unchanged: [], failed: [] });
     expect(configReplace).not.toHaveBeenCalled();
+    expect(configReplaceSections).not.toHaveBeenCalled();
     expect(providers[OAUTH_PROVIDER]?.baseUrl).toBe('https://api.changed.example.com');
   });
 
@@ -1114,6 +1156,7 @@ describe('OAuthService', () => {
     expect(defaultModel).toBe('kimi-code/kimi-k2');
 
     configReplace.mockClear();
+    configReplaceSections.mockClear();
     events.length = 0;
     defaultModel = undefined;
 
@@ -1129,7 +1172,9 @@ describe('OAuthService', () => {
         removed: 0,
       },
     ]);
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
+    expect(configReplaceSections).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultModel: 'kimi-code/kimi-k2' }),
+    );
     expect<string | undefined>(defaultModel).toBe('kimi-code/kimi-k2');
     expect(events).toEqual([
       expect.objectContaining({
@@ -1147,12 +1192,14 @@ describe('OAuthService', () => {
     expect(defaultModel).toBe('kimi-code/kimi-k2');
 
     configReplace.mockClear();
+    configReplaceSections.mockClear();
     events.length = 0;
 
     const second = await svc.refreshOAuthProviderModels();
 
     expect(second).toEqual({ changed: [], unchanged: [OAUTH_PROVIDER], failed: [] });
     expect(configReplace).not.toHaveBeenCalled();
+    expect(configReplaceSections).not.toHaveBeenCalled();
     expect(events).toEqual([]);
   });
 
@@ -1180,7 +1227,9 @@ describe('OAuthService', () => {
         removed: 0,
       },
     ]);
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2.5');
+    expect(configReplaceSections).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultModel: 'kimi-code/kimi-k2.5' }),
+    );
     expect(defaultModel).toBe('kimi-code/kimi-k2.5');
   });
 
@@ -1207,13 +1256,14 @@ describe('OAuthService', () => {
         removed: 0,
       },
     ]);
-    expect(configReplace).toHaveBeenCalledWith(
-      'models',
+    expect(configReplaceSections).toHaveBeenCalledWith(
       expect.objectContaining({
-        'kimi-code/kimi-k3': expect.objectContaining({ model: 'kimi-k3' }),
+        models: expect.objectContaining({
+          'kimi-code/kimi-k3': expect.objectContaining({ model: 'kimi-k3' }),
+        }),
+        defaultModel: 'kimi-code/kimi-k2',
       }),
     );
-    expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
     expect(defaultModel).toBe('kimi-code/kimi-k2');
   });
 
@@ -1235,7 +1285,9 @@ describe('OAuthService', () => {
 
     expect(result.failed).toEqual([]);
     expect(result.changed).toHaveLength(1);
-    expect(configReplace).toHaveBeenCalledWith('thinking', { enabled: false });
+    expect(configReplaceSections).toHaveBeenCalledWith(
+      expect.objectContaining({ thinking: { enabled: false } }),
+    );
     expect(thinking).toEqual({ enabled: false });
   });
 });
@@ -1248,6 +1300,7 @@ describe('WebSearchProviderService', () => {
   let models: Record<string, ModelRecord>;
   let defaultModel: string | undefined;
   let servicesConfig: ServicesConfig | undefined;
+  let identitySlug: string | undefined;
   let resolveTokenProvider: ReturnType<typeof jest.fn>;
 
   beforeEach(() => {
@@ -1257,6 +1310,7 @@ describe('WebSearchProviderService', () => {
     models = {};
     defaultModel = undefined;
     servicesConfig = undefined;
+    identitySlug = undefined;
     resolveTokenProvider = jest
       .fn()
       .mockReturnValue({ getAccessToken: async () => 'access-token' });
@@ -1278,7 +1332,13 @@ describe('WebSearchProviderService', () => {
           'User-Agent': 'kimi-code-cli/test',
           'X-Msh-Device-Id': 'device-test',
         };
-        reg.defineInstance(IAgentIdentity, stubAgentIdentity({ hostRequestHeaders: hostHeaders }));
+        const snapshot = (): AgentIdentitySnapshot =>
+          buildAgentIdentitySnapshot({ slug: identitySlug, hostRequestHeaders: hostHeaders });
+        reg.defineInstance(IAgentIdentity, {
+          _serviceBrand: undefined,
+          resolved: () => Promise.resolve(snapshot()),
+          current: snapshot,
+        });
         reg.definePartialInstance(IBootstrapService, {
           args: { requestHeaders: hostHeaders },
         });
@@ -1372,6 +1432,32 @@ describe('WebSearchProviderService', () => {
       text_query: 'hello',
       search_mode: 'links',
     });
+  });
+
+  it('sends the configured identity on the managed oauth search endpoint too', async () => {
+    identitySlug = 'acme';
+    providers = {
+      [OAUTH_PROVIDER]: {
+        type: 'kimi',
+        baseUrl: 'https://api.example.com/v1/',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+    const fetchMock = jest.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({
+        search_results: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }],
+      }),
+    });
+    setGlobal('fetch', fetchMock);
+
+    const provider = createService().getWebSearchProvider();
+    await provider!.search('hello');
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers['User-Agent']).toBe('acme/test');
+    expect(headers['X-Msh-Device-Id']).toBe('device-test');
   });
 
   it('builds a search provider from the services.moonshot_search api_key config', async () => {
@@ -1485,7 +1571,6 @@ describe('WebSearchProviderService', () => {
         resolveTokenProvider:
           resolveTokenProvider as unknown as IOAuthService['resolveTokenProvider'],
       } as IOAuthService,
-      { args: { requestHeaders: {} } } as unknown as IBootstrapService,
       {
         get: ((domain: string) =>
           domain === SERVICES_SECTION ? servicesConfig : undefined) as IConfigService['get'],

@@ -50,6 +50,7 @@ import type {
 import type { Tool } from '#/tool';
 import type { TokenUsage } from '#/usage';
 
+import { createSharedFetch } from '../http/undici-agent';
 import type { ToolCallIdPolicy } from '../provider';
 import { CACHE_CONTROL, injectCacheControlOnLastBlock } from './anthropic-cache-breakpoints';
 import {
@@ -186,6 +187,8 @@ function applyResponseFormat(
   if (format.type === 'json_object') {
     throw new ChatProviderError(
       'Anthropic provider requires a JSON schema for structured response output.',
+      undefined,
+      false,
     );
   }
   const outputConfig =
@@ -533,7 +536,7 @@ function convertMessage(message: Message, model: string): MessageParam {
   // tool role -> ToolResultBlockParam in user message
   if (role === 'tool') {
     if (message.toolCallId === undefined) {
-      throw new ChatProviderError('Tool message missing `toolCallId`.');
+      throw new ChatProviderError('Tool message missing `toolCallId`.', undefined, false);
     }
     const block = toolResultToBlock(message.toolCallId, message.content);
     return { role: 'user', content: [block as ContentBlockParam] };
@@ -597,11 +600,15 @@ function convertMessage(message: Message, model: string): MessageParam {
           if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
             toolInput = parsed as Record<string, unknown>;
           } else {
-            throw new ChatProviderError('Tool call arguments must be a JSON object.');
+            throw new ChatProviderError(
+              'Tool call arguments must be a JSON object.',
+              undefined,
+              false,
+            );
           }
         } catch (error) {
           if (error instanceof ChatProviderError) throw error;
-          throw new ChatProviderError('Tool call arguments must be valid JSON.');
+          throw new ChatProviderError('Tool call arguments must be valid JSON.', undefined, false);
         }
       }
       blocks.push({
@@ -1205,6 +1212,8 @@ export class AnthropicChatProvider implements ChatProvider {
     if (apiKey === undefined || apiKey.length === 0) {
       throw new ChatProviderError(
         'AnthropicChatProvider: apiKey is required. Provide it via constructor options, options.auth.apiKey on each request, or an OAuth login. The Anthropic adapter does not read shell API-key environment variables.',
+        undefined,
+        false,
       );
     }
     return apiKey;
@@ -1264,6 +1273,10 @@ export class AnthropicChatProvider implements ChatProvider {
       // server / connection retry is owned by the engine's step-retry layer
       // (observable and cancellable), never by the SDK.
       maxRetries: 0,
+      // Route through the shared undici Agent so keep-alive, the connection
+      // pool, the header/body timeouts and the system CA bundle apply here
+      // exactly as they do for the Kimi adapter.
+      fetch: createSharedFetch(),
     });
   }
 

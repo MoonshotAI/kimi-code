@@ -98,10 +98,13 @@ export class ClusterDb<V = unknown> {
         "crossShard: '2pc' is reserved for a future release and is not implemented yet",
       );
     }
-    const topology = await Topology.open(opts.dir, opts);
-    await topology.ensureShardDirs();
-    const router = new Router(opts.dir, topology.meta);
     const readOnly = !!opts.readOnly;
+    const topology = await Topology.open(opts.dir, opts);
+    // A read-only opener must not create the cluster root, the meta file or any
+    // shard directory: probe for the shard dirs instead.
+    if (readOnly) await topology.requireShardDirs();
+    else await topology.ensureShardDirs();
+    const router = new Router(opts.dir, topology.meta);
     const lockAcquireTimeoutMs = opts.lockAcquireTimeoutMs ?? 30_000;
     const indexPath = path.join(opts.dir, CLUSTER_INDEX_FILE);
 

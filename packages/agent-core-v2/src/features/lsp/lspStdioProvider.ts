@@ -20,6 +20,7 @@ import { LspInstance } from './lspInstance';
 
 export class LspStdioProvider implements LspProvider {
   private readonly instances = new Map<string, LspInstance>();
+  private readonly starting = new Map<string, Promise<LspInstance>>();
   private disposed = false;
 
   constructor(
@@ -40,8 +41,7 @@ export class LspStdioProvider implements LspProvider {
     const key = normalizeWorkspaceKey(request.workspaceRoot);
     let instance = this.instances.get(key);
     if (instance === undefined || instance.isClosed) {
-      instance = await this.createInstance(key, signal);
-      this.instances.set(key, instance);
+      instance = await this.acquireInstance(key, signal);
     }
     let retried = false;
     try {
@@ -52,9 +52,10 @@ export class LspStdioProvider implements LspProvider {
         try {
           await instance.dispose();
         } catch {}
-        this.instances.delete(key);
-        const fresh = await this.createInstance(key, signal);
-        this.instances.set(key, fresh);
+        if (this.instances.get(key) === instance) {
+          this.instances.delete(key);
+        }
+        const fresh = await this.acquireInstance(key, signal);
         return fresh.query(request, signal);
       }
       throw error;
@@ -67,6 +68,27 @@ export class LspStdioProvider implements LspProvider {
     const instances = [...this.instances.values()];
     this.instances.clear();
     await Promise.all(instances.map((instance) => instance.dispose()));
+  }
+
+  private acquireInstance(workspaceRoot: string, signal?: AbortSignal): Promise<LspInstance> {
+    const pending = this.starting.get(workspaceRoot);
+    if (pending !== undefined) return pending;
+    const promise = this.createInstance(workspaceRoot, signal).then((instance) => {
+      if (this.disposed) {
+        void instance.dispose();
+        throw new Error(`LSP provider "${this.id}" is disposed`);
+      }
+      this.instances.set(workspaceRoot, instance);
+      return instance;
+    });
+    this.starting.set(workspaceRoot, promise);
+    const clear = (): void => {
+      if (this.starting.get(workspaceRoot) === promise) {
+        this.starting.delete(workspaceRoot);
+      }
+    };
+    promise.then(clear, clear);
+    return promise;
   }
 
   private async createInstance(workspaceRoot: string, signal?: AbortSignal): Promise<LspInstance> {

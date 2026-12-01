@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { LockFile } from '@moonshot-ai/minidb';
+
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { waitForAssertion as waitFor } from '#test/helpers/waitFor';
@@ -1626,6 +1628,23 @@ describe('projects.json migration and patch', () => {
       persistence.dispose();
     }
   });
+
+  it('refuses to write the catalog without the cross-process lock', async () => {
+    await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
+    const persistence = createPersistence();
+    await fsp.mkdir(join(homeDir, 'locks'), { recursive: true });
+    const holder = new LockFile(join(homeDir, 'locks', 'workspace-catalog.lock'));
+    expect(await holder.acquire()).toBe(true);
+    try {
+      await expect(
+        persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_removed'] })),
+      ).rejects.toThrow(/workspace-catalog\.lock/);
+      expect((await readProjects()).deleted_project_ids).toEqual([]);
+    } finally {
+      await holder.release();
+      persistence.dispose();
+    }
+  }, 20_000);
 
   it('observes same-sized atomic replacement even when the modification time is preserved', async () => {
     const original = { schema_version: 2, projects: {}, deleted_project_ids: ['old'] };

@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { createServer } from 'vite';
 
+import { closeDevServer } from './dev-shutdown.mjs';
+
 const desktopDir = fileURLToPath(new URL('..', import.meta.url));
 
 function run(cmd, args, extraEnv) {
@@ -33,9 +35,7 @@ const devUrl = `http://127.0.0.1:${port}/`;
 process.stdout.write(`[dev] renderer dev server: ${devUrl}\n`);
 
 async function shutdown(code) {
-  try {
-    await server.close();
-  } catch {}
+  await closeDevServer(server);
   process.exit(code);
 }
 

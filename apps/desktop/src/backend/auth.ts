@@ -43,7 +43,8 @@ export function createDesktopAuthTokenService(homeDir: string, launchSecret = ''
     _serviceBrand: undefined,
     getToken: () => currentToken() ?? '',
     isValid: (candidate: string) => {
-      if (timingSafeMatch(candidate, launchSecret)) return Promise.resolve(true);
+      if (candidate.length === 0) return Promise.resolve(false);
+      if (launchSecret.length > 0 && timingSafeMatch(candidate, launchSecret)) return Promise.resolve(true);
       const token = currentToken();
       return Promise.resolve(token !== undefined && timingSafeMatch(candidate, token));
     },

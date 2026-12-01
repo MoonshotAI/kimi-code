@@ -80,6 +80,7 @@ import {
   assessPayloadOf,
   backoffDelay,
   healthKeyOf,
+  isPermanentWorkerFailure,
   isRetryableFailure,
   liveTicketOn,
   mandateScopeOf,
@@ -209,6 +210,8 @@ export class SuperAgentEngine {
   private closed = false;
   private pausedFlag = false;
   private broken: string | undefined;
+  private batchingSaves = false;
+  private saveDeferred = false;
 
   constructor(options: SuperAgentEngineOptions) {
     if (options.workspaceId.trim().length === 0) {
@@ -578,14 +581,35 @@ export class SuperAgentEngine {
     }
   }
 
+  private applyInMemory(events: readonly SuperAgentEngineEvent[]): void {
+    for (const event of events) {
+      this.state = reduceEngineEvent(this.state, event);
+    }
+  }
+
   private async commit(events: readonly SuperAgentEngineEvent[]): Promise<void> {
     try {
       await this.applyEvents(events);
-      await this.store.save(this.state);
+      await this.persistState();
     } catch (error) {
       this.broken = messageOf(error);
       throw error;
     }
+  }
+
+  private async persistState(): Promise<void> {
+    if (this.batchingSaves) {
+      this.saveDeferred = true;
+      return;
+    }
+    this.saveDeferred = false;
+    await this.store.save(this.state);
+  }
+
+  private async flushDeferredState(): Promise<void> {
+    if (!this.saveDeferred) return;
+    this.saveDeferred = false;
+    await this.store.save(this.state);
   }
 
   private async commitBoot(events: readonly SuperAgentEngineEvent[]): Promise<void> {
@@ -2351,54 +2375,60 @@ export class SuperAgentEngine {
     this.assertOpen();
     const summary = { processed: 0, submitted: 0, retried: 0, deferred: 0, failed: 0 };
     if (this.pausedFlag) return summary;
-    await this.enforceDeadlinesUnlocked(now);
-    for (let guard = 0; guard < MAX_EFFECTS_PER_RUN; guard += 1) {
-      const effect = this.nextDueEffect(now);
-      if (effect === undefined) break;
-      summary.processed += 1;
-      const step = await this.processEffectUnlocked(effect, now);
-      switch (step.status) {
-        case 'submitted':
-          summary.submitted += 1;
-          break;
-        case 'deferred':
-          summary.deferred += 1;
-          await this.commit([
-            {
-              type: 'effect.updated',
-              effect: {
-                ...effect,
-                dueAt: now + Math.max(1, step.retryAfterMs),
+    this.batchingSaves = true;
+    try {
+      await this.enforceDeadlinesUnlocked(now);
+      for (let guard = 0; guard < MAX_EFFECTS_PER_RUN; guard += 1) {
+        const effect = this.nextDueEffect(now);
+        if (effect === undefined) break;
+        summary.processed += 1;
+        const step = await this.processEffectUnlocked(effect, now);
+        switch (step.status) {
+          case 'submitted':
+            summary.submitted += 1;
+            break;
+          case 'deferred':
+            summary.deferred += 1;
+            this.applyInMemory([
+              {
+                type: 'effect.updated',
+                effect: {
+                  ...effect,
+                  dueAt: now + Math.max(1, step.retryAfterMs),
+                },
               },
-            },
-          ]);
-          break;
-        case 'retried': {
-          const attempts = effect.attempts + 1;
-          const maxAttempts = step.maxAttempts ?? this.maxAttemptsFor(effect.kind);
-          if (step.permanent === true || attempts >= maxAttempts) {
-            summary.failed += 1;
-            await this.failEffectUnlocked(effect, step.error, now);
+            ]);
+            break;
+          case 'retried': {
+            const attempts = effect.attempts + 1;
+            const maxAttempts = step.maxAttempts ?? this.maxAttemptsFor(effect.kind);
+            if (step.permanent === true || attempts >= maxAttempts) {
+              summary.failed += 1;
+              await this.failEffectUnlocked(effect, step.error, now);
+              break;
+            }
+            summary.retried += 1;
+            await this.commit([
+              {
+                type: 'effect.updated',
+                effect: {
+                  ...effect,
+                  attempts,
+                  dueAt: now + Math.max(1, step.retryAfterMs),
+                  lastError: step.error,
+                },
+              },
+            ]);
             break;
           }
-          summary.retried += 1;
-          await this.commit([
-            {
-              type: 'effect.updated',
-              effect: {
-                ...effect,
-                attempts,
-                dueAt: now + Math.max(1, step.retryAfterMs),
-                lastError: step.error,
-              },
-            },
-          ]);
-          break;
+          case 'handled':
+            break;
         }
-        case 'handled':
-          break;
       }
+    } finally {
+      this.batchingSaves = false;
     }
+    await this.flushDeferredState();
     return summary;
   }
 
@@ -2620,6 +2650,7 @@ export class SuperAgentEngine {
         status: 'retried',
         error: messageOf(error),
         retryAfterMs: this.backoffFor(effect),
+        permanent: isPermanentWorkerFailure(error),
       };
     }
     const running: Ticket = {
@@ -2751,6 +2782,7 @@ export class SuperAgentEngine {
         status: 'retried',
         error: messageOf(error),
         retryAfterMs: this.backoffFor(effect),
+        permanent: isPermanentWorkerFailure(error),
       };
     }
     await this.commit([
@@ -2825,7 +2857,12 @@ export class SuperAgentEngine {
           },
         },
       ]);
-      return { status: 'retried', error: detail, retryAfterMs: this.backoffFor(effect) };
+      return {
+        status: 'retried',
+        error: detail,
+        retryAfterMs: this.backoffFor(effect),
+        permanent: isPermanentWorkerFailure(error),
+      };
     }
     await this.commit([
       { type: 'effect.removed', effectId: effect.id },

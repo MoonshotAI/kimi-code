@@ -118,6 +118,12 @@ export async function engineFetch(
     options.signal !== undefined
       ? AbortSignal.any([controller.signal, options.signal])
       : controller.signal;
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    timers.clearTimeout(timer);
+  };
 
   try {
     const response = await undiciFetch(url, {
@@ -158,12 +164,24 @@ export async function engineFetch(
       ok: response.ok,
       status: response.status,
       statusText: response.statusText,
-      text: () => response.text(),
-      stream: () => response.body as ReadableStream<Uint8Array> | null,
+      text: () => response.text().finally(release),
+      stream: () => {
+        const body = response.body as ReadableStream<Uint8Array> | null;
+        if (body === null) {
+          release();
+          return null;
+        }
+        return body.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            flush: () => release(),
+          }),
+        );
+      },
       header: (name: string) => response.headers.get(name),
     };
-  } finally {
-    timers.clearTimeout(timer);
+  } catch (error) {
+    release();
+    throw error;
   }
 }
 

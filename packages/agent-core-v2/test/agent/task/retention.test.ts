@@ -10,10 +10,13 @@ import { IAgentTaskService, type AgentTask } from '#/agent/task/task';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+
 import {
+  appService,
   configServices,
   createTestAgent,
-  homeDirServices,
   taskServices,
   type TestAgentContext,
 } from '../../harness';
@@ -42,8 +45,9 @@ function outputtingTask(output: string, description = 'retention', stopReason?: 
 }
 
 function createRetentionFixture(homedir: string): RetentionFixture {
-  const persistence = createAgentTaskPersistence(homedir);
-  const ctx = createTestAgent(homeDirServices(homedir), taskServices());
+  const storage = new InMemoryStorageService();
+  const persistence = createAgentTaskPersistence(homedir, storage);
+  const ctx = createTestAgent(taskServices(), appService(IFileSystemStorageService, storage));
   return {
     ctx,
     manager: ctx.get(IAgentTaskService) as TaskServiceTestManager,
@@ -188,7 +192,7 @@ describe('AgentTaskService — terminal task retention', () => {
   it('honors the maxSettledTasks escape hatch', async () => {
     const configDir = mkdtempSync(join(tmpdir(), 'bpm-retention-cfg-'));
     const configured = createTestAgent(
-      homeDirServices(configDir),
+      appService(IFileSystemStorageService, new InMemoryStorageService()),
       taskServices(),
       configServices(() => ({ providers: {}, task: { maxSettledTasks: 2 } })),
     );

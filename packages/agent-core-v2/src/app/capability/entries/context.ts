@@ -18,5 +18,7 @@ export interface CapabilityEntryContext {
   readonly webbridgeBaseUrl?: string;
   readonly detectProbeTimeoutMs?: number;
   readonly commandTimeoutMs?: number;
+  readonly processStopSettleMs?: number;
+  readonly serviceStartSettleMs?: number;
   readonly resolveRegion?: () => KimiRegion | Promise<KimiRegion>;
 }

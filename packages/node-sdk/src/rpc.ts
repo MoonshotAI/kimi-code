@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import type { ServicesAccessor } from '@moonshot-ai/agent-core-v2';
 import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
@@ -209,6 +210,15 @@ export interface SetSessionTowerModeRpcInput extends SessionIdRpcInput {
   readonly base?: string;
 }
 
+export interface SetSessionSuperAgentModeRpcInput extends SessionIdRpcInput {
+  readonly enabled: boolean;
+}
+
+export interface SessionSuperAgentModeResult {
+  readonly entered: boolean;
+  readonly reason?: string;
+}
+
 export interface ActivateSkillRpcInput extends SessionIdRpcInput {
   readonly name: string;
   readonly path?: string;
@@ -256,6 +266,15 @@ export abstract class SDKRpcClientBase {
 
   get interactiveAgentId(): string {
     return this.interactiveAgentScope.getStore() ?? MAIN_AGENT_ID;
+  }
+
+  /**
+   * The in-process engine's app-scope service accessor. Only a client that
+   * owns the bootstrapped scope has one; remote (ipc / daemon) transports
+   * return undefined, so anything built on it is in-process-only.
+   */
+  get engineAccessor(): ServicesAccessor | undefined {
+    return undefined;
   }
 
   withInteractiveAgent<T>(agentId: string, fn: () => T): T {
@@ -483,6 +502,10 @@ export abstract class SDKRpcClientBase {
   abstract swarm(input: SessionPromptRpcInput): Promise<void>;
 
   abstract setTowerMode(input: SetSessionTowerModeRpcInput): Promise<void>;
+
+  abstract setSuperAgentMode(
+    input: SetSessionSuperAgentModeRpcInput,
+  ): Promise<SessionSuperAgentModeResult>;
 
   async getTowerStatus(_input: SessionIdRpcInput): Promise<string> {
     throw new KimiError(

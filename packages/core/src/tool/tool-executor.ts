@@ -190,6 +190,7 @@ class CallControl<TContext> {
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
+  private logUnsubscribe: (() => void) | undefined;
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
@@ -578,7 +579,7 @@ class CallControl<TContext> {
   private outputLog(): ToolOutput {
     if (this.log === undefined) {
       this.log = this.store.open(this.taskId);
-      this.log.onAppend?.((chunk, offset) => {
+      this.logUnsubscribe = this.log.onAppend?.((chunk, offset) => {
         this.emit({ type: 'output', offset, text: chunk });
       });
     }
@@ -618,6 +619,9 @@ class CallControl<TContext> {
         ...this.logContext('tool.output_close_failed'),
         reason: this.closeError,
       }, 'tool event');
+    } finally {
+      this.logUnsubscribe?.();
+      this.logUnsubscribe = undefined;
     }
     return this.closeError ?? this.log.error();
   }

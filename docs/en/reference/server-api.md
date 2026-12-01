@@ -154,6 +154,19 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "http://127.0.0.1:58627/api/v1/sessions/<session_id>/messages?page_size=20"
 ```
 
+## Event streams
+
+Conversation traffic streams over the WebSocket at `/api/v1/ws` (see [Sessions and conversations](./server-api-conversation.md)). The experimental [SuperAgent mode](../guides/superagent.md) adds a second, one-way stream defined here for external web and desktop panels:
+
+| Method and path | Description |
+| --- | --- |
+| `GET /api/v1/superagent/events` | Server-Sent Events stream: a `superagent.snapshot` frame immediately, then once per second |
+| `WS /api/v1/superagent/ws` | WebSocket stream: the same `superagent.snapshot` frames, immediately and then once per second |
+
+It uses the same bearer token as every other route. Each snapshot carries status counts, up to 100 open tickets, source states and failure counts, health entries, and the policy version and accept mode; the [SuperAgent guide](../guides/superagent.md#web-and-desktop-event-stream) documents the payload. When SuperAgent is disabled the route answers the standard JSON envelope with code `40423` instead of switching to SSE. Commands remain ordinary REST calls.
+
+The WebSocket upgrade takes the token in an `Authorization: Bearer <token>` header or in a `Sec-WebSocket-Protocol: kimi-code.bearer.<token>` entry, because a browser cannot set headers on `WebSocket`. When SuperAgent is disabled the socket receives one `superagent.unavailable` frame with code `40423` and is closed with `1011`. The [guide](../guides/superagent.md#websocket-transport) documents the frames, the 10-second ping, and the reconnect behavior.
+
 ## Action paths
 
 Operations on a single resource other than create, read, update, and delete use a path that ends in `:action` and are called with POST, for example `POST /api/v1/sessions/{session_id}:fork` and `POST /api/v1/sessions/{session_id}:archive`. Each group of endpoints documents its action paths on its own page.

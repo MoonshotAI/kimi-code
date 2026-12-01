@@ -100,6 +100,15 @@ function loadSqlite(): SqliteModule | undefined {
   }
 }
 
+function cacheKeyFor(rawUrl: string): string {
+  const normalized = normalizeResultUrl(rawUrl);
+  try {
+    return `${new URL(rawUrl.trim()).protocol.toLowerCase()}//${normalized}`;
+  } catch {
+    return `unknown://${normalized}`;
+  }
+}
+
 export function extractMarkdownTitle(content: string): string {
   const firstHeading = /^#\s+(.+)$/m.exec(content);
   if (firstHeading?.[1] !== undefined) return firstHeading[1].trim();
@@ -327,14 +336,17 @@ export class WebCache {
   get(url: string): CachedPageEntry | undefined {
     if (this.closed) return undefined;
     const now = this.now();
-    const norm = normalizeResultUrl(url);
+    const key = cacheKeyFor(url);
     if (this.db !== undefined) {
-      const row = this.db
+      const candidates = this.db
         .query(
-          'SELECT url, normalized_url, title, content, kind, content_type, fetched_at, expires_at FROM pages WHERE (url = ?1 OR normalized_url = ?2) AND expires_at > ?3 LIMIT 1',
+          'SELECT url, normalized_url, title, content, kind, content_type, fetched_at, expires_at FROM pages WHERE (url = ?1 OR normalized_url = ?2) AND expires_at > ?3',
         )
-        .get(url, norm, now) as SqlitePageRow | null;
-      if (row === null || row === undefined) return undefined;
+        .all(url, normalizeResultUrl(url), now) as SqlitePageRow[];
+      const row = candidates.find(
+        (candidate) => candidate.url === url || cacheKeyFor(candidate.url) === key,
+      );
+      if (row === undefined) return undefined;
       return {
         url: row.url,
         normalizedUrl: row.normalized_url,
@@ -347,14 +359,14 @@ export class WebCache {
       };
     }
 
-    const mem = this.memory.get(norm);
+    const mem = this.memory.get(key);
     if (mem === undefined) return undefined;
     if (mem.expiresAt <= now) {
-      this.memory.delete(norm);
+      this.memory.delete(key);
       return undefined;
     }
-    this.memory.delete(norm);
-    this.memory.set(norm, mem);
+    this.memory.delete(key);
+    this.memory.set(key, mem);
     return mem;
   }
 
@@ -371,6 +383,7 @@ export class WebCache {
     const now = this.now();
     const ttlMs = input.ttlMs ?? this.defaultTtlMs;
     const norm = normalizeResultUrl(input.url);
+    const key = cacheKeyFor(input.url);
     const title = input.title ?? extractMarkdownTitle(input.content);
     const entry: CachedPageEntry = {
       url: input.url,
@@ -404,11 +417,11 @@ export class WebCache {
       return entry;
     }
 
-    for (const [key, value] of this.memory.entries()) {
-      if (value.expiresAt <= now) this.memory.delete(key);
+    for (const [memoryKey, value] of this.memory.entries()) {
+      if (value.expiresAt <= now) this.memory.delete(memoryKey);
     }
-    if (this.memory.has(norm)) this.memory.delete(norm);
-    this.memory.set(norm, entry);
+    if (this.memory.has(key)) this.memory.delete(key);
+    this.memory.set(key, entry);
     while (this.memory.size > this.maxEntries) {
       const oldest = this.memory.keys().next().value;
       if (oldest === undefined) break;

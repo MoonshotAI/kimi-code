@@ -17,6 +17,7 @@ import { LifecycleScope } from '#/app/scopes';
 import {
   drainQueryStoreDisposals,
   MiniDbQueryStore,
+  miniDbQueryStoreTiming,
 } from '#/persistence/backends/minidb/miniDbQueryStore';
 import { IQueryStore, QueryStoreRebuiltError } from '#/persistence/interface/queryStore';
 
@@ -206,6 +207,16 @@ describe('MiniDbQueryStore', () => {
   });
 
   it('wipes and rebuilds the store after poison-class or persistent transient failures', async () => {
+    const previousLockTimeout = miniDbQueryStoreTiming.lockAcquireTimeoutMs;
+    miniDbQueryStoreTiming.lockAcquireTimeoutMs = 20;
+    try {
+      await runPoisonRebuildScenario();
+    } finally {
+      miniDbQueryStoreTiming.lockAcquireTimeoutMs = previousLockTimeout;
+    }
+  });
+
+  async function runPoisonRebuildScenario(): Promise<void> {
     const store = build();
     await store.put(COLLECTION, 'a', { id: 'a', v: 1 });
     const internal = store as unknown as { dbPromise: Promise<ClusterDb> };
@@ -262,7 +273,7 @@ describe('MiniDbQueryStore', () => {
     expect(await store.getCheckpoint('projection')).toBeUndefined();
     await store.setCheckpoint('projection', { seq: 7 }, store.storeEpoch());
     expect(await store.getCheckpoint('projection')).toEqual({ seq: 7 });
-  });
+  }
 
   it('delete on a non-existent key is a no-op', async () => {
     const store = build();

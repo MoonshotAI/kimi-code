@@ -26,6 +26,7 @@ import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { helloWorldKey, helloWorldRunKey } from '#/features/helloWorld/helloWorldOps';
 import { planKey } from '#/features/plan/planOps';
 import { specKey } from '#/features/spec/specOps';
+import { superAgentModeKey } from '#/features/superAgent/mode/superAgentModeOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
 import { towerKey, towerOwnerKey } from '#/features/tower/towerOps';
 import type { ReplayableStateKey } from '#/state/state';
@@ -60,4 +61,5 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   helloWorldRunKey,
   towerKey,
   towerOwnerKey,
+  superAgentModeKey,
 ];

@@ -292,6 +292,25 @@ describe('LocalFetchURLProvider timeouts and streaming caps', () => {
     expect(timers.outstanding).toBe(0);
   });
 
+  it('reports a timed-out error when the body stalls after the headers arrive', async () => {
+    const timers = createTrackedHostTimers();
+    const stalled = new ReadableStream<Uint8Array>({ start() {} });
+    const fetchImpl = mock<FetchLike>().mockResolvedValue(
+      new Response(stalled, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    );
+    const provider = new LocalFetchURLProvider({ fetchImpl, timeoutMs: 1000, timers });
+
+    const settled = provider.fetch('https://example.com/slow').then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    await timers.advanceAsync(1000);
+    const error = await settled;
+
+    expect((error as Error).message).toContain('timed out after 1000ms');
+    expect(timers.outstanding).toBe(0);
+  }, 5000);
+
   it('propagates a caller abort during a hang instead of reporting a timeout', async () => {
     const caller = new AbortController();
     const fetchImpl = mock<FetchLike>(hungResponse());

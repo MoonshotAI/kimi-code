@@ -894,6 +894,7 @@ describe('sessionExport', () => {
       'export session log flush failed',
       'export agent wire flush failed',
       'export global log flush failed',
+      'export global log flush failed after retry',
     ]);
   });
 

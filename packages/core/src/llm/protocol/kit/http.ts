@@ -23,6 +23,8 @@ export function requestIdFromHeader(
   return (headers) => headerValue(headers, name);
 }
 
+const MAX_RETRY_AFTER_MS = 2 ** 31 - 1;
+
 export function parseRetryAfterMs(headers: unknown): number | null {
   const raw =
     headers !== null && typeof headers === 'object'
@@ -33,5 +35,5 @@ export function parseRetryAfterMs(headers: unknown): number | null {
   if (raw === null || raw === undefined) return null;
   const seconds = Number.parseInt(raw, 10);
   if (!Number.isFinite(seconds) || seconds < 0) return null;
-  return seconds * 1000;
+  return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
 }

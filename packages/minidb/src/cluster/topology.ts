@@ -14,7 +14,16 @@ import { CLUSTER_META_FILE, shardDirName } from './utils.js';
 const META_VERSION = 1;
 const DEFAULT_SHARD_COUNT = 16;
 
-type TopologyOpts = Pick<ClusterOpenOptions, 'shardCount' | 'valueCodec' | 'fsyncPolicy'>;
+type TopologyOpts = Pick<
+  ClusterOpenOptions,
+  'shardCount' | 'valueCodec' | 'fsyncPolicy' | 'readOnly'
+>;
+
+/** Unique per-attempt suffix for the meta temp file. A pid-only name made two
+ *  concurrent ClusterDb.open calls in ONE process share a temp: whichever
+ *  finished first unlinked it in its `finally`, and the other's fs.link then
+ *  failed with ENOENT. */
+let metaTmpSeq = 0;
 
 export class Topology {
   private constructor(
@@ -24,7 +33,8 @@ export class Topology {
 
   /** Create the cluster if dir has no meta file yet, otherwise load and
    *  validate the existing topology. Caller-specified values must match what
-   *  is on disk; unspecified values inherit the disk topology. */
+   *  is on disk; unspecified values inherit the disk topology. A read-only
+   *  open never creates anything: the meta file must already exist. */
   static async open(dir: string, opts: TopologyOpts): Promise<Topology> {
     if (!dir) throw new TypeError('Topology.open: dir is required');
     if (
@@ -33,8 +43,16 @@ export class Topology {
     ) {
       throw new RangeError(`shardCount must be a positive integer, got ${opts.shardCount}`);
     }
-    await fs.mkdir(dir, { recursive: true });
     const metaPath = path.join(dir, CLUSTER_META_FILE);
+    if (opts.readOnly) {
+      // Probe instead of create: a read-only opener must not mkdir the cluster
+      // root or write a meta file, so a cluster that does not exist fails with
+      // ENOENT here rather than being silently created empty.
+      const loaded = JSON.parse(await fs.readFile(metaPath, 'utf8')) as ClusterMeta;
+      return new Topology(dir, Topology.validate(metaPath, loaded, opts));
+    }
+    await fs.mkdir(dir, { recursive: true });
+    await Topology.sweepStaleMetaTmp(dir);
 
     const requested: ClusterMeta = {
       version: META_VERSION,
@@ -47,7 +65,9 @@ export class Topology {
     // place. link(2) fails with EEXIST if another process won the race, and
     // unlike the O_EXCL-create-then-write pattern, readers can never observe
     // a meta file whose content has not been fully written yet.
-    const tmpPath = `${metaPath}.tmp-${process.pid}`;
+    const tmpPath = `${metaPath}.tmp-${process.pid}-${++metaTmpSeq}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
     try {
       await fs.writeFile(tmpPath, JSON.stringify(requested, null, 2));
       await fs.link(tmpPath, metaPath);
@@ -59,6 +79,29 @@ export class Topology {
     }
 
     const loaded = JSON.parse(await fs.readFile(metaPath, 'utf8')) as ClusterMeta;
+    return new Topology(dir, Topology.validate(metaPath, loaded, opts));
+  }
+
+  /** Drop meta temp files left behind by a crashed creator, but only when the
+   *  owning pid is DEAD (the same liveness rule LockFile and the index-registry
+   *  sweep use): a live peer's in-flight temp must survive to its link. */
+  private static async sweepStaleMetaTmp(dir: string): Promise<void> {
+    const prefix = `${CLUSTER_META_FILE}.tmp-`;
+    for (const entry of await fs.readdir(dir).catch(() => [] as string[])) {
+      if (!entry.startsWith(prefix)) continue;
+      const pid = Number(entry.slice(prefix.length).split('-')[0]);
+      if (!Number.isInteger(pid) || pid === process.pid) continue;
+      try {
+        process.kill(pid, 0);
+        continue; // Still alive: its tmp is in flight, not stranded.
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
+      }
+      await fs.rm(path.join(dir, entry), { force: true });
+    }
+  }
+
+  private static validate(metaPath: string, loaded: ClusterMeta, opts: TopologyOpts): ClusterMeta {
     if (loaded.version !== META_VERSION) {
       throw new Error(`unsupported cluster meta version ${loaded.version} in ${metaPath}`);
     }
@@ -80,7 +123,7 @@ export class Topology {
         `cluster was created with fsyncPolicy=${loaded.fsyncPolicy}, got ${opts.fsyncPolicy}`,
       );
     }
-    return new Topology(dir, loaded);
+    return loaded;
   }
 
   get shardCount(): number {
@@ -100,5 +143,13 @@ export class Topology {
    *  next open. */
   async ensureShardDirs(): Promise<void> {
     await Promise.all(this.allShardDirs().map((d) => fs.mkdir(d, { recursive: true })));
+  }
+
+  /** Read-only counterpart of ensureShardDirs: every shard directory must
+   *  already exist (readdir proves existence AND directory-ness), so a
+   *  read-only opener never creates one and a missing shard fails with ENOENT
+   *  instead of being silently materialized empty. */
+  async requireShardDirs(): Promise<void> {
+    await Promise.all(this.allShardDirs().map((d) => fs.readdir(d)));
   }
 }

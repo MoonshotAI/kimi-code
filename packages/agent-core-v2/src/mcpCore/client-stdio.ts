@@ -346,7 +346,11 @@ class EnvironmentStdioTransport implements Transport {
     this.finished = true;
     const process = this.process;
     this.process = undefined;
-    void process?.dispose();
+    if (process !== undefined && process.exitCode === null) {
+      this.terminate(process);
+    } else {
+      void process?.dispose();
+    }
     this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
@@ -355,6 +359,21 @@ class EnvironmentStdioTransport implements Transport {
     this.lease = undefined;
     lease?.dispose();
     this.fireOnClose();
+  }
+
+  private terminate(process: IHostProcess): void {
+    void (async () => {
+      try {
+        await process.kill();
+        const exited = await waitForExit(process, STDIO_TERMINATION_GRACE_MS);
+        if (!exited && process.exitCode === null) {
+          await process.kill('SIGKILL');
+          await process.wait();
+        }
+      } catch {} finally {
+        void process.dispose();
+      }
+    })();
   }
 
   private fireOnClose(): void {

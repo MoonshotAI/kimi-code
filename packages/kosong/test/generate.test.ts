@@ -2,10 +2,13 @@ import { describe, expect, it, mock } from 'bun:test';
 
 import { APIEmptyResponseError, isRetryableGenerateError } from '#/errors';
 import { generate } from '#/generate';
+import { createUserMessage } from '#/message';
 import type { Message, StreamedMessagePart, ToolCall } from '#/message';
 import type { ChatProvider, StreamedMessage, ThinkingEffort } from '#/provider';
 import type { Tool } from '#/tool';
 import type { TokenUsage } from '#/usage';
+
+import { EchoChatProvider } from './fixtures/echo-provider';
 function createMockStream(
   parts: StreamedMessagePart[],
   opts?: {
@@ -1112,5 +1115,55 @@ describe('generate()', () => {
       expect(stats!.serverDecodeMs).toBeGreaterThan(stats!.clientConsumeMs);
       expect(stats!.serverDecodeMs).toBeGreaterThanOrEqual(40);
     });
+  });
+});
+
+describe('generate(): streamed document_url parts', () => {
+  it('keeps a streamed document_url part in the assembled message content', async () => {
+    const provider = new EchoChatProvider();
+    const history: Message[] = [
+      createUserMessage('document_url: {"url": "https://example.com/report.pdf", "id": "doc-1"}'),
+    ];
+
+    const seen: StreamedMessagePart[] = [];
+    const result = await generate(provider, '', [], history, {
+      onMessagePart(part) {
+        seen.push(part);
+      },
+    });
+
+    expect(result.message.content).toEqual([
+      {
+        type: 'document_url',
+        documentUrl: {
+          url: 'https://example.com/report.pdf',
+          mimeType: 'application/pdf',
+          id: 'doc-1',
+        },
+      },
+    ]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.type).toBe('document_url');
+  });
+
+  it('keeps a document_url part streamed next to text', async () => {
+    const provider = new EchoChatProvider();
+    const history: Message[] = [
+      createUserMessage(
+        [
+          'text: see the attached report',
+          'document_url: https://example.com/report.pdf',
+          'text: done',
+        ].join('\n'),
+      ),
+    ];
+
+    const result = await generate(provider, '', [], history);
+
+    expect(result.message.content.map((part) => part.type)).toEqual([
+      'text',
+      'document_url',
+      'text',
+    ]);
   });
 });

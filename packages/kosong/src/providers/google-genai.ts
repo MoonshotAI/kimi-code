@@ -267,6 +267,8 @@ function messageToGoogleGenAI(message: Message): GoogleContent {
   if (message.role === 'tool') {
     throw new ChatProviderError(
       'Tool messages must be converted via messagesToGoogleGenAIContents.',
+      undefined,
+      false,
     );
   }
 
@@ -312,11 +314,15 @@ function messageToGoogleGenAI(message: Message): GoogleContent {
         if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
           args = parsed as Record<string, unknown>;
         } else {
-          throw new ChatProviderError('Tool call arguments must be a JSON object.');
+          throw new ChatProviderError(
+            'Tool call arguments must be a JSON object.',
+            undefined,
+            false,
+          );
         }
       } catch (error) {
         if (error instanceof ChatProviderError) throw error;
-        throw new ChatProviderError('Tool call arguments must be valid JSON.');
+        throw new ChatProviderError('Tool call arguments must be valid JSON.', undefined, false);
       }
     }
 
@@ -352,10 +358,10 @@ function toolMessageToFunctionResponseParts(
   toolNameById: Map<string, string>,
 ): GooglePart[] {
   if (message.role !== 'tool') {
-    throw new ChatProviderError('Expected a tool message.');
+    throw new ChatProviderError('Expected a tool message.', undefined, false);
   }
   if (message.toolCallId === undefined) {
-    throw new ChatProviderError('Tool response is missing `toolCallId`.');
+    throw new ChatProviderError('Tool response is missing `toolCallId`.', undefined, false);
   }
 
   // Separate text output from media parts
@@ -463,10 +469,18 @@ export function messagesToGoogleGenAIContents(messages: Message[]): GoogleConten
         const seenToolCallIds = new Set<string>();
         for (const toolMsg of toolMessages) {
           if (toolMsg.toolCallId === undefined) {
-            throw new ChatProviderError('Tool response is missing `toolCallId`.');
+            throw new ChatProviderError(
+              'Tool response is missing `toolCallId`.',
+              undefined,
+              false,
+            );
           }
           if (seenToolCallIds.has(toolMsg.toolCallId)) {
-            throw new ChatProviderError(`Duplicate tool response for id: ${toolMsg.toolCallId}`);
+            throw new ChatProviderError(
+              `Duplicate tool response for id: ${toolMsg.toolCallId}`,
+              undefined,
+              false,
+            );
           }
           seenToolCallIds.add(toolMsg.toolCallId);
           toolMsgById.set(toolMsg.toolCallId, toolMsg);
@@ -476,7 +490,11 @@ export function messagesToGoogleGenAIContents(messages: Message[]): GoogleConten
         for (const expectedId of expectedToolCallIds) {
           const msg = toolMsgById.get(expectedId);
           if (msg === undefined) {
-            throw new ChatProviderError(`Missing tool responses for ids: ${expectedId}`);
+            throw new ChatProviderError(
+              `Missing tool responses for ids: ${expectedId}`,
+              undefined,
+              false,
+            );
           }
           sortedToolMessages.push(msg);
           toolMsgById.delete(expectedId);
@@ -993,6 +1011,8 @@ export class GoogleGenAIChatProvider implements ChatProvider {
       if (effort === 'off' && this._model.includes('gemini-4')) {
         throw new ChatProviderError(
           'thinking effort "off" is not supported for gemini-4 models: thinking cannot be disabled; use low/medium/high',
+          undefined,
+          false,
         );
       }
       switch (effort) {

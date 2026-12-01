@@ -579,9 +579,34 @@ export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAut
   };
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function envelopePayload(w: { payload?: unknown }): Record<string, unknown> {
+  return asRecord(w.payload) ?? {};
+}
+
+function envelopeSessionId(
+  w: { session_id?: unknown },
+  payload: Record<string, unknown>,
+): string | undefined {
+  if (typeof payload['sessionId'] === 'string' && payload['sessionId'].length > 0) {
+    return payload['sessionId'];
+  }
+  return typeof w.session_id === 'string' && w.session_id.length > 0 ? w.session_id : undefined;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
 export function toAppEvent(wire: WireEvent): AppEvent {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const w = wire as any;
+  const unknown = (): AppEvent => ({ type: 'unknown', raw: wire });
   switch (w.type) {
     case 'session': {
       const session = toAppSession(w.session);
@@ -627,21 +652,160 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       if (w.kind === 'plugins') return { type: 'pluginsChanged' };
       return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
 
-    case 'event.capability.changed':
+    case 'event.session.created': {
+      const payload = envelopePayload(w);
+      const session = asRecord(payload['session']);
+      if (session === undefined) return unknown();
+      const activity = session['activity'];
+      return {
+        type: 'sessionCreated',
+        session: toAppSession({
+          ...session,
+          activity:
+            activity === 'idle' || activity === 'turn' || activity === 'background'
+              ? activity
+              : session['busy'] === true
+                ? 'turn'
+                : 'idle',
+        } as WireSession),
+      };
+    }
+
+    case 'event.session.archived': {
+      const payload = envelopePayload(w);
+      const sessionId = envelopeSessionId(w, payload);
+      if (sessionId === undefined) return unknown();
+      const workspaceId = recordString(payload, 'workspace_id');
+      return {
+        type: 'sessionArchived',
+        sessionId,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+      };
+    }
+
+    case 'event.session.restored': {
+      const sessionId = envelopeSessionId(w, envelopePayload(w));
+      return sessionId === undefined ? unknown() : { type: 'sessionRestored', sessionId };
+    }
+
+    case 'event.session.deleted': {
+      const sessionId = envelopeSessionId(w, envelopePayload(w));
+      return sessionId === undefined ? unknown() : { type: 'sessionDeleted', sessionId };
+    }
+
+    case 'event.workspace.created':
+    case 'event.workspace.updated': {
+      const workspace = asRecord(envelopePayload(w)['workspace']);
+      if (workspace === undefined) return unknown();
+      const mapped = toAppWorkspace(workspace as unknown as WireWorkspace);
+      return w.type === 'event.workspace.created'
+        ? { type: 'workspaceCreated', workspace: mapped }
+        : { type: 'workspaceUpdated', workspace: mapped };
+    }
+
+    case 'event.workspace.deleted': {
+      const payload = envelopePayload(w);
+      const workspaceId = recordString(payload, 'workspace_id');
+      const root = recordString(payload, 'root');
+      if (workspaceId === undefined || root === undefined) return unknown();
+      return { type: 'workspaceDeleted', workspaceId, root };
+    }
+
+    case 'session.meta.updated': {
+      const payload = envelopePayload(w);
+      const sessionId = envelopeSessionId(w, payload);
+      if (sessionId === undefined) return unknown();
+      const patch = asRecord(payload['patch']);
+      const title = recordString(payload, 'title') ?? (patch === undefined ? undefined : recordString(patch, 'title'));
+      const lastPrompt = patch === undefined ? undefined : recordString(patch, 'lastPrompt');
+      if (title === undefined && lastPrompt === undefined) return unknown();
+      return {
+        type: 'sessionMetaUpdated',
+        sessionId,
+        ...(title === undefined ? {} : { title }),
+        ...(lastPrompt === undefined ? {} : { lastPrompt }),
+      };
+    }
+
+    case 'event.config.changed': {
+      const payload = envelopePayload(w);
+      const config = asRecord(payload['config']);
+      if (config === undefined) return unknown();
+      const changedFields = Array.isArray(payload['changedFields'])
+        ? stringArray(payload['changedFields'])
+        : stringArray(payload['changed_fields']);
+      return {
+        type: 'configChanged',
+        changedFields,
+        config: toAppConfig(config as unknown as WireConfig),
+      };
+    }
+
+    case 'event.model_catalog.changed': {
+      const payload = envelopePayload(w);
+      const changed = Array.isArray(payload['changed'])
+        ? payload['changed'].flatMap((entry) => {
+            const record = asRecord(entry);
+            if (record === undefined) return [];
+            const providerId = recordString(record, 'provider_id');
+            if (providerId === undefined) return [];
+            return [
+              {
+                providerId,
+                providerName: recordString(record, 'provider_name') ?? providerId,
+                added: recordNumber(record, 'added') ?? 0,
+                removed: recordNumber(record, 'removed') ?? 0,
+              },
+            ];
+          })
+        : [];
+      const failed = Array.isArray(payload['failed'])
+        ? payload['failed'].flatMap((entry) => {
+            const record = asRecord(entry);
+            if (record === undefined) return [];
+            const provider = recordString(record, 'provider');
+            if (provider === undefined) return [];
+            return [{ provider, reason: recordString(record, 'reason') ?? '' }];
+          })
+        : [];
+      return {
+        type: 'modelCatalogChanged',
+        changed,
+        unchanged: stringArray(payload['unchanged']),
+        failed,
+      };
+    }
+
+    case 'event.plugin.changed':
+      return { type: 'pluginsChanged' };
+
+    case 'event.capability.changed': {
+      const payload = envelopePayload(w);
+      const capabilityId = recordString(payload, 'capability_id');
+      const install = asRecord(payload['install']);
+      if (capabilityId === undefined || install === undefined) return unknown();
+      const confirmation = install['confirmationRequired'] ?? install['confirmation_required'];
       return {
         type: 'capabilityChanged',
-        capabilityId: w.capability_id,
-        install: toAppCapabilityInstallProgress(w.install),
+        capabilityId,
+        install: toAppCapabilityInstallProgress({
+          ...install,
+          ...(confirmation === undefined ? {} : { confirmation_required: confirmation }),
+        } as WireCapabilityInstallProgress),
       };
+    }
 
-    case 'event.host.changed':
+    case 'event.host.changed': {
+      const hosts = envelopePayload(w)['hosts'];
+      if (!Array.isArray(hosts)) return unknown();
       return {
         type: 'hostsChanged',
-        hosts: Array.isArray(w.hosts) ? w.hosts.map((host: WireHost) => toAppHost(host)) : [],
+        hosts: hosts.map((host: WireHost) => toAppHost(host)),
       };
+    }
 
     case 'event.session.work_changed': {
-      const payload = (w.payload ?? {}) as Record<string, unknown>;
+      const payload = envelopePayload(w);
       return {
         type: 'sessionWorkChanged',
         sessionId: typeof w.session_id === 'string' ? w.session_id : '__global__',
@@ -653,7 +817,7 @@ export function toAppEvent(wire: WireEvent): AppEvent {
     }
 
     default:
-      return { type: 'unknown', raw: wire };
+      return unknown();
   }
 }
 

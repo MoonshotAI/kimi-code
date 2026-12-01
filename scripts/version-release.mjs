@@ -1,3 +1,9 @@
+// DORMANT PATH. No workflow and no package script runs this file: a release
+// goes through `bun run version` / `bun run version:release` (`changeset
+// version`), which does not write .changeset/release-plan.json. This file is
+// the single writer of that plan and scripts/release.mjs is its only reader,
+// so both belong to the same dormant path; revive them together and port the
+// pnpm calls below to bun in the same change.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { relative } from 'node:path';

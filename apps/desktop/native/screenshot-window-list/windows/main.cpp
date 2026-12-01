@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "json-escape.h"
+
 struct WindowRect {
   unsigned long long id;
   long x;
@@ -73,7 +75,7 @@ int configureOverlay(const char* handleArgument, const char* pidArgument, bool i
     std::cout << "{\"covered\":" << (top == window ? "true" : "false")
               << ",\"foreground\":" << (GetForegroundWindow() == window ? "true" : "false")
               << ",\"exStyle\":" << GetWindowLongPtr(window, GWL_EXSTYLE)
-              << ",\"topClass\":\"" << name << "\",\"style\":" << style << '}';
+              << ",\"topClass\":\"" << jsonEscape(name) << "\",\"style\":" << style << '}';
     return 0;
   }
   if ((style & (WS_CAPTION | WS_THICKFRAME)) != 0) {

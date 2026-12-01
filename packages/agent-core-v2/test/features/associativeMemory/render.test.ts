@@ -49,7 +49,7 @@ describe('renderRecall', () => {
 
   it('annotates conflicting items', () => {
     const text = renderRecall(result([item('a', 1, { conflictGroup: 'g1' })]), 600);
-    expect(text).toContain('[冲突]');
+    expect(text).toContain('[conflict]');
   });
 
   it('truncates to the token budget, keeping the highest scores', () => {

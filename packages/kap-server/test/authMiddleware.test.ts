@@ -163,4 +163,39 @@ describe('server-v2 /api/v1 bearer auth', () => {
     const res = await server!.app.inject({ method: 'GET', url: '/openapi.json' });
     expect(res.statusCode).toBe(401);
   });
+
+  it('lets the feishu webhook reach its own verification without a bearer token', async () => {
+    const res = await server!.app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/sources/feishu/events',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ challenge: 'abc' }),
+    });
+    expect(res.statusCode).not.toBe(401);
+    expect((res.json() as Record<string, unknown>)['code']).not.toBe(40101);
+
+    const gated = await server!.app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/sources/feishu/events/../status',
+      headers: { 'content-type': 'application/json' },
+      payload: '{}',
+    });
+    expect(gated.statusCode).toBe(401);
+
+    const other = await server!.app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      headers: { 'content-type': 'application/json' },
+      payload: '{}',
+    });
+    expect(other.statusCode).toBe(401);
+  });
+
+  it('keeps a GET on the feishu webhook path behind the bearer token', async () => {
+    const res = await server!.app.inject({
+      method: 'GET',
+      url: '/api/v1/superagent/sources/feishu/events',
+    });
+    expect(res.statusCode).toBe(401);
+  });
 });

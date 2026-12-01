@@ -247,7 +247,6 @@ describe('e2e: error recovery', () => {
         { name: 'good_tool', description: 'Works', parameters: {} },
         async (
           _args: JsonValue,
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
         ): Promise<ToolReturnValue> => {
           completionOrder.push('good');
           return toolOk({ output: 'success' });
@@ -345,7 +344,6 @@ describe('e2e: error recovery', () => {
       toolset.add(
         { name: 'throws_string', description: 'Throws a string', parameters: {} },
         async (): Promise<ToolReturnValue> => {
-          // eslint-disable-next-line @typescript-eslint/only-throw-error, no-throw-literal
           throw 'a raw string error';
         },
       );

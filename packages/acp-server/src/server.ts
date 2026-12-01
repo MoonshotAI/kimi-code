@@ -88,6 +88,7 @@ const SESSION_NOT_FOUND_CODE = 40404;
  */
 const SESSION_HANDOVER_DRAIN_MS = 1_000;
 const SESSION_HANDOVER_POLL_MS = 10;
+const SESSION_LIST_MAX_PAGES = 100;
 
 function isSessionNotFound(error: unknown): boolean {
   return (
@@ -324,12 +325,36 @@ export class AcpServer {
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
+    await this.ensureAuthed();
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
-      sessionSummaryToSessionInfo,
-    );
-    return { sessions, nextCursor: page.nextCursor ?? null };
+    const startCursor = params.cursor ?? undefined;
+    if (cwd === undefined) {
+      const page = await this.klient.global.sessions.list(
+        startCursor === undefined ? {} : { after: startCursor },
+      );
+      return {
+        sessions: page.items.map(sessionSummaryToSessionInfo),
+        nextCursor: page.nextCursor ?? null,
+      };
+    }
+    const matches: SessionSummary[] = [];
+    let cursor = startCursor;
+    for (let fetched = 0; fetched < SESSION_LIST_MAX_PAGES; fetched += 1) {
+      const page = await this.klient.global.sessions.list(
+        cursor === undefined ? {} : { after: cursor },
+      );
+      matches.push(...filterSessionSummariesByCwd(page.items, cwd));
+      const next = page.nextCursor;
+      if (next === undefined || next === cursor) {
+        cursor = undefined;
+        break;
+      }
+      cursor = next;
+    }
+    return {
+      sessions: matches.map(sessionSummaryToSessionInfo),
+      nextCursor: cursor ?? null,
+    };
   }
 
   /**

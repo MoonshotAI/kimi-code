@@ -8,6 +8,8 @@ import { resolveKimiCodeOAuthKey } from '@moonshot-ai/kimi-code-oauth';
 
 import {
   createHost,
+  migrateLegacyWatchlist,
+  resolveWatchlistPath,
   start,
 } from '../../../../plugins/official/kimi-datasource/bin/kimi-datasource.mjs';
 
@@ -56,7 +58,7 @@ describe('kimi-datasource MCP server', () => {
     const session = createSession({
       env: {
         KIMI_CODE_HOME: kimiHome,
-        KIMI_DATASOURCE_API_URL: 'https://datasource.test',
+        KIMI_DATASOURCE_API_URL: 'https://api.kimi.com/datasource-test',
       },
       fetch: (url, init) => {
         requests.push(recordRequest(url, init));
@@ -116,11 +118,170 @@ describe('kimi-datasource MCP server', () => {
             api_name: 'world_bank_open_data',
             params: { filepath: textFile },
           },
-          url: '/',
+          url: '/datasource-test',
         },
       ]);
     } finally {
       await session.closeStdin();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to send the access token to a datasource URL on another origin', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'kimi-datasource-plugin-'));
+    const kimiHome = join(tempDir, 'kimi-home');
+    const requests: DatasourceRequest[] = [];
+
+    const session = createSession({
+      env: {
+        KIMI_CODE_HOME: kimiHome,
+        KIMI_DATASOURCE_API_URL: 'https://datasource.test',
+      },
+      fetch: (url, init) => {
+        requests.push(recordRequest(url, init));
+        return Promise.resolve(
+          jsonResponse({
+            is_success: true,
+            result: { assistant: [{ type: 'text', text: 'assistant complete result' }] },
+          }),
+        );
+      },
+    });
+
+    try {
+      await writeCredential(kimiHome, 'kimi-code', 'test-token');
+
+      await session.request('initialize', {});
+      const result = await session.request('tools/call', {
+        name: 'get_data_source_desc',
+        arguments: { name: 'arxiv' },
+      });
+
+      expect(result.error).toBeUndefined();
+      const payload = result.result as { content: Array<{ text: string }>; isError?: boolean };
+      expect(payload.isError).toBe(true);
+      expect(payload.content[0]!.text).toContain(
+        'Refusing to send the Kimi Code access token to https://datasource.test',
+      );
+      expect(requests).toEqual([]);
+    } finally {
+      await session.closeStdin();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails an oversized backend response without writing response files', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'kimi-datasource-plugin-'));
+    const kimiHome = join(tempDir, 'kimi-home');
+    const textFile = join(tempDir, 'world-bank.csv');
+
+    const session = createSession({
+      env: { KIMI_CODE_HOME: kimiHome },
+      fetch: () => Promise.resolve(oversizedResponse()),
+    });
+
+    try {
+      await writeCredential(kimiHome, 'kimi-code', 'test-token');
+
+      await session.request('initialize', {});
+      const result = await session.request('tools/call', {
+        name: 'call_data_source_tool',
+        arguments: {
+          data_source_name: 'world_bank_open_data',
+          api_name: 'world_bank_open_data',
+          params: { filepath: textFile },
+        },
+      });
+
+      expect(result.error).toBeUndefined();
+      const payload = result.result as { content: Array<{ text: string }>; isError?: boolean };
+      expect(payload.isError).toBe(true);
+      expect(payload.content[0]!.text).toContain('Response body too large');
+      await expect(readFile(textFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await session.closeStdin();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an oversized error body out of the tool result', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'kimi-datasource-plugin-'));
+    const kimiHome = join(tempDir, 'kimi-home');
+    const body = 'x'.repeat(200_000);
+
+    const session = createSession({
+      env: { KIMI_CODE_HOME: kimiHome },
+      fetch: () =>
+        Promise.resolve(new Response(body, { status: 500, headers: { 'Content-Type': 'text/plain' } })),
+    });
+
+    try {
+      await writeCredential(kimiHome, 'kimi-code', 'test-token');
+
+      await session.request('initialize', {});
+      const result = await session.request('tools/call', {
+        name: 'get_data_source_desc',
+        arguments: { name: 'arxiv' },
+      });
+
+      expect(result.error).toBeUndefined();
+      const payload = result.result as { content: Array<{ text: string }>; isError?: boolean };
+      expect(payload.isError).toBe(true);
+      const text = payload.content[0]!.text;
+      expect(text).toContain('HTTP 500 error:');
+      expect(text).toContain('200000 characters total');
+      expect(text.length).toBeLessThan(2_000);
+    } finally {
+      await session.closeStdin();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('answers Unknown tool for a name that only exists on the prototype chain', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'kimi-datasource-plugin-'));
+    const kimiHome = join(tempDir, 'kimi-home');
+    const session = createSession({ env: { KIMI_CODE_HOME: kimiHome }, fetch: unreachableFetch });
+
+    try {
+      await writeCredential(kimiHome, 'kimi-code', 'test-token');
+
+      await session.request('initialize', {});
+
+      for (const name of ['constructor', '__proto__', 'toString']) {
+        const result = await session.request('tools/call', { name, arguments: {} });
+        expect(result.error).toBeUndefined();
+        expect(result.result).toEqual({
+          content: [{ type: 'text', text: `Unknown tool: ${name}` }],
+          isError: true,
+        });
+      }
+    } finally {
+      await session.closeStdin();
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the watchlist outside the plugin directory and migrates the legacy file once', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'kimi-datasource-plugin-'));
+    const kimiHome = join(tempDir, 'kimi-home');
+    const legacyFile = join(tempDir, 'legacy', 'watchlist.json');
+    const target = resolveWatchlistPath(createHost({ env: { KIMI_CODE_HOME: kimiHome } }));
+
+    try {
+      expect(target).toBe(join(kimiHome, 'plugins', 'data', 'kimi-datasource', 'watchlist.json'));
+
+      await mkdir(join(tempDir, 'legacy'), { recursive: true });
+      await writeFile(legacyFile, '[{"code":"600519.SH","name":"贵州茅台"}]', 'utf8');
+
+      expect(await migrateLegacyWatchlist(legacyFile, target)).toBe(true);
+      expect(await readFile(target, 'utf8')).toBe('[{"code":"600519.SH","name":"贵州茅台"}]');
+
+      await writeFile(target, '[]', 'utf8');
+      expect(await migrateLegacyWatchlist(legacyFile, target)).toBe(false);
+      expect(await readFile(target, 'utf8')).toBe('[]');
+
+      expect(await migrateLegacyWatchlist(join(tempDir, 'missing.json'), target)).toBe(false);
+    } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
@@ -471,6 +632,22 @@ function jsonResponse(
     status: options.status ?? 200,
     headers: { 'Content-Type': 'application/json', ...options.headers },
   });
+}
+
+function oversizedResponse(): Response {
+  const chunk = new Uint8Array(1024 * 1024).fill(0x61);
+  let remaining = 11;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (remaining === 0) {
+        controller.close();
+        return;
+      }
+      remaining -= 1;
+      controller.enqueue(chunk);
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
 
 interface DatasourceRequest {

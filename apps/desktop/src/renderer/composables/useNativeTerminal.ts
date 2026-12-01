@@ -61,6 +61,7 @@ interface SessionBucket {
   open: boolean;
   inflight: Promise<unknown> | null;
   panelInflight: Promise<unknown> | null;
+  pending: number;
   lastUsed: number;
   mergedInto?: SessionBucket;
 }
@@ -69,6 +70,7 @@ export interface NativeTerminalStore {
   inspect: (ids: string[]) => Promise<TerminalActivity[]>;
   available: boolean;
   currentKey: Ref<string>;
+  bucketKeys: ComputedRef<string[]>;
   bucketsWithTabs: ComputedRef<SessionBucket[]>;
   tabs: ComputedRef<NativeTerminalTab[]>;
   allTabs: ComputedRef<NativeTerminalTab[]>;
@@ -122,6 +124,7 @@ export function createNativeTerminalStore(
       open: false,
       inflight: null,
       panelInflight: null,
+      pending: 0,
       lastUsed: 0,
     });
   }
@@ -139,14 +142,22 @@ export function createNativeTerminalStore(
     return bucket;
   }
 
-  function evictIfNeeded(): void {
-    const live = [...buckets.values()].filter(
-      (bucket) =>
-        bucket.tabs.length > 0 ||
-        bucket.panelTabs.length > 0 ||
-        bucket.inflight !== null ||
-        bucket.panelInflight !== null,
+  function isEmptyBucket(bucket: SessionBucket): boolean {
+    return (
+      bucket.tabs.length === 0 &&
+      bucket.panelTabs.length === 0 &&
+      bucket.inflight === null &&
+      bucket.panelInflight === null &&
+      bucket.pending === 0
     );
+  }
+
+  function evictIfNeeded(): void {
+    for (const bucket of [...buckets.values()]) {
+      if (bucket.key === currentKey.value) continue;
+      if (isEmptyBucket(bucket)) destroyBucket(bucket);
+    }
+    const live = [...buckets.values()].filter((bucket) => !isEmptyBucket(bucket));
     if (live.length <= MAX_TERMINAL_SESSIONS) return;
     let oldest: SessionBucket | null = null;
     for (const bucket of live) {
@@ -165,6 +176,7 @@ export function createNativeTerminalStore(
   }
 
   const allTabs = computed(() => [...buckets.values()].flatMap(bucket => [...bucket.tabs, ...bucket.panelTabs]));
+  const bucketKeys = computed(() => [...buckets.keys()]);
   const tabs = computed(() => peekBucket()?.tabs ?? []);
   const activeTabId = computed({
     get: () => peekBucket()?.activeTabId ?? null,
@@ -264,7 +276,12 @@ export function createNativeTerminalStore(
   }
 
   function switchSession(key: string | null): void {
+    const previousKey = currentKey.value;
     currentKey.value = key ?? DRAFT_KEY;
+    const previous = buckets.get(previousKey);
+    if (previous !== undefined && previousKey !== currentKey.value && isEmptyBucket(previous)) {
+      destroyBucket(previous);
+    }
     const bucket = buckets.get(currentKey.value);
     if (bucket !== undefined) {
       lruClock += 1;
@@ -344,6 +361,7 @@ export function createNativeTerminalStore(
   ): Promise<NativeTerminalTab | null> {
     if (!usable || bridge === undefined) return null;
     reportError(null);
+    bucket.pending += 1;
     try {
       const resolved = resolveSsh();
       const ssh = resolved instanceof Promise ? await resolved : resolved;
@@ -379,6 +397,8 @@ export function createNativeTerminalStore(
     } catch (createError) {
       reportError(createError instanceof Error ? createError.message : String(createError));
       return null;
+    } finally {
+      bucket.pending -= 1;
     }
   }
 
@@ -615,6 +635,7 @@ export function createNativeTerminalStore(
     allTabs,
     available: usable,
     currentKey,
+    bucketKeys,
     bucketsWithTabs,
     tabs,
     activeTabId,

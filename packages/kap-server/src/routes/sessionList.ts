@@ -48,6 +48,21 @@ const GIT_DOMAIN_TTL_MS = 60_000;
 const REMOTE_GIT_DOMAIN_TIMEOUT_MS = 3_000;
 const GIT_DOMAIN_UNAVAILABLE: SessionGit = {};
 const PAGE_TOKEN_VERSION = 1;
+const SUPERAGENT_ROLE_META_KEY = 'superagentRole';
+const includeSuperAgentQuery = z.enum(['true', 'false', '1', '0']).optional();
+const listSessionsQuery = listSessionsQuerySchema.extend({
+  include_superagent: includeSuperAgentQuery,
+});
+
+type SessionListQuery = z.infer<typeof listSessionsQuery>;
+
+function isSuperAgentSession(summary: SessionSummary): boolean {
+  return summary.custom?.[SUPERAGENT_ROLE_META_KEY] !== undefined;
+}
+
+function includeSuperAgentValue(raw: SessionListQuery['include_superagent']): boolean {
+  return raw === 'true' || raw === '1';
+}
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 
@@ -70,6 +85,7 @@ interface NormalizedQuery {
   readonly groupPageSize: number;
   readonly sort: SessionsSort;
   readonly includeGit: boolean;
+  readonly includeSuperAgent: boolean;
   readonly pageSize: number;
   readonly projection: boolean;
 }
@@ -113,6 +129,7 @@ function queryFingerprint(query: NormalizedQuery): string {
     query.groupPageSize,
     query.sort,
     query.includeGit,
+    query.includeSuperAgent,
     query.pageSize,
     query.projection,
   ];
@@ -289,7 +306,7 @@ async function runBatchArchive(
 async function listSessionsHere(
   core: Scope,
   gitResolver: GitDomainResolver,
-  raw: Omit<ListSessionsQuery, 'hosts'>,
+  raw: Omit<SessionListQuery, 'hosts'>,
   options: { readonly remoteHosts?: boolean } = {},
 ): Promise<SessionsListOutcome> {
       const query: NormalizedQuery = {
@@ -304,6 +321,7 @@ async function listSessionsHere(
         groupPageSize: raw.group_page_size ?? DEFAULT_GROUP_PAGE_SIZE,
         sort: raw.sort ?? 'updated_at_desc',
         includeGit: parseSessionIncludeDomains(raw.include).includes('git'),
+        includeSuperAgent: includeSuperAgentValue(raw.include_superagent),
         pageSize: raw.page_size ?? DEFAULT_PAGE_SIZE,
         projection: parseSessionFields(raw.fields).length > 0,
       };
@@ -367,6 +385,7 @@ async function listSessionsHere(
       const filtered = page.items.filter((summary) => {
         if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
+        if (!query.includeSuperAgent && isSuperAgentSession(summary)) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (
           query.hasPrompt !== undefined &&
@@ -579,7 +598,7 @@ export function registerSessionListAndBatchRoutes(
     {
       method: 'GET',
       path: '/sessions',
-      querystring: listSessionsQuerySchema,
+      querystring: listSessionsQuery,
       success: { data: listSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
@@ -587,20 +606,23 @@ export function registerSessionListAndBatchRoutes(
         [ErrorCode.HOST_UNAVAILABLE]: {},
       },
       description:
-        "List sessions with filtering, sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. hosts=include merges sessions from the app-created projects on every SSH host.",
+        "List sessions with filtering, sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. SuperAgent router and worker sessions are hidden unless include_superagent=true. hosts=include merges sessions from the app-created projects on every SSH host.",
       tags: ['sessions'],
     },
     async (req, reply) => {
       const raw = req.query;
-      const { hosts: includeHosts, ...query } = raw;
+      const { hosts: includeHosts, include_superagent: includeSuperAgent, ...query } = raw;
       const local = (next: Omit<ListSessionsQuery, 'hosts'>) =>
-        listSessionsHere(core, gitResolver, next, {
-          remoteHosts: includeHosts === 'include' && hosts !== undefined,
-        });
+        listSessionsHere(
+          core,
+          gitResolver,
+          { ...next, include_superagent: includeSuperAgent },
+          { remoteHosts: includeHosts === 'include' && hosts !== undefined },
+        );
       const outcome = includeHosts === 'include' && hosts !== undefined
-        ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
+        ? query.view !== 'by_workspace' && query.page_size === undefined && query.page_token === undefined && query.page === undefined && query.before_id === undefined && query.after_id === undefined
           ? await listAllSessionsAcrossHosts(query, hosts, local)
-          : await listSessionsAcrossHosts(raw, hosts, local)
+          : await listSessionsAcrossHosts(query, hosts, local)
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

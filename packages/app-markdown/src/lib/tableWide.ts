@@ -67,9 +67,25 @@ function tableActionsClippingAncestors(host: HTMLElement): HTMLElement[] {
   return ancestors;
 }
 
-function tableActionsClipRight(host: HTMLElement): number {
+interface TableActionsLayout {
+  ancestors: HTMLElement[];
+  gap: number;
+}
+
+const actionsLayouts = new WeakMap<HTMLElement, TableActionsLayout>();
+
+function readTableActionsLayout(wrapper: HTMLElement, host: HTMLElement, actions: HTMLElement): TableActionsLayout {
+  const layout: TableActionsLayout = {
+    ancestors: tableActionsClippingAncestors(host),
+    gap: parseFloat(getComputedStyle(actions).columnGap) || 0,
+  };
+  actionsLayouts.set(wrapper, layout);
+  return layout;
+}
+
+function tableActionsClipRight(ancestors: readonly HTMLElement[]): number {
   let right = Number.POSITIVE_INFINITY;
-  for (const ancestor of tableActionsClippingAncestors(host)) {
+  for (const ancestor of ancestors) {
     const rect = ancestor.getBoundingClientRect();
     right = Math.min(right, rect.left + ancestor.clientWidth);
   }
@@ -80,12 +96,13 @@ export function positionTableActions(wrapper: HTMLElement): void {
   const host = wrapper.parentElement;
   const actions = findActions(wrapper);
   if (!host || !actions) return;
+  const layout = actionsLayouts.get(wrapper) ?? readTableActionsLayout(wrapper, host, actions);
   const wrapperRect = wrapper.getBoundingClientRect();
   const hostRect = host.getBoundingClientRect();
-  const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
+  const gap = layout.gap;
   let left = wrapperRect.right - hostRect.left + gap;
   const actionsWidth = actions.getBoundingClientRect().width;
-  const clipRight = tableActionsClipRight(host);
+  const clipRight = tableActionsClipRight(layout.ancestors);
   if (actionsWidth > 0 && left + hostRect.left + actionsWidth + gap > clipRight) {
     left = Math.min(
       wrapperRect.right - hostRect.left - actionsWidth - gap,
@@ -132,6 +149,7 @@ function trackTableActionsWhileResizing(wrapper: HTMLElement): void {
 function destroyTableWideToggle(wrapper: HTMLElement): void {
   actionsObservers.get(wrapper)?.disconnect();
   actionsObservers.delete(wrapper);
+  actionsLayouts.delete(wrapper);
   const frame = actionsFrames.get(wrapper);
   if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
   actionsFrames.delete(wrapper);
@@ -225,10 +243,28 @@ export function ensureTableWideToggle(
   wrapperActions.set(wrapper, actions);
   actionedWrappers.set(wrapper, wrapper.closest('.md') ?? host);
 
-  const observer = new ResizeObserver(() => positionTableActions(wrapper));
+  const observedAncestors = new Set<HTMLElement>();
+  const hostElement: HTMLElement = host;
+  const observer = new ResizeObserver(() => {
+    syncLayout();
+    positionTableActions(wrapper);
+  });
+  function syncLayout(): void {
+    const layout = readTableActionsLayout(wrapper, hostElement, actions);
+    for (const ancestor of [...observedAncestors]) {
+      if (layout.ancestors.includes(ancestor)) continue;
+      observer.unobserve(ancestor);
+      observedAncestors.delete(ancestor);
+    }
+    for (const ancestor of layout.ancestors) {
+      if (observedAncestors.has(ancestor)) continue;
+      observer.observe(ancestor);
+      observedAncestors.add(ancestor);
+    }
+  }
   observer.observe(wrapper);
-  observer.observe(host);
-  for (const ancestor of tableActionsClippingAncestors(host)) observer.observe(ancestor);
+  observer.observe(hostElement);
+  syncLayout();
   actionsObservers.set(wrapper, observer);
 
   positionTableActions(wrapper);

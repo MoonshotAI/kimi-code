@@ -21,6 +21,7 @@ const DIFF_MAX_BYTES = 1_048_576;
 const GIT_SPAWN_TIMEOUT_MS = 30_000;
 const PR_SPAWN_TIMEOUT_MS = 5_000;
 const PULL_REQUEST_TTL_MS = 60_000;
+const PULL_REQUEST_CACHE_MAX_ENTRIES = 64;
 
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
 
@@ -135,6 +136,7 @@ export class GitService implements IGitService {
     const hasHead = headRes.exitCode === 0;
 
     let diffStdout: string;
+    let truncated: boolean;
     if (untracked || !hasHead) {
       const res = await this.runCommand(
         'git',
@@ -145,6 +147,7 @@ export class GitService implements IGitService {
         throw this.gitUnavailable(cwd, res.stderr.trim() || `git diff exit ${res.exitCode}`);
       }
       diffStdout = res.stdout;
+      truncated = res.stdoutTruncated;
     } else {
       const res = await this.runCommand('git', ['diff', '--no-color', 'HEAD', '--', relPath], cwd);
       if (res.exitCode !== 0) {
@@ -162,12 +165,12 @@ export class GitService implements IGitService {
         }
       }
       diffStdout = res.stdout;
+      truncated = res.stdoutTruncated;
     }
 
-    const truncated = diffStdout.length > DIFF_MAX_BYTES;
     return {
       path: relPath,
-      diff: truncated ? diffStdout.slice(0, DIFF_MAX_BYTES) : diffStdout,
+      diff: diffStdout,
       truncated,
     };
   }
@@ -193,7 +196,13 @@ export class GitService implements IGitService {
       timeoutMs: PR_SPAWN_TIMEOUT_MS,
     });
     const value = res.exitCode === 0 ? parsePullRequest(res.stdout) : null;
+    this.pullRequestCache.delete(cwd);
     this.pullRequestCache.set(cwd, { branch, value, fetchedAt: now });
+    while (this.pullRequestCache.size > PULL_REQUEST_CACHE_MAX_ENTRIES) {
+      const oldest = this.pullRequestCache.keys().next();
+      if (oldest.done === true) break;
+      this.pullRequestCache.delete(oldest.value);
+    }
     return value;
   }
 
@@ -205,7 +214,7 @@ export class GitService implements IGitService {
   ): Promise<RunResult> {
     const program = this.environmentId === LOCAL_ENVIRONMENT_ID ? localProgramPath(cmd, cwd) : cmd;
     if (program === undefined) {
-      return { exitCode: -1, stdout: '', stderr: '' };
+      return { exitCode: -1, stdout: '', stderr: '', stdoutTruncated: false };
     }
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
     const spawned = await lease.environment.process!
@@ -215,13 +224,13 @@ export class GitService implements IGitService {
         () => ({ ok: false as const }),
       );
     if (!spawned.ok) {
-      return { exitCode: -1, stdout: '', stderr: '' };
+      return { exitCode: -1, stdout: '', stderr: '', stdoutTruncated: false };
     }
     const { proc } = spawned;
 
     const work = Promise.all([
-      collect(proc.stdout),
-      collect(proc.stderr),
+      collect(proc.stdout, DIFF_MAX_BYTES),
+      collect(proc.stderr, DIFF_MAX_BYTES),
       proc.wait().catch(() => -1),
     ] as const);
     work.catch(() => {});
@@ -235,20 +244,31 @@ export class GitService implements IGitService {
       const result = await Promise.race([
         work.then(([stdout, stderr, exitCode]) => ({
           kind: 'done' as const,
-          stdout,
-          stderr,
+          stdout: stdout.text,
+          stdoutTruncated: stdout.truncated,
+          stderr: stderr.text,
           exitCode,
         })),
         timeout.then((kind) => ({ kind })),
       ]);
       if (result.kind === 'done') {
-        return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+        return {
+          exitCode: result.exitCode,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          stdoutTruncated: result.stdoutTruncated,
+        };
       }
       await proc.kill('SIGKILL').catch(() => {});
       const [stdout, stderr] = await work
         .then(([so, se]) => [so, se] as const)
-        .catch(() => ['', ''] as const);
-      return { exitCode: -1, stdout, stderr };
+        .catch(() => [undefined, undefined] as const);
+      return {
+        exitCode: -1,
+        stdout: stdout?.text ?? '',
+        stderr: stderr?.text ?? '',
+        stdoutTruncated: stdout?.truncated ?? false,
+      };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       void proc.dispose();
@@ -267,6 +287,7 @@ interface RunResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly stdoutTruncated: boolean;
 }
 
 interface RunOptions {
@@ -283,14 +304,41 @@ function localProgramPath(cmd: string, cwd: string): string | undefined {
 }
 
 
-async function collect(stream: AsyncIterable<Uint8Array | string>): Promise<string> {
-  const decoder = new TextDecoder();
-  let out = '';
+interface Collected {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
+
+async function collect(
+  stream: AsyncIterable<Uint8Array | string>,
+  maxBytes: number,
+): Promise<Collected> {
+  const parts: Uint8Array[] = [];
+  let kept = 0;
+  let truncated = false;
   for await (const chunk of stream) {
-    out += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+    if (truncated) continue;
+    const bytes = typeof chunk === 'string' ? UTF8_ENCODER.encode(chunk) : chunk;
+    const room = maxBytes - kept;
+    if (bytes.byteLength > room) {
+      if (room > 0) {
+        parts.push(bytes.subarray(0, room));
+        kept += room;
+      }
+      truncated = true;
+      continue;
+    }
+    parts.push(bytes);
+    kept += bytes.byteLength;
   }
-  out += decoder.decode();
-  return out;
+  let text = UTF8_DECODER.decode(Buffer.concat(parts));
+  while (truncated && text.length > 0 && Buffer.byteLength(text) > maxBytes) {
+    text = text.slice(0, -1);
+  }
+  return { text, truncated };
 }
 
 registerScopedService(

@@ -88,7 +88,7 @@ export class WebFetchService extends Disposable implements IWebFetchService {
     return new MoonshotFetchURLProvider({
       baseUrl,
       tokenProvider,
-      defaultHeaders: { ...this.bootstrap.args.requestHeaders },
+      defaultHeaders: { ...this.identity.current().requestHeaders },
       customHeaders: provider.customHeaders,
       localFallback: this.localFetcher,
       telemetry: this.telemetry,

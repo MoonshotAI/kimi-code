@@ -11,6 +11,7 @@ import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
+import { armSideChatFocus } from './lib/sideChatFocus';
 import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
 import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
@@ -922,7 +923,7 @@ function toggleBtwPanel(): void {
     return;
   }
   const latest = panel.panelTabs.value.findLast((tab) => tab.type === 'btw');
-  const sideChatFocus = armSideChatFocus();
+  const sideChatFocus = armSideChatFocusForPanel();
   if (latest) {
     panel.activateTab(latest.id);
     sideChatFocus.focusWhenReady();
@@ -930,6 +931,7 @@ function toggleBtwPanel(): void {
   }
   if (!client.activeSessionId.value) {
     client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
+    sideChatFocus.disarm();
     return;
   }
   const contextKey =
@@ -948,7 +950,10 @@ function toggleBtwPanel(): void {
       const belongsToCurrent =
         result.agentId !== null &&
         (result.sessionId === null || result.sessionId === client.activeSessionId.value);
-      if (!belongsToCurrent) return;
+      if (!belongsToCurrent) {
+        sideChatFocus.disarm();
+        return;
+      }
       if (!sideChatFocus.acted()) {
         const landed = panel.panelTabs.value.find(
           (tab) =>
@@ -958,6 +963,8 @@ function toggleBtwPanel(): void {
         if (landed) panel.activateTab(landed.id);
       }
       sideChatFocus.focusWhenReady();
+    }).catch(() => {
+      sideChatFocus.disarm();
     });
     return;
   }
@@ -970,7 +977,12 @@ function toggleBtwPanel(): void {
         (result.sessionId === null || result.sessionId === client.activeSessionId.value)
       ) {
         sideChatFocus.focusWhenReady();
+      } else {
+        sideChatFocus.disarm();
       }
+    })
+    .catch(() => {
+      sideChatFocus.disarm();
     })
     .finally(() => {
       if (btwToggleInFlight.get(contextKey) === open) btwToggleInFlight.delete(contextKey);
@@ -1306,33 +1318,14 @@ function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
 }
 
-function armSideChatFocus(): { acted: () => boolean; focusWhenReady: () => void } {
-  let userActed = false;
-  const onUserAction = (e: Event): void => {
-    if (e instanceof KeyboardEvent && e.repeat) return;
-    userActed = true;
-    panel.bumpInteractionVersion();
-  };
-  document.addEventListener('pointerdown', onUserAction, true);
-  document.addEventListener('keydown', onUserAction, true);
-  window.addEventListener('blur', onUserAction);
-  document.addEventListener('visibilitychange', onUserAction);
-  return {
-    acted: () => userActed,
-    focusWhenReady: () => {
-      void nextTick(() => {
-        document.removeEventListener('pointerdown', onUserAction, true);
-        document.removeEventListener('keydown', onUserAction, true);
-        window.removeEventListener('blur', onUserAction);
-        document.removeEventListener('visibilitychange', onUserAction);
-        if (userActed) return;
-        if (!document.hasFocus()) return;
-        if (isMobile.value) return;
-        if (anyOverlayOpen.value) return;
-        panelTabsRef.value?.focusSideChatInput();
-      });
+function armSideChatFocusForPanel(): ReturnType<typeof armSideChatFocus> {
+  return armSideChatFocus({
+    onUserAction: () => panel.bumpInteractionVersion(),
+    canFocus: () => document.hasFocus() && !isMobile.value && !anyOverlayOpen.value,
+    focus: () => {
+      panelTabsRef.value?.focusSideChatInput();
     },
-  };
+  });
 }
 
 const mobileGoalActive = computed(() => {
@@ -1967,7 +1960,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
     if (!arg) {
       toggleBtwPanel();
     } else {
-      const sideChatFocus = armSideChatFocus();
+      const sideChatFocus = armSideChatFocusForPanel();
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) {
         sideChatFocus.focusWhenReady();
         return;

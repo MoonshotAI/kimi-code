@@ -28,6 +28,14 @@ export interface LegacySubagentInfo {
 const TERMINAL_SUBAGENT_STATUSES = new Set(['idle', 'completed', 'done']);
 const FAILED_SUBAGENT_STATUSES = new Set(['error', 'failed']);
 
+const SAFE_AGENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_AGENT_ID_LENGTH = 128;
+
+export function isSafeSubagentId(agentId: string): boolean {
+  if (agentId.length === 0 || agentId.length > MAX_AGENT_ID_LENGTH) return false;
+  return SAFE_AGENT_ID_RE.test(agentId);
+}
+
 interface SubagentEventLink {
   readonly parentToolCallId?: string;
   readonly firstPrompt?: string;
@@ -87,6 +95,12 @@ async function migrateOneSubagent(
   const meta = await readSubagentMeta(dir);
   if (meta === undefined) {
     return { ok: false, reason: 'subagent meta.json is missing or unreadable' };
+  }
+  if (!isSafeSubagentId(meta.agentId)) {
+    return {
+      ok: false,
+      reason: `subagent meta.json declares an agent_id that is not a safe path segment: ${JSON.stringify(meta.agentId)}`,
+    };
   }
 
   const wirePath = join(targetDir, 'agents', meta.agentId, 'wire.jsonl');

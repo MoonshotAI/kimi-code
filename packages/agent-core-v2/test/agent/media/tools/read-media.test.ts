@@ -8,9 +8,10 @@ import {
   MAX_IMAGE_DECODE_BYTES,
   setConfiguredReadImageByteBudget,
 } from '#/agent/media/image-compress';
+import type {
+  IMediaReadContext} from '#/agent/media/mediaReadContext';
 import {
   createVideoUploader,
-  IMediaReadContext,
   MediaReadContextService,
 } from '#/agent/media/mediaReadContext';
 import type { IAgentProfileService } from '#/agent/profile/profile';
@@ -149,22 +150,24 @@ function createTestFs(files: Record<string, FakeFile>): IHostFileSystem {
       stat: await fs.stat(path),
       bytes: await fs.readBytes(path, maxBytes),
     })),
-    readBytes: mock(async (path: string, n?: number) => {
+    readBytes: mock((path: string, n?: number) => {
       const data = lookup(path)?.data ?? Buffer.alloc(0);
-      return n === undefined ? data : data.subarray(0, n);
+      return Promise.resolve(n === undefined ? data : data.subarray(0, n));
     }),
     readLines: async function* (path: string) {
       const text = (lookup(path)?.data ?? Buffer.alloc(0)).toString('utf8');
       if (text.length > 0) yield `${text}\n`;
     },
-    stat: mock(async (path: string) => {
+    stat: mock((path: string) => {
       const file = lookup(path);
-      return {
+      return Promise.resolve({
         isFile: true,
         isDirectory: false,
         size: file?.size ?? file?.data.length ?? 0,
-      };
+      });
     }),
+    lstat: mock((path: string) => Promise.resolve(fs.stat(path))),
+    realpath: mock((path: string) => Promise.resolve(path)),
   } as unknown as IHostFileSystem;
   return fs;
 }
@@ -211,11 +214,12 @@ function runtimeFor(
       track: (resource) => resource,
       dispose: () => {},
     }),
-    acquireWhenReady: async () => ({
-      environment: runtime,
-      track: (resource) => resource,
-      dispose: () => {},
-    }),
+    acquireWhenReady: () =>
+      Promise.resolve({
+        environment: runtime,
+        track: (resource) => resource,
+        dispose: () => {},
+      }),
     workspaceRoots: () => ({ workDir: '/workspace', additionalDirs: [] }),
   };
 }
@@ -785,7 +789,7 @@ describe('Read tool media reads', () => {
   it('routes a .pdf whose bytes are neither PDF nor text away from the document path', async () => {
     const result = await execute(
       makeTool(
-        { '/workspace/report.pdf': { data: Buffer.from('not a pdf at all\x00') } },
+        { '/workspace/report.pdf': { data: Buffer.from('not a pdf at all\u0000') } },
         capabilities({ pdf_in: true }),
       ),
       { path: '/workspace/report.pdf' },

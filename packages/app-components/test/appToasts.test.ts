@@ -96,7 +96,7 @@ describe('AppToasts notice items', () => {
     warningsStore().setWarnings([warning]);
     await nextTick();
     await vi.advanceTimersByTimeAsync(100);
-    warningsStore().pushWarning(warning);
+    warningsStore().setWarnings([warning, warning]);
     await nextTick();
     expect(count()).toBe(2);
 

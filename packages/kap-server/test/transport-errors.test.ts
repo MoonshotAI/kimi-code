@@ -61,11 +61,18 @@ describe('/api/v1/debug transport mapError', () => {
     expect(unresolved.details).toEqual({ model_id: 'm1' });
   });
 
-  it('never sends the server stack trace, except to debug callers', () => {
+  it('never sends the server stack trace, not even to debug callers', () => {
     const error = new Error2(ErrorCodes.OS_FS_UNKNOWN, 'boom');
     expect(mapError(error, 'req-1')).not.toHaveProperty('stack', expect.anything());
     expect(mapError(new Error('plain'), 'req-1')).not.toHaveProperty('stack', expect.anything());
-    expect(mapDebugError(error, 'req-1').stack).toBe(error.stack);
+    expect(mapDebugError(error, 'req-1')).not.toHaveProperty('stack', expect.anything());
+    expect(JSON.stringify(mapDebugError(error, 'req-1'))).not.toContain('"stack"');
+  });
+
+  it('reports an unmapped exception with a fixed message', () => {
+    const env = mapError(new Error('ENOENT: /home/user/.ssh/id_rsa'), 'req-1');
+    expect(env.code).toBe(ErrorCode.INTERNAL_ERROR);
+    expect(env.msg).toBe('internal error');
   });
 
   it('falls back to INTERNAL_ERROR for coded errors without a wire equivalent', () => {
@@ -119,7 +126,7 @@ describe('installErrorHandler (catch-all)', () => {
     const { status, body } = run(new Error('boom'));
     expect(status).toBe(200);
     expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
-    expect(body.msg).toBe('boom');
+    expect(body.msg).toBe('internal error');
     expect(body).not.toHaveProperty('stack', expect.anything());
   });
 });

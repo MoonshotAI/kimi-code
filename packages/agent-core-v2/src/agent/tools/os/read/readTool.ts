@@ -48,11 +48,12 @@ import {
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
-import { type HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { type HostFileHead, type HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
+import { PathSecurityError, resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
+import { assertRealPathWithinWorkspace } from '#/tool/realpath-access';
 import {
   literalRulePattern,
   matchesGlobRuleSubject,
@@ -113,6 +114,19 @@ interface ReadPage {
   readonly lineEndingStyle: LineEndingStyle;
 }
 
+interface ForwardScan {
+  readonly key: string;
+  readonly lines: readonly string[];
+  readonly flags: LineEndingFlags;
+}
+
+const FORWARD_SCAN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+
+function forwardScanKey(name: string, stat: HostFileStat): string | undefined {
+  if (stat.size > FORWARD_SCAN_CACHE_MAX_BYTES) return undefined;
+  return `${name}\u0000${String(stat.size)}\u0000${String(stat.mtimeMs)}\u0000${String(stat.ino)}`;
+}
+
 function stripTrailingLf(line: string): string {
   return line.endsWith('\n') ? line.slice(0, -1) : line;
 }
@@ -129,7 +143,7 @@ function cutForTokens(text: string, end: number, overflow: number): number {
   let index = end;
   let removed = 0;
   while (index > 0 && removed < overflow) {
-    const code = text.codePointAt(index - 1)!;
+    const code = text.codePointAt(index - 1) ?? 0;
     index -= code >= 0xdc00 && code <= 0xdfff && index > 1 ? 2 : 1;
     removed += code <= 127 ? 0.25 : 1;
   }
@@ -244,6 +258,7 @@ export class ReadTool implements IReadTool {
   readonly name = 'Read' as const;
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
+  private forwardScan: ForwardScan | undefined;
   get description(): string {
     const limits = this.limits();
     return renderPrompt(readDescriptionTemplate, {
@@ -334,6 +349,12 @@ export class ReadTool implements IReadTool {
           try {
             if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
               return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+            }
+            try {
+              await assertRealPathWithinWorkspace(lease.environment.fs!, path, workspace, env.pathClass);
+            } catch (error) {
+              if (error instanceof PathSecurityError) return { isError: true, output: error.message };
+              throw error;
             }
             const eventLog = this.resultTruncation.isWireJournalPath(path);
             const result = await this.execution(
@@ -510,7 +531,9 @@ export class ReadTool implements IReadTool {
         eventLog,
       };
       const lineOffset = args.line_offset ?? 1;
-      if (lineOffset >= 0) return await this.readForward(readLines(), request);
+      if (lineOffset >= 0) {
+        return await this.readForward(readLines, request, forwardScanKey(source.name, stat));
+      }
       const rereadsFile =
         detectedEncoding === undefined && (args.n_lines ?? Infinity) < -lineOffset;
       const result = await this.readTail(readLines, request);
@@ -542,30 +565,29 @@ export class ReadTool implements IReadTool {
   }
 
   private async readForward(
-    lines: AsyncIterable<string>,
+    readLines: () => AsyncIterable<string>,
     request: ReadRequest,
+    scanKey: string | undefined,
   ): Promise<ExecutableToolResult> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const columnOffset = args.column_offset ?? 0;
     const requestedLines = args.n_lines ?? Infinity;
+    const cached =
+      scanKey !== undefined && this.forwardScan?.key === scanKey ? this.forwardScan : undefined;
+    const flags: LineEndingFlags = cached?.flags ?? {
+      hasCrLf: false,
+      hasLf: false,
+      hasLoneCr: false,
+    };
     const selectedEntries: ReadLineEntry[] = [];
-    const flags: LineEndingFlags = { hasCrLf: false, hasLf: false, hasLoneCr: false };
-    let currentLineNo = 0;
     let collectionClosed = false;
     let minimumChars = 0;
-
-    for await (const rawLine of lines) {
-      if (containsNulByte(rawLine)) {
-        return { isError: true, output: notReadableFileOutput(args.path) };
-      }
-      currentLineNo += 1;
-      updateLineEndingFlags(flags, rawLine);
-      if (collectionClosed) continue;
-      if (currentLineNo < lineOffset) continue;
+    const consider = (rawLine: string, currentLineNo: number): void => {
+      if (collectionClosed || currentLineNo < lineOffset) return;
       if (selectedEntries.length >= requestedLines) {
         collectionClosed = true;
-        continue;
+        return;
       }
       const rawContent = stripTrailingLf(rawLine);
       const lineChars =
@@ -580,7 +602,7 @@ export class ReadTool implements IReadTool {
         (selectedEntries.length === 0 ? 0 : 1);
       if (minimumChars + lineChars > maxChars && selectedEntries.length > 0) {
         collectionClosed = true;
-        continue;
+        return;
       }
       selectedEntries.push({
         lineNo: currentLineNo,
@@ -590,8 +612,33 @@ export class ReadTool implements IReadTool {
       if (selectedEntries.length >= requestedLines || minimumChars >= maxChars) {
         collectionClosed = true;
       }
-    }
+    };
 
+    let totalLines: number;
+    if (cached !== undefined) {
+      const lines = cached.lines;
+      totalLines = lines.length;
+      for (let index = Math.max(1, lineOffset) - 1; index < totalLines; index += 1) {
+        consider(lines[index]!, index + 1);
+        if (collectionClosed) break;
+      }
+    } else {
+      const collected: string[] | undefined = scanKey !== undefined ? [] : undefined;
+      let currentLineNo = 0;
+      for await (const rawLine of readLines()) {
+        if (containsNulByte(rawLine)) {
+          return { isError: true, output: notReadableFileOutput(args.path) };
+        }
+        currentLineNo += 1;
+        updateLineEndingFlags(flags, rawLine);
+        collected?.push(rawLine);
+        consider(rawLine, currentLineNo);
+      }
+      totalLines = currentLineNo;
+      if (collected !== undefined && scanKey !== undefined) {
+        this.forwardScan = { key: scanKey, lines: collected, flags };
+      }
+    }
     const lineEndingStyle = lineEndingStyleFromFlags(flags);
     const renderedLines = selectedEntries.map((entry) => renderLine(entry, lineEndingStyle));
     const firstLine = renderedLines[0];
@@ -617,8 +664,8 @@ export class ReadTool implements IReadTool {
       renderedLines,
       startLine: lineOffset,
       rangeStart: lineOffset,
-      rangeEnd: Math.min(currentLineNo, lineOffset + requestedLines - 1),
-      totalLines: currentLineNo,
+      rangeEnd: Math.min(totalLines, lineOffset + requestedLines - 1),
+      totalLines,
       fromTail: false,
       lineEndingStyle,
     });

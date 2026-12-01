@@ -1036,13 +1036,7 @@ export function sendMappedError(
     }
   }
   log?.error({ err }, 'fs request failed');
-  reply.send(
-    errEnvelope(
-      ErrorCode.INTERNAL_ERROR,
-      err instanceof Error ? err.message : String(err),
-      requestId,
-    ),
-  );
+  reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'internal error', requestId));
 }
 
 function buildValidationEnvelope(

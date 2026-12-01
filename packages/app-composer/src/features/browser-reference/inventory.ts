@@ -19,6 +19,7 @@ export interface BrowserReferenceInitialState {
 
 export const browserReferenceKey = new PluginKey<BrowserReferenceInventory>('browserReferences');
 const STEP_ID = 'composerBrowserReference';
+const CAPTURE_STEP_ID = 'composerBrowserCapture';
 
 export class BrowserReferenceStep extends Step {
   readonly before: BrowserReference | null;
@@ -69,6 +70,55 @@ function isReferenceStep(step: Step): step is BrowserReferenceStep {
   return step instanceof BrowserReferenceStep || (step as Step & { jsonID?: string }).jsonID === STEP_ID;
 }
 
+export class BrowserCaptureStep extends Step {
+  readonly before: BrowserCapture | null;
+  readonly after: BrowserCapture | null;
+
+  constructor(before: BrowserCapture | null, after: BrowserCapture | null) {
+    super();
+    this.before = before === null ? null : freeze(structuredClone(before), true);
+    this.after = after === null ? null : freeze(structuredClone(after), true);
+  }
+
+  apply(doc: PMNode): StepResult {
+    return StepResult.ok(doc);
+  }
+
+  override getMap(): StepMap {
+    return StepMap.empty;
+  }
+
+  invert(): Step {
+    return new BrowserCaptureStep(this.after, this.before);
+  }
+
+  map(): Step {
+    return this;
+  }
+
+  toJSON() {
+    return { stepType: CAPTURE_STEP_ID, before: this.before, after: this.after };
+  }
+
+  static override fromJSON(_schema: Schema, raw: { before?: unknown; after?: unknown }): BrowserCaptureStep {
+    const before = raw.before === null ? null : parseBrowserCapture(raw.before);
+    const after = raw.after === null ? null : parseBrowserCapture(raw.after);
+    if ((raw.before !== null && before === null) || (raw.after !== null && after === null) || (before === null && after === null) || (before !== null && after !== null && before.id !== after.id)) throw new RangeError('Invalid browser capture step');
+    return new BrowserCaptureStep(before, after);
+  }
+}
+
+try {
+  Step.jsonID(CAPTURE_STEP_ID, BrowserCaptureStep);
+} catch (error) {
+  if (!(error instanceof RangeError) || error.message !== `Duplicate use of step JSON ID ${CAPTURE_STEP_ID}`) throw error;
+  Object.defineProperty(BrowserCaptureStep.prototype, 'jsonID', { value: CAPTURE_STEP_ID });
+}
+
+function isCaptureStep(step: Step): step is BrowserCaptureStep {
+  return step instanceof BrowserCaptureStep || (step as Step & { jsonID?: string }).jsonID === CAPTURE_STEP_ID;
+}
+
 export function activeBrowserReferenceIds(doc: PMNode): Set<string> {
   const ids = new Set<string>();
   doc.descendants((node) => {
@@ -95,11 +145,19 @@ export function createBrowserReferencePlugin(initial: BrowserReferenceInitialSta
         let references = value.references;
         let captures = value.captures;
         for (const step of tr.steps) {
-          if (!isReferenceStep(step)) continue;
-          const next = new Map(references);
-          if (step.after !== null) next.set(step.after.id, step.after);
-          else if (step.before !== null) next.delete(step.before.id);
-          references = next;
+          if (isReferenceStep(step)) {
+            const next = new Map(references);
+            if (step.after !== null) next.set(step.after.id, step.after);
+            else if (step.before !== null) next.delete(step.before.id);
+            references = next;
+            continue;
+          }
+          if (isCaptureStep(step)) {
+            const next = new Map(captures);
+            if (step.after !== null) next.set(step.after.id, step.after);
+            else if (step.before !== null) next.delete(step.before.id);
+            captures = next;
+          }
         }
         const added = tr.getMeta(browserReferenceKey) as { captures: readonly BrowserCapture[] } | undefined;
         for (const capture of added?.captures ?? []) {
@@ -109,16 +167,30 @@ export function createBrowserReferencePlugin(initial: BrowserReferenceInitialSta
       },
     },
     appendTransaction(transactions, _oldState, state) {
-      if (!transactions.some((tr) => tr.docChanged || tr.steps.some(isReferenceStep))) return null;
+      if (!transactions.some((tr) => tr.docChanged || tr.steps.some(isReferenceStep) || tr.steps.some(isCaptureStep))) return null;
       const inventory = browserReferenceInventory(state);
+      const active = activeBrowserReferenceIds(state.doc);
+      const tr = state.tr;
+      const keptReferences = new Map<string, BrowserReference>();
+      for (const [id, reference] of inventory.references) {
+        if (active.has(id)) {
+          keptReferences.set(id, reference);
+          continue;
+        }
+        tr.step(new BrowserReferenceStep(reference, null));
+      }
+      const keptCaptureIds = new Set([...keptReferences.values()].map((reference) => reference.captureId));
+      for (const [id, capture] of inventory.captures) {
+        if (keptCaptureIds.has(id)) continue;
+        tr.step(new BrowserCaptureStep(capture, null));
+      }
       const wanted = new Set<string>();
-      for (const id of activeBrowserReferenceIds(state.doc)) {
+      for (const id of active) {
         const reference = inventory.references.get(id);
         const capture = reference === undefined ? undefined : inventory.captures.get(reference.captureId);
         if (capture?.screenshot !== undefined && (capture.target.kind === 'region' || reference?.includeScreenshot !== false)) wanted.add(capture.screenshot.attachmentId);
       }
       const assets = attachmentInventory(state);
-      const tr = state.tr;
       for (const id of wanted) {
         if (!assets.activeIds.has(id)) tr.step(activateAttachmentStep(state, id));
       }

@@ -6,10 +6,10 @@
 // added. This is the anti-rot guarantee that keeps vis from silently falling
 // behind the wire protocol.
 
-import type { ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 
 import { t } from '../../i18n';
-import { MISSING_APPROVAL_RESULT, readApprovalResult } from '../../lib/recordGuards';
+import { MISSING_APPROVAL_RESULT, MISSING_TOOL_RESULT, readApprovalResult, readToolResult } from '../../lib/recordGuards';
 import type { AgentRecord, AgentRecordOf } from '../../types';
 import { JsonViewer } from '../shared/JsonViewer';
 import type { PillTone } from '../shared/Pill';
@@ -28,16 +28,34 @@ import {
   loopEventSummary,
 } from './parts';
 
-export type RecordType = AgentRecord['type'];
+interface SuperagentModeEnterRecord {
+  readonly type: 'superagent_mode.enter';
+  readonly agentId: string;
+  readonly sessionId?: string;
+}
+
+interface SuperagentModeExitRecord {
+  readonly type: 'superagent_mode.exit';
+  readonly agentId: string;
+}
+
+type VisAgentRecord = AgentRecord | SuperagentModeEnterRecord | SuperagentModeExitRecord;
+
+type VisRecordOf<K extends VisAgentRecord['type']> = Extract<
+  VisAgentRecord,
+  { readonly type: K }
+>;
+
+export type RecordType = VisAgentRecord['type'];
 
 export interface WireRenderer<K extends RecordType> {
   tone: PillTone;
   /** Compact badge label. */
   label: string;
   /** One-line collapsed summary. */
-  headline: (r: AgentRecordOf<K>) => HeadlineRender;
+  headline: (r: VisRecordOf<K>) => HeadlineRender;
   /** Expanded detail. Omit to fall back to a full structured JSON dump. */
-  detail?: (r: AgentRecordOf<K>) => ReactNode;
+  detail?: (r: VisRecordOf<K>) => ReactNode;
 }
 
 /** A registry entry for every record kind. The value type is a mapped type
@@ -581,16 +599,23 @@ export const WIRE_RENDERERS: RendererMap = {
   'context.replace_tool_result': {
     tone: 'assistant',
     label: 'replace',
-    headline: (r) => ({
-      main: (
-        <span className="flex items-center gap-2 min-w-0">
-          <Mono>{r.toolCallId}</Mono>
-          <Dim className="truncate">
-            {typeof r.result.output === 'string' ? r.result.output.slice(0, 120) : '[parts]'}
-          </Dim>
-        </span>
-      ),
-    }),
+    headline: (r) => {
+      const result = readToolResult(r);
+      return {
+        main: (
+          <span className="flex items-center gap-2 min-w-0">
+            <Mono>{r.toolCallId}</Mono>
+            <Dim className="truncate">
+              {result === undefined
+                ? MISSING_TOOL_RESULT
+                : typeof result.output === 'string'
+                  ? result.output.slice(0, 120)
+                  : '[parts]'}
+            </Dim>
+          </span>
+        ),
+      };
+    },
   },
 
   'context.clear': {
@@ -1204,6 +1229,34 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>{t('wireRenderer.towerExited')}</Dim> }),
   },
 
+  'superagent_mode.enter': {
+    tone: 'subagent',
+    label: 'superagent↻',
+    headline: () => ({
+      main: createElement(
+        'span',
+        { className: 'flex items-center gap-2' },
+        <Pill tone="subagent" variant="soft">
+          {t('wireRenderer.enter')}
+        </Pill>,
+      ),
+    }),
+  },
+
+  'superagent_mode.exit': {
+    tone: 'subagent',
+    label: 'superagent✓',
+    headline: () => ({
+      main: createElement(
+        'span',
+        { className: 'flex items-center gap-2' },
+        <Pill tone="subagent" variant="soft">
+          {t('wireRenderer.exit')}
+        </Pill>,
+      ),
+    }),
+  },
+
   'goal.create': {
     tone: 'lifecycle',
     label: 'goal+',
@@ -1760,6 +1813,16 @@ export const WIRE_RENDERERS: RendererMap = {
     tone: 'meta',
     label: 'interrupted',
     headline: (r) => ({ main: <Dim>interruption reminder · turn {r.turnId}</Dim> }),
+  },
+  'interruptionReminder.requested': {
+    tone: 'meta',
+    label: 'interrupt',
+    headline: (r) => ({ main: createElement(Dim, null, t('wireRenderer.interruptionRequested', { turnId: r.turnId })) }),
+  },
+  'permission.rules.add': {
+    tone: 'approval',
+    label: 'perm',
+    headline: (r) => ({ main: createElement(Dim, null, t('wireRenderer.permissionRulesAdded', { count: r.rules.length })) }),
   },
 };
 

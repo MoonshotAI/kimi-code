@@ -1,9 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiEventHandlers, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -744,7 +749,14 @@ describe('send-failure → verdict channel (§2.2)', () => {
       });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    vi.useFakeTimers();
+    try {
+      const pending = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
+      await vi.advanceTimersByTimeAsync(2_500);
+      await expect(pending).resolves.toBe('rejected');
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(f.client.sendFailureVerdict.value).toBeNull();
     expect(f.client.warnings.value).toHaveLength(1);

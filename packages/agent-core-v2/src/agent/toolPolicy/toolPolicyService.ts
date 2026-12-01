@@ -82,11 +82,13 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   ): boolean {
     const deniedBy = (list: readonly string[] | undefined): boolean =>
       list !== undefined && !isToolActive({ disallowedTools: list }, name, source);
+    const sessionAllowed = this.sessionToolPolicy.allowedTools();
     return (
       deniedBy(this.toolPolicyGate.disabledTools) ||
       deniedBy(this.profile.data().disallowedTools) ||
       deniedBy(this.globalPolicy?.disabled) ||
-      deniedBy(this.sessionToolPolicy.disabledTools())
+      deniedBy(this.sessionToolPolicy.disabledTools()) ||
+      (sessionAllowed.length > 0 && !isToolActive({ tools: sessionAllowed }, name, source))
     );
   }
 
@@ -100,6 +102,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
         this.globalPolicy?.enabled,
         this.globalPolicy?.disabled,
         this.sessionToolPolicy.disabledTools(),
+        this.sessionToolPolicy.allowedTools(),
       ].map((names) => (names === undefined ? null : [...new Set(names)].toSorted())),
     );
   }
@@ -112,6 +115,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
         profile: { disallowedTools: policy.disallowedTools },
         global: this.globalPolicy,
         sessionDisabledTools: this.sessionToolPolicy.disabledTools(),
+        sessionAllowedTools: this.sessionToolPolicy.allowedTools(),
       },
       name,
       source,
@@ -129,6 +133,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
         profile,
         global: this.globalPolicy,
         sessionDisabledTools: this.sessionToolPolicy.disabledTools(),
+        sessionAllowedTools: this.sessionToolPolicy.allowedTools(),
       },
       name,
       source,
@@ -149,6 +154,16 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
       );
     }
     await this.sessionToolPolicy.setDisabledTools(names);
+  }
+
+  async setSessionAllowedTools(names: readonly string[]): Promise<void> {
+    if (this.profile.data().profileName === undefined) {
+      throw new ProfileError(
+        ProfileErrors.codes.PROFILE_NOT_BOUND,
+        'Cannot set session allowed tools: agent profile is not bound',
+      );
+    }
+    await this.sessionToolPolicy.setAllowedTools(names);
   }
 }
 

@@ -1,5 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { AppSession, AppSkill, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

@@ -154,6 +154,19 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "http://127.0.0.1:58627/api/v1/sessions/<session_id>/messages?page_size=20"
 ```
 
+## 事件流
+
+对话流量走 `/api/v1/ws` 的 WebSocket（见 [会话与对话](./server-api-conversation.md)）。实验性的 [SuperAgent 模式](../guides/superagent.md) 为外部的 Web 与桌面端面板定义了一条单向事件流：
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /api/v1/superagent/events` | Server-Sent Events 流：立即发送一帧 `superagent.snapshot`，之后每秒一帧 |
+| `WS /api/v1/superagent/ws` | WebSocket 流：同样的 `superagent.snapshot` 帧，立即发送，之后每秒一帧 |
+
+它与其他路由使用同一个 bearer token。每帧快照包含状态计数、最多 100 张打开的工单、事件源状态与失败次数、健康条目，以及策略版本与 accept mode；载荷细节见 [SuperAgent 指南](../guides/superagent.md#web-与桌面端事件流)。SuperAgent 关闭时，该路由返回 code 为 `40423` 的标准 JSON 信封，而不是切换到 SSE。命令仍然走普通 REST 调用。
+
+WebSocket 握手可以用 `Authorization: Bearer <token>` 请求头，也可以用 `Sec-WebSocket-Protocol: kimi-code.bearer.<token>` 子协议项，因为浏览器无法为 `WebSocket` 设置请求头。SuperAgent 关闭时，连接会收到一帧 code 为 `40423` 的 `superagent.unavailable`，随后以 `1011` 关闭。[指南](../guides/superagent.md#websocket-传输) 记录了帧格式、10 秒一次的 ping 与重连行为。
+
 ## 动作路径
 
 对单个资源的非创建、读取、修改、删除操作使用以 `:action` 结尾的路径并以 POST 调用，例如 `POST /api/v1/sessions/{session_id}:fork` 和 `POST /api/v1/sessions/{session_id}:archive`。各类接口的动作路径在各自页面中说明。

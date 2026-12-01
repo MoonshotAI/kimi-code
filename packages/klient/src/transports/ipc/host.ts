@@ -28,6 +28,8 @@ export interface ServeKlientIpcOptions {
    * host — the socket is never left open to every local process.
    */
   readonly token?: string;
+  /** Byte cap on a single incoming frame; the connection is dropped past it. */
+  readonly maxFrameBytes?: number;
 }
 
 export interface KlientIpcHost {
@@ -62,9 +64,11 @@ export async function serveKlientIpc(options: ServeKlientIpcOptions): Promise<Kl
   const token = options.token ?? randomBytes(32).toString('hex');
 
   // The IPC codec (`encodeFrame`) already JSON-serializes every frame at the
-  // socket boundary, so the dispatcher's wire-clone per value is the same
-  // isolation the codec provides — no extra round-trip is needed here.
-  const dispatcher = createMemoryDispatcher(options.scope);
+  // socket boundary, so the dispatcher's wire-clone per event payload would be
+  // a second round-trip over the same bytes. Skip it here and serialize the
+  // frame once, eagerly, so a queued frame still carries a snapshot of the
+  // payload as it was at emit time.
+  const dispatcher = createMemoryDispatcher(options.scope, { cloneEventPayloads: false });
 
   // Best-effort cleanup of a stale socket file. Only a real socket (or a
   // missing file) is removed — a regular file at the path is a caller bug
@@ -86,7 +90,9 @@ export async function serveKlientIpc(options: ServeKlientIpcOptions): Promise<Kl
 
   const server: Server = createServer((socket) => {
     connections.add(socket);
-    const decoder = new NdjsonDecoder();
+    const decoder = new NdjsonDecoder(
+      options.maxFrameBytes === undefined ? {} : { maxFrameBytes: options.maxFrameBytes },
+    );
     const listens = new Map<string, IDisposable>();
     const activeStreams = new Map<string, AbortController>();
     let helloDone = false;
@@ -108,6 +114,11 @@ export async function serveKlientIpc(options: ServeKlientIpcOptions): Promise<Kl
     };
     /** Same as `send`, kept as the name the `stream_data` loop reads by. */
     const tryWrite = (frame: IpcFrame): boolean => send(frame);
+    /** Write an already-encoded line; `false` means the buffer is full. */
+    const writeLine = (line: string): boolean => {
+      if (socket.destroyed) return true;
+      return socket.write(line);
+    };
     /** Resolve when the socket drains (buffer flushed) or is destroyed/closed. */
     const awaitSocketDrain = (): Promise<void> =>
       new Promise((resolve) => {
@@ -139,9 +150,24 @@ export async function serveKlientIpc(options: ServeKlientIpcOptions): Promise<Kl
     let outbound: Promise<void> = Promise.resolve();
     let droppedFrames = 0;
     const sendThrottled = (frame: IpcFrame): Promise<void> => {
+      // Encode before queueing: the dispatcher no longer clones event payloads
+      // for this transport, so the frame must be serialized at emit time or a
+      // queued write could observe a payload the engine mutated afterwards.
+      let line: string;
+      try {
+        line = encodeFrame(frame);
+      } catch (error) {
+        droppedFrames += 1;
+        if (droppedFrames === 1) {
+          process.stderr.write(
+            `[klient/ipc] dropping frames the socket refused: ${String(error)}\n`,
+          );
+        }
+        return outbound;
+      }
       outbound = outbound.then(async () => {
         try {
-          if (!send(frame)) await awaitSocketDrain();
+          if (!writeLine(line)) await awaitSocketDrain();
         } catch (error) {
           droppedFrames += 1;
           if (droppedFrames === 1) {
@@ -308,7 +334,16 @@ export async function serveKlientIpc(options: ServeKlientIpcOptions): Promise<Kl
     };
 
     socket.on('data', (chunk) => {
-      for (const frame of decoder.push(chunk)) {
+      let frames: IpcFrame[];
+      try {
+        frames = decoder.push(chunk);
+      } catch {
+        // An over-long frame means the peer is broken or hostile: drop the
+        // connection instead of buffering without bound.
+        socket.destroy();
+        return;
+      }
+      for (const frame of frames) {
         handleFrame(frame);
       }
     });

@@ -136,6 +136,9 @@ describe('runMeasurement', () => {
         };
       },
       dryRun: false,
+      // The retry backoff is real time; this test only needs the failure to be
+      // recorded after the attempts are exhausted.
+      sleep: async () => {},
     });
 
     expect(report.runs).toHaveLength(1);

@@ -235,6 +235,17 @@ export interface MemoryDispatcher {
   ): IDisposable;
 }
 
+export interface MemoryDispatcherOptions {
+  /**
+   * JSON round-trip every event payload before it reaches the listener.
+   *
+   * The in-memory transport needs it so consumers observe byte-identical wire
+   * data. The IPC host does not: `encodeFrame` serializes the frame on the way
+   * out, so cloning first would run the same payload through JSON twice.
+   */
+  readonly cloneEventPayloads?: boolean;
+}
+
 const REQUEST_INVALID = 40001;
 const CONFLICT = 40902;
 const NOT_FOUND = 40404;
@@ -307,7 +318,13 @@ type FileServiceWireTarget = {
   get(fileId: string): Promise<GetResult>;
 };
 
-export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
+export function createMemoryDispatcher(
+  root: ScopeLike,
+  options: MemoryDispatcherOptions = {},
+): MemoryDispatcher {
+  const cloneEventPayloads = options.cloneEventPayloads ?? true;
+  const cloneEvent = <T>(value: T): T => (cloneEventPayloads ? wireClone(value) : value);
+
   /** Mirrors kap-server's `resolveScope`, incl. main-agent materialization. */
   async function resolveScope(scope: ScopeRef): Promise<ResolvedScope> {
     if (scope.workspaceId !== undefined) {
@@ -407,7 +424,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     if (resolved.kind === 'core' && name === 'events') {
       const bus = resolved.like.accessor.get(IEventService);
       return bus.subscribe((event) => {
-        handler(wireClone(event));
+        handler(cloneEvent(event));
       });
     }
     if (resolved.kind === 'session' && name === 'interactions') {
@@ -418,7 +435,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
           const next = pendingIdsOfSession(sessionId).join('');
           if (next === last) return;
           last = next;
-          handler(wireClone(pendingInteractionsOfSession(sessionId)));
+          handler(cloneEvent(pendingInteractionsOfSession(sessionId)));
         }),
       };
     }
@@ -430,7 +447,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       });
       const detachResolve = interactions.onDidResolve((resolution) => {
         if (!known.delete(resolution.id)) return;
-        handler(wireClone(resolution));
+        handler(cloneEvent(resolution));
       });
       return {
         dispose: () => {
@@ -442,7 +459,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     if (resolved.kind === 'agent' && name === 'events') {
       const bus = resolved.like.accessor.get(IEventBus);
       return bus.subscribe((event) => {
-        handler(wireClone(event));
+        handler(cloneEvent(event));
       });
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
@@ -467,7 +484,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     return (emitter as (listener: (data: unknown) => void) => IDisposable).call(
       instance,
       (data) => {
-        handler(wireClone(data));
+        handler(cloneEvent(data));
       },
     );
   }

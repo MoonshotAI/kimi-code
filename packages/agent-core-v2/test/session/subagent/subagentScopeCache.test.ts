@@ -560,6 +560,8 @@ describe('SessionSubagentScopeCacheService', () => {
       onDidChange: Event.None,
       disabledTools: () => [],
       setDisabledTools: () => Promise.resolve(),
+      allowedTools: () => [],
+      setAllowedTools: () => Promise.resolve(),
     } as unknown as ISessionToolPolicy);
     ix.stub(ISessionToolPolicyGate, {
       _serviceBrand: undefined,

@@ -16,6 +16,15 @@ const TIMER_INTERVAL_MS = 1000;
 // the expanded running view says so via the truncation notice.
 const MAX_COMBINED_CHARS = 256 * 1024;
 const KEEP_COMBINED_CHARS = 64 * 1024;
+// A control sequence can straddle two chunks, so a trailing unterminated one
+// stays raw until the next chunk completes it. Past this length the raw tail is
+// stripped as it stands instead of being held back forever.
+const MAX_PENDING_SEQUENCE_CHARS = 4096;
+// A sequence that starts the buffer: OSC (BEL or ST), CSI, or a short ESC
+// sequence. `[` and `]` are left out of the short form because they open the
+// two long ones, which are only complete once their terminator arrives.
+const COMPLETE_SEQUENCE_AT_START =
+  /^\u001B(?:\][\s\S]*?(?:\u0007|\u001B\\)|\[[0-9:;<=>?]*[ -/]*[@-~]|[ -/][0-~]|[0-Z\\^-~])/;
 
 /**
  * Live view for a user-initiated `!` shell command. Two phases:
@@ -46,7 +55,11 @@ export class ShellRunComponent extends Container {
   // Physical line count of finalOutput, cached when it is set: hasHiddenContent()
   // runs on every frame and must not re-split a multi-MB string per call.
   private finalLines = 0;
-  private combined = '';
+  // Sanitized running output plus the raw tail that may still end inside a
+  // control sequence. Keeping the sanitized text means an arriving chunk is
+  // stripped once instead of re-stripping the whole buffer on every append.
+  private clean = '';
+  private pendingRaw = '';
   private combinedTruncated = false;
   private running = true;
   private backgrounded = false;
@@ -66,12 +79,26 @@ export class ShellRunComponent extends Container {
 
   append(text: string): void {
     if (this.disposed || !this.running || text.length === 0) return;
-    this.combined += text;
-    if (this.combined.length > MAX_COMBINED_CHARS) {
-      this.combined = this.combined.slice(-KEEP_COMBINED_CHARS);
+    this.pendingRaw += text;
+    this.commitPending();
+    if (this.clean.length + this.pendingRaw.length > MAX_COMBINED_CHARS) {
+      this.clean = this.clean.slice(-KEEP_COMBINED_CHARS);
       this.combinedTruncated = true;
     }
     this.flush();
+  }
+
+  /**
+   * Strip everything that no later chunk can still change, and keep the raw
+   * tail that may end inside a sequence the next chunk completes.
+   */
+  private commitPending(): void {
+    const pending = this.pendingRaw;
+    if (pending.length === 0) return;
+    const boundary = pendingCommitBoundary(pending);
+    if (boundary <= 0) return;
+    this.clean += sanitizeShellOutput(pending.slice(0, boundary));
+    this.pendingRaw = pending.slice(boundary);
   }
 
   finish(stdout: string, stderr: string, isError?: boolean): void {
@@ -229,7 +256,7 @@ export class ShellRunComponent extends Container {
       }
       const elapsed = Math.floor((Date.now() - this.startedAt) / 1000);
       const dim = (s: string): string => currentTheme.fg('textDim', s);
-      const trimmed = sanitizeShellOutput(this.combined).trimEnd();
+      const trimmed = this.clean.trimEnd();
       const lineCount = trimmed.length === 0 ? 0 : trimmed.split('\n').length;
       this.runningHidesRows = this.combinedTruncated || lineCount > RUNNING_TAIL_LINES;
       let body: string;
@@ -259,4 +286,24 @@ export class ShellRunComponent extends Container {
       return `  ${t('tui.messages.shellRunOutputUnavailable')}`;
     }
   }
+}
+
+/**
+ * How much of a raw chunk can be sanitized on its own. A sequence that
+ * straddles two chunks must be stripped as one, so an unterminated trailing
+ * sequence stays raw until the next chunk completes it.
+ */
+function pendingCommitBoundary(pending: string): number {
+  const lastEscape = pending.lastIndexOf('\u001B');
+  if (lastEscape < 0) return pending.length;
+  if (COMPLETE_SEQUENCE_AT_START.test(pending.slice(lastEscape))) return pending.length;
+  // The last ESC may sit inside the payload of an OSC that opened earlier; an
+  // open OSC holds back from its own start so the sequence is never split.
+  const oscStart = pending.lastIndexOf('\u001B]');
+  const start =
+    oscStart >= 0 && oscStart < lastEscape && !COMPLETE_SEQUENCE_AT_START.test(pending.slice(oscStart))
+      ? oscStart
+      : lastEscape;
+  if (pending.length - start > MAX_PENDING_SEQUENCE_CHARS) return pending.length;
+  return start;
 }

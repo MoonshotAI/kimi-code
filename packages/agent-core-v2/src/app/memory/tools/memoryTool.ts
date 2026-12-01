@@ -39,6 +39,7 @@ import DESCRIPTION from './memory.md?raw';
 const MAX_REFERENCE_CANDIDATES = 8;
 const MEMORY_LOCK_WAIT_MS = 2_000;
 const MEMORY_LOCK_RETRY_MS = 100;
+const GIT_COMMAND_TIMEOUT_MS = 30_000;
 
 const MemoryActionSchema = z.enum(['search', 'read', 'write', 'list', 'delete', 'log', 'revert']);
 
@@ -90,6 +91,7 @@ export class MemoryTool implements IMemoryTool {
     @IFlagService private readonly flags: IFlagService,
     @IHostProcessService private readonly process: IHostProcessService,
     @ILogService private readonly log: ILogService,
+    private readonly options: { readonly gitTimeoutMs?: number; readonly lockWaitMs?: number } = {},
   ) {}
 
   resolveExecution(args: MemoryToolInput): ToolExecution {
@@ -146,7 +148,7 @@ export class MemoryTool implements IMemoryTool {
     await mkdir(dirname(path), { recursive: true });
     const lock = new LockFile(path);
     let locked = false;
-    const deadline = Date.now() + MEMORY_LOCK_WAIT_MS;
+    const deadline = Date.now() + (this.options.lockWaitMs ?? MEMORY_LOCK_WAIT_MS);
     for (;;) {
       try {
         locked = await lock.acquire();
@@ -385,9 +387,8 @@ export class MemoryTool implements IMemoryTool {
     );
     const repos = [this.sessionContext.cwd, memoryDir(this.bootstrap.homeDir)];
     for (const candidate of candidates) {
-      for (const repo of repos) {
-        if (await this.commitExists(repo, candidate)) return true;
-      }
+      const probed = await Promise.all(repos.map((repo) => this.commitExists(repo, candidate)));
+      if (probed.some(Boolean)) return true;
     }
     return false;
   }
@@ -404,11 +405,38 @@ export class MemoryTool implements IMemoryTool {
       } catch (error) {
         onUnexpectedError(error);
       }
-      for await (const _chunk of child.stdout) {
-        void _chunk;
+      const drain = async (stream: AsyncIterable<unknown> | undefined): Promise<void> => {
+        if (stream === undefined) return;
+        for await (const chunk of stream) {
+          void chunk;
+        }
+      };
+      const drains = Promise.all([drain(child.stdout), drain(child.stderr)]);
+      drains.catch(() => {});
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => {
+          resolve('timeout');
+        }, this.options.gitTimeoutMs ?? GIT_COMMAND_TIMEOUT_MS);
+        timer.unref?.();
+      });
+      try {
+        const outcome = await Promise.race([
+          (async () => {
+            await drains;
+            return { kind: 'done' as const, code: await child.wait() };
+          })(),
+          timeout,
+        ]);
+        if (outcome === 'timeout') {
+          await child.kill('SIGKILL').catch(() => {});
+          return false;
+        }
+        return outcome.code === 0;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
-      const code = await child.wait();
-      return code === 0;
     } catch {
       return false;
     }

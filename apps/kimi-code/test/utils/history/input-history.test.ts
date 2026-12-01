@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -121,5 +121,31 @@ describe('input-history', () => {
     const [persisted] = await loadInputHistory(file);
 
     expect(await appendInputHistory(file, entry, persisted)).toBe(false);
+  });
+
+  it('loads only the most recent entries from a long history', async () => {
+    const lines = Array.from({ length: 1200 }, (_, index) =>
+      JSON.stringify({ content: `entry-${index}` }),
+    );
+    writeFileSync(file, `${lines.join('\n')}\n`, 'utf-8');
+
+    const entries = await loadInputHistory(file);
+
+    expect(entries).toHaveLength(1000);
+    expect(entries[0]?.content).toBe('entry-200');
+    expect(entries.at(-1)?.content).toBe('entry-1199');
+  });
+
+  it('compacts the file before appending once it outgrows the size cap', async () => {
+    const filler = 'x'.repeat(200_000);
+    for (let index = 0; index < 8; index += 1) {
+      expect(await appendInputHistory(file, { content: `${filler}-${index}` })).toBe(true);
+    }
+
+    // One entry may straddle the cap; the file must not keep growing past it.
+    expect(statSync(file).size).toBeLessThanOrEqual(1024 * 1024 + filler.length + 128);
+    const entries = await loadInputHistory(file);
+    expect(entries.at(-1)?.content).toBe(`${filler}-7`);
+    expect(entries.length).toBeLessThan(8);
   });
 });

@@ -1991,7 +1991,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const failed = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(failed.body.code).toBe(50001);
-      expect(failed.body.msg).toBe('instructions reload failed');
+      expect(failed.body.msg).toBe('internal error');
       expect(getLiveSessionById((server as RunningServer).core.accessor, id)).toBe(before);
       const reminders = main.accessor
         .get(IAgentContextMemoryService)

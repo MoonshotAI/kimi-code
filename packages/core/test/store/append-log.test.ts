@@ -8,6 +8,7 @@ import { AppendLogCorruptedError, AppendLogStore, type AppendLogTruncation } fro
 import { FileStorageService } from '#/store/backend/node';
 import { InMemoryStorageService } from '#/store/backend/memory';
 import type { Storage } from '#/store/storage';
+import type { LogArgs } from '#/utils/log';
 
 const enc = new TextEncoder();
 
@@ -1175,3 +1176,70 @@ describe('AppendLogStore session lock integration', () => {
 
 
 
+
+describe('AppendLogStore storage failure handling', () => {
+  it('hard-fails once the pending buffer is full and recovers on a later retry', async () => {
+    const backing = new InMemoryStorageService();
+    let failing = true;
+    const storage: Storage = {
+      read: (scope, key) => backing.read(scope, key),
+      readStream: (scope, key, range) => backing.readStream(scope, key, range),
+      write: (scope, key, data, options) => backing.write(scope, key, data, options),
+      writeStream: (scope, key, source, options) => backing.writeStream(scope, key, source, options),
+      append: async (scope, key, data, options) => {
+        if (failing) throw new Error('append failed');
+        await backing.append(scope, key, data, options);
+      },
+      list: (scope, prefix) => backing.list(scope, prefix),
+      delete: (scope, key) => backing.delete(scope, key),
+      size: (scope, key) => backing.size(scope, key),
+      sizeSync: (scope, key) => {
+        if (failing) throw new Error('stat failed');
+        return backing.sizeSync(scope, key);
+      },
+      mtime: (scope, key) => backing.mtime(scope, key),
+      pathFor: (scope, key) => backing.pathFor(scope, key),
+      flush: () => backing.flush(),
+      close: () => backing.close(),
+    };
+
+    const warnings: LogArgs[] = [];
+    const store = new AppendLogStore(storage, {
+      logger: {
+        warn: (...args: LogArgs) => {
+          warnings.push(args);
+        },
+      },
+      storageFailureRetryMs: 20,
+    });
+
+    store.append<Rec>(SCOPE, KEY, { n: 0 });
+    await Bun.sleep(20);
+
+    let rejected = false;
+    try {
+      for (let n = 1; n <= 20_000; n += 1) store.append<Rec>(SCOPE, KEY, { n });
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+    expect(warnings.length).toBeGreaterThan(0);
+
+    failing = false;
+    let flushed = false;
+    for (let attempt = 0; attempt < 200 && !flushed; attempt += 1) {
+      try {
+        await store.flush();
+        flushed = true;
+      } catch {
+        await Bun.sleep(10);
+      }
+    }
+    expect(flushed).toBe(true);
+
+    const records: Rec[] = [];
+    for await (const record of store.read<Rec>(SCOPE, KEY)) records.push(record);
+    expect(records.length).toBeGreaterThan(9_000);
+    store.dispose();
+  });
+});

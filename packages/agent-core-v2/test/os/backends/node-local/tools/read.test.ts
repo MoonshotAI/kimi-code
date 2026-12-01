@@ -117,17 +117,17 @@ function createReadTool(
 
 function createSpiedFs(content: string) {
   const bytes = Buffer.from(content, 'utf8');
-  const readBytes = mock(async (_path: string, n?: number) =>
-    n === undefined ? bytes : bytes.subarray(0, n),
+  const readBytes = mock((_path: string, n?: number) =>
+    Promise.resolve(n === undefined ? bytes : bytes.subarray(0, n)),
   );
   const readLines = mock().mockImplementation(() => generateLines(content));
-  const readText = mock(async () => content);
-  const stat = mock(async (_path: string) => ({ isFile: true, isDirectory: false, size: bytes.length }));
+  const readText = mock(() => Promise.resolve(content));
+  const stat = mock((_path: string) => Promise.resolve({ isFile: true, isDirectory: false, size: bytes.length }));
   const readFileHead = async (path: string, maxBytes: number) => {
     const fileStat = await stat(path);
     return { stat: fileStat, bytes: fileStat.isFile ? await readBytes(path, maxBytes) : new Uint8Array() };
   };
-  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat } as unknown as IHostFileSystem;
+  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat, lstat: stat, realpath: (path: string) => Promise.resolve(path) } as unknown as IHostFileSystem;
   return { fs, readBytes, readLines, readText, stat };
 }
 
@@ -144,9 +144,9 @@ interface FakeFile {
 
 function createSpiedMapFs(files: Record<string, FakeFile>) {
   const lookup = (path: string): FakeFile | undefined => files[path];
-  const readBytes = mock(async (path: string, n?: number) => {
+  const readBytes = mock((path: string, n?: number) => {
     const data = lookup(path)?.bytes ?? Buffer.alloc(0);
-    return n === undefined ? data : data.subarray(0, n);
+    return Promise.resolve(n === undefined ? data : data.subarray(0, n));
   });
   const readLines = jest
     .fn()
@@ -155,25 +155,25 @@ function createSpiedMapFs(files: Record<string, FakeFile>) {
       if (file?.readLines !== undefined) return file.readLines(path, options);
       return generateLines((file?.bytes ?? Buffer.alloc(0)).toString('utf8'));
     });
-  const readText = mock(async (path: string) =>
-    (lookup(path)?.bytes ?? Buffer.alloc(0)).toString('utf8'),
+  const readText = mock((path: string) =>
+    Promise.resolve((lookup(path)?.bytes ?? Buffer.alloc(0)).toString('utf8')),
   );
-  const stat = mock(async (path: string) => {
+  const stat = mock((path: string) => {
     const file = lookup(path);
     if (file === undefined) {
-      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
     }
-    return {
+    return Promise.resolve({
       isFile: file.isFile ?? true,
       isDirectory: file.isDirectory ?? false,
       size: file.size ?? file.bytes.length,
-    };
+    });
   });
   const readFileHead = async (path: string, maxBytes: number) => {
     const fileStat = await stat(path);
     return { stat: fileStat, bytes: fileStat.isFile ? await readBytes(path, maxBytes) : new Uint8Array() };
   };
-  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat } as unknown as IHostFileSystem;
+  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat, lstat: stat, realpath: (path: string) => Promise.resolve(path) } as unknown as IHostFileSystem;
   return { fs, readBytes, readLines, readText, stat };
 }
 
@@ -598,11 +598,13 @@ describe('ReadTool', () => {
   it('rejects a partial tail range when the file grows during reading', async () => {
     let content = 'a\nb\nc\n';
     const { fs, readLines, stat } = createSpiedFs(content);
-    stat.mockImplementation(async () => ({
-      isFile: true,
-      isDirectory: false,
-      size: Buffer.byteLength(content),
-    }));
+    stat.mockImplementation(() =>
+      Promise.resolve({
+        isFile: true,
+        isDirectory: false,
+        size: Buffer.byteLength(content),
+      }),
+    );
     readLines.mockImplementation(async function* () {
       yield* generateLines(content);
       content += 'd\n';
@@ -621,11 +623,13 @@ describe('ReadTool', () => {
   it('returns newly appended lines observed during a single tail scan', async () => {
     let content = 'a\nb\nc\n';
     const { fs, readLines, stat } = createSpiedFs(content);
-    stat.mockImplementation(async () => ({
-      isFile: true,
-      isDirectory: false,
-      size: Buffer.byteLength(content),
-    }));
+    stat.mockImplementation(() =>
+      Promise.resolve({
+        isFile: true,
+        isDirectory: false,
+        size: Buffer.byteLength(content),
+      }),
+    );
     readLines.mockImplementation(async function* () {
       yield 'a\n';
       content += 'd\n';
@@ -663,13 +667,15 @@ describe('ReadTool', () => {
   ])('rejects a partial tail range after a $change', async ({ mtimeMs, ino }) => {
     let changed = false;
     const { fs, readLines, stat } = createSpiedFs('a\nb\n');
-    stat.mockImplementation(async () => ({
-      isFile: true,
-      isDirectory: false,
-      size: 4,
-      mtimeMs: changed ? mtimeMs : 1,
-      ino: changed ? ino : 1,
-    }));
+    stat.mockImplementation(() =>
+      Promise.resolve({
+        isFile: true,
+        isDirectory: false,
+        size: 4,
+        mtimeMs: changed ? mtimeMs : 1,
+        ino: changed ? ino : 1,
+      }),
+    );
     readLines.mockImplementation(async function* () {
       yield* generateLines(changed ? 'x\ny\n' : 'a\nb\n');
       changed = true;
@@ -1180,9 +1186,7 @@ describe('ReadTool', () => {
       Array.from({ length: 1_000 + 5 }, (_, i) => `line ${String(i + 1)}`).join('\n'),
       'utf8',
     );
-    const readText = mock(async () => {
-      throw new Error('full readText should not be called');
-    });
+    const readText = mock(() => Promise.reject(new Error('full readText should not be called')));
     let consumed = 0;
     const readLines = mock().mockImplementation(async function* (): AsyncGenerator<string> {
       for (let i = 1; i <= 1_000 + 5; i += 1) {
@@ -1190,12 +1194,21 @@ describe('ReadTool', () => {
         yield `line ${String(i)}\n`;
       }
     });
-    const readBytes = mock(async (_path: string, n?: number) =>
-      n === undefined ? bytes : bytes.subarray(0, n),
+    const readBytes = mock((_path: string, n?: number) =>
+      Promise.resolve(n === undefined ? bytes : bytes.subarray(0, n)),
     );
     const stat = { isFile: true, isDirectory: false, size: bytes.length };
     const readFileHead = async (path: string, maxBytes: number) => ({ stat, bytes: await readBytes(path, maxBytes) });
-    const fs = { cwd: '/', readBytes, readFileHead, readLines, readText } as unknown as IHostFileSystem;
+    const fs = {
+      cwd: '/',
+      readBytes,
+      readFileHead,
+      readLines,
+      readText,
+      stat: () => Promise.resolve(stat),
+      lstat: () => Promise.resolve(stat),
+      realpath: (path: string) => Promise.resolve(path),
+    } as unknown as IHostFileSystem;
     const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
 
     const result = await execute(tool, { path: '/tmp/large.txt' });

@@ -12,6 +12,7 @@ import {
   type TokenCountingState,
 } from '#/agent/tokenCounting/tokenCountingOps';
 import { IAgentContextMemoryService, IAgentProfileService } from '#/index';
+import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import { estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
 import { TokenCountingAgentModelDefinition } from '#/session/tokenCounting/tokenCountingAgentModel';
 import { IWireService } from '#/wire/wire';
@@ -130,6 +131,7 @@ describe('Agent token counting', () => {
     profile = ctx.get(IAgentProfileService);
     usage = ctx.usage;
     await ctx.restorePersisted();
+    ctx.get(IAgentToolSelectAnnouncementsService).dispose();
   });
 
   afterEach(async () => {

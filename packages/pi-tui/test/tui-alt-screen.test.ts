@@ -1807,6 +1807,41 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("flashes an error and never rejects when the injected copySelection handler throws", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copySelection: async () => {
+				throw new Error("clipboard unavailable");
+			},
+		});
+		tui.addChild(new Text("alpha\nbeta\ngamma\ndelta", 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;4;2M");
+		terminal.sendInput("\x1b[<0;4;2m");
+		await terminal.waitForRender();
+
+		expect(await tui.copyActiveSelectionToClipboard()).toBe(false);
+		await terminal.waitForRender();
+		expect(terminal.getViewport().some((line) => line.includes("Copy failed"))).toBeTruthy();
+
+		// The copy-on-select release path is fire-and-forget: a rejecting handler must not
+		// surface as an unhandled rejection.
+		tui.setCopyOnSelect(true);
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;4;2M");
+		terminal.sendInput("\x1b[<0;4;2m");
+		await terminal.waitForRender();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		await terminal.waitForRender();
+
+		expect(terminal.getViewport().some((line) => line.includes("Copy failed"))).toBeTruthy();
+
+		tui.stop();
+	});
+
 	it("does not append whitespace to double-click word highlighting", async () => {
 		const terminal = new RecordingTerminal(20, 1);
 		const tui = new TuiAltScreen(terminal);

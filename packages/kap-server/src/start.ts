@@ -18,6 +18,7 @@ import {
   IAgentEnvironmentBindingService,
   IAgentLifecycleService,
   ISessionContext,
+  type ISuperAgentService,
   MAIN_AGENT_ID,
   IProviderDiscoveryService,
   ISessionIndex,
@@ -49,7 +50,7 @@ import Fastify, { LogController, type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
-import { createAuthHook } from './middleware/auth';
+import { createAuthHook, defaultIsBypassed } from './middleware/auth';
 import { createHostCheck, isHostCheckDisabled, parseAllowedHosts } from './middleware/hostnames';
 import { createOriginHook, isOriginAllowed, parseCorsOrigins } from './middleware/origin';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
@@ -58,7 +59,13 @@ import { transformOpenApiDocument } from './openapi/transforms';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import { resolveRequestId } from './request-id';
 import { registerRequestLogging } from './requestLogging';
+import { FEISHU_EVENTS_PATH } from './routes/feishu';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
+import type { RemoteControlTimings } from './routes/remoteControl';
+import {
+  resolveSuperAgentService,
+  startSuperAgentInBackground,
+} from './routes/superagent';
 import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
 import { drainGlobalSearchDisposals } from './search/searchService';
 import { classify } from './security/bindClassify';
@@ -98,6 +105,10 @@ import {
 import { ConnectionRegistry, type IConnectionRegistry } from './transport/ws/connectionRegistry';
 import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
+import {
+  registerWsSuperagent,
+  WS_SUPERAGENT_PATH,
+} from './transport/ws/superagent/registerWsSuperagent';
 import type { ConfigWarningItem } from './transport/ws/v1/events';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
 import { SessionEventBroadcaster } from './transport/ws/v1/sessionEventBroadcaster';
@@ -140,6 +151,8 @@ export interface ServerStartOptions {
   readonly serverVersion?: string;
   readonly telemetry?: boolean;
   readonly managedIdleExitMs?: number;
+  readonly superagentWs?: { readonly intervalMs?: number };
+  readonly remoteControlTimings?: RemoteControlTimings;
 }
 
 export interface RunningServer {
@@ -155,6 +168,7 @@ export interface RunningServer {
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 58627;
+const FEISHU_EVENTS_URL = `/api/v1${FEISHU_EVENTS_PATH}`;
 
 export async function startServer(opts: ServerStartOptions): Promise<RunningServer> {
   const host = opts.host ?? DEFAULT_HOST;
@@ -174,6 +188,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
   const enableShutdown = exposureClass === 'loopback' || opts.allowRemoteShutdown === true;
   const debugEndpoints = exposureClass === 'loopback' && opts.debugEndpoints === true;
+  if (debugEndpoints && opts.disableAuth === true) {
+    throw new Error(
+      'Refusing to enable debug endpoints together with --dangerous-bypass-auth: the debug service dispatcher can invoke any scoped service method and must stay behind bearer auth.',
+    );
+  }
   const logger = opts.logger ?? createServerLogger({ level: opts.logLevel ?? 'info' });
   const onUnhandledRejection = (reason: unknown): void => {
     logger.error(
@@ -358,7 +377,13 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   if (!disableAuth) {
     app.addHook(
       'onRequest',
-      createAuthHook(authTokenService, { limiter: authFailureLimiter, validateCredential }),
+      createAuthHook(authTokenService, {
+        limiter: authFailureLimiter,
+        validateCredential,
+        isBypassed: (req) =>
+          (req.method === 'POST' && req.url.split('?', 1)[0] === FEISHU_EVENTS_URL) ||
+          defaultIsBypassed(req),
+      }),
     );
   } else if (opts.disableAuth === true) {
     logger.warn(
@@ -372,6 +397,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
   let rpcServer: { close(): Promise<void> } | undefined;
+  let superAgentService: ISuperAgentService | undefined;
+  let superAgentStart: Promise<void> | undefined;
   const close = async (): Promise<void> => {
     await rpcServer?.close();
     if (wssDebug !== undefined) {
@@ -380,6 +407,17 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     configChangedPublisher.close();
     await remoteControlManager.close();
     await app.close();
+    if (superAgentService !== undefined) {
+      try {
+        await superAgentStart;
+        await superAgentService.stop();
+      } catch (error) {
+        logger.warn(
+          { err: error instanceof Error ? error.message : String(error) },
+          'superagent shutdown failed; continuing server cleanup',
+        );
+      }
+    }
     sessionRating.dispose();
     configWarningSubscription.dispose();
     pluginChangeSubscription.dispose();
@@ -557,6 +595,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       service: remoteControlManager,
       devices: remoteControlDevices,
       homeDir,
+      timings: opts.remoteControlTimings,
       staticEnableError:
         opts.socketPath !== undefined
           ? 'Remote Control requires a TCP listener.'
@@ -590,6 +629,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     broadcaster,
     logger,
   });
+  const wssSuperagent = registerWsSuperagent(core, {
+    logger,
+    registry: connectionRegistry,
+    intervalMs: opts.superagentWs?.intervalMs,
+  });
   const wssDebug = debugEndpoints ? registerWsDebug() : undefined;
 
   const handleUpgrade = async (
@@ -599,8 +643,16 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   ): Promise<void> => {
     const url = req.url ?? '';
     const isV1 = url === WS_PATH_V1 || url.startsWith(`${WS_PATH_V1}?`);
+    const isSuperagent =
+      url === WS_SUPERAGENT_PATH || url.startsWith(`${WS_SUPERAGENT_PATH}?`);
     const isDebug = url === WS_DEBUG_PATH || url.startsWith(`${WS_DEBUG_PATH}?`);
-    const wss = isV1 ? wssV1 : isDebug ? wssDebug : undefined;
+    const wss = isV1
+      ? wssV1
+      : isSuperagent
+        ? wssSuperagent
+        : isDebug
+          ? wssDebug
+          : undefined;
     const hostProxyTarget = matchHostProxyPath(url);
     if (wss === undefined && hostProxyTarget === undefined) {
       socket.destroy();
@@ -627,6 +679,16 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
 
     if (opts.disableAuth !== true) {
+      const remoteAddress = req.socket.remoteAddress ?? '';
+      if (authFailureLimiter?.isBanned(remoteAddress) === true) {
+        logger.warn(
+          { remoteAddress, path: url, reason: 'rate_limited' },
+          'ws upgrade rejected',
+        );
+        (socket as Socket).write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+        (socket as Socket).destroy();
+        return;
+      }
       const authHeader = req.headers.authorization;
       const bearerToken = authHeader?.startsWith('Bearer ')
         ? authHeader.slice('Bearer '.length)
@@ -652,6 +714,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         }
       }
       if (!ok) {
+        authFailureLimiter?.recordFailure(remoteAddress);
         logger.warn(
           {
             remoteAddress: req.socket.remoteAddress,
@@ -684,6 +747,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
+    for (const client of wssSuperagent.clients) client.terminate();
+    wssSuperagent.close();
     await broadcaster.close();
   });
 
@@ -706,7 +771,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1, wssDebug });
+      rpcServer = await startUnixRpcServer(opts.socketPath, {
+        app,
+        wssV1,
+        wssSuperagent,
+        wssDebug,
+      });
       boundPort = 0;
     } else {
       await listenWithPortRetry({
@@ -734,6 +804,18 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   sessionIdleReaper.start();
   managedIdleExit?.start();
+
+  try {
+    superAgentService = resolveSuperAgentService(core);
+  } catch (error) {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'superagent service resolution failed; continuing without superagent',
+    );
+  }
+  if (superAgentService !== undefined) {
+    superAgentStart = startSuperAgentInBackground(superAgentService, logger);
+  }
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);

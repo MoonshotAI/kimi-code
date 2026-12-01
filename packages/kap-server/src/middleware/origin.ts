@@ -1,5 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { errEnvelope } from '../envelope';
+import { ErrorCode } from '../protocol/error-codes';
 import { stripPort } from './hostnames';
 
 const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -37,9 +39,12 @@ export function isOriginAllowed(
   host: string | undefined,
   allowed: readonly string[],
 ): boolean {
+  if (origin === undefined) {
+    return true;
+  }
   const oh = originHost(origin);
   if (oh === undefined) {
-    return true;
+    return false;
   }
   const ohStripped = stripPort(oh);
   if (host !== undefined) {
@@ -72,6 +77,17 @@ export function createOriginHook(
     const origin = req.headers.origin;
     if (origin === undefined) {
       return;
+    }
+    if (originHost(origin) === undefined) {
+      return reply
+        .code(403)
+        .send(
+          errEnvelope(
+            ErrorCode.HOST_NOT_ALLOWED,
+            'Invalid Origin header; a browser Origin must be an absolute URL.',
+            req.id,
+          ),
+        );
     }
     if (isOriginAllowed(origin, req.headers.host, allowed)) {
       reply.header('Access-Control-Allow-Origin', origin);

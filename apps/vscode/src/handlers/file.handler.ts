@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { Events, Methods } from '../../shared/bridge';
-import type { FileChange, ProjectFile } from '../../shared/types';
+import type { FileChange, ProjectFile, RecoveryCopy } from '../../shared/types';
 import type { BaselineSession } from '../managers/baseline.manager';
 import {
   isWorkspacePathContained,
@@ -201,6 +201,23 @@ const keepChanges: Handler<OptionalFilePathParams, { ok: boolean }> = async (par
   return { ok: true };
 };
 
+const getRecoveryCopies: Handler<void, RecoveryCopy[]> = async (_, ctx) => {
+  const session = requireBaselineSession(ctx);
+  return ctx.baselineManager.listRecoveryCopies(session);
+};
+
+const restoreRecoveryCopy: Handler<FilePathParams, { ok: boolean }> = async (
+  { filePath },
+  ctx,
+) => {
+  const session = requireBaselineSession(ctx);
+  const resolved = await resolveWorkspaceFile(ctx.requireWorkDirUri(), filePath, true);
+  if (resolved === undefined) return { ok: false };
+  await ctx.baselineManager.restoreRecoveryCopy(session, resolved.relativePath);
+  await ctx.fileManager.refreshChanges(ctx.webviewId);
+  return { ok: true };
+};
+
 const checkFileExists: Handler<FilePathParams, boolean> = async ({ filePath }, ctx) => {
   if (!ctx.workDirUri) return false;
   return (await resolveExistingWorkspaceFile(ctx.workDirUri, filePath)) !== undefined;
@@ -257,6 +274,8 @@ export const fileHandlers: Record<string, Handler<any, any>> = {
   [Methods.ClearTrackedFiles]: clearTrackedFiles,
   [Methods.RevertFiles]: revertFiles,
   [Methods.KeepChanges]: keepChanges,
+  [Methods.GetRecoveryCopies]: getRecoveryCopies,
+  [Methods.RestoreRecoveryCopy]: restoreRecoveryCopy,
   [Methods.CheckFileExists]: checkFileExists,
   [Methods.CheckFilesExist]: checkFilesExist,
   [Methods.GetImageDataUri]: getImageDataUri,

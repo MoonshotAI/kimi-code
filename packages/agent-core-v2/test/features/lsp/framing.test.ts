@@ -65,6 +65,26 @@ describe('MessageDecoder', () => {
     expect(decoder.feed(frame.subarray(headerEnd))).toEqual(['{"id":1}']);
   });
 
+  it('accepts a frame that carries additional headers before the body', () => {
+    const decoder = new MessageDecoder();
+    const body = '{"id":1}';
+    const frame = Buffer.from(
+      `Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n${body}`,
+      'utf8',
+    );
+    expect(decoder.feed(frame)).toEqual([body]);
+  });
+
+  it('accepts a frame whose Content-Length is not the first header', () => {
+    const decoder = new MessageDecoder();
+    const body = '{"id":2}';
+    const frame = Buffer.from(
+      `Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`,
+      'utf8',
+    );
+    expect(decoder.feed(frame)).toEqual([body]);
+  });
+
   it('rejects a malformed header', () => {
     const decoder = new MessageDecoder();
     expect(() => decoder.feed(Buffer.from('Bogus: 1\r\n\r\n{}', 'utf8'))).toThrow(LspFramingError);

@@ -10,6 +10,7 @@ export interface ApprovalRequest {
   action: string;
   description: string;
   display: DisplayBlock[];
+  error?: string;
 }
 
 interface ApprovalState {
@@ -32,7 +33,17 @@ export const useApprovalStore = create<ApprovalState>((set, get) => ({
   },
 
   respondToRequest: async (id, response) => {
-    await bridge.respondApproval(id, response);
+    try {
+      await bridge.respondApproval(id, response);
+    } catch (error) {
+      // The engine is still waiting for this answer, so the request stays in
+      // the queue — marked with the failure — instead of silently vanishing.
+      const detail = error instanceof Error ? error.message : String(error);
+      set((s) => ({
+        pending: s.pending.map((r) => (r.id === id ? { ...r, error: detail } : r)),
+      }));
+      return;
+    }
     get().removeRequest(id);
   },
 

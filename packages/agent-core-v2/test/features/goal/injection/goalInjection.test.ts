@@ -225,21 +225,24 @@ describe('GoalInjection content', () => {
 
   it('rejects goal creation and resume when UpdateGoal is disabled but keeps cancel available', async () => {
     const profile = ctx.get(IAgentLoopService);
-    profile.update({ activeToolNames: [] });
+    const policy = ctx.get(IAgentToolPolicyService);
+    profile.update({ activeToolNames: [], disallowedTools: ['UpdateGoal'] });
     await waitForAssertion(() => {
-      expect(ctx.get(IAgentToolPolicyService).isToolActive('UpdateGoal')).toBe(false);
+      expect(policy.isToolActive('UpdateGoal')).toBe(false);
+      expect(policy.isToolActiveForDisclosure('UpdateGoal')).toBe(false);
     });
     await expect(goals.createGoal({ objective: 'work' })).rejects.toThrow('Goal mode requires the UpdateGoal tool');
 
-    profile.update({ activeToolNames: ['UpdateGoal', 'SetGoalBudget'] });
+    profile.update({ activeToolNames: ['UpdateGoal', 'SetGoalBudget'], disallowedTools: [] });
     await waitForAssertion(() => {
-      expect(ctx.get(IAgentToolPolicyService).isToolActive('UpdateGoal')).toBe(true);
+      expect(policy.isToolActive('UpdateGoal')).toBe(true);
     });
     const created = await goals.createGoal({ objective: 'work' });
     await goals.pauseGoal();
-    profile.update({ activeToolNames: [] });
+    profile.update({ activeToolNames: [], disallowedTools: ['UpdateGoal'] });
     await waitForAssertion(() => {
-      expect(ctx.get(IAgentToolPolicyService).isToolActive('UpdateGoal')).toBe(false);
+      expect(policy.isToolActive('UpdateGoal')).toBe(false);
+      expect(policy.isToolActiveForDisclosure('UpdateGoal')).toBe(false);
     });
     await expect(goals.resumeGoal({ continueIfPaused: true })).rejects.toThrow('Goal mode requires the UpdateGoal tool');
     await expect(goals.cancelGoal()).resolves.toMatchObject({ goalId: created.goalId, status: 'paused' });

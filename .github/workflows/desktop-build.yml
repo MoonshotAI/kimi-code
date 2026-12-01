@@ -96,11 +96,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATE_ACTIVE: ${{ github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/') }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_NAME: ${{ github.workflow }}
         run: |
           set -euo pipefail
           if [ "$GATE_ACTIVE" != "true" ]; then
             echo "kind=na" >> "$GITHUB_OUTPUT"
-            echo "非 release 分支直推（event=${{ github.event_name }}, workflow=${{ github.workflow }}），闸门不生效，kind=na。" >> "$GITHUB_STEP_SUMMARY"
+            echo "非 release 分支直推（event=$EVENT_NAME, workflow=$WORKFLOW_NAME），闸门不生效，kind=na。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # 无需 checkout：判据脚本走 GitHub API，从当前 push 的 commit 拉单文件。
@@ -110,7 +113,7 @@ jobs:
             -o /tmp/release_branch_kind.py
           set +e
           python3 /tmp/release_branch_kind.py \
-            --repo "${{ github.repository }}" --branch "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" --branch "$REF_NAME" \
             --no-cache --format json | tee /tmp/kind.json
           rc=${PIPESTATUS[0]}
           set -e
@@ -118,7 +121,7 @@ jobs:
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
           {
             echo "### Branch kind gate"
-            echo "- branch: \`${{ github.ref_name }}\`"
+            echo "- branch: \`$REF_NAME\`"
             echo "- kind: **${kind}**"
             echo "- base_tag: $(jq -r '.base_tag // "—"' /tmp/kind.json)"
             echo "- merge_base: $(jq -r '.merge_base_sha // "—"' /tmp/kind.json)"
@@ -146,7 +149,7 @@ jobs:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/desktop-nightly-guard.mjs
+        run: bun scripts/desktop-nightly-guard.mjs
 
   # 动态矩阵：jobs.<id>.if 在 matrix 展开前求值、拿不到 matrix 上下文
   #（之前 job 级 if 引用 matrix.target 把整个文件判了无效，push 全是 0s
@@ -186,15 +189,15 @@ jobs:
           CANARY_TARGET_VERSION: ${{ inputs.target-version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/canary-version.mjs >> "$GITHUB_OUTPUT"
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/canary-version.mjs >> "$GITHUB_OUTPUT"
       - name: Resolve artifact prefix
         id: artifact-name
         env:
           ARTIFACT_PREFIX: ${{ inputs.upload-artifact-prefix }}
           PREVIEW: ${{ inputs.preview }}
           CANARY: ${{ (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) }}
-        run: node scripts/desktop-artifact-prefix.mjs >> "$GITHUB_OUTPUT"
+        run: bun scripts/desktop-artifact-prefix.mjs >> "$GITHUB_OUTPUT"
       - id: matrix
         shell: bash
         run: |
@@ -237,7 +240,7 @@ jobs:
 
       - name: Install dependencies
         # postinstall 会自动跑 electron-rebuild。
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Setup macOS keychain (Developer ID)
         if: runner.os == 'macOS'
@@ -271,14 +274,14 @@ jobs:
         if: inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))
         env:
           CANARY_VERSION: ${{ needs.matrix-source.outputs.canary-version }}
-        run: node scripts/canary-version.mjs --stamp
+        run: bun scripts/canary-version.mjs --stamp
 
       - name: Stamp Preview version
         if: inputs.preview
         shell: bash
         run: |
           set -euo pipefail
-          node -e '
+          bun -e '
             const fs = require("node:fs");
             const p = "apps/desktop/package.json";
             const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -308,11 +311,11 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: pnpm --filter kimi-code-app run dist --publish never
+        run: bun --filter kimi-code-app run dist --publish never
 
       - name: Set macOS updater minimum system version
         if: runner.os == 'macOS' && !inputs.preview
-        run: node scripts/set-mac-update-minimum-system-version.mjs apps/desktop/dist-app
+        run: bun scripts/set-mac-update-minimum-system-version.mjs apps/desktop/dist-app
 
       - name: Verify Canary Linux installers
         if: runner.os == 'Linux' && (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/')))

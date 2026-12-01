@@ -33,6 +33,15 @@ interface TaskServiceFixture {
   persistence?: ReturnType<typeof createAgentTaskPersistence>;
 }
 
+const sessionDirContexts: Array<ReturnType<typeof createTestAgent>> = [];
+
+async function removeSessionDir(dir: string): Promise<void> {
+  while (sessionDirContexts.length > 0) {
+    await sessionDirContexts.pop()?.dispose();
+  }
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 function createAgentTaskService(
   options: {
     sessionDir?: string;
@@ -55,6 +64,7 @@ function createAgentTaskService(
     );
   }
   const ctx = createTestAgent(...overrides);
+  if (options.sessionDir !== undefined) sessionDirContexts.push(ctx);
   return {
     ctx,
     manager: ctx.get(IAgentTaskService) as TaskServiceTestManager,
@@ -725,7 +735,7 @@ describe('AgentTaskService', () => {
       expect(info).toMatchObject({ status: 'killed' });
       expect(output.outputSizeBytes).toBeLessThanOrEqual(LIMIT_BYTES);
     } finally {
-      await rm(sessionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeSessionDir(sessionDir);
     }
   });
 
@@ -751,7 +761,7 @@ describe('AgentTaskService', () => {
       expect(info?.stopReason ?? '').toMatch(/output limit/i);
       expect(output.outputSizeBytes).toBeLessThanOrEqual(LIMIT_BYTES);
     } finally {
-      await rm(sessionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeSessionDir(sessionDir);
     }
   });
 
@@ -771,7 +781,7 @@ describe('AgentTaskService', () => {
       expect(info).toMatchObject({ status: 'completed' });
       expect(output.outputSizeBytes).toBe(Buffer.byteLength(result));
     } finally {
-      await rm(sessionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeSessionDir(sessionDir);
     }
   });
 
@@ -1143,7 +1153,7 @@ describe('AgentTaskService', () => {
         stopReason: 'user requested',
       });
     } finally {
-      await rm(sessionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeSessionDir(sessionDir);
     }
   });
 
@@ -1337,7 +1347,7 @@ describe('AgentTaskService', () => {
       expect(await persistence!.listTasks()).toEqual([]);
       await ctx.get(ISessionMetadata).ready;
     } finally {
-      await rm(sessionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeSessionDir(sessionDir);
     }
   });
 

@@ -4,35 +4,40 @@ export function pickHeader(headers: Record<string, unknown>, name: string): stri
   return Array.isArray(v) ? (v[0] as string | undefined) : (v as string);
 }
 
+const DIGITS = /^\d+$/;
+
 export function parseRangeHeader(
   raw: string | undefined,
   size: number,
 ): { start: number; end: number; length: number } | null {
   if (raw === undefined) return null;
-  if (!raw.startsWith('bytes=')) return null;
-  const spec = raw.slice('bytes='.length);
+  const header = raw.trim();
+  if (!/^bytes=/i.test(header)) return null;
+  const spec = header.slice('bytes='.length);
   if (spec.includes(',')) return null;
   const dash = spec.indexOf('-');
   if (dash < 0) return null;
   const leftRaw = spec.slice(0, dash);
   const rightRaw = spec.slice(dash + 1);
   if (leftRaw === '' && rightRaw === '') return null;
+  if (leftRaw !== '' && !DIGITS.test(leftRaw)) return null;
+  if (rightRaw !== '' && !DIGITS.test(rightRaw)) return null;
   let start: number;
   let end: number;
   if (leftRaw === '') {
-    const suffix = Number.parseInt(rightRaw, 10);
-    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    const suffix = Number(rightRaw);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
     start = Math.max(0, size - suffix);
     end = size - 1;
   } else {
-    const a = Number.parseInt(leftRaw, 10);
-    if (!Number.isFinite(a) || a < 0) return null;
+    const a = Number(leftRaw);
+    if (!Number.isSafeInteger(a) || a < 0) return null;
     start = a;
     if (rightRaw === '') {
       end = size - 1;
     } else {
-      const b = Number.parseInt(rightRaw, 10);
-      if (!Number.isFinite(b) || b < a) return null;
+      const b = Number(rightRaw);
+      if (!Number.isSafeInteger(b) || b < a) return null;
       end = Math.min(b, size - 1);
     }
   }

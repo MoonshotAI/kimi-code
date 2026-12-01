@@ -45,7 +45,14 @@ describe('localFileAddressUrl', () => {
     expect(localFileAddressUrl(' file:///Users/me/a.html?x=1#top ')).toBe('file:///Users/me/a.html?x=1#top');
     expect(localFileAddressUrl('/Users/me/my notes.txt', 'darwin')).toBe('file:///Users/me/my%20notes.txt');
     expect(localFileAddressUrl('C:\\Users\\me\\a.pdf', 'win32')).toBe('file:///C:/Users/me/a.pdf');
-    expect(localFileAddressUrl('\\\\server\\share\\a.html', 'win32')).toBe('file://server/share/a.html');
+    expect(localFileAddressUrl('file://localhost/Users/me/a.html')).toBe('file:///Users/me/a.html');
+  });
+
+  it('rejects UNC paths and file URLs that name a remote host', () => {
+    expect(localFileAddressUrl('\\\\server\\share\\a.html', 'win32')).toBeNull();
+    expect(localFileAddressUrl('//server/share/a.html', 'win32')).toBeNull();
+    expect(localFileAddressUrl('file://server/share/a.html')).toBeNull();
+    expect(localFileAddressUrl('file://10.0.0.5/share/a.html')).toBeNull();
   });
 
   it('leaves web addresses, searches and relative paths alone', () => {

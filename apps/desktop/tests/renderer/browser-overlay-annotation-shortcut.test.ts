@@ -65,10 +65,15 @@ function pressEnter(root: HTMLElement, init: KeyboardEventInit): void {
   root.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   submitForm.mockReset();
+  // Warm the overlay component graph in the hook: importing it costs more than
+  // the per-test budget, and the instance is thrown away by the reset below.
+  await import('@moonshot-ai/app-ui');
+  await import('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue');
+  vi.resetModules();
 });
 
 afterEach(() => {

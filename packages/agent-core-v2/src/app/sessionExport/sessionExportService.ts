@@ -188,7 +188,9 @@ export class SessionExportService implements ISessionExportService {
     if (options.retry !== true) return;
     try {
       await operation();
-    } catch {}
+    } catch (error) {
+      this.log.warn(`${message} after retry`, { error });
+    }
   }
 }
 

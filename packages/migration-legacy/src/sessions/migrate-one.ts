@@ -59,10 +59,17 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
     // 'debris': `state.json` is absent or corrupt — a prior migration was
     // killed mid-write. Rename it aside (never recursive-delete user data)
     // and re-migrate, rather than stranding this session under a permanent
-    // conflict on every future run. If the rename itself fails, fall through
-    // and re-migrate over it: the writes below overwrite state.json and
-    // wire.jsonl anyway, so self-healing is preserved.
-    debrisArchivedTo = await archiveDebrisTarget(targetDir);
+    // conflict on every future run. A rename that fails must NOT fall through
+    // to an in-place rewrite: the dir holds data this run did not create, so
+    // neither overwriting it nor deleting it on a later failure is safe.
+    const archived = await archiveDebrisTarget(targetDir);
+    if (archived === undefined) {
+      return {
+        outcome: 'failed',
+        reason: `existing target directory could not be archived aside; left untouched: ${targetDir}`,
+      };
+    }
+    debrisArchivedTo = archived;
   }
 
   const oldState: Partial<OldSessionState> = await readMergedSessionState(input.source.sessionDir);
@@ -146,9 +153,11 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
   }
 
   let subagentFailures: readonly SessionMigrationFailure[] = [];
+  let createdTargetDir = false;
 
   try {
     await mkdir(targetDir, { recursive: true, mode: 0o700 });
+    createdTargetDir = true;
     const subagents =
       input.source.sessionDir === undefined
         ? { infos: [], failures: [] }
@@ -176,8 +185,11 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
   } catch (error) {
     // A partially-written targetDir would trip the conflict guard on re-run
     // and strand this session forever. Clean it up and report a soft failure
-    // so the migration loop continues.
-    await rm(targetDir, { recursive: true, force: true }).catch(() => {});
+    // so the migration loop continues — but only when this run created the
+    // directory; a pre-existing one is never recursive-deleted.
+    if (createdTargetDir) {
+      await rm(targetDir, { recursive: true, force: true }).catch(() => {});
+    }
     const reason = error instanceof Error ? error.message : String(error);
     return { outcome: 'failed', reason };
   }
@@ -202,7 +214,7 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
  * Rename a debris target dir aside as `<dir>.debris-<timestamp>` so a prior
  * crashed run's partial output stays recoverable instead of being deleted.
  * Returns the archive path, or undefined when the rename failed — the caller
- * then re-migrates over the dir in place.
+ * then reports the session as failed and leaves the directory untouched.
  */
 async function archiveDebrisTarget(targetDir: string): Promise<string | undefined> {
   const archivedTo = `${targetDir}.debris-${new Date().toISOString().replaceAll(/[:.]/g, '-')}`;

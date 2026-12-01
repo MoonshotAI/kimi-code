@@ -366,4 +366,116 @@ describe('wire renderers', () => {
     expect(detail).toContain('session');
     expect(detail).toContain('ok');
   });
+
+  // Same class as the approval record above: `tool.result.result` is asserted
+  // by the type only, and the server's blob-resolver deliberately tolerates a
+  // null / non-object payload (warning only), so an imported debug bundle
+  // delivers one. Dereferencing `event.result` used to throw during render and
+  // unmount the React root — a blank page that a refresh could not recover
+  // from, because the wire query never goes stale.
+  it.each([
+    ['missing result', undefined],
+    ['null result', null],
+    ['string result', 'broken'],
+    ['numeric result', 42],
+  ])('renders a tool.result loop event with a %s as a placeholder', (_label, result) => {
+    const renderer = WIRE_RENDERERS['context.append_loop_event'];
+    const record = {
+      type: 'context.append_loop_event',
+      agentId: 'main',
+      time: 1,
+      event: { type: 'tool.result', parentUuid: 'a', toolCallId: 'call-12345678', result },
+    } as unknown as Parameters<typeof renderer.headline>[0];
+
+    const headline = renderer.headline(record);
+    const detail = renderer.detail?.(record);
+    const markup = [headline.main, headline.right, detail]
+      .map((node) => renderToStaticMarkup(node))
+      .join('');
+
+    expect(markup).toContain('12345678');
+    // react-dom/server escapes the angle brackets in static markup.
+    expect(markup).toContain('&lt;missing result&gt;');
+    expect(markup).not.toContain('undefined');
+    expect(markup).not.toContain('[object Object]');
+  });
+
+  it('renders a tool.result loop event without a toolCallId', () => {
+    const renderer = WIRE_RENDERERS['context.append_loop_event'];
+    const record = {
+      type: 'context.append_loop_event',
+      agentId: 'main',
+      time: 1,
+      event: { type: 'tool.result', parentUuid: 'a', result: { output: 'x' } },
+    } as unknown as Parameters<typeof renderer.headline>[0];
+
+    const headline = renderer.headline(record);
+    expect(() => renderToStaticMarkup(headline.main)).not.toThrow();
+    expect(() => renderToStaticMarkup(renderer.detail?.(record))).not.toThrow();
+  });
+
+  it('still renders a well-formed tool.result output and error flag', () => {
+    const renderer = WIRE_RENDERERS['context.append_loop_event'];
+    const record = {
+      type: 'context.append_loop_event',
+      agentId: 'main',
+      time: 1,
+      event: {
+        type: 'tool.result',
+        parentUuid: 'a',
+        toolCallId: 'call-12345678',
+        result: {
+          output: 'command output',
+          isError: true,
+          truncated: true,
+          message: 'exit 1',
+        },
+      },
+    } as unknown as Parameters<typeof renderer.headline>[0];
+
+    const headline = renderToStaticMarkup(renderer.headline(record).main);
+    const detail = renderToStaticMarkup(renderer.detail?.(record));
+
+    expect(headline).toContain('12345678');
+    expect(headline).toContain('(error)');
+    expect(detail).toContain('command output');
+    expect(detail).toContain('exit 1');
+    expect(detail).not.toContain('&lt;missing result&gt;');
+  });
+
+  it.each([
+    ['missing result', undefined],
+    ['null result', null],
+    ['string result', 'broken'],
+    ['numeric result', 42],
+  ])('renders a context.replace_tool_result with a %s as a placeholder', (_label, result) => {
+    const renderer = WIRE_RENDERERS['context.replace_tool_result'];
+    const record = {
+      type: 'context.replace_tool_result',
+      agentId: 'main',
+      toolCallId: 'call-12345678',
+      result,
+    } as unknown as Parameters<typeof renderer.headline>[0];
+
+    const headline = renderer.headline(record);
+    const markup = renderToStaticMarkup(headline.main);
+
+    expect(markup).toContain('12345678');
+    expect(markup).toContain('&lt;missing result&gt;');
+  });
+
+  it('still renders the replaced output of a well-formed record', () => {
+    const renderer = WIRE_RENDERERS['context.replace_tool_result'];
+    const record = {
+      type: 'context.replace_tool_result',
+      agentId: 'main',
+      toolCallId: 'call-12345678',
+      result: { output: 'replaced output' },
+    } as unknown as Parameters<typeof renderer.headline>[0];
+
+    const markup = renderToStaticMarkup(renderer.headline(record).main);
+
+    expect(markup).toContain('replaced output');
+    expect(markup).not.toContain('&lt;missing result&gt;');
+  });
 });

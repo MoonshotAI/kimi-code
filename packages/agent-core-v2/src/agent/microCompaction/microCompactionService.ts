@@ -1,4 +1,5 @@
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -61,6 +62,7 @@ export class AgentMicroCompactionService
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventBus private readonly eventBus: IEventBus,
     @IHostClock private readonly clock: IHostClock,
+    @ILogService private readonly log: ILogService,
   ) {
     super();
     this.agentState.contributeState(microCompactionKey);
@@ -194,7 +196,11 @@ export class AgentMicroCompactionService
   }
 
   private clampTo(maxCutoff: number): void {
-    void this.dispatcher.dispatch(new MicroCompactionClamped({ maxCutoff }));
+    void this.dispatcher
+      .dispatch(new MicroCompactionClamped({ maxCutoff }))
+      .catch((error: unknown) => {
+        this.log.warn('microCompaction.dispatchFailed', { maxCutoff, error });
+      });
   }
 
   private get cutoff(): number {

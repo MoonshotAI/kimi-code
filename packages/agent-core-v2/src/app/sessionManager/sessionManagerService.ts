@@ -9,6 +9,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclaration';
+import { SESSION_INDEX_KEY, SESSION_INDEX_SCOPE } from '#/app/project/projectAlias';
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
@@ -430,6 +431,18 @@ export class SessionManager implements ISessionManager {
                     );
                 }
               }
+              await this.storage.append(
+                SESSION_INDEX_SCOPE,
+                SESSION_INDEX_KEY,
+                new TextEncoder().encode(
+                  `${JSON.stringify({
+                    sessionId,
+                    sessionDir: targetPath,
+                    workDir: destination.root,
+                  })}\n`,
+                ),
+                { durable: true },
+              );
               return result;
             } catch (error) {
               if (moved) {

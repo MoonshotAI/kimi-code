@@ -98,13 +98,7 @@ export function registerSearchRoutes(app: SearchRouteHost, core: Scope): void {
           return;
         }
         requestLog(req)?.error({ err: error }, 'global search request failed');
-        reply.send(
-          errEnvelope(
-            ErrorCode.INTERNAL_ERROR,
-            error instanceof Error ? error.message : String(error),
-            req.id,
-          ),
-        );
+        reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'internal error', req.id));
       }
     },
   );

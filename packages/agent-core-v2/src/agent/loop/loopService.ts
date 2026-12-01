@@ -89,6 +89,7 @@ import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { IAgentInterruptionReminderService } from '#/agent/interruptionReminder/interruptionReminder';
+import { IAgentMicroCompactionService } from '#/agent/microCompaction/microCompaction';
 import { IAgentCacheBreakService } from '#/agent/usage/cacheBreak';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
@@ -196,6 +197,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private historySnapshotDepth = 0;
   private taskReconciliation: Promise<void> | undefined;
   private loop: Loop | undefined;
+  private requesterBound = false;
   private initialized = false;
   private pendingHistory: readonly Message[] | undefined;
   private replacedHistory: readonly Message[] | undefined;
@@ -247,7 +249,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       toolSelectEnabled: () => this.toolSelect.enabled(),
       profileSystemPrompt: () => this.profile.data().systemPrompt,
     }));
-    this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
+    this.projector = new AgentLoopProjector(
+      (anomalies) => this.observer.reportProjectionRepairs(anomalies),
+      (messages) => this.microCompaction.compact(messages),
+    );
     this.requestMetadata = new RequestMetadataTracker(scopeContext, dispatcher, attribution);
     this.registerLoopPolicies(this.operationPolicyRegistry);
     this._register(this.config.onDidSectionChange(({ domain }) => {
@@ -465,6 +470,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolSelectService));
   }
 
+  private get microCompaction(): IAgentMicroCompactionService {
+    return this.instantiation.invokeFunction((accessor) =>
+      accessor.get(IAgentMicroCompactionService),
+    );
+  }
+
   data(): ProfileData {
     return this.profileAdapter.data();
   }
@@ -591,14 +602,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private syncRequester(): void {
     const loop = this.loop;
     if (loop === undefined) return;
+    let requester: FullLoopLlmRequester | undefined;
+    let failure: unknown;
     try {
       const config = this.requestConfigSnapshot();
-      const requester = this.bindRequester(config);
       this.turns.thinkingEffort = config.resolved.thinkingLevel;
-      loop.setRequester(requester as FullLoopLlmRequester);
+      requester = this.bindRequester(config) as FullLoopLlmRequester;
     } catch (error) {
-      loop.setRequester(createThrowingRequester(error));
+      failure = error;
+      this.logger.error('agent loop requester sync failed', { error });
     }
+    if (requester !== undefined) {
+      this.requesterBound = true;
+      loop.setRequester(requester);
+      return;
+    }
+    if (!this.requesterBound) loop.setRequester(createThrowingRequester(failure));
   }
 
   hasModel(): boolean {
@@ -847,6 +866,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         return this.taskOutputs.createCompletion(agentTaskInfo(handler), input.toolCall.id);
       },
       executor: this.toolExecutor.executor,
+      onListenerError: (error, event) => {
+        this.logger.warn('agent loop listener failed', { error, eventType: event?.type });
+      },
       toolContext: () => {
         const context = {
           steerSignal: this.turns.steerSignal,
@@ -872,6 +894,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loop = loop;
     this.pendingHistory = undefined;
     this.registerLoopPolicies(loop.policy);
+    this.requesterBound = false;
     this.syncRequester();
     loop.subscribe((event) => {
       if (event.type === 'tool.started' && event.taskId === undefined) {
@@ -916,12 +939,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private scheduleTaskReconciliation(seededMessages?: readonly Message[]): void {
-    const previous = this.taskReconciliation?.catch(() => undefined) ?? Promise.resolve();
-    const current = previous.then(() => this.reconcileTasks(seededMessages));
-    this.taskReconciliation = current;
-    void current.catch((error) => {
-      this.logger.error('background task reconciliation failed', { error });
-    });
+    const previous = this.taskReconciliation ?? Promise.resolve();
+    this.taskReconciliation = previous
+      .then(() => this.reconcileTasks(seededMessages))
+      .catch((error: unknown) => {
+        this.logger.error('background task reconciliation failed', { error });
+      });
   }
 
   private async reconcileTasks(seededMessages?: readonly Message[]): Promise<void> {
@@ -978,7 +1001,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     if (event.type !== 'tool.async_ended' || event.taskId === undefined) return;
     const handler = this.toolExecutor.handler(event.taskId);
-    if (handler?.snapshot().fields.task === undefined) return;
+    if (handler?.snapshot().fields.task === undefined) {
+      if (this.suppressedTaskNotifications.delete(event.taskId)) this.dropTaskNotification(event.taskId);
+      return;
+    }
     const current = agentTaskInfo(handler);
     const info = event.outcome.type === 'aborted'
       ? { ...current, status: 'killed' as const }
@@ -1057,18 +1083,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.notifications.close();
     this.pendingSubmissions.length = 0;
     this.pendingNotifications.length = 0;
+    this.pendingSendNowNotifications.clear();
     this.pendingTurnScopedNotifications.clear();
     this.turns.close(reason);
     this.closePromise = (async () => {
       try {
-        await this.taskReconciliation;
+        try {
+          await this.taskReconciliation;
+        } finally {
+          this.loop?.flushReminders();
+          await this.loop?.close();
+          await this.turns.drain();
+          await this.journal.settled();
+          await this.wire.drainPersisted();
+          await this.wire.flush();
+        }
       } finally {
-        this.loop?.flushReminders();
-        await this.loop?.close();
-        await this.turns.drain();
-        await this.journal.settled();
-        await this.wire.drainPersisted();
-        await this.wire.flush();
         this.maybeSettle();
       }
     })();
@@ -1076,7 +1106,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   override dispose(): void {
-    void this.close();
+    void this.close().catch((error: unknown) => {
+      this.logger.error('agent loop close failed', { error });
+    });
     super.dispose();
   }
 
@@ -1184,7 +1216,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private admit(input: UserMessage): { readonly id: string; readonly entry: UserMessage } {
     if (this.disposing) throw abortError('Agent loop disposed');
     if (this.dispatcher.restorePhase === 'ready') {
-      void this.start().catch(() => this.close().catch(() => undefined));
+      void this.start().catch((error: unknown) => {
+        this.logger.error('agent loop start failed', { error });
+        this.prompts.failUnsettled();
+        return this.close().catch((closeError: unknown) => {
+          this.logger.error('agent loop close after a failed start failed', { error: closeError });
+        });
+      });
     }
     this.runGate.begin();
     const snapshot = this.snapshot();
@@ -1544,7 +1582,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (isUserCancellation(cancellation)) this.cancelQueuedSkillActivations(cancellation);
     if (isUserCancellation(cancellation) && !this.disposing) {
       this.instantiation.invokeFunction((accessor) => {
-        accessor.get(IAgentInterruptionReminderService).notifyUserCancellation(cancellation);
+        accessor.get(IAgentInterruptionReminderService).notifyUserCancellation(activeTurnId, cancellation);
       });
     }
     this.turns.abort(activeTurnId, cancellation);

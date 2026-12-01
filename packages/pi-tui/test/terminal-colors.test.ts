@@ -248,4 +248,34 @@ describe("TUI.queryTerminalBackgroundColor", () => {
 			tui.stop();
 		}
 	});
+
+	it("does not let an expired query swallow the reply of a later query", async () => {
+		const terminal = new TestTerminal();
+		const tui: TUI = new TuiMainScreen(terminal);
+		tui.start();
+		try {
+			// The terminal never answers this one, so it expires with its slot still queued.
+			const expired = tui.queryTerminalBackgroundColor({ timeoutMs: 1 });
+			await wait(5);
+			expect(await expired).toBe(undefined);
+
+			const next = tui.queryTerminalBackgroundColor({ timeoutMs: 1000 });
+			terminal.sendInput("\x1b]11;#ffffff\x07");
+
+			expect(await next).toStrictEqual({ r: 255, g: 255, b: 255 });
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("settles pending queries and clears the queue on stop", async () => {
+		const terminal = new TestTerminal();
+		const tui: TUI = new TuiMainScreen(terminal);
+		tui.start();
+
+		const query = tui.queryTerminalBackgroundColor({ timeoutMs: 60_000 });
+		tui.stop();
+
+		expect(await query).toBe(undefined);
+	});
 });

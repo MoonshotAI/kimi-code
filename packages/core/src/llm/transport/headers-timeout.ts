@@ -131,6 +131,10 @@ export function getLlmHeadersTimeoutDispatcher(
   } else {
     dispatcher = new Agent({ headersTimeout: timeoutMs });
   }
+  const previous = cached?.dispatcher;
   cached = { key, dispatcher };
+  if (previous !== undefined && previous !== dispatcher) {
+    void Promise.resolve(previous.close?.()).catch(() => undefined);
+  }
   return dispatcher;
 }

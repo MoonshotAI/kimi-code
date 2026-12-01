@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -91,5 +91,25 @@ describe('ensureSessionIndexEntry', () => {
       .filter((l) => l.length > 0)
       .map((l) => JSON.parse(l).sessionId);
     expect(ids).toEqual(['ses_a', 'ses_b']);
+  });
+
+  it('reuses the id set read once instead of re-reading the whole index per call', async () => {
+    await ensureSessionIndexEntry(target, {
+      sessionId: 'ses_a',
+      sessionDir: '/abs/a',
+      workDir: '/abs/wd',
+    });
+    // Truncate the index behind the writer's back: a per-call full re-read
+    // would see an empty index and append a duplicate line for `ses_a`.
+    const path = join(target, 'session_index.jsonl');
+    await writeFile(path, '', 'utf-8');
+
+    await ensureSessionIndexEntry(target, {
+      sessionId: 'ses_a',
+      sessionDir: '/abs/a',
+      workDir: '/abs/wd',
+    });
+
+    expect(await readFile(path, 'utf-8')).toBe('');
   });
 });

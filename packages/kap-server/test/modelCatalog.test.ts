@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -273,14 +273,19 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     const configPath = join(home as string, 'config.toml');
     const broken = 'default_model = "turbo"\n\n[providers.kimi\n';
     await writeFile(configPath, broken, 'utf-8');
-    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    const config = (server as RunningServer).core.accessor.get(IConfigService);
+    await config.reload();
+    const replace = spyOn(config, 'replace').mockImplementation(async () => {});
+    try {
+      const { body } = await postJson<unknown>('/api/v1/models/turbo:set_default', {});
+      expect(body.code).toBe(50003);
+      expect(body.data).toBeNull();
+      expect(body.msg).toContain('default_model was not persisted');
 
-    const { body } = await postJson<unknown>('/api/v1/models/turbo:set_default', {});
-    expect(body.code).toBe(50003);
-    expect(body.data).toBeNull();
-    expect(body.msg).toContain('default_model was not persisted');
-
-    expect(await readFile(configPath, 'utf-8')).toBe(broken);
+      expect(await readFile(configPath, 'utf-8')).toBe(broken);
+    } finally {
+      replace.mockRestore();
+    }
   });
 
   it('maps unknown provider and model ids to catalog not-found codes', async () => {

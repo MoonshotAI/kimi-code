@@ -11,12 +11,14 @@ import { ISessionToolPolicy, type SessionToolPolicyChangedEvent } from './sessio
 
 interface SessionToolPolicyState {
   readonly disabledTools: readonly string[];
+  readonly allowedTools: readonly string[];
 }
 
 export const sessionToolPolicyStateKey = defineState<SessionToolPolicyState>(
   'sessionToolPolicy.state',
   () => ({
     disabledTools: [],
+    allowedTools: [],
   }),
 );
 
@@ -57,8 +59,18 @@ export class SessionToolPolicyService extends Disposable implements ISessionTool
     return this.state.disabledTools;
   }
 
+  allowedTools(): readonly string[] {
+    return this.state.allowedTools;
+  }
+
   setDisabledTools(names: readonly string[]): Promise<void> {
     const run = this.updateQueue.then(() => this.replace(names));
+    this.updateQueue = run.catch(() => {});
+    return run;
+  }
+
+  setAllowedTools(names: readonly string[]): Promise<void> {
+    const run = this.updateQueue.then(() => this.replaceAllowed(names));
     this.updateQueue = run.catch(() => {});
     return run;
   }
@@ -66,7 +78,10 @@ export class SessionToolPolicyService extends Disposable implements ISessionTool
   private async load(): Promise<void> {
     const stored = await this.store.get<SessionToolPolicyState>(this.scope, STATE_KEY);
     if (stored !== undefined) {
-      this.state = { disabledTools: [...new Set(stored.disabledTools)] };
+      this.state = {
+        disabledTools: [...new Set(stored.disabledTools)],
+        allowedTools: Array.isArray(stored.allowedTools) ? [...new Set(stored.allowedTools)] : [],
+      };
     }
   }
 
@@ -79,7 +94,22 @@ export class SessionToolPolicyService extends Disposable implements ISessionTool
     ) {
       return;
     }
-    const nextState = { disabledTools };
+    const nextState = { ...this.state, disabledTools };
+    await this.store.set(this.scope, STATE_KEY, nextState);
+    this.state = nextState;
+    await this.changeEmitter.fireAsync({}, new AbortController().signal);
+  }
+
+  private async replaceAllowed(names: readonly string[]): Promise<void> {
+    await this.ready;
+    const allowedTools = [...new Set(names)];
+    if (
+      allowedTools.length === this.state.allowedTools.length &&
+      allowedTools.every((name, index) => name === this.state.allowedTools[index])
+    ) {
+      return;
+    }
+    const nextState = { ...this.state, allowedTools };
     await this.store.set(this.scope, STATE_KEY, nextState);
     this.state = nextState;
     await this.changeEmitter.fireAsync({}, new AbortController().signal);

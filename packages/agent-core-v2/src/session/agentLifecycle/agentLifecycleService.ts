@@ -87,6 +87,11 @@ let nextAgentId = 0;
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
 const REMOVE_PROMPT_QUIESCE_POLL_MS = 10;
 
+export const agentLifecycleTiming = {
+  removePromptQuiesceTimeoutMs: REMOVE_PROMPT_QUIESCE_TIMEOUT_MS,
+  removePromptQuiescePollMs: REMOVE_PROMPT_QUIESCE_POLL_MS,
+};
+
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
   private readonly roster = new Map<string, ManagedAgent>();
@@ -583,7 +588,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     if (compaction !== null && !compaction.abortController.signal.aborted) {
       compaction.abortController.abort(reason);
     }
-    const promptIdleDeadline = Date.now() + REMOVE_PROMPT_QUIESCE_TIMEOUT_MS;
+    const promptIdleDeadline = Date.now() + agentLifecycleTiming.removePromptQuiesceTimeoutMs;
     let releaseQuiescence: (() => void) | undefined;
     for (;;) {
       for (const queueId of loop.snapshot().queue.map((item) => item.attributes?.promptId)) {
@@ -624,7 +629,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         }
       }
       if (Date.now() >= promptIdleDeadline) break;
-      await new Promise((resolve) => setTimeout(resolve, REMOVE_PROMPT_QUIESCE_POLL_MS));
+      await new Promise((resolve) => setTimeout(resolve, agentLifecycleTiming.removePromptQuiescePollMs));
     }
     let stopError: Error | undefined;
     try {

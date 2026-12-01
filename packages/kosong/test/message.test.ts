@@ -248,6 +248,14 @@ describe('type guards', () => {
     expect(isContentPart(part)).toBe(true);
   });
 
+  it('isContentPart returns true for document_url', () => {
+    const part: StreamedMessagePart = {
+      type: 'document_url',
+      documentUrl: { url: 'http://doc', mimeType: 'application/pdf' },
+    };
+    expect(isContentPart(part)).toBe(true);
+  });
+
   it('isContentPart returns false for tool call', () => {
     const part: StreamedMessagePart = {
       type: 'function',

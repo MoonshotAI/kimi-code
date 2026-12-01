@@ -65,7 +65,7 @@
     "lint:imports": "bun scripts/check-import-boundaries.mjs && bun scripts/check-deep-imports.mjs",
     "clean": "rm -rf dist",
     "check:deep-imports": "bun scripts/check-deep-imports.mjs",
-    "test:heavy": "bun test --isolate --timeout 30000 --path-ignore-patterns='**/node_modules/**'",
+    "test:heavy": "bun test --isolate --timeout 1000 --path-ignore-patterns='**/node_modules/**'",
     "test:bench": "bun test/agent/contextProjector/contextProjector.bench.ts"
   },
   "dependencies": {

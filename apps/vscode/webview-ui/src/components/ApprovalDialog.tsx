@@ -2,6 +2,8 @@ import { IconChevronDown, IconChevronUp } from '@tabler/icons-react';
 import { useState, useEffect } from 'react';
 import type { ApprovalResponse } from 'shared/legacy-sdk';
 
+import { toast } from '@/components/ui/sonner';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useApprovalStore } from '@/stores';
 
@@ -73,12 +75,24 @@ export function ApprovalDialog() {
 
         <div className="text-xs text-muted-foreground shrink-0">{req.sender}</div>
 
+        {req.error && (
+          <div className="text-xs text-red-600 dark:text-red-400 shrink-0">
+            {t('approval.respondFailed', { detail: req.error })}
+          </div>
+        )}
+
         <div className="space-y-1.5 pt-1 shrink-0">
           {options.map((opt) => (
             <button
               key={opt.key}
               onClick={() => {
-                void handleResponse(opt.key);
+                void handleResponse(opt.key).catch((error: unknown) => {
+                  toast.error(
+                    t('bridgeErrors.requestFailed', {
+                      detail: error instanceof Error ? error.message : String(error),
+                    }),
+                  );
+                });
               }}
               onMouseEnter={() => setSelectedIndex(opt.index)}
               className={cn(

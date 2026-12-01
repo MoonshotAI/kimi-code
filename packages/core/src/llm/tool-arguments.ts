@@ -120,6 +120,15 @@ export function invalidToolCallText(name: string, issue: string): string {
   return `Tool call "${name}" was not executed because its arguments were invalid: ${issue}`;
 }
 
+export interface InvalidToolArgumentsDetails {
+  readonly reason: ToolArgumentsIssueReason;
+  readonly rawLength: number;
+}
+
+export type InvalidToolArgumentsErrorMessage = LlmErrorMessage<'invalid_tool_arguments'> & {
+  readonly details: InvalidToolArgumentsDetails;
+};
+
 export function invalidToolArgumentsError(
   call: ToolCall,
   tools: ReadonlyMap<string, ToolDescription>,
@@ -133,9 +142,14 @@ export function invalidToolArgumentsError(
       message: `Tool "${call.name}" has an invalid parameter schema: ${result.issue.message}`,
     };
   }
-  return {
+  const error: InvalidToolArgumentsErrorMessage = {
     kind: 'invalid_tool_arguments',
     message: `${invalidToolCallText(call.name, result.issue.message)}${formatArgsSnippet(call.arguments)} Generate a new tool call with valid arguments.`,
     retryable: true,
+    details: {
+      reason: result.issue.reason,
+      rawLength: call.arguments === null ? 0 : call.arguments.length,
+    },
   };
+  return error;
 }

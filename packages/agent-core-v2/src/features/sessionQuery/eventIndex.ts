@@ -11,6 +11,8 @@ interface CachedSession {
   readonly events: SessionEventSearchDocument[];
 }
 
+const MAX_CACHED_SESSIONS = 32;
+
 export class SessionEventIndex {
   private readonly cache = new Map<string, CachedSession>();
 
@@ -28,7 +30,11 @@ export class SessionEventIndex {
     const scope = this.wireScopeOf(workspaceId, sessionId);
     const revision = await this.storage.size(scope, AGENT_WIRE_RECORD_KEY);
     const cached = this.cache.get(sessionId);
-    if (cached !== undefined && cached.revision === revision) return cached.events;
+    if (cached !== undefined && cached.revision === revision) {
+      this.cache.delete(sessionId);
+      this.cache.set(sessionId, cached);
+      return cached.events;
+    }
 
     const events: SessionEventSearchDocument[] = [];
     let seq = 0;
@@ -44,11 +50,21 @@ export class SessionEventIndex {
       });
       seq += 1;
     }
+    this.cache.delete(sessionId);
     this.cache.set(sessionId, { revision, events });
+    this.evictOverflow();
     return events;
   }
 
   invalidate(sessionId: string): void {
     this.cache.delete(sessionId);
+  }
+
+  private evictOverflow(): void {
+    while (this.cache.size > MAX_CACHED_SESSIONS) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) return;
+      this.cache.delete(oldest);
+    }
   }
 }

@@ -346,6 +346,38 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/superagent/evaluations",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/events",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/health",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/policy",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/sources",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/status",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/tickets",
+    ],
+    [
+      "GET",
+      "/api/v1/superagent/tickets/{id}",
+    ],
+    [
+      "GET",
       "/api/v1/tools",
     ],
     [
@@ -403,6 +435,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "PATCH",
       "/api/v1/sessions/{session_id}/goal",
+    ],
+    [
+      "PATCH",
+      "/api/v1/superagent/policy",
     ],
     [
       "PATCH",
@@ -687,6 +723,26 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/shutdown",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/pause",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/policy:reset",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/resume",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/sources/{tail}",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/tickets/{tail}",
     ],
     [
       "POST",

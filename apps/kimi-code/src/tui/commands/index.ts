@@ -27,6 +27,21 @@ export {
 export { handleSwarmCommand } from './swarm';
 export { handleHelloWorldCommand } from './hello-world';
 export { handleTowerCommand } from './tower';
+export {
+  handleSuperagentCommand,
+  SuperAgentApiError,
+  type SuperAgentClient,
+  type SuperAgentEvaluationFilter,
+  type SuperAgentEvaluationWire,
+  type SuperAgentHealthWire,
+  type SuperAgentPolicyPatch,
+  type SuperAgentPolicyRuleWire,
+  type SuperAgentPolicyWire,
+  type SuperAgentSourceWire,
+  type SuperAgentStatusWire,
+  type SuperAgentTicketFilter,
+  type SuperAgentTicketWire,
+} from './superagent';
 export { handleWorkflowCommand } from './workflow';
 export { handleFeedbackCommand, showMcpServers, showStatusReport, showUsage } from './info';
 export { handlePluginsCommand } from './plugins';

@@ -121,7 +121,7 @@ describe('terminal notification helpers', () => {
     notifyTerminalOnce(state, 'approval:req-1', { title: 'Approval required' });
     notifyTerminalOnce(state, 'approval:req-2', { title: 'Approval required' });
 
-    expect(state.terminal.write).toHaveBeenCalledTimes(1);
+    expect(state.terminal.write).toHaveBeenCalledTimes(2);
     expect(state.terminalState.notificationKeys.has('approval:req-1')).toBe(true);
   });
 

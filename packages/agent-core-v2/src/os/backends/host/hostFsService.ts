@@ -44,7 +44,7 @@ export async function walkDirectoryTree(
   const expired = (): boolean =>
     options.deadlineMs !== undefined && Date.now() >= options.deadlineMs;
   const walkDirectory = async (relDir: string, depth: number): Promise<boolean> => {
-    if (depth > WALK_MAX_DEPTH) return true;
+    if (depth > WALK_MAX_DEPTH) return false;
     if (expired()) return false;
     let entries: readonly HostDirEntry[];
     try {
@@ -53,7 +53,7 @@ export async function walkDirectoryTree(
       if (error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_DIRECTORY_TOO_LARGE) {
         throw error;
       }
-      return true;
+      return false;
     }
     for (const entry of entries) {
       const path = relDir === '' ? entry.name : `${relDir}/${entry.name}`;

@@ -478,6 +478,25 @@ describe('FileMentionProvider', () => {
     expect(changedRoot).toBeNull();
   });
 
+  it('lets the event loop run while the filesystem fallback scans', async () => {
+    const fixture = ensureBigFixture();
+    const provider = new FileMentionProvider([], fixture.workDir, NO_FD, [fixture.extraDir]);
+    const order: string[] = [];
+
+    const pending = provider
+      .getSuggestions(['@filler'], 0, '@filler'.length, { signal: ctrl() })
+      .then(() => {
+        order.push('suggestions');
+      });
+    setTimeout(() => {
+      order.push('timer');
+    }, 0);
+    await pending;
+
+    // A synchronous scan would resolve before the timer it was queued behind.
+    expect(order[0]).toBe('timer');
+  });
+
   it('uses a filesystem fallback for @ mentions when fd is not available', async () => {
     mkdirSync(join(workDir, 'src', 'components'), { recursive: true });
     writeFileSync(join(workDir, 'src', 'components', 'Button.tsx'), 'export {};');

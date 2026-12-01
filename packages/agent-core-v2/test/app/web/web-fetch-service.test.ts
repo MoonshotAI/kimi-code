@@ -240,7 +240,7 @@ describe('WebFetchService', () => {
     expect(headers['User-Agent']).toBe('acme/test');
   });
 
-  it('keeps the host token on the managed oauth endpoint under a custom identity', async () => {
+  it('sends the configured identity on the managed oauth endpoint too', async () => {
     identitySlug = 'acme';
     providers[OAUTH_PROVIDER] = {
       type: 'kimi',
@@ -254,7 +254,8 @@ describe('WebFetchService', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     const headers = init.headers as Record<string, string>;
-    expect(headers['User-Agent']).toBe('kimi-code-cli/test');
+    expect(headers['User-Agent']).toBe('acme/test');
+    expect(headers['X-Msh-Device-Id']).toBe('device-test');
   });
 
   it('prefers the services.moonshot_fetch config over the managed oauth provider', () => {

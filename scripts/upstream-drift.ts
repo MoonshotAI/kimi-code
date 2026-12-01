@@ -73,13 +73,25 @@ export interface AnalysisOptions {
   readonly onlySha?: string;
 }
 
-interface GitResult {
+export interface GitResult {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
 }
 
-function git(cwd: string, args: readonly string[], stdin?: Uint8Array, env?: Record<string, string | undefined>): GitResult {
+export type GitRunner = (
+  cwd: string,
+  args: readonly string[],
+  stdin?: Uint8Array,
+  env?: Record<string, string | undefined>,
+) => GitResult;
+
+function spawnGit(
+  cwd: string,
+  args: readonly string[],
+  stdin?: Uint8Array,
+  env?: Record<string, string | undefined>,
+): GitResult {
   const result = Bun.spawnSync(['git', ...args], {
     cwd,
     stdin,
@@ -92,6 +104,23 @@ function git(cwd: string, args: readonly string[], stdin?: Uint8Array, env?: Rec
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   };
+}
+
+let gitRunner: GitRunner = spawnGit;
+
+/**
+ * Replaces the git process launcher, or restores the real one with `undefined`.
+ *
+ * A caller that has already paid for the git output — a test that analyses one
+ * commit per case against a shared context — replays it instead of spawning a
+ * process per case.
+ */
+export function setGitRunner(runner: GitRunner | undefined): void {
+  gitRunner = runner ?? spawnGit;
+}
+
+function git(cwd: string, args: readonly string[], stdin?: Uint8Array, env?: Record<string, string | undefined>): GitResult {
+  return gitRunner(cwd, args, stdin, env);
 }
 
 function mustGit(cwd: string, args: readonly string[], stdin?: Uint8Array, env?: Record<string, string | undefined>): string {
@@ -353,18 +382,47 @@ function statusFromBlobs(
   return `${prefix}present` as CommitStatus;
 }
 
+export interface AnalysisContext {
+  readonly indexPath: string;
+  readonly patchPath: string;
+  readonly tree: ReadonlyMap<string, string>;
+  readonly blobs: ReadonlySet<string>;
+  readonly subjects: Map<string, Array<{ sha: string; patchId?: string }>>;
+  readonly matcher: PathMatcher;
+  readonly ledger: Map<string, LedgerRow>;
+}
+
+/**
+ * Everything `analyzeCommit` needs that does not depend on the commit.
+ *
+ * Building it costs three git processes, so a caller that analyses many commits
+ * builds it once and reuses it.
+ */
+export function createAnalysisContext(
+  options: AnalysisOptions,
+  indexPath: string,
+  patchPath: string,
+): AnalysisContext {
+  const { cwd } = options;
+  mustGit(cwd, ['read-tree', 'HEAD'], undefined, { GIT_INDEX_FILE: indexPath });
+  const matcher = createMatcher(loadPathConfig(cwd, options.pathsPath));
+  const ledger = loadLedger(cwd, options.ledgerPath);
+  const tree = forkTree(cwd);
+  return {
+    indexPath,
+    patchPath,
+    tree,
+    blobs: blobSet(tree),
+    subjects: subjectIndex(cwd, options.base),
+    matcher,
+    ledger,
+  };
+}
+
 export function analyzeCommit(
   options: AnalysisOptions,
   commit: { sha: string; subject: string },
-  context: {
-    readonly indexPath: string;
-    readonly patchPath: string;
-    readonly tree: ReadonlyMap<string, string>;
-    readonly blobs: ReadonlySet<string>;
-    readonly subjects: Map<string, Array<{ sha: string; patchId?: string }>>;
-    readonly matcher: PathMatcher;
-    readonly ledger: Map<string, LedgerRow>;
-  },
+  context: AnalysisContext,
 ): CommitAnalysis {
   const { cwd } = options;
   const candidates = context.subjects.get(subjectKey(commit.subject)) ?? [];
@@ -497,22 +555,16 @@ export function analyzeUpstream(options: AnalysisOptions): {
   const upstream = options.upstream;
   const base = options.base;
   const tempDir = mkdtempSync(join(tmpdir(), 'upstream-drift-index-'));
-  const indexPath = join(tempDir, 'index');
   try {
-    mustGit(cwd, ['read-tree', 'HEAD'], undefined, { GIT_INDEX_FILE: indexPath });
-    const config = loadPathConfig(cwd, options.pathsPath);
-    const matcher = createMatcher(config);
-    const ledger = loadLedger(cwd, options.ledgerPath);
-    const tree = forkTree(cwd);
-    const blobs = blobSet(tree);
-    const subjects = subjectIndex(cwd, base);
+    const context = createAnalysisContext(
+      options,
+      join(tempDir, 'index'),
+      join(tempDir, 'change.patch'),
+    );
     const commits = listCommits(cwd, `${base}..${upstream}`).filter((commit) =>
       options.onlySha === undefined ? true : commit.sha.startsWith(options.onlySha),
     );
-    const patchPath = join(tempDir, 'change.patch');
-    const analyses = commits.map((commit) =>
-      analyzeCommit(options, commit, { indexPath, patchPath, tree, blobs, subjects, matcher, ledger }),
-    );
+    const analyses = commits.map((commit) => analyzeCommit(options, commit, context));
     return {
       upstream,
       base,

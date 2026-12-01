@@ -46,9 +46,9 @@
     "e2e:desktop": "bun --filter kimi-code-app run e2e",
     "e2e:desktop:headless": "bun --filter kimi-code-app run e2e:headless",
     "typecheck": "bun run --workspaces --if-present typecheck",
-    "lint": "bun scripts/checks/cli-dependencies.mjs && oxlint --type-aware",
+    "lint": "bun scripts/checks/cli-dependencies.mjs && bun scripts/check-no-comments.mjs && oxlint --type-aware --deny-warnings && bun packages/agent-core-v2/scripts/check-import-boundaries.mjs && bun scripts/checks/guards.mjs && bun scripts/checks/ratchet.mjs && bun scripts/checks/instructions.mjs",
     "lint:fix": "oxlint --type-aware --fix",
-    "check:lint": "bun run lint && bun run sherif && bun run check:deep-imports && bun run check:boundaries && bun run check:no-comments && bun run check:git-memory && bun run scan:residue && bun run check:locale-keys && bun run check:locale-placeholders && bun run check:t-coverage && bun run check:status-surface-i18n && bun run check:no-hardcoded-prose && bun run check:strict-request-bodies && bun run check:catalog-versions && bun run check:service-naming && bun run check:bun-entrypoints",
+    "check:lint": "bun run lint && bun run sherif && bun run check:deep-imports && bun run check:boundaries && bun run check:git-memory && bun run scan:residue && bun run check:locale-keys && bun run check:locale-placeholders && bun run check:t-coverage && bun run check:status-surface-i18n && bun run check:no-hardcoded-prose && bun run check:strict-request-bodies && bun run check:catalog-versions && bun run check:service-naming && bun run check:bun-entrypoints",
     "lint:pkg": "(cd apps/kimi-code && publint) && (cd apps/kimi-code && npm_config_cache=${TMPDIR:-/tmp}/kimi-code-npm-cache attw --pack . --profile node16)",
     "sherif": "sherif -i @agentclientprotocol/sdk -i vite -i fuse.js -i jsdom -i tsdown -i typescript -i diff -i @vitejs/plugin-vue -r packages-without-package-json",
     "test": "bun scripts/run-tests.mjs",
@@ -157,7 +157,7 @@
     "pre-commit": "bunx lint-staged --concurrent false"
   },
   "lint-staged": {
-    "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}": "oxlint --type-aware --quiet"
+    "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}": "bun scripts/check-no-comments.mjs && oxlint --type-aware --deny-warnings"
   },
   "packageManager": "bun@1.4.4",
   "trustedDependencies": [

@@ -20,9 +20,15 @@ export interface IAtomicDocumentStore {
 export const IAtomicDocumentStore: ServiceIdentifier<IAtomicDocumentStore> =
   createDecorator<IAtomicDocumentStore>('atomicDocumentStore');
 
+export interface TomlDocumentSnapshot {
+  readonly value: unknown;
+  readonly text: string;
+}
+
 export interface IAtomicTomlDocumentStore extends IAtomicDocumentStore {
   getText(scope: string, key: string): Promise<string | undefined>;
   setText(scope: string, key: string, text: string): Promise<void>;
+  getWithText(scope: string, key: string): Promise<TomlDocumentSnapshot | undefined>;
 }
 
 export const IAtomicTomlDocumentStore: ServiceIdentifier<IAtomicTomlDocumentStore> =

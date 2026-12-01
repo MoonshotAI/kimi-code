@@ -131,6 +131,13 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
     });
     const observed = new Set<Element>();
     let hostWidth = -1;
+    let styles: { radius: number; gap: string; gapScale: number } | null = null;
+    function readStyles() {
+      const radius = parseFloat(getComputedStyle(container).borderBottomLeftRadius) || 0;
+      const gap = getComputedStyle(container).getPropertyValue('--markdown-code-scrollbar-edge-gap').trim();
+      const gapScale = gap.endsWith('rem') ? parseFloat(getComputedStyle(document.documentElement).fontSize) : 1;
+      return { radius, gap, gapScale };
+    }
     const resize = new ResizeObserver(entries => {
       const host = isTable ? entries.find(entry => entry.target === overlayHost) : undefined;
       if (host) {
@@ -141,9 +148,13 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         }
         hostWidth = width;
       }
+      styles = null;
       schedule();
     });
-    const mutations = new MutationObserver(schedule);
+    const mutations = new MutationObserver(records => {
+      if (records.some(record => record.type === 'attributes' && record.target === container)) styles = null;
+      schedule();
+    });
     mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class'] });
     const shadowMutations = new MutationObserver(schedule);
     function schedule() {
@@ -159,11 +170,12 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       if (!Number.isFinite(parsed)) return SCROLLBAR_IDLE_FALLBACK_MS;
       return raw.endsWith('ms') ? parsed : parsed * 1000;
     }
+    const idleDelayMs = scrollbarIdleMs();
     function onViewportScroll() {
       if (isTable) {
         overlayHost.classList.add('md-table-scrolling');
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => overlayHost.classList.remove('md-table-scrolling'), scrollbarIdleMs());
+        idleTimer = setTimeout(() => overlayHost.classList.remove('md-table-scrolling'), idleDelayMs);
       }
       scheduleScroll();
     }
@@ -208,9 +220,12 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       if (isTable) syncTableOverflow();
       const rect = viewport.getBoundingClientRect();
       const card = overlayHost.getBoundingClientRect();
-      const radius = parseFloat(getComputedStyle(container).borderBottomLeftRadius) || 0;
-      const gap = getComputedStyle(container).getPropertyValue('--markdown-code-scrollbar-edge-gap').trim();
-      const gapScale = gap.endsWith('rem') ? parseFloat(getComputedStyle(document.documentElement).fontSize) : 1;
+      if (!isTable && rect.width === 0 && rect.height === 0) {
+        edges.hidden = true;
+        for (const bar of bars) bar.track.hidden = true;
+        return;
+      }
+      const { radius, gap, gapScale } = styles ?? (styles = readStyles());
       const inset = isTable ? parseFloat(gap) * gapScale : radius;
       let horizontalStart = rect.left - card.left + inset;
       let contentStart = rect.left - card.left;

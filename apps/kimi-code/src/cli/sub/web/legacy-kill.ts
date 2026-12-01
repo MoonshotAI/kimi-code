@@ -19,8 +19,9 @@
  *                  SIGKILL). SIGKILL is the hard guarantee: it cannot be
  *                  caught or ignored.
  *
- * The lock file is removed once the recorded pid is confirmed dead (or was
- * dead already), so the cleanup is complete after one run.
+ * The PID path only runs once the origin recorded in the lock answers as a
+ * Kimi server, so a pid that has been recycled by an unrelated process is
+ * never signaled.
  */
 
 import { readFile, unlink } from 'node:fs/promises';
@@ -73,6 +74,8 @@ export interface LegacyKillDeps {
   /** Delete the lock file. Best-effort semantics live with the caller. */
   removeLock(): Promise<void>;
   requestShutdown(origin: string, token: string | undefined): Promise<void>;
+  /** True only when the recorded origin answers as a Kimi server. */
+  confirmServer(origin: string, token: string | undefined): Promise<boolean>;
   /** Best-effort read of the persistent bearer token; undefined on miss. */
   resolveToken(): string | undefined;
   signalPid(pid: number, signal: NodeJS.Signals): boolean;
@@ -114,6 +117,19 @@ export async function handleLegacyKillCommand(deps: LegacyKillDeps): Promise<voi
     // Stale lock from a server that died without releasing it; sweep it so the
     // cleanup is done in one run.
     await deps.removeLock().catch(() => {});
+    deps.stdout.write(t('tui.statusMessages.legacyKillNoRunning') + '\n');
+    return;
+  }
+
+  // Never signal a pid we cannot tie back to a Kimi server: a lock left behind
+  // by a crashed server can name a pid an unrelated process has since reused.
+  if (lock.port === undefined) {
+    deps.stdout.write(t('tui.statusMessages.legacyKillNoRunning') + '\n');
+    return;
+  }
+  const origin = serverOrigin(lock.host ?? '127.0.0.1', lock.port);
+  const confirmed = await deps.confirmServer(origin, deps.resolveToken()).catch(() => false);
+  if (!confirmed) {
     deps.stdout.write(t('tui.statusMessages.legacyKillNoRunning') + '\n');
     return;
   }
@@ -217,6 +233,31 @@ export async function requestShutdownViaApi(
   }
 }
 
+/** GET the meta endpoint; true only when the origin answers as a Kimi server. */
+export async function confirmServerViaApi(
+  origin: string,
+  token: string | undefined,
+): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, API_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${origin}/api/v1/meta`, {
+      method: 'GET',
+      headers: token !== undefined ? authHeaders(token) : undefined,
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const payload = (await response.json()) as { data?: { server_version?: unknown } } | null;
+    return typeof payload?.data?.server_version === 'string';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** Path of the legacy single-instance lock under the CLI's data dir. */
 export function legacyLockPath(homeDir: string): string {
   return join(homeDir, 'server', 'lock');
@@ -252,6 +293,7 @@ const DEFAULT_LEGACY_KILL_DEPS: LegacyKillDeps = {
   readLock: () => readLegacyLock(legacyLockPath(getDataDir())),
   removeLock: () => unlink(legacyLockPath(getDataDir())),
   requestShutdown: requestShutdownViaApi,
+  confirmServer: confirmServerViaApi,
   resolveToken: () => tryResolveServerToken(getDataDir()),
   signalPid,
   pidAlive,

@@ -12,6 +12,7 @@ export interface IAgentToolPolicyService {
   isToolActiveForDisclosure(name: string, source?: ToolSource): boolean;
   isToolActiveForProfile(profile: ToolActivationPolicy, name: string, source?: ToolSource): boolean;
   setSessionDisabledTools(names: readonly string[]): Promise<void>;
+  setSessionAllowedTools(names: readonly string[]): Promise<void>;
 }
 
 export const IAgentToolPolicyService =

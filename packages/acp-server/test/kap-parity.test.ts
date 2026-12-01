@@ -1,4 +1,3 @@
-// oxlint-disable eslint-plugin-jest/no-standalone-expect -- kapTest registers the body as a Bun test.
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';

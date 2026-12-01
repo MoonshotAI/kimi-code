@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-/* oxlint-disable eslint-plugin-jest/no-standalone-expect -- zipIt is a conditional alias of `it` */
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import { PluginManager } from '#/app/plugin/manager';
 import { setEnv, setGlobal, restoreEnvs, restoreGlobals } from '#test/helpers/stubs';

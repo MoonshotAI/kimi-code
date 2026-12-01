@@ -283,6 +283,41 @@ describe('file baselines (capture, compare, keep, and undo)', () => {
     await expect(readFile(join(workDir, 'two.ts'), 'utf-8')).resolves.toBe('two before');
   });
 
+  it('keeps a recovery copy of the content undo all overwrites', async () => {
+    const session = createSession();
+    await writeFile(join(workDir, 'one.ts'), 'one before', 'utf-8');
+    await manager.capture(session, 'one.ts');
+    await writeFile(join(workDir, 'one.ts'), 'one after', 'utf-8');
+
+    await manager.undoAll(session);
+
+    await expect(readFile(join(workDir, 'one.ts'), 'utf-8')).resolves.toBe('one before');
+    const entries = await readdir(storageRoot, { recursive: true });
+    const contents = await Promise.all(
+      entries
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => readFile(join(storageRoot, name), 'utf-8')),
+    );
+    expect(contents.some((text) => text.includes('one after'))).toBe(true);
+  });
+
+  it('reports the same changes on a repeated read and picks up a later edit', async () => {
+    const session = createSession();
+    const filePath = join(workDir, 'app.ts');
+    await writeFile(filePath, 'before\n', 'utf-8');
+    await manager.capture(session, filePath);
+    await writeFile(filePath, 'after\n', 'utf-8');
+
+    const first = await manager.getChanges(session);
+    expect(first).toEqual([{ path: 'app.ts', status: 'Modified', additions: 1, deletions: 1 }]);
+    await expect(manager.getChanges(session)).resolves.toEqual(first);
+
+    await writeFile(filePath, 'after again\n', 'utf-8');
+    await expect(manager.getChanges(session)).resolves.toEqual([
+      { path: 'app.ts', status: 'Modified', additions: 1, deletions: 1 },
+    ]);
+  });
+
   it('refuses undo all when a tracked directory now links outside the workspace', async () => {
     const session = createSession();
     const trackedDir = join(workDir, 'src');
@@ -490,6 +525,51 @@ describe('baseline boundaries (errors, cleanup, and platform paths)', () => {
     await manager.deleteSession(session.id);
 
     await expect(manager.getContent(session, filePath)).rejects.toThrow('No baseline exists');
+  });
+});
+
+describe('recovery copies (read and restore)', () => {
+  it('lists what an undo overwrote and restores it', async () => {
+    const session = createSession();
+    await writeFile(join(workDir, 'one.ts'), 'one before', 'utf-8');
+    await manager.capture(session, 'one.ts');
+    await writeFile(join(workDir, 'one.ts'), 'one after', 'utf-8');
+
+    await manager.undo(session, 'one.ts');
+    await expect(readFile(join(workDir, 'one.ts'), 'utf-8')).resolves.toBe('one before');
+
+    const copies = await manager.listRecoveryCopies(session);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({ path: 'one.ts', content: 'one after' });
+
+    await manager.restoreRecoveryCopy(session, 'one.ts');
+    await expect(readFile(join(workDir, 'one.ts'), 'utf-8')).resolves.toBe('one after');
+
+    const after = await manager.listRecoveryCopies(session);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ path: 'one.ts', content: 'one before' });
+  });
+
+  it('ignores a recovery copy that points outside the workspace', async () => {
+    const session = createSession();
+    await writeFile(join(workDir, 'one.ts'), 'one before', 'utf-8');
+    await manager.capture(session, 'one.ts');
+    await writeFile(join(workDir, 'one.ts'), 'one after', 'utf-8');
+    await manager.undo(session, 'one.ts');
+
+    const entries = await readdir(storageRoot, { recursive: true });
+    const recoveryFile = entries.find(
+      (name) => name.includes('recovery') && name.endsWith('.json'),
+    );
+    expect(recoveryFile).toBeDefined();
+    await writeFile(
+      join(storageRoot, recoveryFile!),
+      JSON.stringify({ path: '../escape.ts', savedAt: 1, content: 'nope' }),
+      'utf-8',
+    );
+
+    await expect(manager.listRecoveryCopies(session)).resolves.toEqual([]);
+    await expect(manager.restoreRecoveryCopy(session, '../escape.ts')).rejects.toThrow();
   });
 });
 

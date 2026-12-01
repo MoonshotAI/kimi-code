@@ -50,8 +50,12 @@ describe('isOriginAllowed', () => {
     expect(isOriginAllowed(undefined, 'localhost:80', [])).toBe(true);
   });
 
-  it('treats a malformed origin as absent (allowed)', () => {
-    expect(isOriginAllowed('not a url', 'h', [])).toBe(true);
+  it('treats a malformed origin as denied', () => {
+    expect(isOriginAllowed('not a url', 'h', [])).toBe(false);
+  });
+
+  it('denies the opaque null origin', () => {
+    expect(isOriginAllowed('null', 'localhost:80', [])).toBe(false);
   });
 
   it('treats localhost origin vs 127.0.0.1 host as same-origin (dev proxy)', () => {
@@ -154,6 +158,28 @@ describe('createOriginHook (onRequest hook)', () => {
       headers: { host: 'localhost:80' },
     });
     expect(res.statusCode).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('rejects an unparseable Origin with 403 and no CORS headers', async () => {
+    for (const origin of ['null', 'not a url', '://missing-scheme']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { origin, host: 'localhost:80' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    }
+  });
+
+  it('rejects an unparseable Origin on a preflight too', async () => {
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/probe',
+      headers: { origin: 'null', host: 'localhost:80' },
+    });
+    expect(res.statusCode).toBe(403);
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
 

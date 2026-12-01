@@ -19,10 +19,12 @@ import {
 interface PendingHttp {
   resolve(res: HostHttpResponse): void;
   reject(err: Error): void;
-  timeout: ReturnType<typeof setTimeout>;
+  timeout: ReturnType<typeof setTimeout> | undefined;
   signal?: AbortSignal;
   onCancel?: () => void;
 }
+
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 export class StdioHostSession implements HostSession {
   private nextId = 0;
@@ -78,13 +80,14 @@ export class StdioHostSession implements HostSession {
         : () => {
             settle('cancelled', 'host request cancelled');
           };
-      const timeout = setTimeout(
-        () => {
-          settle('timeout', 'host request timed out');
-        },
-        req.timeoutMs ?? HOST_HTTP_TIMEOUT_MS,
-      );
-      timeout.unref?.();
+      const timeoutMs = req.timeoutMs ?? HOST_HTTP_TIMEOUT_MS;
+      const timeout =
+        timeoutMs > MAX_TIMER_DELAY_MS
+          ? undefined
+          : setTimeout(() => {
+              settle('timeout', 'host request timed out');
+            }, timeoutMs);
+      timeout?.unref?.();
       this.pendingHttp.set(id, { resolve, reject, timeout, signal: req.signal, onCancel });
       req.signal?.addEventListener('abort', onCancel!, { once: true });
       this.rpc.write({

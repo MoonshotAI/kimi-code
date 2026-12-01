@@ -281,13 +281,22 @@ describe('TasksPanelComponent — agent activity', () => {
     subagentType: 'explore',
   });
 
-  it('says so explicitly when the activity record is gone', () => {
+  it('says the activity is not live when a running agent has no record', () => {
     const out = render({
       tasks: [agentTask],
       selectedTaskId: 'agent-aaaaaaaa',
       activity: undefined,
     });
     expect(out).toContain('Activity');
+    expect(out).toContain('no live activity for this task in this session');
+  });
+
+  it('blames the session restart only for a task that was lost', () => {
+    const out = render({
+      tasks: [{ ...agentTask, status: 'lost' } as BackgroundTaskInfo],
+      selectedTaskId: 'agent-aaaaaaaa',
+      activity: undefined,
+    });
     expect(out).toContain('activity unavailable (session restarted)');
   });
 
@@ -319,7 +328,19 @@ describe('TasksPanelComponent — agent activity', () => {
       output: 'engine output',
     });
     expect(out).toContain('engine output');
-    expect(out).toContain('activity unavailable (session restarted)');
+    expect(out).toContain('no live activity for this task in this session');
+  });
+
+  it('never attributes another task’s streams to the task it shows', () => {
+    const out = render({
+      tasks: [task({ taskId: 'bash-bbbbbbbb' })],
+      selectedTaskId: 'agent-aaaaaaaa',
+      activity: record({ status: 'running' }),
+      output: 'other task output',
+    });
+    expect(out).toContain('bash-bbbbbbbb');
+    expect(out).not.toContain('other task output');
+    expect(out).not.toContain('Activity');
   });
 
   it('gives a process task no activity section', () => {
@@ -514,6 +535,45 @@ describe('TasksBrowserController — data sources', () => {
     };
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(browser.output).toBe('engine output');
+    controller.close();
+  });
+
+  it('re-selects when the selected task leaves the list', async () => {
+    const store = new SubagentActivityStore();
+    const list = [task({ taskId: 'bash-first' }), task({ taskId: 'bash-second' })];
+    const { host, state } = makeControllerHost(list, store);
+    const controller = new TasksBrowserController(host as never);
+    await controller.show();
+    const browser = state.tasksBrowser as { selectedTaskId?: string; output?: string };
+    expect(browser.selectedTaskId).toBe('bash-first');
+
+    list.splice(0, 1);
+    await (controller as unknown as { refresh(): Promise<void> }).refresh();
+    expect(browser.selectedTaskId).toBe('bash-second');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(browser.output).toBe('engine output');
+    controller.close();
+  });
+
+  it('re-selects inside the new tab when the tab changes', async () => {
+    const store = new SubagentActivityStore();
+    const list = [
+      task({ taskId: 'bash-running', status: 'running' }),
+      task({ taskId: 'bash-done', status: 'completed' }),
+    ];
+    const { host, state } = makeControllerHost(list, store);
+    const controller = new TasksBrowserController(host as never);
+    await controller.show();
+    const browser = state.tasksBrowser as {
+      selectedTaskId?: string;
+      tab: string;
+      component: { props: { onTabChange: (tab: string) => void } };
+    };
+    expect(browser.selectedTaskId).toBe('bash-running');
+
+    browser.component.props.onTabChange('finished');
+    expect(browser.tab).toBe('finished');
+    expect(browser.selectedTaskId).toBe('bash-done');
     controller.close();
   });
 });

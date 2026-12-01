@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test --timeout 10000"
+    "test": "bun test --timeout 1000"
   },
   "devDependencies": {
     "@moonshot-ai/kap-server": "workspace:^",

@@ -159,13 +159,28 @@ test('size stays correct with and without TTL keys in play', () => {
   s.close();
 });
 
-test('active expiration drains a simultaneous-expiry storm within seconds', async () => {
+function drainActiveExpire(s: Store, maxTicks: number): void {
+  const store = s as unknown as { activeExpire(): void };
+  for (let i = 0; i < maxTicks && s.map.size > 0; i++) {
+    store.activeExpire();
+  }
+}
+
+test('active expiration drains a simultaneous-expiry storm within seconds', () => {
   // default-class settings: 100/count quota per tick + a small time budget for bursts
-  const s = new Store({ activeExpireIntervalMs: 100, activeExpireMaxPerTick: 100 });
+  const s = new Store({ activeExpireIntervalMs: 0, activeExpireMaxPerTick: 100 });
   const N = 3000;
-  for (let i = 0; i < N; i++) s.set(`t${i}`, B('v'), Date.now() + 30);
+  // The whole burst is due at once (the TTLs are already past), so every tick
+  // below faces the same simultaneous-expiry storm the 100 ms interval timer
+  // would have faced 30 ms later.
+  const due = Date.now() - 1;
+  for (let i = 0; i < N; i++) s.set(`t${i}`, B('v'), due);
   expect(s.map.size).toBe(N);
-  await sleep(1200);
+  // Twelve ticks is the 1.2 s of timer time this used to sleep through; they
+  // are driven directly so the test does not spend 1.2 s of wall clock. Each
+  // tick still measures its own time budget against the real clock, so the
+  // per-tick budget bounds the work exactly as it does in production.
+  drainActiveExpire(s, 12);
   // the old fixed ~1000/s rate would have left ~1500+ dead entries behind
   expect(s.map.size).toBe(0);
   s.close();

@@ -47,7 +47,10 @@ import { basename, join, relative, sep } from 'node:path';
 
 import { limitSelfToCpus, resolveTestCpuLimit } from './lib/cpu-limit.mjs';
 import { killProcessTree } from './lib/kill-process-tree.mjs';
+import { pooledFallbackVerdict } from './lib/pooled-fallback.mjs';
+import { TEST_FILE_PATTERN } from './lib/suite-files.mjs';
 import { acquireTestSuiteLock } from './lib/test-suite-lock.mjs';
+import { TEST_TIMEOUT_EXIT_CODE, detectTestTimeout } from './lib/test-timeout-guard.mjs';
 
 const args = process.argv.slice(2);
 const ROOT = join(import.meta.dirname, '..');
@@ -104,7 +107,7 @@ const includeHeavy = process.env['KIMI_TEST_HEAVY'] === '1' || args.includes('--
 const roots = args
   .filter((arg) => arg.startsWith('--root='))
   .map((arg) => arg.slice('--root='.length));
-const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? 10_000);
+const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? 1_000);
 const FILE_TIMEOUT_MS = Number(flag('file-timeout') ?? 300_000);
 const reportSlowest = Number(flag('report-slowest') ?? 0);
 const timingsPath = flag('timings');
@@ -126,8 +129,6 @@ const needsPerFile =
 const NATIVE_BOOLEAN_FLAGS = new Set(['--bail', '--randomize', '--watch', '--coverage']);
 const LEGACY_BOOLEAN_FLAGS = new Set(['--bail', '--randomize', '--coverage']);
 const NATIVE_VALUED_FLAGS = ['--test-name-pattern=', '--coverage-reporter=', '--coverage-dir='];
-
-const TEST_FILE_PATTERN = /\.(test|spec)\.tsx?$/;
 
 const files = [];
 function walk(dir) {
@@ -230,23 +231,29 @@ function runFile(file) {
       killProcessTree(child.pid);
       finish(124, true);
     }, FILE_TIMEOUT_MS);
-    child.stdout.on('data', (chunk) => (output += chunk));
-    child.stderr.on('data', (chunk) => (output += chunk));
+    child.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (!settled && detectTestTimeout(output)) {
+        process.stderr.write(
+          `\nTEST TIMEOUT ${rel} — a test exceeded the ${String(TEST_TIMEOUT_MS)}ms per-test budget; aborting the run\n`,
+        );
+        killProcessTree(child.pid);
+        finish(TEST_TIMEOUT_EXIT_CODE, false);
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      output += chunk;
+      if (!settled && detectTestTimeout(output)) {
+        process.stderr.write(
+          `\nTEST TIMEOUT ${rel} — a test exceeded the ${String(TEST_TIMEOUT_MS)}ms per-test budget; aborting the run\n`,
+        );
+        killProcessTree(child.pid);
+        finish(TEST_TIMEOUT_EXIT_CODE, false);
+      }
+    });
     child.on('close', (code) => finish(code ?? 1, false));
     child.on('error', () => finish(1, false));
   });
-}
-
-function filesFromFailureOutput(output) {
-  const found = new Set();
-  for (const match of output.matchAll(/([^\s()[\]"'`]+\.(?:test|spec)\.tsx?):\d+:\d+/g)) {
-    const raw = match[1];
-    const absolute = /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('/') ? raw : join(PKG_DIR, raw);
-    const rel = relative(PKG_DIR, absolute).split(sep).join('/');
-    if (rel.startsWith('..') || !existsSync(join(PKG_DIR, rel))) continue;
-    found.add(rel);
-  }
-  return found;
 }
 
 if (!needsPerFile) {
@@ -286,20 +293,48 @@ if (!needsPerFile) {
       stream.on('data', (chunk) => {
         captured += chunk.toString();
         target.write(chunk);
+        if (!aborted && detectTestTimeout(captured)) {
+          aborted = true;
+          process.stderr.write(
+            `\nTEST TIMEOUT — a test exceeded the ${String(TEST_TIMEOUT_MS)}ms per-test budget; aborting the run\n`,
+          );
+          killProcessTree(child.pid);
+          resolve(TEST_TIMEOUT_EXIT_CODE);
+        }
       });
     };
+    let aborted = false;
     relay(child.stdout, process.stdout);
     relay(child.stderr, process.stderr);
     child.on('close', (status) => resolve(status ?? 1));
     child.on('error', () => resolve(1));
   });
+  if (code === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
   if (code === 0) process.exit(0);
 
-  const failing = filesFromFailureOutput(captured);
+  const verdict = pooledFallbackVerdict({
+    output: captured,
+    pkgDir: PKG_DIR,
+    selectedRel: selected.map((file) => relPath(file)),
+  });
+  const failing = verdict.failing;
   if (failing.size === 0) {
     process.stderr.write(
       'the pooled run failed but no file could be attributed; re-run with --per-file for the isolated verdict\n',
     );
+    process.exit(code);
+  }
+  // Falling back is only allowed when the pooled failure is fully explained by
+  // the files that can be re-run alone: every attributed failing file has to be
+  // one of them, and the output must not carry an error line that belongs to no
+  // failing file. Otherwise "all failures were contention" would hide a real
+  // failure — a preload crash, an unhandled error outside any test file, or a
+  // file this run did not select.
+  if (!verdict.ok) {
+    process.stderr.write(
+      `the pooled run failed with output that is not fully attributable (${String(verdict.candidates.length)} of ${String(failing.size)} failing file(s) can be re-run alone, ${String(verdict.unattributed.length)} unattributed error line(s)); keeping the pooled exit code ${String(code)}\n`,
+    );
+    for (const line of verdict.unattributed.slice(0, 10)) process.stderr.write(`  ${line}\n`);
     process.exit(code);
   }
   const candidates = selected.filter((file) => failing.has(relPath(file)));
@@ -310,6 +345,7 @@ if (!needsPerFile) {
   const failed = [];
   for (const file of candidates) {
     const isolated = await runFile(file);
+    if (isolated.code === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
     if (isolated.code === 0) {
       process.stdout.write(`FLAKY(contention) ${isolated.rel} — passes in isolation\n`);
       continue;
@@ -353,6 +389,7 @@ async function worker() {
     if (file === undefined) return;
     const result = await runFile(file);
     durations.push({ rel: result.rel, ms: result.ms });
+    if (result.code === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
     if (result.code === 0) {
       absorb(result);
       continue;

@@ -45,7 +45,7 @@ function writeInstance(serverId: string, fields: Partial<DiskInstance> & { pid: 
     host: fields.host ?? '127.0.0.1',
     port: fields.port ?? 58627,
     started_at: fields.started_at ?? 1000,
-    heartbeat_at: fields.heartbeat_at ?? 1000,
+    heartbeat_at: fields.heartbeat_at ?? Date.now(),
     ...(fields.host_version !== undefined ? { host_version: fields.host_version } : {}),
   };
   writeFileSync(join(instancesDir, `${serverId}.json`), JSON.stringify(disk));
@@ -222,6 +222,39 @@ describe('createInstanceRegistry — heartbeat', () => {
     expect(existsSync(join(instancesDir, `${reg.serverId}.json`))).toBe(false);
     await sleep(30);
     expect(existsSync(join(instancesDir, `${reg.serverId}.json`))).toBe(false);
+  });
+});
+
+describe('createInstanceRegistry — heartbeat expiry', () => {
+  it('drops a live pid whose heartbeat stopped, and keeps a fresh peer', async () => {
+    const registry = createInstanceRegistry({ instancesDir, heartbeatIntervalMs: 1000 });
+    writeInstance('reused-pid', { pid: process.pid, heartbeat_at: Date.now() - 60_000 });
+    writeInstance('fresh', { pid: process.pid, heartbeat_at: Date.now() });
+
+    const live = await registry.listLive();
+
+    expect(live.map((i) => i.serverId)).toEqual(['fresh']);
+    expect(existsSync(join(instancesDir, 'reused-pid.json'))).toBe(false);
+  });
+
+  it('sweeps an expired entry when another instance registers', async () => {
+    const registry = createInstanceRegistry({ instancesDir, heartbeatIntervalMs: 1000 });
+    writeInstance('expired', { pid: process.pid, heartbeat_at: Date.now() - 60_000 });
+
+    const reg = await registry.register(baseInfo);
+
+    expect(existsSync(join(instancesDir, 'expired.json'))).toBe(false);
+    expect(existsSync(join(instancesDir, `${reg.serverId}.json`))).toBe(true);
+    await reg.release();
+  });
+
+  it('keeps an entry whose heartbeat is only slightly late', async () => {
+    const registry = createInstanceRegistry({ instancesDir, heartbeatIntervalMs: 1000 });
+    writeInstance('late', { pid: process.pid, heartbeat_at: Date.now() - 2000 });
+
+    const live = await registry.listLive();
+
+    expect(live.map((i) => i.serverId)).toEqual(['late']);
   });
 });
 

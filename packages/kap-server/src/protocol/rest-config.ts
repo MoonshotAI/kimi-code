@@ -90,6 +90,7 @@ export const patchConfigRequestSchema = z
     github: z.unknown().optional(),
     github_proxy: z.unknown().optional(),
     swarm: z.unknown().optional(),
+    superagent: z.unknown().optional(),
     cron: z.unknown().optional(),
     token_counting: z.unknown().optional(),
     operation_log: z.unknown().optional(),

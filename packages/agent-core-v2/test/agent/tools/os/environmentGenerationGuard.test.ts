@@ -463,3 +463,65 @@ describe('Bash environment generation guard', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Read symlink guard', () => {
+  function readTool(service: IAgentEnvironmentService): ReadTool {
+    return new ReadTool(
+      service,
+      IProjectContext('/workspace'),
+      skillCatalog,
+      {
+        _serviceBrand: undefined,
+        getMediaReadContext: () => undefined,
+      },
+      stubToolResultTruncationService(),
+      stubConfigService(),
+      profile,
+      toolPolicy,
+      toolRegistry,
+    );
+  }
+
+  function linkedFs(resolved: string): IHostFileSystem {
+    const bytes = Buffer.from('secret', 'utf8');
+    return createFakeHostFs({
+      stat: async () => ({ isFile: true, isDirectory: false, size: bytes.length }),
+      readBytes: async (_path, n) => (n === undefined ? bytes : bytes.subarray(0, n)),
+      readLines: () => linesOf('secret'),
+      realpath: async (path) => (path === '/workspace/notes.txt' ? resolved : path),
+    });
+  }
+
+  it('refuses a workspace path that symlinks to a sensitive file outside the workspace', async () => {
+    const harness = readyHarness(linkedFs('/outside/id_rsa'));
+
+    const result = await finish(
+      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(outputText(result)).toContain('sensitive-file pattern');
+  });
+
+  it('refuses a workspace path that symlinks outside the workspace', async () => {
+    const harness = readyHarness(linkedFs('/outside/notes.txt'));
+
+    const result = await finish(
+      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(outputText(result)).toContain('symbolic link');
+  });
+
+  it('still reads a workspace path that resolves to itself', async () => {
+    const harness = readyHarness(linkedFs('/workspace/notes.txt'));
+
+    const result = await finish(
+      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(outputText(result)).toContain('secret');
+  });
+});

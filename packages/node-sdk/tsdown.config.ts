@@ -34,7 +34,6 @@ export default defineConfig({
     '@moonshot-ai/core': fileURLToPath(new URL('../kosong/src/index.ts', import.meta.url)),
   },
   deps: {
-    alwaysBundle: [/^@moonshot-ai\//],
     neverBundle: [],
   },
 });

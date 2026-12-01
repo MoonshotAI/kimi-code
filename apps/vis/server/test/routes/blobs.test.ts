@@ -131,4 +131,34 @@ describe('blobs route', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: 'BAD_REQUEST' });
   });
+
+  it('refuses a blob over the size cap without reading it', async () => {
+    const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const blobDir = join(sessionDir, 'agents', 'main', 'blobs');
+    await mkdir(blobDir, { recursive: true });
+    const hash = '9'.repeat(64);
+    await writeFile(join(blobDir, hash), Buffer.alloc(4096, 0x41));
+
+    const res = await blobsRoute(home, 1024).request(
+      `/session_fixture/blobs/${hash}?agent=main&mime=image/png`,
+    );
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ code: 'PAYLOAD_TOO_LARGE' });
+  });
+
+  it('still serves a blob at or under the cap', async () => {
+    const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const blobDir = join(sessionDir, 'agents', 'main', 'blobs');
+    await mkdir(blobDir, { recursive: true });
+    const hash = '8'.repeat(64);
+    await writeFile(join(blobDir, hash), Buffer.alloc(1024, 0x41));
+
+    const res = await blobsRoute(home, 1024).request(
+      `/session_fixture/blobs/${hash}?agent=main&mime=image/png`,
+    );
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBe(1024);
+  });
 });

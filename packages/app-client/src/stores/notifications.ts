@@ -1,7 +1,7 @@
 
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { safeGetString, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { logWarn, safeGetString, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { track } from '../contracts';
 import { t } from '../client/deps';
 import {
@@ -69,10 +69,14 @@ export const useNotificationsStore = defineStore('kimi.notifications', () => {
     const perm = Notification.permission;
     if (perm === 'denied') return;
     if (perm === 'default') {
-      void Notification.requestPermission().then((p) => {
-        notifyPermission.value = p;
-        if (p === 'granted') fire(ctx, copy, tag);
-      });
+      void Notification.requestPermission()
+        .then((p) => {
+          notifyPermission.value = p;
+          if (p === 'granted') fire(ctx, copy, tag);
+        })
+        .catch((err: unknown) => {
+          logWarn('[kimi-code] requesting the notification permission failed', err);
+        });
       return;
     }
     fire(ctx, copy, tag);

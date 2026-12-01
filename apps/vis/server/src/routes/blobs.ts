@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Hono } from 'hono';
@@ -37,6 +37,11 @@ function isUnsafeDocumentMime(lower: string): boolean {
   return UNSAFE_DOCUMENT_MIMES.has(lower) || lower.endsWith('+xml');
 }
 
+/** Largest blob served in one response. The route reads the whole file into
+ *  memory to build the response, so an uncapped blob is an unbounded read for
+ *  anything that can reach the vis server. */
+const MAX_BLOB_BYTES = 64 * 1024 * 1024;
+
 function sanitizeMime(raw: string): { mimeType: string; attachment: boolean } {
   const lower = raw.toLowerCase().trim();
   if (isUnsafeDocumentMime(lower))
@@ -47,7 +52,7 @@ function sanitizeMime(raw: string): { mimeType: string; attachment: boolean } {
   return { mimeType: 'application/octet-stream', attachment: false };
 }
 
-export function blobsRoute(home: string = KIMI_CODE_HOME): Hono {
+export function blobsRoute(home: string = KIMI_CODE_HOME, maxBlobBytes = MAX_BLOB_BYTES): Hono {
   const r = new Hono();
   r.get('/:id/blobs/:hash', async (c) => {
     const id = c.req.param('id');
@@ -68,6 +73,21 @@ export function blobsRoute(home: string = KIMI_CODE_HOME): Hono {
       return c.json({ error: `agent "${agentId}" not found`, code: 'NOT_FOUND' }, 404);
     }
     const blobPath = join(agent.homedir, 'blobs', hash);
+    // Size-check before reading: an oversized blob is refused without ever
+    // being pulled into memory.
+    let size: number;
+    try {
+      const stats = await stat(blobPath);
+      if (!stats.isFile()) {
+        return c.json({ error: 'blob not found', code: 'NOT_FOUND' }, 404);
+      }
+      size = stats.size;
+    } catch {
+      return c.json({ error: 'blob not found', code: 'NOT_FOUND' }, 404);
+    }
+    if (size > maxBlobBytes) {
+      return c.json({ error: 'blob is too large', code: 'PAYLOAD_TOO_LARGE' }, 413);
+    }
     let content: Buffer;
     try {
       content = await readFile(blobPath);

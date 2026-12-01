@@ -55,6 +55,8 @@ interface ActivePromptState extends ActivePrompt {
 
 const EMPTY_HANDLE_MESSAGE = { role: 'user', content: [] } as unknown as ContextMessage;
 
+const MAX_RETAINED_WAITERS = 512;
+
 export class AgentPromptProjection {
   private readonly waiters = new Map<string, PromptWaiter>();
   private readonly steered = new Map<string, PromptProjection>();
@@ -373,6 +375,10 @@ export class AgentPromptProjection {
     return this.entriesByTurn.get(turnId);
   }
 
+  releaseTurn(turnId: number): void {
+    this.entriesByTurn.delete(turnId);
+  }
+
   gateRejected(turnId: number, state: 'blocked' | 'failed'): void {
     const pending = this.pendingTurns.get(turnId);
     this.pendingTurns.delete(turnId);
@@ -404,6 +410,20 @@ export class AgentPromptProjection {
     if (this.active === prompt) this.active = undefined;
   }
 
+  failUnsettled(): void {
+    for (const waiter of this.waiters.values()) {
+      if (waiter.settled === true) continue;
+      waiter.settled = true;
+      waiter.launched.resolve(undefined);
+      waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'failed' });
+      waiter.failedEntry = waiter.entry;
+      this.publishCompleted(waiter.id, 'failed');
+      this.terminalStates.set(waiter.id, 'failed');
+    }
+    this.pendingTurns.clear();
+    this.entriesByTurn.clear();
+  }
+
   close(): void {
     for (const waiter of this.waiters.values()) {
       if (waiter.settled === true) continue;
@@ -413,6 +433,7 @@ export class AgentPromptProjection {
       this.terminalStates.set(waiter.id, 'cancelled');
     }
     this.pendingTurns.clear();
+    this.entriesByTurn.clear();
     this.steered.clear();
     this.active = undefined;
   }
@@ -428,7 +449,25 @@ export class AgentPromptProjection {
       completion: createControlledPromise<PromptCompletion>(),
     };
     this.waiters.set(id, waiter);
+    this.pruneWaiters();
     return waiter;
+  }
+
+  private pruneWaiters(): void {
+    if (this.waiters.size <= MAX_RETAINED_WAITERS) return;
+    const pinned = new Set<PromptWaiter>();
+    for (const pending of this.pendingTurns.values()) {
+      if (pending.waiter !== undefined) pinned.add(pending.waiter);
+    }
+    for (const [id, waiter] of this.waiters) {
+      if (this.waiters.size <= MAX_RETAINED_WAITERS) break;
+      if (waiter.settled !== true || pinned.has(waiter)) continue;
+      if (this.active?.id === id || this.active?.steeredPromptIds.has(id) === true) continue;
+      if (this.materializedTurnIds.has(id)) continue;
+      this.waiters.delete(id);
+      this.terminalStates.delete(id);
+      this.steered.delete(id);
+    }
   }
 
   private settleCompletion(waiter: PromptWaiter, result: TurnResult): void {

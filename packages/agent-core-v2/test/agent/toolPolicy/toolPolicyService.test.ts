@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
+import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 
 import { createTestAgent, type TestAgentContext } from '../../harness';
 
@@ -65,5 +66,33 @@ describe('AgentToolPolicyService', () => {
     expect(policy.isToolActive('Bash')).toBe(true);
     expect(policy.isToolDenied('Bash')).toBe(false);
     expect(toolsSectionReads()).toBe(0);
+  });
+
+  it('restricts the session to an allowlist and restores it when cleared', async () => {
+    const policy = ctx.get(IAgentToolPolicyService);
+    const sessionPolicy = ctx.get(ISessionToolPolicy);
+    const before = policy.getPolicyFingerprint();
+
+    await sessionPolicy.setAllowedTools(['AskUserQuestion', 'mcp__example__*']);
+
+    expect(policy.isToolActive('AskUserQuestion')).toBe(true);
+    expect(policy.isToolActive('Bash')).toBe(false);
+    expect(policy.isToolActiveForDisclosure('Bash')).toBe(false);
+    expect(policy.isToolActiveForProfile({}, 'Bash')).toBe(false);
+    expect(policy.isToolActive('mcp__example__search', 'mcp')).toBe(true);
+    expect(policy.isToolDenied('Bash')).toBe(true);
+    expect(policy.getPolicyFingerprint()).not.toBe(before);
+
+    await sessionPolicy.setAllowedTools([]);
+
+    expect(policy.isToolActive('Bash')).toBe(true);
+    expect(policy.isToolActiveForDisclosure('Bash')).toBe(true);
+    expect(policy.isToolDenied('Bash')).toBe(false);
+    expect(policy.getPolicyFingerprint()).toBe(before);
+  });
+
+  it('refuses to set a session allowlist while no profile is bound', async () => {
+    const policy = ctx.get(IAgentToolPolicyService);
+    await expect(policy.setSessionAllowedTools(['Bash'])).rejects.toThrow();
   });
 });

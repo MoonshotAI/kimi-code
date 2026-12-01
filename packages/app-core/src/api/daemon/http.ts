@@ -277,7 +277,7 @@ export class DaemonHttpClient {
         code: 0,
         msg: '',
       });
-      if (opts?.prefixBytes !== undefined && response.body !== null) {
+      if (limit !== undefined && response.body !== null) {
         const reader = response.body.getReader();
         const chunks: Uint8Array<ArrayBuffer>[] = [];
         let size = 0;
@@ -286,8 +286,8 @@ export class DaemonHttpClient {
             const { done, value } = await reader.read();
             if (done) break;
             size += value.byteLength;
-            if (size > opts.prefixBytes) {
-              throw new FileTooLargeError({ size, limit: opts.prefixBytes });
+            if (size > limit) {
+              throw new FileTooLargeError({ size, limit });
             }
             chunks.push(new Uint8Array(value));
           }

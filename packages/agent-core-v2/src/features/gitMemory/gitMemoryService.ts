@@ -5,6 +5,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -317,15 +318,7 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
   }
 
   private lastUserText(): string {
-    const history = this.contextMemory.get();
-    for (let index = history.length - 1; index >= 0; index--) {
-      const message = history[index];
-      if (message?.role !== 'user') continue;
-      for (const part of message.content ?? []) {
-        if ('text' in part && part.text) return part.text;
-      }
-    }
-    return '';
+    return latestUserPromptText(this.contextMemory.get());
   }
 }
 

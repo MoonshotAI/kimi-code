@@ -14,6 +14,7 @@ import {
   type HookRegistry,
 } from '#/hook/registry';
 import { isPromiseLike } from '#/hook/result';
+import { log } from '#/utils/log';
 
 export type ToolExecutorHookMap<TContext = unknown, TPrepared = unknown> = Required<
   ToolExecutorHook<TContext, TPrepared>
@@ -93,7 +94,16 @@ function chains<TContext, TPrepared>(): HookChains<ToolExecutorHookMap<TContext,
       for (const item of items) {
         try {
           control.invokeSync(item, [event]);
-        } catch {
+        } catch (error) {
+          log.warn(
+            {
+              point: item.point,
+              hookId: item.id,
+              reason: error instanceof Error ? error.message : String(error),
+            },
+            'tool executor observe hook failed',
+          );
+          control.fail(item, error);
           continue;
         }
       }

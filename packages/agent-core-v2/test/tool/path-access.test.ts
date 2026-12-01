@@ -8,6 +8,7 @@ import {
   resolvePathAccess,
   resolvePathAccessPath,
 } from '#/tool/path-access';
+import { matchesPathRuleSubject } from '#/tool/rule-match';
 
 describe('isSensitiveFile', () => {
   it('flags base .env files in any directory', () => {
@@ -285,5 +286,41 @@ describe('resolvePathAccess shell path bridge on win32', () => {
       },
     );
     expect(result).toEqual({ path: 'C:/Temp/notes.txt', outsideWorkspace: true });
+  });
+});
+
+describe('permission path rule case sensitivity', () => {
+  it('matches posix subjects case-sensitively by default', () => {
+    expect(
+      matchesPathRuleSubject('/repo/secrets.env', '/repo/Secrets.env', {
+        cwd: '/repo',
+        pathClass: 'posix',
+      }),
+    ).toBe(false);
+    expect(
+      matchesPathRuleSubject('/repo/Secrets.env', '/repo/Secrets.env', {
+        cwd: '/repo',
+        pathClass: 'posix',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps win32 subjects case-insensitive by default', () => {
+    expect(
+      matchesPathRuleSubject('C:/repo/secrets.env', 'C:/repo/Secrets.env', {
+        cwd: 'C:/repo',
+        pathClass: 'win32',
+      }),
+    ).toBe(true);
+  });
+
+  it('honors an explicit caseInsensitivePaths override on posix', () => {
+    expect(
+      matchesPathRuleSubject('/repo/secrets.env', '/repo/Secrets.env', {
+        cwd: '/repo',
+        pathClass: 'posix',
+        caseInsensitivePaths: true,
+      }),
+    ).toBe(true);
   });
 });

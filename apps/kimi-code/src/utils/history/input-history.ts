@@ -20,6 +20,10 @@ import { z } from 'zod';
 
 import { appendJsonlLine, readJsonlFile } from '#/utils/persistence';
 
+const MAX_HISTORY_ENTRIES = 1000;
+const MAX_HISTORY_BYTES = 1024 * 1024;
+const HISTORY_LIMITS = { maxEntries: MAX_HISTORY_ENTRIES, maxBytes: MAX_HISTORY_BYTES };
+
 export interface InputHistorySkillOccurrence {
   readonly commandName: string;
   readonly start: number;
@@ -75,7 +79,7 @@ export function inputHistoryEntryEquals(
 }
 
 export async function loadInputHistory(file: string): Promise<InputHistoryEntry[]> {
-  return readJsonlFile(file, InputHistoryEntrySchema);
+  return readJsonlFile(file, InputHistoryEntrySchema, HISTORY_LIMITS);
 }
 
 export async function appendInputHistory(
@@ -87,6 +91,6 @@ export async function appendInputHistory(
   if (content.length === 0) return false;
   const normalized = { ...entry, content };
   if (inputHistoryEntryEquals(normalized, lastEntry)) return false;
-  await appendJsonlLine(file, InputHistoryEntrySchema, normalized);
+  await appendJsonlLine(file, InputHistoryEntrySchema, normalized, HISTORY_LIMITS);
   return true;
 }

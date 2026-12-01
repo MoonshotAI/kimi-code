@@ -29,6 +29,7 @@ import {
   acquireRemoteControlStartGate,
   REMOTE_CONTROL_LOGOUT_GATE_ORIGIN,
   waitForLockRelease,
+  type RemoteControlTimings,
 } from './remoteControl';
 
 interface RouteHost {
@@ -68,6 +69,7 @@ export function registerOAuthRoutes(
   remoteControl: RemoteControlManager,
   remoteControlDevices: Pick<RemoteControlDeviceClient, 'clear' | 'deactivateDevice'>,
   homeDir: string,
+  timings: RemoteControlTimings = {},
 ): void {
   const loginStartRoute = defineRoute(
     {
@@ -170,7 +172,7 @@ export function registerOAuthRoutes(
             reply.send(okEnvelope(result, req.id));
             void (async () => {
               await new Promise((resolve) => {
-                setTimeout(resolve, LOGOUT_TUNNEL_TEARDOWN_DELAY_MS);
+                setTimeout(resolve, timings.logoutTeardownDelayMs ?? LOGOUT_TUNNEL_TEARDOWN_DELAY_MS);
               });
               for (let attempt = 0; ; attempt += 1) {
                 try {
@@ -189,7 +191,10 @@ export function registerOAuthRoutes(
                     'remote-control teardown after logout failed; retrying',
                   );
                   await new Promise((resolve) => {
-                    setTimeout(resolve, 1000 * (attempt + 1));
+                    setTimeout(
+                      resolve,
+                      (timings.logoutTeardownRetryBaseMs ?? 1000) * (attempt + 1),
+                    );
                   });
                 }
               }
@@ -204,10 +209,14 @@ export function registerOAuthRoutes(
               if (holder.localOrigin !== REMOTE_CONTROL_LOGOUT_GATE_ORIGIN) {
                 await remoteControlDevices.deactivateDevice(holder.deviceId);
               }
-              await waitForLockRelease(homeDir);
+              await waitForLockRelease(homeDir, timings);
             }
           }
-          const gate = await acquireRemoteControlStartGate(homeDir, remoteControlDevices);
+          const gate = await acquireRemoteControlStartGate(
+            homeDir,
+            remoteControlDevices,
+            timings,
+          );
           const releaseGate = async (): Promise<void> => {
             for (let attempt = 0; ; attempt += 1) {
               try {

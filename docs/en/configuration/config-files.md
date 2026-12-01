@@ -656,6 +656,116 @@ Both fields can be overridden by `KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS` a
 | --- | --- | --- | --- |
 | `micro_compaction` | `boolean` | `false` | After a prompt-cache miss, replace old oversized tool results in the outgoing request with a marker so the rebuilt prefix stays small |
 | `operation_log` | `boolean` | `false` | Record foreground tool operations in local Git repositories and enable `/operation` plus repository restoration from `/undo`; see [Operation Log](../reference/slash-commands.md#operation-log-experimental) |
+| `superagent` | `boolean` | `false` | Run the experimental [SuperAgent mode](../guides/superagent.md) inside `kimi web`; the runtime, its routes, and the `/superagent` command exist only when the flag is on at server startup |
+
+## `superagent`
+
+`superagent` configures the experimental [SuperAgent mode](../guides/superagent.md). The section is read when the runtime starts; changing it requires restarting the server. It takes effect only when `[experimental] superagent = true` (or `KIMI_CODE_EXPERIMENTAL_SUPERAGENT=1`) is also set.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `workspace_id` | `string` | — | Workspace the runtime attaches to. When unset, the project containing the server's working directory is used, materialized from that directory when no record exists yet; starting does not fall back to another registered project |
+| `accept_mode` | `string` | `observe` | `off` admits no inferred candidates, but explicit requests (an allowlisted sender addressing the agent, an explicitly configured admission cell, or an allowlisted sender continuing a participating thread) still pass; `observe` records would-accept candidates without creating tickets; `auto` lets an inferred candidate become a ticket when a rule matches |
+| `max_workers` | `integer` | `3` | Maximum worker sessions running at once; a human message may take one extra slot |
+| `poll_interval_ms` | `integer` | `30000` | Source poll cadence, at least `50` |
+| `drain_interval_ms` | `integer` | `1000` | Effect-drain cadence, at least `20` |
+| `source_stale_ms` | `integer` | `poll_interval_ms` × 3 | A source that has not polled within this window is reported unhealthy; at least `1` |
+| `worker_inactive_ms` | `integer` | `900000` | A running worker that produces nothing for this long gets a pending question (`15` minutes); at least `1` |
+| `attention_ttl_ms` | `integer` | `86400000` | How long a pending question stays answerable before it expires (`24` hours); at least `1` |
+| `inbox_dir` | `string` | the state directory | Directory the local inbox source reads JSON trigger files from |
+| `allowed` | `string[]` | `[]` | Actor ids allowed to request work on every source. An empty list removes the allowlist, but an explicitly configured admission cell, and — unless `accept_mode` is `off` — a listed bot or a non-direct follow-up in a participating thread can still originate work |
+| `rules` | `table[]` | the built-in `copy` and `bug-report` rules | Proactive rules the model assessment judges; see [`superagent.rules`](#superagent-rules) |
+
+The state directory is `<KIMI_CODE_HOME>/superagent/<workspace-id>/`.
+
+### `superagent.rules`
+
+`[[superagent.rules]]` adds a proactive rule. The assessment receives every enabled rule with the candidate, judges each one exactly once, and reports which rules matched. In `auto` mode a matched rule — together with settled direction and intent evidence — turns an inferred candidate into a ticket.
+
+Without `rules` the two built-in rules apply: `copy` (explicit requests to correct a typo, wording, punctuation or an existing translation) and `bug-report` (a reproducible failure in this repository: reproduce it, find the cause, and prepare a fix or a precise diagnosis). Configuring `[[superagent.rules]]` **replaces** the built-in list; `rules = []` leaves no rules at all, so nothing can match and `auto` does not accept inferred candidates on its own. The default `accept_mode` is `observe`, so the built-in rules only produce would-accept records.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | — | Rule id: a lowercase slug of `a-z`, `0-9`, `-` and `_`, at most 64 characters; ids must be unique |
+| `name` | `string` | — | Display name, at most 80 characters |
+| `enabled` | `boolean` | `true` | Whether the assessment must judge this rule. A disabled rule is still stored and can be turned on later from the policy API or the TUI |
+| `instruction` | `string` | — | What the rule asks the assessment to look for, at most 2000 characters |
+
+```toml
+[superagent]
+accept_mode = "observe"
+
+[[superagent.rules]]
+id = "triage"
+name = "Triage new issues"
+instruction = "Label and route new issue reports without changing code"
+```
+
+Switch `accept_mode` to `auto` after checking the `would accept` list in `observe` mode. A `PATCH /policy` replaces the rules defined here until `POST /policy:reset` rebuilds the policy from the config file. See [SuperAgent mode](../guides/superagent.md#rules-and-the-observe-to-auto-flow).
+
+### `superagent.github`
+
+Adds the GitHub source. Leave the table out to run with the local inbox alone.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `repo` | `string` | — | Repository in `owner/name` form; the source exists only when this is set |
+| `token_env` | `string` | — | Name of the environment variable that holds the token. The token is read at poll time and never stored in a ticket, prompt, or log |
+| `base_url` | `string` | `https://api.github.com` | REST base URL for GitHub Enterprise Server |
+| `me` | `string` | — | The agent's own login, so its messages are filtered out |
+| `mention` | `string` | — | The handle that addresses the agent, for example `@kimi-agent` |
+| `bots` | `string[]` | — | Bot logins whose messages may become inferred candidates |
+| `allowed` | `string[]` | inherits `superagent.allowed` | GitHub logins allowed to request work on this source |
+| `comments` | `boolean` | `true` | Poll issue comments, and review comments and reviews on tracked pull requests |
+| `comments_on` | `string` | `thread` | Which comments to read: `mention`, `thread`, or `all` |
+| `issues` | `boolean` | `true` | Poll new issues |
+| `pull_requests` | `boolean` | `true` | Poll new pull requests, and track pull request threads for their state and head-commit check runs |
+| `per_page` | `integer` | `50` | Page size, at most `100` |
+| `backfill` | `boolean` | `false` | Read history from the beginning instead of from the first poll |
+| `timeout_ms` | `integer` | `30000` | HTTP timeout for each GitHub API request from this source, in milliseconds; must be positive |
+
+### `superagent.feishu`
+
+Adds the Feishu (Lark) event source. It is webhook-driven; the runtime does not poll Feishu. Leave the table out to run without it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `app_id` | `string` | — | Feishu app id; the source exists only when this is set |
+| `app_secret_env` | `string` | — | Name of the environment variable that holds the app secret |
+| `verification_token_env` | `string` | — | Name of the environment variable that holds the verification token; the webhook answers a challenge and accepts events only when the token matches |
+| `encrypt_key_env` | `string` | — | Name of the environment variable that holds the Encrypt Key, which enables request signing and payload decryption. Feishu signs every callback and, with an Encrypt Key set, sends the event body AES-256-CBC encrypted; the route decrypts it |
+| `mention` | `string` | — | Bot display name or id that marks a group message as addressed; when unset, any mention counts |
+| `allowed_chats` | `string[]` | — | Chat ids (`oc_...`) whose events may reach the gate; other chats are discarded |
+| `allowed_users` | `string[]` | inherits `superagent.allowed` | Sender open ids (`ou_...`) allowed to originate work; other senders are discarded |
+| `base_url` | `string` | `https://open.feishu.cn` | Open platform base URL, for example `https://open.larksuite.com` |
+| `timeout_ms` | `integer` | `30000` | HTTP timeout for the tenant-token and reply requests |
+| `timestamp_tolerance_ms` | `integer` | `300000` | Accepted skew between the `X-Lark-Request-Timestamp` signature header and the server clock, in milliseconds |
+
+Every field can also come from the environment: `KIMI_SUPERAGENT_FEISHU_APP_ID` and the matching `*_ENV` names. Secrets are never read from the config file: the app secret comes from the variable named by `app_secret_env` or from `FEISHU_APP_SECRET`, the webhook reads the verification token from `verification_token_env` or `FEISHU_VERIFICATION_TOKEN`, and the Encrypt Key from `encrypt_key_env` or `FEISHU_ENCRYPT_KEY`. They are injected into the source at runtime and never written to the state directory or a ticket.
+
+With an Encrypt Key configured the webhook also checks `X-Lark-Request-Timestamp`: a callback whose timestamp (seconds) is more than the tolerance window away from the server clock is rejected with `40001`. The window defaults to five minutes; `timestamp_tolerance_ms` sets it, and `FEISHU_TIMESTAMP_TOLERANCE_MS` overrides that value in milliseconds. Without an Encrypt Key the webhook verifies the static verification token only and logs a one-time warning the first time it accepts an event, so configure an Encrypt Key whenever the callback is reachable by anything you do not control.
+
+```toml
+[experimental]
+superagent = true
+
+[superagent]
+accept_mode = "observe"
+max_workers = 3
+allowed = ["alice"]
+
+[superagent.github]
+repo = "owner/name"
+token_env = "SUPERAGENT_GITHUB_TOKEN"
+mention = "@kimi-agent"
+
+[superagent.feishu]
+app_id = "cli_xxxxxxxxxxxx"
+app_secret_env = "FEISHU_APP_SECRET"
+verification_token_env = "FEISHU_VERIFICATION_TOKEN"
+mention = "@kimi-agent"
+allowed_users = ["ou_xxxxxxxxxxxxxxxx"]
+```
 
 ## `operationLog`
 

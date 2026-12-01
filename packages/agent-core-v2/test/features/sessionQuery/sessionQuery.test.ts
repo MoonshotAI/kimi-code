@@ -149,12 +149,20 @@ describe('traceLineage', () => {
 });
 
 describe('SessionQueryService', () => {
-  function makeService(sessions: SessionSummary[], liveIds: string[]): SessionQueryService {
+  function makeService(
+    sessions: SessionSummary[],
+    liveIds: string[],
+    options: {
+      readonly records?: (sessionId: string) => readonly unknown[];
+      readonly onListRecent?: () => void;
+    } = {},
+  ): SessionQueryService {
     const indexStub = {
       _serviceBrand: undefined,
       status: () => ({ state: 'ready' as const }),
       prepare: () => Promise.resolve({ state: 'ready' as const }),
       listRecent: ({ before }: { before?: string }) => {
+        options.onListRecent?.();
         const sorted = [...sessions].toSorted((a, b) => b.createdAt - a.createdAt);
         const start = before === undefined ? 0 : sorted.findIndex((s) => s.id === before) + 1;
         const items = sorted.slice(start, start + 2);
@@ -171,7 +179,11 @@ describe('SessionQueryService', () => {
     const logStub = {
       _serviceBrand: undefined,
       revision: () => 0,
-      read: () => (async function* () {})(),
+      read: (scope: string) =>
+        (async function* () {
+          const sessionId = scope.split('/')[2] ?? '';
+          for (const record of options.records?.(sessionId) ?? []) yield record;
+        })(),
     } as unknown as IAppendLogStore;
     return new SessionQueryService(indexStub, lifecycleStub, bootstrapStub, logStub, {
       size: () => 0,
@@ -228,5 +240,43 @@ describe('SessionQueryService', () => {
   it('rejects an unknown session id', async () => {
     const service = makeService([], []);
     await expect(service.getSession('ghost')).rejects.toThrowError(/not found/);
+  });
+
+  it('scans the session corpus once and keeps only the requested page window', async () => {
+    let listRecentCalls = 0;
+    const service = makeService(
+      [summary('a', { createdAt: 100 }), summary('b', { createdAt: 200 })],
+      ['a', 'b'],
+      {
+        onListRecent: () => {
+          listRecentCalls += 1;
+        },
+        records: (sessionId) => [
+          {
+            type: 'context.append_message',
+            time: sessionId === 'a' ? 10 : 20,
+            text: 'hello world',
+          },
+        ],
+      },
+    );
+
+    const page = await service.searchSessions({ query: 'hello', limit: 1 });
+
+    expect(page.items.map((hit) => hit.id)).toEqual(['b']);
+    expect(page.nextCursor?.offset).toBe(1);
+    expect(listRecentCalls).toBe(1);
+  });
+
+  it('rejects a query without searchable text before reading the session corpus', async () => {
+    let listRecentCalls = 0;
+    const service = makeService([summary('a', { createdAt: 100 })], ['a'], {
+      onListRecent: () => {
+        listRecentCalls += 1;
+      },
+    });
+
+    await expect(service.searchSessions({ query: '   ' })).rejects.toThrowError(/searchable text/);
+    expect(listRecentCalls).toBe(0);
   });
 });

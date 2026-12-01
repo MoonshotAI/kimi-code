@@ -27,7 +27,7 @@
     },
     "apps/desktop": {
       "name": "kimi-code-app",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@toon-format/toon": "4.1.1",
@@ -89,7 +89,7 @@
     },
     "apps/kimi-code": {
       "name": "@moonshot-ai/kimi-code",
-      "version": "2.8.0",
+      "version": "2.8.1",
       "bin": {
         "kimi": "dist/main.mjs",
       },
@@ -144,6 +144,7 @@
       "version": "0.1.1",
       "dependencies": {
         "@hono/node-server": "^1.13.7",
+        "@moonshot-ai/agent-core-v2": "workspace:^",
         "hono": "^4.7.7",
         "yauzl": "^3.3.0",
       },
@@ -261,7 +262,7 @@
     },
     "packages/agent-core-v2": {
       "name": "@moonshot-ai/agent-core-v2",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "dependencies": {
         "@antfu/utils": "^9.3.0",
         "@anthropic-ai/claude-agent-sdk": "^0.3.304",
@@ -486,7 +487,7 @@
     },
     "packages/core": {
       "name": "@moonshot-ai/core",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.95.2",
         "@aws/bedrock-token-generator": "^1.1.0",
@@ -596,6 +597,7 @@
       "version": "0.24.0",
       "dependencies": {
         "@antfu/utils": "^9.3.0",
+        "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "smol-toml": "catalog:",
         "yazl": "catalog:",

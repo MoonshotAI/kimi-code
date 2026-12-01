@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, describe, it } from "bun:test";
 
+import { CappedDebugLog } from "../src/debug-log.ts";
 import { setKittyProtocolActive } from "../src/keys.ts";
 import type { StdinBufferTimerHandle, StdinBufferTimers } from "../src/stdin-buffer.ts";
 import {
@@ -11,6 +15,37 @@ import {
 	ProcessTerminal,
 	resolveEscapeTimeoutMs,
 } from "../src/terminal.ts";
+
+describe("CappedDebugLog", () => {
+	it("appends through one handle and stops writing at the size cap", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-tui-debug-log-"));
+		const filePath = path.join(directory, "nested", "debug.log");
+		try {
+			const log = new CappedDebugLog(filePath, 16);
+			log.append("0123456789");
+			log.append("abcdefghij");
+			log.append("must not be written");
+
+			expect(fs.readFileSync(filePath, "utf8")).toBe("0123456789abcdefghij");
+		} finally {
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("never throws when the log cannot be opened", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-tui-debug-log-"));
+		const blocker = path.join(directory, "blocker");
+		fs.writeFileSync(blocker, "");
+		try {
+			// The parent is a regular file, so opening the log fails.
+			const log = new CappedDebugLog(path.join(blocker, "debug.log"), 16);
+			expect(() => log.append("data")).not.toThrow();
+			expect(() => log.append("more")).not.toThrow();
+		} finally {
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+});
 
 describe("resolveEscapeTimeoutMs", () => {
 	it("uses PI_TUI_ESC_TIMEOUT when configured", () => {

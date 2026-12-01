@@ -133,6 +133,27 @@ it('does not reserve a card for turns that had already settled when the session 
   expect(host.querySelector('.turn-files')?.hasAttribute('aria-busy')).toBe(false);
 });
 
+it('prunes live turn keys that belong to a previous session', async () => {
+  mount('running');
+  await nextTick();
+
+  const deletes: string[] = [];
+  const originalDelete = Set.prototype.delete;
+  Set.prototype.delete = function del(this: Set<unknown>, value: unknown): boolean {
+    if (typeof value === 'string' && value.startsWith('s1:')) deletes.push(value);
+    return originalDelete.call(this, value);
+  } as typeof Set.prototype.delete;
+  try {
+    session.value = 's2';
+    turns.value = conversation('completed');
+    await nextTick();
+  } finally {
+    Set.prototype.delete = originalDelete;
+  }
+
+  expect(deletes).toContain('s1:1');
+});
+
 it('does not reserve a card for a settled turn that reuses a live turn id from the previous session', async () => {
   mount('running');
   await nextTick();

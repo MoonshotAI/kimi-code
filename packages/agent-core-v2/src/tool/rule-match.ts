@@ -33,7 +33,7 @@ export function pathGlobMatch(
   pathOptions?: PermissionPathMatchOptions,
 ): boolean {
   const semantics = pathMatchSemantics(value, pattern, pathOptions);
-  const nocase = pathOptions?.caseInsensitivePaths ?? true;
+  const nocase = pathOptions?.caseInsensitivePaths ?? semantics.pathClass === 'win32';
 
   if (globMatch(value, pattern, { nocase })) return true;
 

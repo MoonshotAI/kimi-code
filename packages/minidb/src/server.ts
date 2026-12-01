@@ -140,7 +140,7 @@ export class RespParser {
   }
 }
 
-async function handle(db: MiniDb<string>, args: Buffer[]): Promise<string | Buffer | null> {
+async function handle(db: MiniDb<Buffer>, args: Buffer[]): Promise<string | Buffer | null> {
   const cmd = args[0]?.toString().toUpperCase();
   if (cmd === undefined) return reply.err('empty command');
   const S = (i: number): string | undefined =>
@@ -148,9 +148,11 @@ async function handle(db: MiniDb<string>, args: Buffer[]): Promise<string | Buff
 
   switch (cmd) {
     case 'PING':
-      return args[1] ? reply.bulk(S(1)) : reply.pong();
+      // Values travel as the raw argument bytes: decoding them as UTF-8 and
+      // re-encoding on the way in rewrote every non-UTF-8 payload.
+      return args[1] ? reply.bulk(args[1]) : reply.pong();
     case 'ECHO':
-      return reply.bulk(S(1));
+      return reply.bulk(args[1]);
     case 'GET': {
       const key = S(1);
       if (key === undefined) return reply.err("wrong number of arguments for 'get'");
@@ -158,7 +160,7 @@ async function handle(db: MiniDb<string>, args: Buffer[]): Promise<string | Buff
     }
     case 'SET': {
       const key = S(1);
-      const val = S(2);
+      const val = args[2];
       if (key === undefined || val === undefined)
         return reply.err("wrong number of arguments for 'set'");
       let ttl: number | undefined;
@@ -188,14 +190,16 @@ async function handle(db: MiniDb<string>, args: Buffer[]): Promise<string | Buff
       return reply.ok();
     }
     case 'DEL': {
+      if (args.length < 2) return reply.err("wrong number of arguments for 'del'");
       let n = 0;
       for (let i = 1; i < args.length; i++) if (await db.del(S(i)!)) n++;
       return reply.int(n);
     }
     case 'EXISTS': {
-      const key = S(1);
-      if (key === undefined) return reply.err("wrong number of arguments for 'exists'");
-      return reply.int(db.has(key) ? 1 : 0);
+      if (args.length < 2) return reply.err("wrong number of arguments for 'exists'");
+      let n = 0;
+      for (let i = 1; i < args.length; i++) if (db.has(S(i)!)) n++;
+      return reply.int(n);
     }
     case 'MGET': {
       const out: unknown[] = [];
@@ -211,8 +215,8 @@ async function handle(db: MiniDb<string>, args: Buffer[]): Promise<string | Buff
       // batch (Redis replies with a wrong-arity error instead).
       if (args.length === 1 || (args.length - 1) % 2 !== 0)
         return reply.err("wrong number of arguments for 'mset'");
-      const entries: (readonly [string, string])[] = [];
-      for (let i = 1; i + 1 < args.length; i += 2) entries.push([S(i)!, S(i + 1)!]);
+      const entries: (readonly [string, Buffer])[] = [];
+      for (let i = 1; i + 1 < args.length; i += 2) entries.push([S(i)!, args[i + 1]!]);
       await db.mset(entries); // atomic batch (single WAL frame), like Redis MSET
       return reply.ok();
     }
@@ -253,7 +257,7 @@ export interface ServerOptions {
 
 export interface ServerHandle {
   server: net.Server;
-  db: MiniDb<string>;
+  db: MiniDb<Buffer>;
   close: () => Promise<void>;
   port: number;
   host: string;
@@ -265,7 +269,9 @@ export async function startServer({
   host = '127.0.0.1',
   fsyncPolicy = 'everysec',
 }: ServerOptions): Promise<ServerHandle> {
-  const db = (await MiniDb.open({ dir, valueCodec: 'string', fsyncPolicy })) as MiniDb<string>;
+  // Values are stored as raw bytes: the RESP wire format is binary-safe, and a
+  // string codec would rewrite every non-UTF-8 payload on the way in.
+  const db = (await MiniDb.open({ dir, valueCodec: 'buffer', fsyncPolicy })) as MiniDb<Buffer>;
   const server = net.createServer((socket: Socket) => {
     const parser = new RespParser();
     // Serialize per-connection processing: a new chunk's commands are queued
@@ -315,15 +321,44 @@ export async function startServer({
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  // A listen failure (EADDRINUSE, EACCES, EADDRNOTAVAIL) arrives as an 'error'
+  // event, not a throw: with no listener registered it is an uncaught exception
+  // that takes the whole process down and strands the already-open database.
+  // Reject the open instead, after releasing the database.
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => {
+      server.removeListener('listening', onListening);
+      void db.close().then(
+        () => reject(error),
+        () => reject(error),
+      );
+    };
+    const onListening = (): void => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.on('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
   const actualPort = (server.address() as net.AddressInfo).port;
 
   const close = async (): Promise<void> => {
+    process.off('SIGINT', onSigint);
     server.close();
     await db.close();
   };
-  process.on('SIGINT', () => {
-    void close().then(() => process.exit(0));
+  // Every startServer call adds a SIGINT listener that nothing ever removes, so
+  // repeated opens leak listeners and one Ctrl-C runs them all. Drop it when the
+  // server goes away, and never leave close()'s rejection unhandled.
+  const onSigint = (): void => {
+    void close()
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1));
+  };
+  process.on('SIGINT', onSigint);
+  server.once('close', () => {
+    process.off('SIGINT', onSigint);
   });
   return { server, db, close, port: actualPort, host };
 }

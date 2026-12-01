@@ -2316,3 +2316,21 @@ describe('classifyKimiQuotaError', () => {
     expect(isRetryableGenerateError(error)).toBe(false);
   });
 });
+
+describe('Kimi SDK client creation', () => {
+  it('pins maxRetries to 0 on the constructor-time client', () => {
+    const provider = createProvider();
+    const client = (provider as unknown as { _client: { maxRetries: number } })._client;
+    expect(client.maxRetries).toBe(0);
+  });
+
+  it('pins maxRetries to 0 on the per-request auth client', () => {
+    const provider = new KimiChatProvider({ model: 'kimi-k2-turbo-preview' });
+    const client = (
+      provider as unknown as {
+        _createClient(auth: { apiKey: string }): { maxRetries: number };
+      }
+    )._createClient({ apiKey: 'request-token' });
+    expect(client.maxRetries).toBe(0);
+  });
+});

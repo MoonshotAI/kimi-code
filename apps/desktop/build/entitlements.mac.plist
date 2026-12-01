@@ -11,16 +11,11 @@
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
 
-  <!-- The in-process server dlopen's node-pty (pty.node) at runtime; it is a
-       third-party native module and not signed by our Team. Without this the
-       hardened runtime rejects it. -->
-  <key>com.apple.security.cs.disable-library-validation</key>
-  <true/>
-
-  <!-- Some users set NODE_OPTIONS / DYLD_* envs; allow them. -->
-  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
-  <true/>
-
+  <!-- node-pty (pty.node) is dlopen'd at runtime and ships unsigned from npm.
+       electron-builder.config.cjs signs every .node in the bundle with the app
+       identity (afterPack) and fails the build unless each one carries the
+       app's TeamIdentifier (afterSign), so library validation stays on and
+       DYLD_* environment variables stay blocked. -->
   <key>com.apple.security.device.camera</key>
   <true/>
   <key>com.apple.security.device.audio-input</key>

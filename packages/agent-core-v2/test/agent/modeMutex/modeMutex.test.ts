@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { TestInstantiationService } from '#/_base/di/test';
+import { SILENT_TEST_LOGGER, TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { AgentModeMutexService } from '#/agent/modeMutex/modeMutexService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -20,6 +21,8 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { PlanModeEnter, planKey } from '#/features/plan/planOps';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { specKey } from '#/features/spec/specOps';
+import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
+import { SuperAgentModeEnter } from '#/features/superAgent/mode/superAgentModeOps';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { SwarmModeEnter } from '#/features/swarm/swarmOps';
 import { IAgentTowerService } from '#/features/tower/tower';
@@ -41,11 +44,14 @@ describe('AgentModeMutexService', () => {
   let helloWorldExit: ReturnType<typeof mock>;
   let towerEnter: ReturnType<typeof mock>;
   let towerExit: ReturnType<typeof mock>;
+  let superAgentEnter: ReturnType<typeof mock>;
+  let superAgentExit: ReturnType<typeof mock>;
   let goalPause: ReturnType<typeof mock>;
   let dispatch: ReturnType<typeof mock>;
   let swarmActive: boolean;
   let helloWorldActive: boolean;
   let towerActive: boolean;
+  let superAgentActive: boolean;
   let goalStatus: string | undefined;
   let state: IAgentStateService;
   let mutex: IAgentModeMutexService;
@@ -64,9 +70,10 @@ describe('AgentModeMutexService', () => {
     swarmActive = false;
     helloWorldActive = false;
     towerActive = false;
+    superAgentActive = false;
     goalStatus = undefined;
-    goalPause = mock();
-    dispatch = mock();
+    goalPause = mock(async () => undefined);
+    dispatch = mock(async () => undefined);
 
     planEnter = mock(async () => {
       state.set(planKey, { active: true, id: 'plan_1' });
@@ -99,6 +106,13 @@ describe('AgentModeMutexService', () => {
     towerExit = mock(async () => {
       towerActive = false;
     });
+    superAgentEnter = mock(async () => {
+      superAgentActive = true;
+      return { entered: true } as const;
+    });
+    superAgentExit = mock(async () => {
+      superAgentActive = false;
+    });
 
     ix.stub(IAgentPlanService, {
       enter: planEnter,
@@ -129,11 +143,19 @@ describe('AgentModeMutexService', () => {
         return towerActive;
       },
     } as unknown as IAgentTowerService);
+    ix.stub(IAgentSuperAgentModeService, {
+      enter: superAgentEnter,
+      exit: superAgentExit,
+      get isActive() {
+        return superAgentActive;
+      },
+    } as unknown as IAgentSuperAgentModeService);
     ix.stub(IAgentGoalService, {
       pauseGoal: goalPause,
       getGoal: () => ({ goal: goalStatus === undefined ? null : { status: goalStatus } }),
     } as unknown as IAgentGoalService);
     ix.stub(IEventDispatcher, { dispatch } as unknown as IEventDispatcher);
+    ix.stub(ILogService, SILENT_TEST_LOGGER);
 
     ix.set(IAgentModeMutexService, new SyncDescriptor(AgentModeMutexService));
     mutex = ix.get(IAgentModeMutexService);
@@ -141,7 +163,13 @@ describe('AgentModeMutexService', () => {
   afterEach(() => disposables.dispose());
 
   function publish(
-    event: PlanModeEnter | SwarmModeEnter | HelloWorldModeEnter | TowerModeEnter | GoalUpdated,
+    event:
+      | PlanModeEnter
+      | SwarmModeEnter
+      | HelloWorldModeEnter
+      | TowerModeEnter
+      | SuperAgentModeEnter
+      | GoalUpdated,
   ): void {
     const agentContext = ix.get(IAgentScopeContext).agentContext;
     ix.get(IEventBus).publish(event, agentContext);
@@ -212,11 +240,65 @@ describe('AgentModeMutexService', () => {
       expect(swarmExit).not.toHaveBeenCalled();
       expect(helloWorldExit).not.toHaveBeenCalled();
     });
+
+    it('superagent mode entry exits every other exclusive mode', () => {
+      state.set(planKey, { active: true, id: 'plan_1' });
+      state.set(specKey, { active: true, id: 'spec_1' });
+      swarmActive = true;
+      helloWorldActive = true;
+      towerActive = true;
+      publish(new SuperAgentModeEnter({ agentId: 'test-agent' }));
+      expect(planExit).toHaveBeenCalledTimes(1);
+      expect(specExit).toHaveBeenCalledTimes(1);
+      expect(swarmExit).toHaveBeenCalledTimes(1);
+      expect(helloWorldExit).toHaveBeenCalledTimes(1);
+      expect(towerExit).toHaveBeenCalledTimes(1);
+    });
+
+    it('superagent mode entry leaves inactive modes alone', () => {
+      publish(new SuperAgentModeEnter({ agentId: 'test-agent' }));
+      expect(planExit).not.toHaveBeenCalled();
+      expect(specExit).not.toHaveBeenCalled();
+      expect(swarmExit).not.toHaveBeenCalled();
+      expect(helloWorldExit).not.toHaveBeenCalled();
+      expect(towerExit).not.toHaveBeenCalled();
+    });
+
+    it('tower mode entry exits an active superagent mode', () => {
+      superAgentActive = true;
+      publish(new TowerModeEnter({ agentId: 'test-agent' }));
+      expect(superAgentExit).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles a rejected superagent eviction without an unhandled rejection', async () => {
+      superAgentActive = true;
+      superAgentExit.mockRejectedValueOnce(new Error('allowlist write failed'));
+
+      publish(new TowerModeEnter({ agentId: 'test-agent' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(superAgentExit).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles a rejected tower eviction without an unhandled rejection', async () => {
+      towerActive = true;
+      towerExit.mockRejectedValueOnce(new Error('tower exit failed'));
+
+      publish(new PlanModeEnter({ agentId: 'test-agent', id: 'plan_1' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(towerExit).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('activeMode', () => {
     it('reports null on a fresh agent', () => {
       expect(mutex.activeMode()).toBeNull();
+    });
+
+    it('reports superagent while the coordination mode is active', () => {
+      superAgentActive = true;
+      expect(mutex.activeMode()).toBe('superagent');
     });
 
     it('reports the mode that switchTo entered', async () => {

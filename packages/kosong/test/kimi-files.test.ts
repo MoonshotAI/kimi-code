@@ -5,9 +5,13 @@ import * as path from 'node:path';
 
 import { APIError as OpenAIAPIError } from 'openai';
 
-import { APIProviderQuotaExhaustedError, isRetryableGenerateError } from '#/errors';
+import {
+  APIProviderQuotaExhaustedError,
+  ChatProviderError,
+  isRetryableGenerateError,
+} from '#/errors';
 import { KimiChatProvider } from '#/providers/kimi';
-import { KimiFiles } from '#/providers/kimi-files';
+import { KimiFiles, MAX_VIDEO_UPLOAD_BYTES } from '#/providers/kimi-files';
 
 function createProvider(): KimiChatProvider {
   return new KimiChatProvider({
@@ -228,6 +232,69 @@ describe('KimiFiles', () => {
         );
       expect(caught).toBeInstanceOf(APIProviderQuotaExhaustedError);
       expect(isRetryableGenerateError(caught)).toBe(false);
+    });
+  });
+
+  describe('SDK client creation', () => {
+    it('pins maxRetries to 0 on the constructor-time client', () => {
+      const files = new KimiFiles({ apiKey: 'test-key', baseUrl: 'https://api.example/v1' });
+      const client = (files as unknown as { _client: { maxRetries: number } })._client;
+      expect(client.maxRetries).toBe(0);
+    });
+
+    it('pins maxRetries to 0 on the per-request auth client', () => {
+      const files = new KimiFiles({ baseUrl: 'https://api.example/v1' });
+      const client = (
+        files as unknown as {
+          _createClient(auth: { apiKey: string }): { maxRetries: number };
+        }
+      )._createClient({ apiKey: 'request-token' });
+      expect(client.maxRetries).toBe(0);
+    });
+  });
+
+  describe('upload size ceiling', () => {
+    it('rejects a file over the limit before reading it into memory', async () => {
+      const files = new KimiFiles({ apiKey: 'test-key', baseUrl: 'https://api.example/v1' });
+      const videoPath = path.join(tmpDir, 'huge.mp4');
+      const handle = fs.openSync(videoPath, 'w');
+      try {
+        fs.ftruncateSync(handle, MAX_VIDEO_UPLOAD_BYTES + 1);
+      } finally {
+        fs.closeSync(handle);
+      }
+
+      const mockCreate = mock();
+      files['_client']!.files.create = mockCreate as never;
+
+      const caught = await files.uploadVideo(videoPath).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(caught).toBeInstanceOf(ChatProviderError);
+      expect((caught as ChatProviderError).message).toContain('upload limit');
+      expect(isRetryableGenerateError(caught)).toBe(false);
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
+
+    it('rejects a path that is not a regular file', async () => {
+      const files = new KimiFiles({ apiKey: 'test-key', baseUrl: 'https://api.example/v1' });
+      const dirPath = path.join(tmpDir, 'not-a-file.mp4');
+      fs.mkdirSync(dirPath);
+
+      const mockCreate = mock();
+      files['_client']!.files.create = mockCreate as never;
+
+      const caught = await files.uploadVideo(dirPath).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(caught).toBeInstanceOf(ChatProviderError);
+      expect((caught as ChatProviderError).message).toContain('not a regular file');
+      expect(isRetryableGenerateError(caught)).toBe(false);
+      expect(mockCreate).not.toHaveBeenCalled();
     });
   });
 });

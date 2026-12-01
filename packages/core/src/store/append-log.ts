@@ -64,6 +64,7 @@ export interface AppendLogStoreOptions {
   readonly createStorageError?: StorageErrorFactory;
   readonly createCorruptedError?: (scope: string, key: string, lineNumber: number, cause: unknown) => StorageError;
   readonly onUnexpectedError?: (error: unknown) => void;
+  readonly storageFailureRetryMs?: number;
 }
 
 interface ListenerEntry {
@@ -105,8 +106,9 @@ interface LogState {
   flushScheduled: boolean;
   storageFailure: { readonly error: unknown } | undefined;
   recovery: AppendRecovery | undefined;
-  failureWarned: boolean;
+  failureWarnedAt: number;
   stuckWatch: NodeJS.Timeout | undefined;
+  retryTimer: NodeJS.Timeout | undefined;
   cutoverEpoch: number;
   readEpoch: number;
   appendedBytes: number;
@@ -124,6 +126,9 @@ interface LogState {
 const STUCK_FLUSH_CHECK_MS = 5_000;
 const STUCK_FLUSH_WARN_MS = 30_000;
 const STUCK_FLUSH_REPEAT_MS = 10 * 60_000;
+const MAX_PENDING_RECORDS = 10_000;
+const STORAGE_FAILURE_RETRY_MS = 5_000;
+const FAILURE_WARN_INTERVAL_MS = 30_000;
 
 export class AppendLogStore {
   private readonly logs = new Map<string, LogState>();
@@ -133,6 +138,7 @@ export class AppendLogStore {
   private readonly createStorageError: StorageErrorFactory;
   private readonly createCorruptedError: (scope: string, key: string, lineNumber: number, cause: unknown) => StorageError;
   private readonly unexpectedError: (error: unknown) => void;
+  private readonly storageFailureRetryMs: number;
   private disposed = false;
 
   readonly onDidWrite: AppendLogEvent = (listener, thisArg, disposables) => {
@@ -155,6 +161,7 @@ export class AppendLogStore {
     this.createStorageError = options.createStorageError ?? ((code, message, errorOptions) => new StorageError(code, message, errorOptions));
     this.createCorruptedError = options.createCorruptedError ?? ((scope, key, lineNumber, cause) => new AppendLogCorruptedError(scope, key, lineNumber, cause));
     this.unexpectedError = options.onUnexpectedError ?? ((error) => log.error({ err: error }, 'append log listener failed'));
+    this.storageFailureRetryMs = options.storageFailureRetryMs ?? STORAGE_FAILURE_RETRY_MS;
   }
 
   dispose(): void {
@@ -179,19 +186,67 @@ export class AppendLogStore {
 
   append<R>(scope: string, key: string, record: R, options?: AppendLogOptions): void {
     const state = this.state(scope, key);
-    state.pending.push(record);
-    if (state.storageFailure !== undefined && !state.failureWarned) {
-      state.failureWarned = true;
+    if (state.pending.length >= MAX_PENDING_RECORDS) {
+      const error = this.createStorageError(
+        StorageErrors.codes.STORAGE_IO_FAILED,
+        `append-log ${scope}/${key}: refusing to buffer more than ${MAX_PENDING_RECORDS} records while storage is failing`,
+        { details: { scope, key, pending: state.pending.length } },
+      );
       this.logger.warn({
         scope,
         key,
         pending: state.pending.length,
-      }, 'append accepted while a storage failure is latched; the record may never reach disk');
+      }, 'append rejected: the pending buffer is full');
+      throw error;
+    }
+    state.pending.push(record);
+    if (state.storageFailure !== undefined) {
+      const now = Date.now();
+      if (now - state.failureWarnedAt >= FAILURE_WARN_INTERVAL_MS) {
+        state.failureWarnedAt = now;
+        this.logger.warn({
+          scope,
+          key,
+          pending: state.pending.length,
+        }, 'append accepted while a storage failure is latched; the record may never reach disk');
+      }
+      this.scheduleFailureRetry(scope, key, state);
     }
     if (options?.onError !== undefined && state.onError === undefined) {
       state.onError = options.onError;
     }
     this.scheduleFlush(scope, key, state);
+  }
+
+  private latchStorageFailure(scope: string, key: string, state: LogState, error: unknown): void {
+    if (state.storageFailure !== undefined) return;
+    state.storageFailure = { error };
+    state.failureWarnedAt = Date.now();
+    this.logger.warn({
+      scope,
+      key,
+      pending: state.pending.length,
+    }, 'append log storage failure latched; retrying periodically');
+    this.scheduleFailureRetry(scope, key, state);
+  }
+
+  private scheduleFailureRetry(scope: string, key: string, state: LogState): void {
+    if (state.retryTimer !== undefined) return;
+    state.retryTimer = setTimeout(() => {
+      state.retryTimer = undefined;
+      if (state.storageFailure === undefined) return;
+      state.storageFailure = undefined;
+      void this.flushState(scope, key, state).then(
+        () => {
+          state.failureWarnedAt = 0;
+        },
+        (error: unknown) => {
+          state.onError?.(error);
+          this.scheduleFailureRetry(scope, key, state);
+        },
+      );
+    }, this.storageFailureRetryMs);
+    state.retryTimer.unref();
   }
 
   async *read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R> {
@@ -380,8 +435,9 @@ export class AppendLogStore {
         flushScheduled: false,
         storageFailure: undefined,
         recovery: undefined,
-        failureWarned: false,
+        failureWarnedAt: 0,
         stuckWatch: undefined,
+        retryTimer: undefined,
         cutoverEpoch: 0,
         readEpoch: 0,
         appendedBytes: 0,
@@ -439,6 +495,10 @@ export class AppendLogStore {
         );
       }
     } finally {
+      if (state.retryTimer !== undefined) {
+        clearTimeout(state.retryTimer);
+        state.retryTimer = undefined;
+      }
       const id = logId(scope, key);
       if (this.logs.get(id) === state) this.logs.delete(id);
     }
@@ -540,11 +600,8 @@ export class AppendLogStore {
           offset = await this.recoveryOffset(scope, key, recovery);
         } catch (error) {
           if (isStorageError(error, StorageErrors.codes.STORAGE_CORRUPTED)) {
-            if (state.storageFailure === undefined) {
-              state.storageFailure = { error };
-              state.failureWarned = false;
-            }
-            throw state.storageFailure.error;
+            this.latchStorageFailure(scope, key, state, error);
+            throw state.storageFailure?.error ?? error;
           }
           throw error;
         }
@@ -564,11 +621,8 @@ export class AppendLogStore {
       } catch (error) {
         state.inFlightBytes = 0;
         if (baseLength === undefined) {
-          if (state.storageFailure === undefined) {
-            state.storageFailure = { error };
-            state.failureWarned = false;
-          }
-          throw state.storageFailure.error;
+          this.latchStorageFailure(scope, key, state, error);
+          throw state.storageFailure?.error ?? error;
         }
         state.recovery = { batch, encoded, baseLength, externallyModifiedAtStart };
         throw error;

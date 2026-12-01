@@ -25,7 +25,6 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
-const ROUTES_DIR = join(REPO_ROOT, 'packages/kap-server/src/routes');
 
 /// Bodies typed `unknown` are hand-validated by the route itself, and a body
 /// that is not a schema reference is not this check's business.
@@ -43,15 +42,24 @@ function walk(dir) {
 }
 
 /// Every `body: <Identifier>` reference a route declares.
-export function routeBodySchemas() {
+///
+/// Two guards keep this from mistaking other code for a route body: the value
+/// has to end at `,`, `}` or `)` (so a ternary or a `Pick<...>` / `A | undefined`
+/// type is out), and the property has to follow `{` or `,` (so a parameter
+/// annotation such as `function toServiceQuery(body: SearchMessagesBody)` is
+/// out). A member call on the schema (`body: xSchema.optional(),`) still counts.
+const BODY_REFERENCE =
+  /(?<=[{,]\s*)\bbody:\s*([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z_][A-Za-z0-9_]*(?:\([^()]*\))?)*)\s*[,})]/g;
+
+export function routeBodySchemas(root = REPO_ROOT) {
   const bodies = new Map();
-  for (const file of walk(ROUTES_DIR)) {
+  for (const file of walk(join(root, 'packages/kap-server/src/routes'))) {
     const source = readFileSync(file, 'utf8');
-    for (const match of source.matchAll(/\bbody:\s*([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    for (const match of source.matchAll(BODY_REFERENCE)) {
       const name = match[1];
       if (SKIP_BODIES.has(name)) continue;
       if (!bodies.has(name)) bodies.set(name, []);
-      bodies.get(name).push(relative(REPO_ROOT, file));
+      bodies.get(name).push(relative(root, file));
     }
   }
   return bodies;
@@ -73,11 +81,11 @@ function declarationEnd(source, from) {
 }
 
 /// Where a schema identifier is declared, and whether its declaration is strict.
-function inspectSchema(name) {
-  for (const root of ['packages/kap-server/src', 'packages/agent-core-v2/src']) {
-    for (const file of walk(join(REPO_ROOT, root))) {
+function inspectSchema(name, root = REPO_ROOT) {
+  for (const dir of ['packages/kap-server/src', 'packages/agent-core-v2/src']) {
+    for (const file of walk(join(root, dir))) {
       const source = readFileSync(file, 'utf8');
-      const decl = new RegExp(String.raw`^export\s+const\s+${name}\s*(?::[^=]+)?=`, 'm').exec(
+      const decl = new RegExp(String.raw`^(?:export\s+)?const\s+${name}\s*(?::[^=]+)?=`, 'm').exec(
         source,
       );
       if (decl === null) continue;
@@ -88,7 +96,7 @@ function inspectSchema(name) {
       // base so the fix lands where the shape is declared.
       const base = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.partial\(\))?\s*$/.exec(body.trim());
       return {
-        file: relative(REPO_ROOT, file),
+        file: relative(root, file),
         strict: isStrict,
         base: base === null ? undefined : base[1],
       };
@@ -97,11 +105,17 @@ function inspectSchema(name) {
   return undefined;
 }
 
-export function findViolations() {
+export function findViolations(root = REPO_ROOT) {
   const violations = [];
-  for (const [name, files] of routeBodySchemas()) {
-    const info = inspectSchema(name);
-    if (info === undefined) continue;
+  for (const [name, files] of routeBodySchemas(root)) {
+    const info = inspectSchema(name, root);
+    if (info === undefined) {
+      // A reference the check cannot resolve is not a pass: the declaration may
+      // be a non-strict object in a file this scan does not read, and silently
+      // skipping it is exactly the hole this check exists to close.
+      violations.push({ name, declaration: undefined, routes: files, base: undefined });
+      continue;
+    }
     if (info.strict) continue;
     violations.push({ name, declaration: `${info.file}`, routes: files, base: info.base });
   }
@@ -115,6 +129,12 @@ function main() {
     return 0;
   }
   for (const v of violations) {
+    if (v.declaration === undefined) {
+      console.error(
+        `route body schema "${v.name}" has no resolvable declaration (used by ${v.routes.join(', ')}) — its declaration could not be checked for .strict()`,
+      );
+      continue;
+    }
     console.error(
       `${v.declaration}: route body schema "${v.name}" has no .strict() — an unrecognized key is dropped and the request still reports success (used by ${v.routes.join(', ')})${v.base === undefined ? '' : `; it derives from "${v.base}"`}`,
     );

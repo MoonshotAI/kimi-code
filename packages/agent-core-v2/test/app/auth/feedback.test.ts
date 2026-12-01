@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,6 +6,7 @@ import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
 import { createKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
+import type { ILogService } from '#/_base/log/log';
 import { FeedbackService } from '#/app/auth/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
@@ -31,6 +32,7 @@ function service(options: {
   oauth?: Partial<IOAuthService>;
   bootstrap?: Partial<IBootstrapService>;
   sessionExport?: Partial<ISessionExportService>;
+  log?: Partial<ILogService>;
 }): FeedbackService {
   const providers = options.providers ?? {};
   const models = options.models ?? {};
@@ -52,6 +54,7 @@ function service(options: {
     } as IOAuthService,
     options.bootstrap as IBootstrapService | undefined,
     options.sessionExport as ISessionExportService | undefined,
+    options.log as ILogService | undefined,
   );
 }
 
@@ -357,6 +360,46 @@ describe('FeedbackService', () => {
 
       const result = await svc.submit({ ...SUBMIT, attachmentLevel: 'logs' }, 'acme/k3');
       expect(result).toEqual({ kind: 'ok', feedbackId: 1, attachmentFailed: true });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('FeedbackService upload error log', () => {
+  it('redacts presigned URLs and rotates an oversized log', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'feedback-log-'));
+    try {
+      const logsDir = join(root, 'logs');
+      const warns: unknown[] = [];
+      const svc = service({
+        bootstrap: { logsDir },
+        log: { warn: (...args: unknown[]) => warns.push(args) },
+      });
+      const logUploadError = (
+        svc as unknown as { logUploadError(error: unknown): Promise<void> }
+      ).logUploadError.bind(svc);
+
+      await logUploadError(
+        new Error(
+          'PUT https://upload.example.com/part?X-Amz-Signature=deadbeef&X-Amz-Credential=AKIAEXAMPLE failed',
+        ),
+      );
+
+      const logPath = join(logsDir, 'feedback-upload.log');
+      const content = await readFile(logPath, 'utf8');
+      expect(content).toContain('https://upload.example.com/part?<redacted>');
+      expect(content).not.toContain('deadbeef');
+      expect(content).not.toContain('AKIAEXAMPLE');
+      expect(warns).toHaveLength(1);
+
+      await writeFile(logPath, 'x'.repeat(2 * 1024 * 1024));
+      await logUploadError(new Error('second failure'));
+
+      const current = await stat(logPath);
+      const rotated = await stat(`${logPath}.1`);
+      expect(current.size).toBeLessThan(1024 * 1024);
+      expect(rotated.size).toBe(2 * 1024 * 1024);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

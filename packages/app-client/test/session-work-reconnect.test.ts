@@ -1,5 +1,5 @@
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppApprovalRequest,
   AppQuestionRequest,
@@ -11,6 +11,11 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps as installKimiClientDeps, type KimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 function setKimiClientDeps(deps: KimiClientDeps): void {
   installKimiClientDeps({

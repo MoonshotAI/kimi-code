@@ -52,7 +52,8 @@ export interface TranscriptDocumentInit {
 }
 
 export class TranscriptDocument {
-  #order: string[] = [];
+  #spine: TranscriptItem[] = [];
+  #indexById = new Map<string, number>();
   #entries = new Map<string, TranscriptItem>();
   #tasks = new Map<TaskId, TranscriptTask>();
   #interactions = new Map<InteractionId, TranscriptInteraction>();
@@ -65,8 +66,9 @@ export class TranscriptDocument {
 
   constructor(init?: TranscriptDocumentInit) {
     if (init === undefined) return;
-    this.#order = init.items.map(itemId);
+    this.#spine = [...init.items];
     this.#entries = new Map(init.items.map((item) => [itemId(item), item]));
+    this.#reindex();
     this.#tasks = new Map(init.tasks.map((task) => [task.taskId, task]));
     this.#interactions = new Map(
       init.interactions.map((interaction) => [interaction.interactionId, interaction]),
@@ -81,11 +83,7 @@ export class TranscriptDocument {
 
   get items(): readonly TranscriptItem[] {
     if (this.#itemsCache === undefined) {
-      this.#itemsCache = this.#order.map((id) => {
-        const entry = this.#entries.get(id);
-        if (entry === undefined) throw new Error(`transcript: missing entry for item ${id}`);
-        return entry;
-      });
+      this.#itemsCache = this.#spine.slice();
     }
     return this.#itemsCache;
   }
@@ -175,7 +173,8 @@ export class TranscriptDocument {
       return true;
     }
     for (const item of fresh) this.#entries.set(itemId(item), item);
-    this.#order = [...fresh.map(itemId), ...this.#order];
+    this.#spine = [...fresh, ...this.#spine];
+    this.#reindex();
     this.#hasMoreOlder = hasMoreOlder;
     this.#touchItems();
     return true;
@@ -215,45 +214,64 @@ export class TranscriptDocument {
     this.#viewCache = undefined;
   }
 
+  #reindex(): void {
+    this.#indexById.clear();
+    for (const [index, item] of this.#spine.entries()) {
+      this.#indexById.set(itemId(item), index);
+    }
+  }
+
   #touchView(): void {
     this.#viewCache = undefined;
   }
 
+  #patchCachedItem(id: string, item: TranscriptItem): boolean {
+    const at = this.#indexById.get(id);
+    if (at === undefined) return false;
+    this.#spine[at] = item;
+    const cached = this.#itemsCache;
+    if (cached !== undefined) {
+      const next = cached.slice();
+      next[at] = item;
+      this.#itemsCache = next;
+    }
+    this.#viewCache = undefined;
+    return true;
+  }
+
   #insertEntry(id: string, item: TranscriptItem, beforeTurn?: number): void {
-    if (beforeTurn === undefined) {
-      this.#order.push(id);
-    } else {
-      let at = this.#order.length;
-      for (const [index, orderId] of this.#order.entries()) {
-        const entry = this.#entries.get(orderId);
-        if (entry?.kind === 'turn' && entry.ordinal >= beforeTurn) {
+    let at = this.#spine.length;
+    if (beforeTurn !== undefined) {
+      for (const [index, entry] of this.#spine.entries()) {
+        if (entry.kind === 'turn' && entry.ordinal >= beforeTurn) {
           at = index;
           break;
         }
       }
-      this.#order.splice(at, 0, id);
     }
+    this.#spine.splice(at, 0, item);
     this.#entries.set(id, item);
+    this.#reindex();
     this.#touchItems();
   }
 
   #insertTurn(turn: TranscriptTurn): void {
-    let at = this.#order.length;
-    for (const [index, id] of this.#order.entries()) {
-      const entry = this.#entries.get(id);
-      if (entry?.kind === 'turn' && entry.ordinal > turn.ordinal) {
+    let at = this.#spine.length;
+    for (const [index, entry] of this.#spine.entries()) {
+      if (entry.kind === 'turn' && entry.ordinal > turn.ordinal) {
         at = index;
         break;
       }
     }
-    this.#order.splice(at, 0, turn.turnId);
+    this.#spine.splice(at, 0, turn);
     this.#entries.set(turn.turnId, turn);
+    this.#reindex();
     this.#touchItems();
   }
 
   #replaceTurn(turnId: TurnId, turn: TranscriptTurn): void {
     this.#entries.set(turnId, turn);
-    this.#touchItems();
+    if (!this.#patchCachedItem(turnId, turn)) this.#touchItems();
   }
 
   #applyReset(op: Extract<TranscriptOperation, { op: 'reset' }>): ApplyOpResult {
@@ -261,8 +279,9 @@ export class TranscriptDocument {
     for (const interaction of op.snapshot.interactions) {
       if (interaction.state === 'pending') pending.add(interaction.interactionId);
     }
-    this.#order = op.snapshot.items.map(itemId);
+    this.#spine = [...op.snapshot.items];
     this.#entries = new Map(op.snapshot.items.map((item) => [itemId(item), item]));
+    this.#reindex();
     this.#tasks = new Map(op.snapshot.tasks.map((task) => [task.taskId, task]));
     this.#interactions = new Map(
       op.snapshot.interactions.map((interaction) => [interaction.interactionId, interaction]),
@@ -385,7 +404,7 @@ export class TranscriptDocument {
     if (existing !== undefined) {
       if (existing === item) return { changed: false };
       this.#entries.set(id, item);
-      this.#touchItems();
+      if (!this.#patchCachedItem(id, item)) this.#touchItems();
       return { changed: true };
     }
     this.#insertEntry(id, item, beforeTurn);
@@ -394,15 +413,16 @@ export class TranscriptDocument {
 
   #applyItemsRemove(ids: readonly string[]): ApplyOpResult {
     const drop = new Set(ids);
-    const kept = this.#order.filter((id) => !drop.has(id));
-    if (kept.length === this.#order.length) return { changed: false };
+    const kept = this.#spine.filter((item) => !drop.has(itemId(item)));
+    if (kept.length === this.#spine.length) return { changed: false };
     const removedTurns: TranscriptTurn[] = [];
     for (const id of drop) {
       const entry = this.#entries.get(id);
       if (entry?.kind === 'turn') removedTurns.push(entry);
     }
-    this.#order = kept;
+    this.#spine = kept;
     for (const id of drop) this.#entries.delete(id);
+    this.#reindex();
     if (removedTurns.length > 0) {
       const anchoredToolCallIds = new Set<string>();
       for (const turn of removedTurns) {

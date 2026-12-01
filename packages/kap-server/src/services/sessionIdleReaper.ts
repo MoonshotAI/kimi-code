@@ -52,7 +52,7 @@ export class SessionIdleReaper {
   start(): void {
     if (this.closed || this.idleTimeoutMs <= 0 || this.timer !== undefined) return;
     this.timer = setInterval(() => {
-      void this.sweep();
+      void this.sweep().catch(() => {});
     }, this.sweepIntervalMs);
     this.timer.unref?.();
     this.logger.info(
@@ -65,9 +65,11 @@ export class SessionIdleReaper {
     if (this.inFlight !== undefined) return this.inFlight;
     const run = this.sweepSessions();
     this.inFlight = run;
-    void run.finally(() => {
-      if (this.inFlight === run) this.inFlight = undefined;
-    });
+    void run
+      .finally(() => {
+        if (this.inFlight === run) this.inFlight = undefined;
+      })
+      .catch(() => {});
     return run;
   }
 

@@ -32,27 +32,46 @@ Common options (run `kimi --help` to check the exact flags of the installed CLI 
 
 For richer session workflows -- such as bidirectional session handoff (`HandOff` to or from Kimi Code), spawning parallel sessions, organizing session history across workspaces, multi-turn Agent-to-Agent plan discussions, or supervising and steering an active session -- connect to the local Kimi Code server over the **Kimi Agent Protocol (KAP)**:
 
-1. **Resolve the local KAP server `ORIGIN` and `TOKEN`**:
+1. **Resolve the local KAP server `ORIGIN` and its bearer header file**:
+   - Never pass the KAP token on a command line, in a URL, or in any other argument a tool call records. Write it once into a private header file and pass that file to `curl` with `-H @file`, then delete the file as soon as the last request is done.
+     ```sh
+     KIMI_HOME="${KIMI_CODE_HOME:-$HOME/.kimi-code}"
+     KAP_HEADER_FILE="$(mktemp)"
+     chmod 600 "$KAP_HEADER_FILE"
+     printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$KIMI_HOME/server.token")" > "$KAP_HEADER_FILE"
+     ```
    - **Attach to a running Desktop or `kimi web` instance first** (so new or updated sessions appear live in the user's open window without manual refresh):
-     - Set `KIMI_HOME="${KIMI_CODE_HOME:-$HOME/.kimi-code}"` and `TOKEN="$(tr -d '[:space:]' < "$KIMI_HOME/server.token")"`.
      - Sort `"$KIMI_HOME"/server/instances/*.json` deterministically -- `product == "kimi-code-desktop"` first, then newest `started_at` (do **not** iterate `*.json` in raw ULID filename order, which picks the oldest instance first):
        ```sh
        jq -rs 'map(select((.port // 0) > 0)) | sort_by((if .product == "kimi-code-desktop" then 0 else 1 end), -(.started_at // 0)) | .[] | "\(.pid)\t\(.host)\t\(.port)"' "$KIMI_HOME"/server/instances/*.json
        ```
-     - Check `kill -0 "$pid"`, map `host` `"0.0.0.0"` to `"127.0.0.1"` (`"::"` / `"::1"` to `"[::1]"`), and pick the **first** `http://<host>:<port>` where `GET /api/v1/kap.md` (`Authorization: Bearer ${TOKEN}`) returns HTTP `200` (skipping older background instances from CLI < `v2.7.0` or Desktop < `v1.4.0`).
-   - **Fallback -- start an on-demand server**: if no compatible live instance responds, spawn `kimi web --port 0 --json` in the background, parse `{ origin, token }` from line 1 of `stdout`, keep that process running until active work finishes, and stop it (`SIGTERM`) afterward.
+     - Check `kill -0 "$pid"`, map `host` `"0.0.0.0"` to `"127.0.0.1"` (`"::"` / `"::1"` to `"[::1]"`), and pick the **first** `http://<host>:<port>` where `curl -sf -o /dev/null -H "@$KAP_HEADER_FILE" "${ORIGIN}/api/v1/kap.md"` returns HTTP `200` (skipping older background instances from CLI < `v2.7.0` or Desktop < `v1.4.0`).
+   - **Fallback -- start an on-demand server**: if no compatible live instance responds, spawn `kimi web --port 0 --json` in the background, parse `{ origin, token }` from line 1 of `stdout`, rewrite `$KAP_HEADER_FILE` with that token (never echo it into a command), keep that process running until active work finishes, and stop it (`SIGTERM`) afterward -- also when a request fails, the work is abandoned, or you are interrupted. Never leave an on-demand server running.
 2. **Fetch the installed version's KAP usage guide and API schemas**:
    - **Current version's workflow, workspace placement & endpoint usage guide**:
      ```sh
-     curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/api/v1/kap.md"
+     curl -sf -H "@$KAP_HEADER_FILE" "${ORIGIN}/api/v1/kap.md"
      ```
      (Follow its workspace placement rule when creating sessions -- e.g. reusing `$KIMI_CODE_WORKSPACE_ID` or matching `GET /api/v1/workspaces` so new sessions land in the user's active workspace.)
    - **Exact REST endpoint parameters & response schemas (OpenAPI 3.0)**:
      ```sh
-     curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/openapi.json"
+     curl -sf -H "@$KAP_HEADER_FILE" "${ORIGIN}/openapi.json"
      ```
      Query specific paths with `jq` (e.g. `jq '.paths | keys'` or `jq '.paths["<path>"]'`) to inspect exact request fields, query parameters, and response schemas for the installed version.
    - **WebSocket event & frame schemas (AsyncAPI 3.1, when subscribing over WS)**:
      ```sh
-     curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/asyncapi.json"
+     curl -sf -H "@$KAP_HEADER_FILE" "${ORIGIN}/asyncapi.json"
      ```
+   - When the last request is done -- including after a failure or when you abandon the work -- delete the header file (`rm -f "$KAP_HEADER_FILE"`) and stop any on-demand server you started.
+3. **Always clean up -- including when the server never starts or the script is interrupted**:
+   - Register the cleanup **before** spawning anything, so an error exit, `SIGINT`/`SIGTERM`, or an abandoned run cannot skip it:
+     ```sh
+     KAP_PID=""
+     cleanup() {
+       rm -f "$KAP_HEADER_FILE"
+       if [ -n "$KAP_PID" ]; then kill "$KAP_PID" 2>/dev/null || true; fi
+     }
+     trap cleanup EXIT INT TERM
+     ```
+   - If `kimi web --port 0 --json` fails to start, exits before printing line 1, or you are interrupted while waiting for it, still run the cleanup: delete `$KAP_HEADER_FILE` and stop the process you spawned. Capture its PID at spawn time instead of relying on parsing `{ origin, token }` first, and never leave a half-started server or a header file behind.
+   - The same rule applies when a request fails, the work is abandoned mid-way, or the token in the header file is never used: the header file is deleted and every on-demand server you started is stopped.

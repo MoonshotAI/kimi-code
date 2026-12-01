@@ -1,4 +1,5 @@
 import type { IEventDispatcher } from '#/state/eventDispatcher';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import type { SubagentTaskInfo } from '#/agent/task/types';
 
@@ -57,7 +58,9 @@ export class SwarmMemberTasks {
     };
     if (!firstStart) return;
     entry.announced = true;
-    void this.dispatcher?.dispatch(new TaskStarted({ agentId: this.agentId, info: entry.info }));
+    void this.dispatcher
+      ?.dispatch(new TaskStarted({ agentId: this.agentId, info: entry.info }))
+      .catch(onUnexpectedError);
   }
 
   suspended(member: SessionSwarmTask, reason: string): void {
@@ -79,7 +82,9 @@ export class SwarmMemberTasks {
       stateReason: undefined,
       resultSummary: result.result,
     };
-    void this.dispatcher?.dispatch(new TaskTerminated({ agentId: this.agentId, info: entry.info }));
+    void this.dispatcher
+      ?.dispatch(new TaskTerminated({ agentId: this.agentId, info: entry.info }))
+      .catch(onUnexpectedError);
   }
 
   failAll(error: unknown): void {

@@ -1,6 +1,7 @@
 // Core hook 组合契约；不包含 Issue #4439 的配置 regex matcher，也不包含 loop 调度。
 import { describe, expect, it, mock } from 'bun:test';
 
+import type { HookRegistryEvent } from '#/hook/registry';
 import { createToolExecutorHookRegistry } from '#/hook/tool-executor/registry';
 import { textToolContent } from '#/tool/tool-executor';
 import type {
@@ -9,6 +10,7 @@ import type {
   ToolExecutorHook,
   ToolResult,
 } from '#/tool/types';
+import { setLog, type LogArgs } from '#/utils/log';
 
 function registeredToolExecutorHook(hooks: readonly ToolExecutorHook[]): ToolExecutorHook {
   const registry = createToolExecutorHookRegistry();
@@ -369,3 +371,44 @@ describe('As a permission policy author, I want argument rewrites and skipPermit
   });
 });
 
+
+describe('hook failure reporting', () => {
+  it('pauses a failing observe hook and reports it through hook.failed', () => {
+    const registry = createToolExecutorHookRegistry();
+    const id = registry.addToolHook({
+      point: 'observe',
+      hook: () => {
+        throw new Error('observer failed');
+      },
+    });
+    const events: HookRegistryEvent[] = [];
+    registry.subscribe((event) => events.push(event));
+
+    const event = { type: 'created' } as ToolExecutionEvent;
+    expect(() => registry.hook.observe?.(event)).not.toThrow();
+
+    expect(registry.list().find((info) => info.id === id)?.paused).toBe(true);
+    expect(events.some((entry) => entry.type === 'hook.failed')).toBe(true);
+  });
+
+  it('logs a throwing registry listener instead of swallowing the error', () => {
+    const entries: LogArgs[] = [];
+    setLog({
+      debug: () => {},
+      info: () => {},
+      warn: (...args: LogArgs) => {
+        entries.push(args);
+      },
+      error: () => {},
+    });
+
+    const registry = createToolExecutorHookRegistry();
+    registry.subscribe(() => {
+      throw new Error('listener failed');
+    });
+    registry.addToolHook({ point: 'validating', hook: () => undefined });
+
+    expect(entries.length).toBeGreaterThan(0);
+    expect(JSON.stringify(entries)).toContain('listener failed');
+  });
+});

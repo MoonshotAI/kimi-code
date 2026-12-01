@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { randomUUID } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
@@ -112,7 +112,9 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
       this.checkpoints.set(turnId, group);
       if (this.checkpoints.size > CHECKPOINT_MAX_TURNS) {
         const oldest = [...this.checkpoints.keys()].toSorted((a, b) => a - b)[0];
+        const evicted = oldest === undefined ? undefined : this.checkpoints.get(oldest);
         if (oldest !== undefined) this.checkpoints.delete(oldest);
+        if (evicted !== undefined) void this.discardBlobs(evicted);
       }
     }
     return group;
@@ -180,24 +182,36 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     const currentLen = this.context.get().length;
     const restored: string[] = [];
     const conflicts: Array<{ path: string; reason: string }> = [];
-    for (const [turnId, group] of this.checkpoints) {
-      if (group.contextLen <= currentLen) continue;
+    const outcomes = new Map<string, string>();
+    const undone = [...this.checkpoints.entries()]
+      .filter(([, group]) => group.contextLen > currentLen)
+      .toSorted((a, b) => b[0] - a[0]);
+    for (const [turnId, group] of undone) {
       for (const [path, snapshot] of group.files) {
-        const outcome = await this.restoreFile(path, snapshot);
+        const previous = outcomes.get(path);
+        if (previous !== undefined && previous !== 'restored') continue;
+        const outcome = await this.restoreFile(path, snapshot, previous === undefined);
+        if (previous !== undefined) continue;
+        outcomes.set(path, outcome);
         if (outcome === 'restored') restored.push(path);
         else if (outcome !== 'skipped') conflicts.push({ path, reason: outcome });
       }
       this.checkpoints.delete(turnId);
+      await this.discardBlobs(group);
     }
     if (restored.length > 0 || conflicts.length > 0) {
       this.eventBus.publish(new CheckpointRestored({ restored, conflicts }));
     }
   }
 
-  private async restoreFile(path: string, snapshot: FileSnapshot): Promise<string> {
+  private async restoreFile(
+    path: string,
+    snapshot: FileSnapshot,
+    guarded: boolean,
+  ): Promise<string> {
     try {
       const current = await this.fs.readBytes(path, CHECKPOINT_MAX_FILE_BYTES + 1);
-      if (snapshot.afterSha !== undefined && sha256Bytes(current) !== snapshot.afterSha) {
+      if (guarded && snapshot.afterSha !== undefined && sha256Bytes(current) !== snapshot.afterSha) {
         return 'manual_edit';
       }
     } catch {
@@ -213,6 +227,25 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     if (bytes === undefined) return 'missing_payload';
     await this.fs.writeBytes(path, bytes);
     return 'restored';
+  }
+
+  private async discardBlobs(group: CheckpointGroup): Promise<void> {
+    for (const snapshot of group.files.values()) {
+      await this.storage.delete(this.storageScope, snapshot.blobKey).catch(() => {});
+    }
+  }
+
+  private async clearScope(): Promise<void> {
+    this.checkpoints.clear();
+    const keys = await this.storage.list(this.storageScope).catch(() => [] as string[]);
+    for (const key of keys) {
+      await this.storage.delete(this.storageScope, key).catch(() => {});
+    }
+  }
+
+  override dispose(): Promise<void> {
+    super.dispose();
+    return this.clearScope();
   }
 }
 

@@ -127,12 +127,23 @@ export interface Message {
   readonly tools?: readonly Tool[];
 }
 
-/** Check if a streamed part is a ContentPart (text, think, image_url, audio_url, video_url). */
+/**
+ * Every {@link ContentPart} discriminant. Keyed by the union so a member added
+ * to `ContentPart` fails the type check here instead of being silently dropped
+ * by `generate`'s flush.
+ */
+const CONTENT_PART_TYPES: Readonly<Record<ContentPart['type'], true>> = {
+  text: true,
+  think: true,
+  image_url: true,
+  audio_url: true,
+  video_url: true,
+  document_url: true,
+};
+
+/** Check if a streamed part is a ContentPart. */
 export function isContentPart(part: StreamedMessagePart): part is ContentPart {
-  const t = part.type;
-  return (
-    t === 'text' || t === 'think' || t === 'image_url' || t === 'audio_url' || t === 'video_url'
-  );
+  return Object.hasOwn(CONTENT_PART_TYPES, part.type);
 }
 
 /**

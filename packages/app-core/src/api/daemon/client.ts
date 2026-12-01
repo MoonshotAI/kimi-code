@@ -1587,12 +1587,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async listWorkspaces(): Promise<AppWorkspace[]> {
-    try {
-      const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() });
-      return (data.items ?? []).map(toAppWorkspace);
-    } catch {
-      return [];
-    }
+    const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() });
+    return (data.items ?? []).map(toAppWorkspace);
   }
 
   async addWorkspace(input: {
@@ -2010,19 +2006,23 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async getOAuthRegion(): Promise<OAuthRegion | null> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const data = await Promise.race([
-        this.http.get<WireOAuthRegionResult>('/oauth/region'),
+        this.http.get<WireOAuthRegionResult>('/oauth/region', undefined, { signal: controller.signal }),
         new Promise<never>((_resolve, reject) => {
-          setTimeout(
-            () => reject(new Error('oauth region probe timed out')),
-            OAUTH_REGION_PROBE_TIMEOUT_MS,
-          );
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error('oauth region probe timed out'));
+          }, OAUTH_REGION_PROBE_TIMEOUT_MS);
         }),
       ]);
       return data.region === 'mainland-cn' || data.region === 'global' ? data.region : null;
     } catch {
       return null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 

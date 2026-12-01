@@ -55,4 +55,20 @@ export default {
   inputArea: {
     exitPlanMode: 'Exit Plan Mode',
   },
+  bridgeErrors: {
+    requestFailed: 'Request failed: {{detail}}',
+  },
+  approval: {
+    respondFailed: 'Could not send your answer: {{detail}}',
+  },
+  fileChanges: {
+    undoAllConfirm: 'Undo changes in {{count}} file(s)? Their current contents are saved first.',
+    confirmUndoAll: 'Undo {{count}} file(s)',
+    cancel: 'Cancel',
+    restoreOverwritten: 'Restore overwritten content',
+    restore: 'Restore',
+    recoveryEmpty: 'No overwritten content was saved for this session.',
+    recoveryReadFailed: 'Unable to read the saved content: {{detail}}',
+    recoveryRestoreFailed: 'Unable to restore the saved content: {{detail}}',
+  },
 } as const;

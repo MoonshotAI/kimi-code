@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,7 +24,12 @@ async function run(tool: MemoryTool, args: MemoryToolInput) {
   return execution.execute({} as never);
 }
 
-async function makeTool(homeDir: string, flagOn: boolean, repo: MemoryRepo) {
+async function makeTool(
+  homeDir: string,
+  flagOn: boolean,
+  repo: MemoryRepo,
+  options: { readonly lockWaitMs?: number } = {},
+) {
   const puts: { path: string; sha?: string; intent?: string; appliesTo?: readonly string[] }[] = [];
   const entries = new Map<
     string,
@@ -56,6 +61,7 @@ async function makeTool(homeDir: string, flagOn: boolean, repo: MemoryRepo) {
     { enabled: () => flagOn } as never,
     new HostProcessService() as unknown as IHostProcessService,
     logStub,
+    options,
   );
   return { tool, puts };
 }
@@ -69,41 +75,99 @@ function makeRepo(homeDir: string) {
 }
 
 describe('memory tool audit loop', () => {
-  it('writes, commits, lists and reverts a memory', async () => {
-    const homeDir = await mkdtemp(join(tmpdir(), 'memorytool-'));
-    const repo = makeRepo(homeDir);
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const memoryDir = join(homeDir, 'memory');
-    await mkdir(memoryDir, { recursive: true });
-    await writeFile(join(memoryDir, 'seed.md'), '# seed\n', 'utf-8');
-    await repo.commit('remember: seed');
-    const [seed] = await repo.logCommits(1);
+  describe('over a seeded memory repository', () => {
+    let homeDir: string;
+    let repo: MemoryRepo;
+    let seedSha: string;
 
-    const { tool, puts } = await makeTool(homeDir, true, repo);
-    const written = await run(tool, {
-      action: 'write',
-      path: 'note.md',
-      scope: 'global',
-      content: `# note\n\nderived from ${seed!.sha}`,
+    beforeEach(async () => {
+      homeDir = await mkdtemp(join(tmpdir(), 'memorytool-'));
+      repo = makeRepo(homeDir);
+      const { mkdir, writeFile } = await import('node:fs/promises');
+      const memoryDir = join(homeDir, 'memory');
+      await mkdir(memoryDir, { recursive: true });
+      await writeFile(join(memoryDir, 'seed.md'), '# seed\n', 'utf-8');
+      await repo.commit('remember: seed');
+      const [seed] = await repo.logCommits(1);
+      seedSha = seed!.sha;
     });
-    expect(written.isError).toBeFalsy();
-    expect(written.output).toContain('commit:');
 
-    const commits = await repo.logCommits(10);
-    expect(commits.some((c) => c.message === 'remember: note')).toBe(true);
-    const stored = puts.at(-1);
-    expect(stored?.sha).toBe(commits.find((c) => c.message === 'remember: note')?.sha);
-    expect(stored?.intent).toBe('note');
+    describe('after the first committed write', () => {
+      let tool: MemoryTool;
+      let puts: Awaited<ReturnType<typeof makeTool>>['puts'];
+      let written: Awaited<ReturnType<typeof run>>;
 
-    const logged = await run(tool, { action: 'log' });
-    expect(logged.output).toContain('remember: note');
+      beforeEach(async () => {
+        const made = await makeTool(homeDir, true, repo);
+        tool = made.tool;
+        puts = made.puts;
+        written = await run(tool, {
+          action: 'write',
+          path: 'note.md',
+          scope: 'global',
+          content: `# note\n\nderived from ${seedSha}`,
+        });
+      });
 
-    const target = commits.find((c) => c.message === 'remember: note');
-    const reverted = await run(tool, { action: 'revert', sha: target!.sha });
-    expect(reverted.isError).toBeFalsy();
-    const after = await repo.logCommits(10);
-    expect(after.some((c) => c.message.startsWith('Revert'))).toBe(true);
-    expect(await readFile(join(memoryDir, 'note.md'), 'utf-8').catch(() => null)).toBeNull();
+      it('writes, commits, lists and reverts a memory', async () => {
+        expect(written.isError).toBeFalsy();
+        expect(written.output).toContain('commit:');
+
+        const commits = await repo.logCommits(10);
+        expect(commits.some((c) => c.message === 'remember: note')).toBe(true);
+        const stored = puts.at(-1);
+        expect(stored?.sha).toBe(commits.find((c) => c.message === 'remember: note')?.sha);
+        expect(stored?.intent).toBe('note');
+
+        const logged = await run(tool, { action: 'log' });
+        expect(logged.output).toContain('remember: note');
+
+        const target = commits.find((c) => c.message === 'remember: note');
+        const reverted = await run(tool, { action: 'revert', sha: target!.sha });
+        expect(reverted.isError).toBeFalsy();
+        const after = await repo.logCommits(10);
+        expect(after.some((c) => c.message.startsWith('Revert'))).toBe(true);
+        expect(await readFile(join(homeDir, 'memory', 'note.md'), 'utf-8').catch(() => null)).toBeNull();
+      });
+
+      it('labels a new entry as remember and an overwrite as update', async () => {
+        expect(written.isError).toBeFalsy();
+        const revised = await run(tool, {
+          action: 'write',
+          path: 'note.md',
+          scope: 'global',
+          content: `# note\n\nderived from ${seedSha}\n\nrevised`,
+        });
+        expect(revised.isError).toBeFalsy();
+
+        const commits = await repo.logCommits(10);
+        expect(commits.some((c) => c.message === 'remember: note')).toBe(true);
+        expect(commits.some((c) => c.message === 'update: note')).toBe(true);
+      });
+    });
+
+    it('skips the commit and reports it when the write lock is held elsewhere', async () => {
+      const { mkdir } = await import('node:fs/promises');
+      const lockDir = join(homeDir, 'locks');
+      await mkdir(lockDir, { recursive: true });
+      const lock = new LockFile(join(lockDir, 'memory-write.lock'));
+      expect(await lock.acquire()).toBe(true);
+
+      const { tool } = await makeTool(homeDir, true, repo, { lockWaitMs: 0 });
+      const result = await run(tool, {
+        action: 'write',
+        path: 'note.md',
+        scope: 'global',
+        content: `# note\n\nderived from ${seedSha}`,
+      });
+
+      lock.releaseSync();
+
+      expect(result.isError).toBeFalsy();
+      expect(result.output).toContain('NOT committed');
+      const commits = await repo.logCommits(10);
+      expect(commits.some((c) => c.message === 'remember: note')).toBe(false);
+    });
   });
 
   it('refuses a write that references no existing git object', async () => {
@@ -172,6 +236,55 @@ describe('memory tool audit loop', () => {
     const result = await run(tool, { action: 'write', path: 'note.md', scope: 'global', content });
     expect(result.isError).toBe(true);
     expect(spawned).toBeLessThanOrEqual(16);
+  });
+
+  it('drains stderr while probing a git object reference', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'memorytool-stderr-'));
+    let stderrDrained = false;
+    const process = {
+      spawn: async () => ({
+        pid: 1,
+        exitCode: null,
+        stdin: { end() {} },
+        stdout: (async function* () {})(),
+        stderr: (async function* () {
+          yield Buffer.from('fatal: not a git object');
+          stderrDrained = true;
+        })(),
+        wait: async () => {
+          if (!stderrDrained) throw new Error('git cannot exit while its stderr pipe is full');
+          return 1;
+        },
+        kill: async () => {},
+        dispose: () => {},
+      }),
+    } as unknown as IHostProcessService;
+    const store = {
+      list: async () => [] as string[],
+      get: async () => undefined,
+      put: async () => {},
+      delete: async () => {},
+      reconcile: async () => {},
+    };
+    const tool = new MemoryTool(
+      store as never,
+      { cwd: homeDir } as never,
+      { agentId: 'main' } as never,
+      { homeDir } as never,
+      makeRepo(homeDir),
+      { enabled: () => true } as never,
+      process,
+      logStub,
+    );
+
+    await run(tool, {
+      action: 'write',
+      path: 'note.md',
+      scope: 'global',
+      content: '# note\n\nderived from abc1234',
+    });
+
+    expect(stderrDrained).toBe(true);
   });
 
   it('deletes from the root it writes to, not one derived from the session directory', async () => {
@@ -266,75 +379,6 @@ describe('memory tool audit loop', () => {
       '# note',
     );
     expect(await readFile(join(legacyDir, 'note.md'), 'utf-8').catch(() => null)).toBeNull();
-  });
-
-  it('labels a new entry as remember and an overwrite as update', async () => {
-    const homeDir = await mkdtemp(join(tmpdir(), 'memorytool-'));
-    const repo = makeRepo(homeDir);
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const memoryDir = join(homeDir, 'memory');
-    await mkdir(memoryDir, { recursive: true });
-    await writeFile(join(memoryDir, 'seed.md'), '# seed\n', 'utf-8');
-    await repo.commit('remember: seed');
-    const [seed] = await repo.logCommits(1);
-
-    const { tool } = await makeTool(homeDir, true, repo);
-    const reference = `derived from ${seed!.sha}`;
-    expect(
-      (
-        await run(tool, {
-          action: 'write',
-          path: 'note.md',
-          scope: 'global',
-          content: `# note\n\n${reference}`,
-        })
-      ).isError,
-    ).toBeFalsy();
-    expect(
-      (
-        await run(tool, {
-          action: 'write',
-          path: 'note.md',
-          scope: 'global',
-          content: `# note\n\n${reference}\n\nrevised`,
-        })
-      ).isError,
-    ).toBeFalsy();
-
-    const commits = await repo.logCommits(10);
-    expect(commits.some((c) => c.message === 'remember: note')).toBe(true);
-    expect(commits.some((c) => c.message === 'update: note')).toBe(true);
-  });
-
-  it('skips the commit and reports it when the write lock is held elsewhere', async () => {
-    const homeDir = await mkdtemp(join(tmpdir(), 'memorytool-'));
-    const repo = makeRepo(homeDir);
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const memoryDir = join(homeDir, 'memory');
-    await mkdir(memoryDir, { recursive: true });
-    await writeFile(join(memoryDir, 'seed.md'), '# seed\n', 'utf-8');
-    await repo.commit('remember: seed');
-    const [seed] = await repo.logCommits(1);
-
-    const lockDir = join(homeDir, 'locks');
-    await mkdir(lockDir, { recursive: true });
-    const lock = new LockFile(join(lockDir, 'memory-write.lock'));
-    expect(await lock.acquire()).toBe(true);
-
-    const { tool } = await makeTool(homeDir, true, repo);
-    const result = await run(tool, {
-      action: 'write',
-      path: 'note.md',
-      scope: 'global',
-      content: `# note\n\nderived from ${seed!.sha}`,
-    });
-
-    lock.releaseSync();
-
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('NOT committed');
-    const commits = await repo.logCommits(10);
-    expect(commits.some((c) => c.message === 'remember: note')).toBe(false);
   });
 
   it('commits the deletion as forget when the flag is on', async () => {

@@ -522,6 +522,45 @@ describe('createNativeTerminalStore', () => {
     expect(store.tabs.value.map((tab) => tab.id)).toEqual([first!.id]);
     expect(bridge.closeNativeTerminal).toHaveBeenCalledTimes(MAX_TERMINAL_SESSIONS + 3);
   });
+
+  it('does not accumulate buckets for sessions that never kept a terminal', () => {
+    const { bridge } = makeBridge();
+    const store = createNativeTerminalStore(bridge);
+    const last = `s${MAX_TERMINAL_SESSIONS * 3 - 1}`;
+    for (let i = 0; i < MAX_TERMINAL_SESSIONS * 3; i += 1) {
+      store.switchSession(`s${i}`);
+      store.open.value = true;
+    }
+    expect(store.bucketKeys.value).toEqual([last]);
+    expect(bridge.closeNativeTerminal).not.toHaveBeenCalled();
+  });
+
+  it('drops the previous bucket on switchSession once it holds nothing', async () => {
+    const { bridge } = makeBridge();
+    const store = createNativeTerminalStore(bridge);
+    const tab = await store.newTab('/w');
+    store.closeTab(tab!.id);
+    store.switchSession('session-a');
+    store.open.value = true;
+    expect(store.bucketKeys.value).toEqual(['session-a']);
+    store.switchSession(null);
+    expect(store.bucketKeys.value).toEqual([]);
+    store.open.value = true;
+    expect(store.bucketKeys.value).toEqual(['__draft__']);
+  });
+
+  it('keeps a bucket alive while a bare newTab spawn is still pending', async () => {
+    const { bridge, resolvers } = makeDeferredBridge();
+    const store = createNativeTerminalStore(bridge);
+    const pending = store.newTab('/w');
+    store.switchSession('other');
+    store.open.value = true;
+    resolvers[0]!({ id: 't1', shell: 'zsh', cwd: '/w' });
+    await pending;
+    expect(bridge.closeNativeTerminal).not.toHaveBeenCalled();
+    store.switchSession(null);
+    expect(store.tabs.value.map((item) => item.id)).toEqual(['t1']);
+  });
 });
 
 describe('panel (right-sidebar) tabs', () => {

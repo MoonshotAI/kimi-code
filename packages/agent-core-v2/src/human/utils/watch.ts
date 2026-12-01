@@ -71,6 +71,7 @@ const CHOKIDAR_EVENTS: Record<string, { action: WatchChangeAction; kind: WatchCh
 const NATIVE_RETRY_BASE_MS = 1000;
 const NATIVE_RETRY_MAX_MS = 30000;
 const LISTING_MISSING_RETRY_MS = 250;
+const LISTING_MISSING_MAX_ATTEMPTS = 5;
 
 const NODE_WATCH_RUNTIME: WatchRuntime = {
   platform: process.platform,
@@ -106,6 +107,8 @@ interface WatchMachineContext {
   readonly recovering: boolean;
   readonly chokidarDepth?: number;
   readonly nativeRecursive: boolean;
+  readonly missingAttempts: number;
+  readonly watchParent: boolean;
 }
 
 type WatchEvent =
@@ -282,6 +285,8 @@ const watchMachine = setup({
     retryDelayMs: 0,
     recovering: false,
     nativeRecursive: true,
+    missingAttempts: 0,
+    watchParent: false,
   }),
   states: {
     starting: {
@@ -339,9 +344,9 @@ const watchMachine = setup({
       invoke: {
         src: 'nativeLeg',
         input: ({ context }) => ({
-          root: context.input.path,
+          root: watchedRoot(context),
           runtime: context.input.runtime,
-          recursive: context.nativeRecursive,
+          recursive: context.watchParent ? false : context.nativeRecursive,
         }),
       },
       on: {
@@ -360,8 +365,9 @@ const watchMachine = setup({
         'leg.nativeEvent': [
           {
             guard: ({ context, event }) => {
-              const absPath = resolveNativeSignalPath(context.input.path, event.filename);
-              return absPath !== context.input.path && context.ignored(absPath);
+              const root = watchedRoot(context);
+              const absPath = resolveNativeSignalPath(root, event.filename);
+              return absPath !== root && context.ignored(absPath);
             },
             actions: assign({ retryAttempts: 0 }),
           },
@@ -375,12 +381,34 @@ const watchMachine = setup({
         'leg.nativeError': [
           {
             guard: ({ context, event }) =>
+              context.input.options?.listing === false &&
+              event.error.code === 'ENOENT' &&
+              context.missingAttempts < LISTING_MISSING_MAX_ATTEMPTS,
+            target: 'backoff',
+            actions: assign({
+              ready: true,
+              recovering: true,
+              retryDelayMs: ({ context }) =>
+                Math.min(
+                  LISTING_MISSING_RETRY_MS * 2 ** context.missingAttempts,
+                  NATIVE_RETRY_MAX_MS,
+                ),
+              missingAttempts: ({ context }) => context.missingAttempts + 1,
+            }),
+          },
+          {
+            guard: ({ context, event }) =>
               context.input.options?.listing === false && event.error.code === 'ENOENT',
             target: 'backoff',
             actions: assign({
               ready: true,
               recovering: true,
-              retryDelayMs: LISTING_MISSING_RETRY_MS,
+              watchParent: true,
+              retryDelayMs: ({ context }) =>
+                Math.min(
+                  LISTING_MISSING_RETRY_MS * 2 ** context.missingAttempts,
+                  NATIVE_RETRY_MAX_MS,
+                ),
             }),
           },
           {
@@ -423,6 +451,10 @@ const watchMachine = setup({
 
 function invalidation(path: string): WatchEmitted {
   return { type: 'change', change: { path, action: 'modified', kind: 'directory' } };
+}
+
+function watchedRoot(context: WatchMachineContext): string {
+  return context.watchParent ? dirname(context.input.path) : context.input.path;
 }
 
 type WatchActorRef = ActorRefFrom<typeof watchMachine>;

@@ -227,10 +227,8 @@ interface WindowsAppSpec {
   consoleLaunch?(
     dir: string,
     command: string,
-  ): { command: string; args: string[]; env?: NodeJS.ProcessEnv } | null;
+  ): { command: string; args: string[]; env?: NodeJS.ProcessEnv; cwd?: string } | null;
 }
-
-const OPEN_IN_DIR_ENV = 'KIMI_CODE_OPEN_IN_DIR';
 
 function firstExisting(paths: string[], exists: (path: string) => boolean): string | null {
   for (const candidate of paths) {
@@ -453,9 +451,9 @@ const WINDOWS_APP_SPECS: readonly WindowsAppSpec[] = [
       command.toLowerCase().endsWith('wt.exe')
         ? null
         : {
-            command: 'cmd.exe',
-            args: ['/c', 'start', '"PowerShell"', '/D', `"%${OPEN_IN_DIR_ENV}%"`, command],
-            env: { [OPEN_IN_DIR_ENV]: dir },
+            command,
+            args: [],
+            cwd: dir,
           },
   },
   {
@@ -584,7 +582,7 @@ export interface OpenInRunDeps extends OpenInDetectDeps {
   runDetached?: (
     command: string,
     args: string[],
-    options?: { consoleWindow?: boolean; env?: NodeJS.ProcessEnv },
+    options?: { consoleWindow?: boolean; env?: NodeJS.ProcessEnv; cwd?: string },
   ) => Promise<{ error: string | null }>;
 }
 
@@ -605,7 +603,7 @@ export type OpenInResult = { ok: true } | { ok: false; error: string };
 function runDetached(
   command: string,
   args: string[],
-  options: { consoleWindow?: boolean; env?: NodeJS.ProcessEnv } = {},
+  options: { consoleWindow?: boolean; env?: NodeJS.ProcessEnv; cwd?: string } = {},
 ): Promise<{ error: string | null }> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -617,6 +615,7 @@ function runDetached(
               windowsHide: false,
               windowsVerbatimArguments: true,
               env: { ...process.env, ...options.env },
+              ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
             })
           : spawn(command, args, { detached: true, stdio: 'ignore' });
     } catch (error) {
@@ -665,7 +664,8 @@ async function openInAppWindows(
   const run = deps.runDetached ?? runDetached;
   const { error } = await run(launch.command, launch.args, {
     consoleWindow: consoleLaunch !== null,
-    env: consoleLaunch?.env,
+    ...(consoleLaunch?.env === undefined ? {} : { env: consoleLaunch.env }),
+    ...(consoleLaunch?.cwd === undefined ? {} : { cwd: consoleLaunch.cwd }),
   });
   return error === null ? { ok: true } : { ok: false, error };
 }

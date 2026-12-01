@@ -157,19 +157,29 @@ export function readCanaryRelease(tag, view = (releaseTag) => {
   }
 }
 
-export function listSuccessfulMainCiShas(repository, execute = execFileSync) {
-  const query = new URLSearchParams({ branch: 'main', event: 'push', status: 'success', per_page: '100' });
-  return lines(execute('gh', [
-    'api',
-    `repos/${repository}/actions/workflows/ci.yml/runs?${query}`,
-    '--jq',
-    '.workflow_runs[].head_sha',
-  ], { encoding: 'utf8' }));
+export function listSuccessfulMainCiShas(repository, execute = execFileSync, { stopAt, maxPages = 20 } = {}) {
+  const shas = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const query = new URLSearchParams({ branch: 'main', event: 'push', status: 'success', per_page: '100' });
+    if (page > 1) query.set('page', String(page));
+    const batch = lines(execute('gh', [
+      'api',
+      `repos/${repository}/actions/workflows/ci.yml/runs?${query}`,
+      '--jq',
+      '.workflow_runs[].head_sha',
+    ], { encoding: 'utf8' }));
+    shas.push(...batch);
+    if (batch.length < 100) break;
+    if (stopAt !== undefined && batch.includes(stopAt)) break;
+  }
+  return shas;
 }
 
 function select() {
   const sha = env('GITHUB_SHA');
-  const greenShas = listSuccessfulMainCiShas(env('GITHUB_REPOSITORY'));
+  const greenShas = listSuccessfulMainCiShas(env('GITHUB_REPOSITORY'), execFileSync, {
+    stopAt: env('GITHUB_SHA'),
+  });
   const canaryReleases = lines(git(['tag', '--points-at', sha, '--list', `${TAG_PREFIX}*-canary.*`]))
     .map((tag) => {
       const release = readCanaryRelease(tag);

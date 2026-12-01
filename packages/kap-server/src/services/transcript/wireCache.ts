@@ -19,6 +19,7 @@ export interface WireRecordSnapshot {
 
 const DEFAULT_MAX_ENTRIES = 256;
 const DEFAULT_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const ESTIMATED_RECORD_OVERHEAD_BYTES = 512;
 const EMPTY_BUFFER = Buffer.alloc(0);
 
 interface WireCacheEntry {
@@ -179,15 +180,19 @@ export class WireRecordCache {
 
   private trimOverflow(keepPath: string): void {
     let total = 0;
-    for (const entry of this.entries.values()) total += entry.size;
+    for (const entry of this.entries.values()) total += chargeOf(entry);
     for (const [path, entry] of this.entries) {
       if (this.entries.size <= this.maxEntries && total <= this.maxTotalBytes) return;
       if (path === keepPath) continue;
       this.entries.delete(path);
       this.onEvict?.(path);
-      total -= entry.size;
+      total -= chargeOf(entry);
     }
   }
+}
+
+function chargeOf(entry: WireCacheEntry): number {
+  return entry.records.length * ESTIMATED_RECORD_OVERHEAD_BYTES + entry.size;
 }
 
 function parseWireLine(

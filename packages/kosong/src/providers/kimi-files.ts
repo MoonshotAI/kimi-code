@@ -30,6 +30,13 @@ export interface KimiFilesOptions {
 }
 
 /**
+ * Ceiling for a path upload. The whole file is read into memory and then
+ * wrapped in a `Blob` + `File`, so an unbounded read can take the process
+ * down; the file is `stat`ed and rejected before any bytes are read.
+ */
+export const MAX_VIDEO_UPLOAD_BYTES = 512 * 1024 * 1024;
+
+/**
  * Kimi-specific file upload client.
  *
  * Wraps the underlying OpenAI-compatible `files.create` API to upload videos
@@ -58,6 +65,9 @@ export class KimiFiles {
             apiKey: options.apiKey,
             baseURL: options.baseUrl,
             defaultHeaders: options.defaultHeaders,
+            // The SDK's internal backoff sleep never observes the upload's
+            // AbortSignal, so retry is owned by the caller's own layer.
+            maxRetries: 0,
           });
   }
 
@@ -84,7 +94,7 @@ export class KimiFiles {
       // Validate the path eagerly so callers get a clear synchronous-ish
       // failure rather than a generic stream error from the upload pipeline.
       if (!fs.existsSync(input)) {
-        throw new ChatProviderError(`Video file not found: ${input}`);
+        throw new ChatProviderError(`Video file not found: ${input}`, undefined, false);
       }
       const filename = path.basename(input);
       // Infer mime type from the file extension and reject anything that is
@@ -96,6 +106,27 @@ export class KimiFiles {
       if (mimeType === undefined || !mimeType.startsWith('video/')) {
         throw new ChatProviderError(
           `KimiFiles.uploadVideo: file extension does not indicate a video type: ${filename}`,
+          undefined,
+          false,
+        );
+      }
+      // Stat before reading: the read below pulls the whole file into memory,
+      // and a size check afterwards would already have paid that cost. A
+      // non-regular file (FIFO, device) reports size 0 and would defeat a
+      // size check alone, so it is rejected as well.
+      const stats = await fs.promises.stat(input);
+      if (!stats.isFile()) {
+        throw new ChatProviderError(
+          `KimiFiles.uploadVideo: not a regular file: ${input}`,
+          undefined,
+          false,
+        );
+      }
+      if (stats.size > MAX_VIDEO_UPLOAD_BYTES) {
+        throw new ChatProviderError(
+          `KimiFiles.uploadVideo: file is ${stats.size} bytes, over the ${MAX_VIDEO_UPLOAD_BYTES}-byte upload limit: ${input}`,
+          undefined,
+          false,
         );
       }
       // Read the file into memory and wrap it in a File/Blob. We avoid
@@ -107,7 +138,11 @@ export class KimiFiles {
       file = new File([blob], filename, { type: mimeType });
     } else {
       if (!input.mimeType.startsWith('video/')) {
-        throw new ChatProviderError(`Expected a video mime type, got ${input.mimeType}`);
+        throw new ChatProviderError(
+          `Expected a video mime type, got ${input.mimeType}`,
+          undefined,
+          false,
+        );
       }
       const filename = input.filename ?? guessFilename(input.mimeType);
       // The OpenAI SDK's `Uploadable` accepts a File-like object. We build
@@ -152,6 +187,8 @@ export class KimiFiles {
           apiKey: requireProviderApiKey('KimiFiles.uploadVideo', a, this._apiKey),
           baseURL: this._baseUrl,
           defaultHeaders,
+          // Same reason as the constructor-time client.
+          maxRetries: 0,
         });
       },
     );

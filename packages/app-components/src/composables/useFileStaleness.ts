@@ -9,13 +9,12 @@ export interface FileStalenessTracker {
   markLoaded: (markersOverride?: ReadonlyMap<string, string>) => void;
 }
 
-const historyToolKeys = reactive(new Set<string>());
-const seenRunningToolIds = reactive(new Set<string>());
-const latestMarkers = reactive(new Map<string, string>());
-const savedSnapshots = new Map<string, { keys: string[]; snapshot: Map<string, string | undefined> }>();
-let lastSessionId: string | null = null;
-
 export function useFileStaleness(opts: { turns: Ref<ChatTurn[]>; sessionId: Ref<string | null>; cwd: Ref<string> }) {
+  const historyToolKeys = reactive(new Set<string>());
+  const seenRunningToolIds = reactive(new Set<string>());
+  const latestMarkers = reactive(new Map<string, string>());
+  const savedSnapshots = new Map<string, { keys: string[]; snapshot: Map<string, string | undefined> }>();
+  let lastSessionId: string | null = null;
   let lastHeadTurnId: string | null = opts.turns.value[0]?.id ?? null;
   let sessionStartedAt = Date.now();
 

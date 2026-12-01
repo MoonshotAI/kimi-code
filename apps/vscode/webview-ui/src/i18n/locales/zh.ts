@@ -55,4 +55,20 @@ export default {
   inputArea: {
     exitPlanMode: '退出计划模式',
   },
+  bridgeErrors: {
+    requestFailed: '请求失败：{{detail}}',
+  },
+  approval: {
+    respondFailed: '无法提交你的选择：{{detail}}',
+  },
+  fileChanges: {
+    undoAllConfirm: '撤销 {{count}} 个文件的改动？当前内容会先被保存一份。',
+    confirmUndoAll: '撤销 {{count}} 个文件',
+    cancel: '取消',
+    restoreOverwritten: '恢复被覆盖的内容',
+    restore: '恢复',
+    recoveryEmpty: '当前会话没有保存过被覆盖的内容。',
+    recoveryReadFailed: '无法读取已保存的内容：{{detail}}',
+    recoveryRestoreFailed: '无法恢复已保存的内容：{{detail}}',
+  },
 } as const;

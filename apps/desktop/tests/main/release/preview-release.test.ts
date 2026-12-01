@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { PNG } from 'pngjs';
 
@@ -110,6 +112,7 @@ describe('Preview distribution', () => {
       expect(config.win.extraResources).toEqual([{ from: 'build/icon-preview.ico', to: 'build/icon.ico' }]);
     }
     const channel = preview ? 'preview' : canary ? 'canary' : null;
+    const linuxSuffix = channel === null ? '' : `.${channel}`;
     expect(config.mac.icon).toBe(channel ? `build/icon-${channel}.icns` : undefined);
     expect(config.mac.extraResources).toEqual(channel
       ? [
@@ -117,6 +120,39 @@ describe('Preview distribution', () => {
           { from: `build/icon-${channel}-dark.png`, to: 'build/icon-dark.png' },
         ]
       : [{ from: 'build/', to: 'build/', filter: ['icon.png', 'icon-dark.png'] }]);
+    expect(config.extraMetadata.desktopName).toBe(`kimi-code${channel === null ? '' : `-${channel}`}.desktop`);
+    expect(config.linux.executableName).toBe(`kimi-code${channel === null ? '' : `-${channel}`}`);
+    expect(config.linux.icon).toBe(channel === null ? undefined : `build/icon-${channel}.png`);
+    expect(config.deb.packageName).toBe(channel === null ? undefined : `kimi-code-${channel}`);
+    expect(config.rpm.packageName).toBe(channel === null ? undefined : `kimi-code-${channel}`);
+    for (const target of [config.deb, config.rpm]) {
+      expect(target.fpm).toHaveLength(1);
+      expect(target.fpm[0]).toContain(`com.kimi.code.desktop${linuxSuffix}.metainfo.xml`);
+      expect(target.fpm[0]).toContain(`/usr/share/metainfo/com.kimi.code.desktop${linuxSuffix}.metainfo.xml`);
+    }
+  });
+
+  it('installs a Preview AppStream metainfo with its own id and launchable on Linux', async () => {
+    vi.stubEnv('KIMI_DESKTOP_CANARY', 'false');
+    vi.stubEnv('KIMI_DESKTOP_PREVIEW', 'true');
+    const config = require(configPath);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kimi-preview-metainfo-'));
+    await config.afterPack({
+      electronPlatformName: 'linux',
+      appOutDir: path.join(root, 'app'),
+      outDir: path.join(root, 'out'),
+      packager: { appInfo: { version: '1.2.3', productFilename: 'Kimi Code Preview' } },
+    });
+    const name = 'com.kimi.code.desktop.preview.metainfo.xml';
+    const inApp = fs.readFileSync(path.join(root, 'app', 'usr', 'share', 'metainfo', name), 'utf8');
+    const inOut = fs.readFileSync(path.join(root, 'out', 'linux-metainfo', name), 'utf8');
+    expect(inApp).toBe(inOut);
+    expect(inApp).toContain('<id>com.kimi.code.desktop.preview</id>');
+    expect(inApp).toContain('<launchable type="desktop-id">kimi-code-preview.desktop</launchable>');
+    expect(inApp).toContain('<name>Kimi Code Preview</name>');
+    expect(inApp).toContain('version="1.2.3"');
+    expect(inApp).not.toContain('com.kimi.code.desktop<');
+    expect(fs.existsSync(path.join(root, 'out', 'linux-metainfo', 'com.kimi.code.desktop.metainfo.xml'))).toBe(false);
   });
 
   it('does not embed the stable Tahoe icon catalog in Preview packages', async () => {

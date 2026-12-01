@@ -43,6 +43,7 @@ import type {
   GoalUpdate,
   InteractionRequestEvent,
   InteractionResolvedEvent,
+  InterruptionCancellationRequested,
   InterruptionReminderRecorded,
   LlmRequest,
   LlmToolsSnapshot,
@@ -85,7 +86,7 @@ import type {
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { PermissionSetMode } from '@moonshot-ai/agent-core-v2/agent/permissionMode/permissionModeOps';
-import type { PermissionRecordApprovalResult } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
+import type { PermissionRecordApprovalResult, PermissionRulesAdd } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
 import type {
   ConfigUpdate,
   ProfileBind,
@@ -229,12 +230,14 @@ export type AgentRecord =
   | WireRecordOf<'interaction.request', InteractionRequestEvent>
   | WireRecordOf<'interaction.resolved', InteractionResolvedEvent>
   | WireRecordOf<'interruptionReminder.recorded', InterruptionReminderRecorded>
+  | WireRecordOf<'interruptionReminder.requested', InterruptionCancellationRequested>
   | WireRecordOf<'llm.request', LlmRequest>
   | WireRecordOf<'llm.tools_snapshot', LlmToolsSnapshot>
   | WireRecordOf<'mcp.server_failed', McpServerFailed>
   | WireRecordOf<'mcp.server_failure_resolved', McpServerFailureResolved>
   | WireRecordOf<'mcp.tools_discovered', McpToolsDiscovered>
   | WireRecordOf<'permission.record_approval_result', PermissionRecordApprovalResult>
+  | WireRecordOf<'permission.rules.add', PermissionRulesAdd>
   | WireRecordOf<'permission.set_mode', PermissionSetMode>
   | WireRecordOf<'plan_mode.cancel', PlanModeCancel>
   | WireRecordOf<'plan_mode.enter', PlanModeEnter>

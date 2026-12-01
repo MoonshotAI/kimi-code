@@ -328,6 +328,8 @@ export default {
   },
   wireRenderer: {
     sessionForked: 'session forked',
+    interruptionRequested: 'interruption requested · turn {{turnId}}',
+    permissionRulesAdded: 'permission rules added · {{count}}',
     changeNotifierAgentsMdFiles: '{{count}} agents.md',
     changeNotifierSkills: 'skills',
     changeNotifierSubagentProfiles: '{{count}} profiles',

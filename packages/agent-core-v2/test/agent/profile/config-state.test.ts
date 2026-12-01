@@ -312,7 +312,7 @@ describe('ConfigState model capabilities', () => {
         requestMaxTokens = options?.maxCompletionTokens;
         return {
           id: 'response-1',
-          message: { role: 'assistant', content: [], toolCalls: [] },
+          message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
           usage: emptyUsage(),
           finishReason: 'completed',
           rawFinishReason: 'stop',
@@ -440,7 +440,7 @@ describe('ConfigState thinking clamp for always-thinking models', () => {
             capturedThinking = options?.thinking;
             return {
               id: 'response-1',
-              message: { role: 'assistant', content: [], toolCalls: [] },
+              message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
               usage: emptyUsage(),
               finishReason: 'completed',
               rawFinishReason: 'stop',
@@ -619,7 +619,7 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
             capturedOptions = options;
             return {
               id: 'response-1',
-              message: { role: 'assistant', content: [], toolCalls: [] },
+              message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
               usage: emptyUsage(),
               finishReason: 'completed',
               rawFinishReason: 'stop',

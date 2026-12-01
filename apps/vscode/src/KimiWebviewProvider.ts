@@ -4,13 +4,8 @@ import * as vscode from 'vscode';
 import { Events } from '../shared/bridge';
 import { BridgeHandler } from './bridge-handler';
 
-function getNonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let nonce = '';
-  for (let i = 0; i < 32; i++) {
-    nonce += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return nonce;
+export function getNonce(): string {
+  return crypto.randomUUID().replaceAll('-', '');
 }
 
 export class KimiWebviewProvider implements vscode.WebviewViewProvider {

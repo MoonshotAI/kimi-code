@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -79,6 +80,58 @@ describe('PluginAvailabilityStore.update', () => {
           marketplace([{ id: 'stale', displayName: 'Stale', source: 'https://example.com/s.zip' }]),
         ),
       ).resolves.toBe(true);
+    });
+  });
+
+  it('does not reclaim a lock a live process still holds', async () => {
+    await withStore(async (store, home) => {
+      await mkdir(join(home, 'plugins'), { recursive: true });
+      const lockPath = join(home, 'plugins', 'availability.json.lock');
+      await writeFile(
+        lockPath,
+        JSON.stringify({ host: hostname(), pid: process.pid, token: 'foreign' }),
+        'utf8',
+      );
+      const old = new Date(Date.now() - 60_000);
+      await utimes(lockPath, old, old);
+
+      const pending = store.update(
+        marketplace([{ id: 'live', displayName: 'Live', source: 'https://example.com/l.zip' }]),
+      );
+      const outcome = await Promise.race([
+        pending.then(
+          () => 'resolved',
+          () => 'rejected',
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 300)),
+      ]);
+
+      expect(outcome).toBe('pending');
+      expect(existsSync(lockPath)).toBe(true);
+
+      await rm(lockPath, { force: true });
+      await expect(pending).resolves.toBe(true);
+    });
+  });
+
+  it('reclaims a stale lock whose owner process is gone', async () => {
+    await withStore(async (store, home) => {
+      await mkdir(join(home, 'plugins'), { recursive: true });
+      const lockPath = join(home, 'plugins', 'availability.json.lock');
+      await writeFile(
+        lockPath,
+        JSON.stringify({ host: hostname(), pid: 999_999_999, token: 'crashed' }),
+        'utf8',
+      );
+      const old = new Date(Date.now() - 60_000);
+      await utimes(lockPath, old, old);
+
+      await expect(
+        store.update(
+          marketplace([{ id: 'dead', displayName: 'Dead', source: 'https://example.com/d.zip' }]),
+        ),
+      ).resolves.toBe(true);
+      expect(existsSync(lockPath)).toBe(false);
     });
   });
 });

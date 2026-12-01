@@ -67,12 +67,21 @@ function defaultDeps(): ShellsDeps {
 export function registerShellsCommand(parent: Command, deps?: Partial<ShellsDeps>): void {
   const shells = parent.command('shells').description(t('cli.commandDescriptions.shells'));
 
+  const guard = async (run: () => Promise<void>): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    }
+  };
+
   shells
     .command('status')
     .description(t('cli.commandDescriptions.shellsStatus'))
     .option('--verify', t('cli.optionDescriptions.shellsVerify'))
     .action(async (options: ShellsStatusOptions) => {
-      await runShellsStatus({ ...defaultDeps(), ...deps }, options);
+      await guard(() => runShellsStatus({ ...defaultDeps(), ...deps }, options));
     });
 
   shells
@@ -83,7 +92,7 @@ export function registerShellsCommand(parent: Command, deps?: Partial<ShellsDeps
     .option('--all', t('cli.optionDescriptions.shellsAll'))
     .option('--mirror <base>', t('cli.optionDescriptions.shellsMirror'))
     .action(async (options: ShellsProvisionOptions) => {
-      await runShellsProvision({ ...defaultDeps(), ...deps }, options);
+      await guard(() => runShellsProvision({ ...defaultDeps(), ...deps }, options));
     });
 
   shells
@@ -95,7 +104,7 @@ export function registerShellsCommand(parent: Command, deps?: Partial<ShellsDeps
     .option('--mirror <base>', t('cli.optionDescriptions.shellsMirror'))
     .option('--dir <dir>', t('cli.optionDescriptions.shellsDownloadDir'))
     .action(async (options: ShellsDownloadOptions) => {
-      await runShellsDownload({ ...defaultDeps(), ...deps }, options);
+      await guard(() => runShellsDownload({ ...defaultDeps(), ...deps }, options));
     });
 }
 

@@ -173,7 +173,7 @@ kimi -S "$SID" -p "运行单测，如果有失败请一并修掉"
 
 ## 子命令
 
-`kimi` 提供以下子命令：`login`（非交互式登录）、`acp`（ACP IDE 模式）、`web`（前台运行本地 REST/WebSocket/web 服务并打开 web UI）、`doctor`（校验配置文件）、`export`（导出会话）、`fork`（fork 会话）、`session`（非交互式列出会话）、`migrate`（迁移旧版数据）、`upgrade`（检查更新）、`provider`（管理供应商）、`vis`（打开会话可视化工具）、`install-desktop`（打开桌面端页面）。
+`kimi` 提供以下子命令：`login`（非交互式登录）、`acp`（ACP IDE 模式）、`web`（前台运行本地 REST/WebSocket/web 服务并打开 web UI）、`superagent`（不打开 TUI 运行并查看 SuperAgent 宿主）、`doctor`（校验配置文件）、`export`（导出会话）、`fork`（fork 会话）、`session`（非交互式列出会话）、`migrate`（迁移旧版数据）、`upgrade`（检查更新）、`provider`（管理供应商）、`vis`（打开会话可视化工具）、`install-desktop`（打开桌面端页面）。
 
 ### `kimi login`
 
@@ -248,6 +248,35 @@ kimi web --port 58628    # 指定绑定端口
 #### `kimi web rotate-token`
 
 生成新的持久化 bearer token（写入 `~/.kimi-code/server.token`），旧 token 立即失效。token 是整个 home 目录共享的，所有运行中的实例会在下一次鉴权校验时自动换用新 token，无需重启。
+
+### `kimi superagent`
+
+在不打开 TUI 的情况下运行并查看 SuperAgent 宿主（见 [SuperAgent 模式](../guides/superagent.md)）。它驱动的是与 `kimi web` 相同的本地服务：没有第二个服务进程；所有操作都通过 `~/.kimi-code/server/instances/` 中注册的存活实例访问 `/api/v1/superagent`，并使用 `~/.kimi-code/server.token` 鉴权。
+
+```sh
+kimi superagent start              # 开启实验特性并在前台运行服务
+kimi superagent start --daemon     # 以分离进程运行同一服务，并等到就绪
+kimi superagent start --daemon --port 59000
+kimi superagent status             # 运行时状态、工作区、工单计数、健康状况
+kimi superagent stop               # 暂停 dispatch 与新研判
+kimi superagent stop --server      # 先暂停，再停止本命令启动的守护进程
+kimi superagent logs               # 查看守护进程日志末尾
+```
+
+如果已有存活的 `kimi web` 服务，`start` 和 `status` 会直接报告它的状态，而不会再启动一个服务。`start` 会为它启动的服务开启实验特性（`KIMI_CODE_EXPERIMENTAL_SUPERAGENT=1`），无需修改 `config.toml`。
+
+| 命令或选项 | 说明 |
+| --- | --- |
+| `kimi superagent start` | 在当前目录前台运行 `kimi web` |
+| `--daemon` | 把同一前台命令以分离进程运行；服务日志写入 `<KIMI_CODE_HOME>/superagent/daemon.log` |
+| `--port <port>` | 首选端口；默认 `58627`，被占用时自动 +1 重试 |
+| `kimi superagent status` | 打印 `GET /api/v1/superagent/status` 的字段；没有服务时退出码为 `1` |
+| `kimi superagent stop` | 暂停 dispatch 与新研判（`POST /api/v1/superagent/pause`） |
+| `--server` | 同时停止分离的服务，但仅当它由本命令启动（pid 文件与存活实例一致） |
+| `kimi superagent logs` | 打印守护进程日志的最后 50 行 |
+| `--lines <n>` | 修改 `logs` 打印的末尾行数 |
+
+`start --daemon` 会把服务 pid 记录到 `<KIMI_CODE_HOME>/superagent/daemon.pid`，并在 `/api/v1/superagent/status` 报告 `started` 后返回；若等待超时，它会打印守护进程日志末尾并以非零码退出。`stop` 不会停止你自己用 `kimi web` 启动的服务；只有 `stop --server` 且 pid 与记录的守护进程一致时才会停止该服务。
 
 ### `kimi app`
 

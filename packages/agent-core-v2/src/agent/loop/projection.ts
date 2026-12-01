@@ -17,6 +17,8 @@ export type ProjectionAnomaly =
 
 export type OnAnomaly = (anomaly: ProjectionAnomaly) => void;
 
+export type CompactHistory = (history: readonly ContextMessage[]) => readonly ContextMessage[];
+
 export interface ProjectionRepairSummary {
   readonly reordered: number;
   readonly synthesized: number;
@@ -57,16 +59,22 @@ export function summarizeProjectionRepairs(
   return summary;
 }
 
-export function project(history: readonly ContextMessage[], onAnomaly?: OnAnomaly): Message[] {
-  const layout = sliceLayout(history);
-  return flattenBlocks(pairBlocks(history, layout, onAnomaly), layout, onAnomaly);
+export function project(
+  history: readonly ContextMessage[],
+  onAnomaly?: OnAnomaly,
+  compact?: CompactHistory,
+): Message[] {
+  const source = compact === undefined ? history : compact(history);
+  const layout = sliceLayout(source);
+  return flattenBlocks(pairBlocks(source, layout, onAnomaly), layout, onAnomaly);
 }
 
 export function projectStrict(
   history: readonly ContextMessage[],
   onAnomaly?: OnAnomaly,
+  compact?: CompactHistory,
 ): Message[] {
-  const projected = project(history, onAnomaly);
+  const projected = project(history, onAnomaly, compact);
   return dropLeadingNonUserMessages(
     mergeConsecutiveAssistantMessages(dedupeDuplicateToolCalls(projected, onAnomaly), onAnomaly),
     onAnomaly,

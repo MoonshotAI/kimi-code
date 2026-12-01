@@ -9,9 +9,12 @@ import {
   KAP_SEARCH_WORKER_ASSET,
   MINIDB_TEXT_BUILD_WORKER_ASSET,
   NATIVE_ASSET_MANIFEST_VERSION,
+  SUPERAGENT_HOST_ASSET,
   buildAssetKey,
   buildManifestKey,
   buildRuntimeAssetKey,
+  superAgentHostBinaryName,
+  superAgentHostRelativePath,
 } from './manifest.mjs';
 import { PI_TUI_PACKAGE_NAME, resolveTargetDeps } from './native-deps.mjs';
 import { nativeBinDir, nativeIntermediatesDir } from './paths.mjs';
@@ -261,6 +264,31 @@ export async function collectNativeAssets({ appRoot, target }) {
       mode: asset.mode,
     });
     assets[workerAssetKey] = workerSource;
+  }
+
+  const hostPlatform = target.split('-')[0];
+  const hostSource = join(
+    appRoot,
+    'native',
+    'superagent-host',
+    target,
+    superAgentHostBinaryName(hostPlatform),
+  );
+  if (existsSync(hostSource)) {
+    const hostBytes = await readFile(hostSource);
+    const hostAssetKey = buildRuntimeAssetKey(target, SUPERAGENT_HOST_ASSET.key);
+    runtimeFiles.push({
+      key: SUPERAGENT_HOST_ASSET.key,
+      assetKey: hostAssetKey,
+      relativePath: superAgentHostRelativePath(hostPlatform),
+      sha256: sha256(hostBytes),
+      mode: SUPERAGENT_HOST_ASSET.mode,
+    });
+    assets[hostAssetKey] = hostSource;
+  } else {
+    console.warn(
+      `SuperAgent host binary not found for ${target}: ${hostSource}. Run "bun run build:superagent-host" before the native build to embed it; without it the executable falls back to the in-process runtime.`,
+    );
   }
 
   const manifest = {

@@ -40,6 +40,73 @@ function wordSet(words: string): ReadonlySet<string> {
   return new Set(words.split(' ').filter((word) => word.length > 0));
 }
 
+export type ShortOptionKind = 'none' | 'value' | 'output';
+
+function shortOptionMap(
+  noneFlags: string,
+  valueFlags = '',
+  outputFlags = '',
+): Readonly<Record<string, ShortOptionKind>> {
+  const map: Record<string, ShortOptionKind> = {};
+  for (const flag of noneFlags.split(' ')) {
+    if (flag.length > 0) map[flag] = 'none';
+  }
+  for (const flag of valueFlags.split(' ')) {
+    if (flag.length > 0) map[flag] = 'value';
+  }
+  for (const flag of outputFlags.split(' ')) {
+    if (flag.length > 0) map[flag] = 'output';
+  }
+  return map;
+}
+
+export const SHORT_OPTION_SPECS: Readonly<
+  Record<string, Readonly<Record<string, ShortOptionKind>>>
+> = {
+  ls: shortOptionMap(
+    '-a -A -b -B -c -C -d -D -f -F -g -G -h -H -i -k -l -L -m -n -N -o -p -q -Q -r -R -s -S -t -u -U -v -x -X -Z -1',
+    '-I -T -w',
+  ),
+  cat: shortOptionMap('-A -b -e -E -n -s -t -T -u -v'),
+  head: shortOptionMap('-q -v -z', '-n -c'),
+  tail: shortOptionMap('-q -v -z', '-n -c -s'),
+  wc: shortOptionMap('-c -l -m -w -L'),
+  stat: shortOptionMap('-L -f -t', '-c'),
+  diff: shortOptionMap(
+    '-a -b -B -c -d -e -E -i -l -n -N -p -q -r -s -t -T -u -w -y -Z',
+    '-x -W -D -I',
+  ),
+  du: shortOptionMap('-a -b -c -h -H -k -l -m -P -s -S -x', '-d -B'),
+  df: shortOptionMap('-a -h -H -i -k -l -m -P -T', '-t -x'),
+  strings: shortOptionMap('-a -f -o -v -w', '-n -t'),
+  hexdump: shortOptionMap('-b -c -C -d -o -v -x -X', '-n -s'),
+  od: shortOptionMap('-a -b -c -d -f -h -i -l -o -v -x', '-A -j -N -t'),
+  nl: shortOptionMap('-p', '-b -d -f -h -i -l -n -s -v -w'),
+  cut: shortOptionMap('-n -s -z', '-b -c -d -f'),
+  column: shortOptionMap('-t -x -e -n -r', '-s -c', '-o'),
+  tac: shortOptionMap('-b -r', '-s'),
+  rev: shortOptionMap(''),
+  cmp: shortOptionMap('-b -l -s -v', '-i -n'),
+  basename: shortOptionMap('-a -z', '-s'),
+  dirname: shortOptionMap('-z'),
+  realpath: shortOptionMap('-e -m -s -L -P -z'),
+  readlink: shortOptionMap('-e -f -m -n -q -s -v -z'),
+  sha256sum: shortOptionMap('-b -c -t -w -z'),
+  sha1sum: shortOptionMap('-b -c -t -w -z'),
+  md5sum: shortOptionMap('-b -c -t -w -z'),
+  paste: shortOptionMap('-s -z', '-d'),
+  fold: shortOptionMap('-b -s', '-w'),
+  expand: shortOptionMap('-i', '-t'),
+  unexpand: shortOptionMap('-a', '-t'),
+  fmt: shortOptionMap('-c -s -t -u', '-w -g'),
+  comm: shortOptionMap('-1 -2 -3'),
+  sort: shortOptionMap('', '', '-o'),
+  uniq: shortOptionMap('', '', '-o'),
+  tee: shortOptionMap('-a -i -p'),
+};
+
+export const OUTPUT_OPERAND_COMMANDS: ReadonlySet<string> = new Set(['tee']);
+
 export const NO_ARG_READ_ONLY_COMMANDS = wordSet('pwd whoami alias true false');
 
 export const EXACT_READ_ONLY_INVOCATIONS: readonly (readonly string[])[] = [

@@ -14,6 +14,7 @@ function formatProgramStatusOutput(status: ProgramStatus): string {
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { CappedDebugLog } from "./debug-log.ts";
 import { setKittyProtocolActive } from "./keys.ts";
 import { isNativeModifierPressed } from "./native-modifiers.ts";
 import { getNativePlatformHelper } from "./native-platform.ts";
@@ -189,6 +190,7 @@ export class ProcessTerminal implements Terminal {
 	private stdinDataHandler?: (data: string) => void;
 	private progressInterval?: ReturnType<typeof setInterval>;
 	private readonly timers: StdinBufferTimers;
+	private writeLog?: CappedDebugLog;
 	private writeLogPath = (() => {
 		const env = process.env["PI_TUI_WRITE_LOG"] || "";
 		if (!env) return "";
@@ -603,11 +605,8 @@ export class ProcessTerminal implements Terminal {
 	write(data: string): void {
 		process.stdout.write(data);
 		if (this.writeLogPath) {
-			try {
-				fs.appendFileSync(this.writeLogPath, data, { encoding: "utf8" });
-			} catch {
-				// Ignore logging errors
-			}
+			this.writeLog ??= new CappedDebugLog(this.writeLogPath);
+			this.writeLog.append(data);
 		}
 	}
 

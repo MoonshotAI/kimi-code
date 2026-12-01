@@ -6,13 +6,22 @@
 # Runs in a separate shell, so it reads the state file written by the setup
 # script instead of relying on exported variables. Restores the original
 # default keychain + user search list, then deletes the temporary keychain
-# and the whole .ci-signing directory.
+# and the whole signing directory.
+#
+# Usage: macos-sign-cleanup.sh [SIGN_DIR]
+#   SIGN_DIR comes from the sourcing shell (setup exports it). The repository
+#   .ci-signing path is only a fallback for an older checkout.
 #
 # Never fails the job: every step is best-effort.
 
 set +e
 
-SIGN_DIR="$PWD/.ci-signing"
+SIGN_DIR="${1:-${SIGN_DIR:-$PWD/.ci-signing}}"
+
+if [ -z "$SIGN_DIR" ] || [ ! -d "$SIGN_DIR" ]; then
+  # Signing was disabled or setup didn't get far enough — nothing to undo.
+  exit 0
+fi
 
 if [ ! -f "$SIGN_DIR/env" ]; then
   # Signing was disabled or setup didn't get far enough — nothing to undo.
@@ -49,5 +58,7 @@ if [ -s "$SIGN_DIR/keychain-list.txt" ]; then
   fi
 fi
 
-rm -rf "$SIGN_DIR"
+if [ -n "${SIGN_DIR:-}" ] && [ -d "$SIGN_DIR" ]; then
+  rm -rf "$SIGN_DIR"
+fi
 exit 0

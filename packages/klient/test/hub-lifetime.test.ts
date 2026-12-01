@@ -33,7 +33,6 @@ class RecordingChannel implements KlientChannel {
     return Promise.resolve(undefined);
   }
 
-  // eslint-disable-next-line require-yield
   async *stream(): AsyncIterableIterator<unknown> {
     // stub — streaming is not exercised here
   }

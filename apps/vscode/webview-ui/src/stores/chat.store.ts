@@ -135,6 +135,30 @@ function clearHandshakeTimer() {
   }
 }
 
+/**
+ * The timer measures how long the host stays silent before the turn starts,
+ * not how long the request takes: creating or resuming a session can take
+ * longer than the window on its own. Any host event renews it, so a turn the
+ * host is still preparing is never cancelled, while a host that answers
+ * nothing at all still trips it.
+ */
+function armHandshakeTimer() {
+  clearHandshakeTimer();
+  handshakeTimer = setTimeout(() => {
+    handshakeTimer = null;
+    const s = useChatStore.getState();
+    if (s.isStreaming && !s.handshakeReceived) {
+      void bridge.abortChat().catch(() => undefined);
+      s.processEvent({
+        type: 'error',
+        code: 'HANDSHAKE_TIMEOUT',
+        message: 'Connection timed out.',
+        phase: 'runtime',
+      });
+    }
+  }, HANDSHAKE_TIMEOUT_MS);
+}
+
 function clearAllInlineErrors(draft: ChatState): void {
   for (const msg of draft.messages) {
     if (msg.inlineError) {
@@ -148,18 +172,7 @@ function doSend(state: ChatState, content: string | ContentPart[], model: string
   const { thinkingEffort } = useSettingsStore.getState();
 
   clearHandshakeTimer();
-  handshakeTimer = setTimeout(() => {
-    const s = useChatStore.getState();
-    if (s.isStreaming && !s.handshakeReceived) {
-      void bridge.abortChat().catch(() => undefined);
-      s.processEvent({
-        type: 'error',
-        code: 'HANDSHAKE_TIMEOUT',
-        message: 'Connection timed out.',
-        phase: 'runtime',
-      });
-    }
-  }, HANDSHAKE_TIMEOUT_MS);
+  armHandshakeTimer();
 
   void bridge
     .streamChat(content, model, thinkingEffort, planMode, sessionId ?? undefined)
@@ -255,7 +268,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // the queued messages untouched — the engine is still streaming, so they
     // are surfaced as a transient toast only.
     if (event.type === 'error' && 'terminal' in event && event.terminal === false) {
-      clearHandshakeTimer();
+      if (handshakeTimer !== null) armHandshakeTimer();
       toast.warning(event.message);
       return;
     }
@@ -265,6 +278,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({ handshakeReceived: true });
     } else if (event.type === 'stream_complete' || event.type === 'error') {
       clearHandshakeTimer();
+    } else if (handshakeTimer !== null) {
+      // The host is alive and still preparing the turn (session_start,
+      // StatusUpdate, ...): start the silence window over instead of counting
+      // the host's own preparation against it.
+      armHandshakeTimer();
     }
 
     set(

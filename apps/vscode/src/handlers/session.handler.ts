@@ -10,6 +10,7 @@ import { replaySessionToWebviewEvents } from '../runtime/replay-adapter';
 import { areSameFsPath, isFsPathInsideOrEqual } from '../utils/fs-path';
 import { NotificationAction } from '../utils/notification-actions';
 import { isWorkspacePathContained, workDirUriFromPath } from '../utils/workspace-path';
+import { forgetEditorContextSession } from './chat.handler';
 import type { Handler } from './types';
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -72,7 +73,8 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
     }
     try {
       await ctx.setCustomWorkDir(target);
-    } catch {
+    } catch (error) {
+      ctx.logError('session.setWorkDir', error);
       return { ok: false };
     }
     return { ok: true, workDir: target ?? ctx.workspaceRoot };
@@ -88,7 +90,9 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
         .filter(([name, type]) => type === vscode.FileType.Directory && !name.startsWith('.'))
         .map(([name]) => name)
         .toSorted();
-    } catch {}
+    } catch (error) {
+      ctx.logError('session.browseWorkDir', error);
+    }
 
     const picked = await vscode.window.showQuickPick(
       [
@@ -194,6 +198,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
     }
     const affectedViews = ctx.runtime.getSession(params.sessionId)?.subscribers ?? [];
     await ctx.runtime.deleteSession(params.sessionId);
+    forgetEditorContextSession(params.sessionId);
     await ctx.baselineManager.deleteSession(params.sessionId);
     for (const webviewId of affectedViews) {
       ctx.fileManager.clearSession(webviewId);

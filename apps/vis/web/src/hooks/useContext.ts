@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { api } from '../api';
+import { WIRE_GC_TIME_MS } from './useWire';
 
 /**
  * Fetch the projected context for a given agent in a session.
@@ -21,5 +22,8 @@ export function useContext(sessionId: string, agentId: string, mode: 'model' | '
     queryKey: ['context', sessionId, agentId, mode] as const,
     queryFn: () => api.getContext(sessionId, agentId, mode),
     enabled: sessionId.length > 0 && agentId.length > 0,
+    // Same reasoning as the wire query: a projected context is a large payload
+    // that is never refetched, so it must not linger for the global 30 minutes.
+    gcTime: WIRE_GC_TIME_MS,
   });
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { AgentInfo } from '../../src/lib/agent-record-types';
-import { buildAgentTree, compareAgentIds } from '../../src/lib/agent-tree';
+import { buildAgentTree, compareAgentIds, type AgentNode } from '../../src/lib/agent-tree';
 
 function info(overrides: Partial<AgentInfo> & Pick<AgentInfo, 'agentId'>): AgentInfo {
   return {
@@ -47,6 +47,44 @@ describe('agent-tree', () => {
     expect(ids).toEqual(['agent-0', 'main']);
     const orphan = tree.find((n) => n.agentId === 'agent-0')!;
     expect(orphan.children).toEqual([]);
+  });
+
+  it('keeps a self-parented agent visible as a root', () => {
+    const tree = buildAgentTree([
+      info({ agentId: 'main', type: 'main' }),
+      info({ agentId: 'agent-0', type: 'sub', parentAgentId: 'agent-0' }),
+    ]);
+    expect(tree.map((n) => n.agentId)).toEqual(['main', 'agent-0']);
+    expect(tree[1]!.children).toEqual([]);
+  });
+
+  it('keeps every agent of a parent cycle visible as a root', () => {
+    const tree = buildAgentTree([
+      info({ agentId: 'main', type: 'main' }),
+      info({ agentId: 'agent-0', type: 'sub', parentAgentId: 'agent-1' }),
+      info({ agentId: 'agent-1', type: 'sub', parentAgentId: 'agent-0' }),
+    ]);
+    expect(tree.map((n) => n.agentId)).toEqual(['main', 'agent-0', 'agent-1']);
+    expect(tree.every((n) => n.children.length === 0)).toBe(true);
+  });
+
+  it('keeps a node that only leads into a cycle attached to its parent', () => {
+    const tree = buildAgentTree([
+      info({ agentId: 'agent-0', type: 'sub', parentAgentId: 'agent-1' }),
+      info({ agentId: 'agent-1', type: 'sub', parentAgentId: 'agent-0' }),
+      info({ agentId: 'agent-2', type: 'sub', parentAgentId: 'agent-0' }),
+    ]);
+    const ids = new Set<string>();
+    const walk = (nodes: AgentNode[]): void => {
+      for (const n of nodes) {
+        ids.add(n.agentId);
+        walk(n.children);
+      }
+    };
+    walk(tree);
+    expect([...ids].sort()).toEqual(['agent-0', 'agent-1', 'agent-2']);
+    const root = tree.find((n) => n.agentId === 'agent-0')!;
+    expect(root.children.map((c) => c.agentId)).toEqual(['agent-2']);
   });
 
   it('sorts main as the first root regardless of input order', () => {

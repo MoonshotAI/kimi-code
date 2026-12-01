@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 // TS7 ships no JS compiler API; pin TS6 for AST access.
 import ts from 'typescript-legacy';
+
+import { digestOf, ledgerVerdict, staleEntries } from './lib/no-comments-ledger.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PACKAGES = ['packages/agent-core-v2', 'packages/kap-server', 'packages/transcript'];
@@ -140,10 +141,6 @@ function loadBaseline() {
  * count, and pass — the same hole `check-no-hardcoded-prose.mjs` closed with a
  * digest. Order-insensitive per file, so moving a comment is not news.
  */
-function digestOf(violations) {
-  const texts = violations.map((v) => v.snippet.trim()).sort();
-  return createHash('sha256').update(texts.join('\n')).digest('hex').slice(0, 12);
-}
 
 function describe(rel, v) {
   if (v.isDirective) {
@@ -183,20 +180,18 @@ for (const f of files) {
   const tolerated = allowed?.count ?? 0;
   if (tolerated > 0) matchedBaseline.add(rel);
 
-  if (violations.length <= tolerated) {
-    accepted += violations.length;
-    if (violations.length === tolerated && allowed?.digest !== undefined) {
-      const digest = digestOf(violations);
-      if (digest !== allowed.digest) swapped.push(`${rel}  ${digest}`);
+  const verdict = ledgerVerdict(violations, allowed);
+  if (verdict === 'rejected' || verdict === 'untracked') {
+    accepted += tolerated;
+    for (const v of violations.slice(tolerated)) {
+      rejected++;
+      console.error(describe(rel, v));
     }
     continue;
   }
 
-  accepted += tolerated;
-  for (const v of violations.slice(tolerated)) {
-    rejected++;
-    console.error(describe(rel, v));
-  }
+  accepted += violations.length;
+  if (verdict === 'swapped') swapped.push(`${rel}  ${digestOf(violations)}`);
 }
 
 if (swapped.length > 0) {
@@ -211,11 +206,10 @@ if (swapped.length > 0) {
 }
 
 // A ledger that cannot rot: an entry whose file now carries fewer (or no)
-// violations is reported so the number can be lowered or the entry removed.
-const stale = [];
-for (const [rel, allowed] of baseline) {
-  if (!matchedBaseline.has(rel)) stale.push(`${rel}  ${allowed.count}`);
-}
+// violations is reported so the number can be lowered or the entry removed,
+// and it fails the check — an entry that matches nothing is exactly the hole a
+// dropped-and-replaced comment would hide behind.
+const stale = staleEntries(baseline, matchedBaseline);
 
 if (rejected > 0) {
   console.error(`check-no-comments: ${rejected} violation(s) in ${PACKAGES.join(', ')}`);
@@ -245,6 +239,7 @@ for (const [rel, allowed] of baseline) {
 if (stale.length > 0) {
   console.error('check-no-comments: baseline entries no longer matching anything, remove them:');
   for (const s of stale) console.error(`  ${s}`);
+  process.exit(1);
 }
 
 console.log(

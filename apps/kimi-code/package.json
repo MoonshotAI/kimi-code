@@ -57,6 +57,7 @@
     "catalog:update": "bun scripts/update-catalog.mjs --out dist/built-in-catalog.json",
     "smoke": "bun scripts/smoke.mjs",
     "build:native:js": "bun scripts/native/01-bundle.mjs",
+    "build:superagent-host": "bun scripts/build-superagent-host.mjs",
     "build:native:bun": "bun scripts/native/build-bun.mjs",
     "build:native:bun:release": "bun scripts/native/build-bun.mjs --profile=release",
     "package:native": "bun scripts/native/package.mjs",

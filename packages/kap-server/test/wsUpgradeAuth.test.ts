@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -50,6 +51,33 @@ function expectRejected(url: string, opts?: ConnectOptions): Promise<void> {
     ws.once('open', () => done(new Error('connection unexpectedly opened')));
     ws.once('error', () => done());
     ws.once('close', () => done());
+  });
+}
+
+function upgradeStatus(port: number, path: string, token: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port,
+      path,
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        authorization: `Bearer ${token}`,
+      },
+    });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('upgrade', (res) => {
+      res.socket.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end();
   });
 }
 
@@ -158,5 +186,29 @@ describe('WS upgrade auth', () => {
     await expectRejected(badUrl, { protocols: [`kimi-code.bearer.${token()}`] });
     const debugUrl = `${v1Url().replace('/api/v1/ws', '/api/v1/debug/ws')}`;
     await expectRejected(debugUrl, { protocols: [`kimi-code.bearer.${token()}`] });
+  });
+});
+
+describe('WS upgrade auth failure limiter', () => {
+  it('bans a source after repeated failed upgrades on a non-loopback bind', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-kap-ws-limit-'));
+    const server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '0.0.0.0',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      insecureNoTls: true,
+      authTokenService: fixedTokenAuth(),
+    });
+    try {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        expect(await upgradeStatus(server.port, '/api/v1/ws', 'wrong')).toBe(401);
+      }
+      expect(await upgradeStatus(server.port, '/api/v1/ws', 'wrong')).toBe(429);
+    } finally {
+      await server.close();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });

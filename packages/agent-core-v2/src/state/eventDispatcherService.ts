@@ -930,7 +930,9 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       throw error;
     } finally {
       if (gateDispatch) {
-        this.queue.length = 0;
+        for (const entry of this.queue.splice(0)) {
+          entry.reject(new Error('agent state restore finished while the event was still queued'));
+        }
         this.dispatching = false;
         this.dispatchingSince = undefined;
         this.queueStuckWarned = false;

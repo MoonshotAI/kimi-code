@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 
 const notarize = process.env.KIMI_DESKTOP_NOTARIZE === 'true';
 
@@ -25,9 +25,9 @@ async function embedTahoeIconCatalog(context) {
   if (iconChannel) return;
   const iconPkg = path.join(__dirname, 'build', 'AppIcon.icon');
   if (!fs.existsSync(iconPkg)) return;
-  const actool = execFileSync('xcrun', ['-f', 'actool'], { encoding: 'utf8' }).trim();
+  const actool = childProcess.execFileSync('xcrun', ['-f', 'actool'], { encoding: 'utf8' }).trim();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'icon-car-'));
-  execFileSync(
+  childProcess.execFileSync(
     actool,
     [
       iconPkg,
@@ -50,9 +50,9 @@ async function embedTahoeIconCatalog(context) {
   fs.copyFileSync(path.join(tmp, 'Assets.car'), path.join(appDir, 'Contents', 'Resources', 'Assets.car'));
   const plist = path.join(appDir, 'Contents', 'Info.plist');
   try {
-    execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Add :CFBundleIconName string AppIcon', plist]);
+    childProcess.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Add :CFBundleIconName string AppIcon', plist]);
   } catch {
-    execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Set :CFBundleIconName AppIcon', plist]);
+    childProcess.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Set :CFBundleIconName AppIcon', plist]);
   }
   console.log('[afterPack] embedded Assets.car (CFBundleIconName=AppIcon; .icns kept as pre-Tahoe fallback)');
 }
@@ -76,16 +76,21 @@ function patchCanaryUpdateConfig(context) {
 }
 
 const LINUX_METAINFO_TEMPLATE = 'com.kimi.code.desktop.metainfo.xml';
-const LINUX_METAINFO_NAME = canary ? 'com.kimi.code.desktop.canary.metainfo.xml' : LINUX_METAINFO_TEMPLATE;
+const linuxChannel = preview ? 'preview' : canary ? 'canary' : null;
+const linuxDisplayName = preview ? 'Kimi Code Preview' : canary ? 'Kimi Code Canary' : 'Kimi Code';
+const LINUX_METAINFO_NAME = linuxChannel === null
+  ? LINUX_METAINFO_TEMPLATE
+  : `com.kimi.code.desktop.${linuxChannel}.metainfo.xml`;
 
 function injectLinuxMetainfo(context) {
   if (context.electronPlatformName !== 'linux') return;
   const template = fs.readFileSync(path.join(__dirname, 'build', 'linux', LINUX_METAINFO_TEMPLATE), 'utf8');
-  const xml = (canary
-    ? template.replaceAll('com.kimi.code.desktop', 'com.kimi.code.desktop.canary')
-      .replaceAll('Kimi Code', 'Kimi Code Canary')
-      .replaceAll('kimi-code', 'kimi-code-canary')
-    : template)
+  const xml = (linuxChannel === null
+    ? template
+    : template
+      .replaceAll('com.kimi.code.desktop', `com.kimi.code.desktop.${linuxChannel}`)
+      .replaceAll('Kimi Code', linuxDisplayName)
+      .replaceAll('kimi-code', `kimi-code-${linuxChannel}`))
     .replaceAll('@APP_VERSION@', context.packager.appInfo.version)
     .replaceAll('@RELEASE_DATE@', new Date().toISOString().slice(0, 10));
   const appDirTarget = path.join(context.appOutDir, 'usr', 'share', 'metainfo');
@@ -94,6 +99,69 @@ function injectLinuxMetainfo(context) {
   const debTarget = path.join(context.outDir, 'linux-metainfo');
   fs.mkdirSync(debTarget, { recursive: true });
   fs.writeFileSync(path.join(debTarget, LINUX_METAINFO_NAME), xml);
+}
+
+function macAppDir(context) {
+  return path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+}
+
+function nativeModulesIn(directory, found = []) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== '_CodeSignature') nativeModulesIn(full, found);
+    } else if (entry.name.endsWith('.node')) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
+function signingIdentity() {
+  return process.env.APPLE_SIGNING_IDENTITY || process.env.CSC_NAME || '';
+}
+
+function teamIdentifier(file) {
+  const result = childProcess.spawnSync('codesign', ['-dv', '--verbose=4', file], { encoding: 'utf8' });
+  if (result.status !== 0) return null;
+  const value = /TeamIdentifier=(.+)/.exec(`${result.stdout ?? ''}${result.stderr ?? ''}`)?.[1]?.trim();
+  // codesign prints "TeamIdentifier=not set" for ad-hoc or unsigned code.
+  return value === undefined || value === 'not set' ? null : value;
+}
+
+// node-pty ships unsigned from npm and the main process dlopen's it. The
+// entitlements no longer disable library validation, so every .node in the
+// bundle has to carry the app's own signature and Team.
+function signNativeModules(context) {
+  if (context.electronPlatformName !== 'darwin') return;
+  const identity = signingIdentity();
+  if (identity === '') return;
+  const appDir = macAppDir(context);
+  if (!fs.existsSync(appDir)) return;
+  const modules = nativeModulesIn(appDir);
+  for (const file of modules) {
+    childProcess.execFileSync('codesign', ['--force', '--sign', identity, '--options', 'runtime', file], { stdio: 'inherit' });
+  }
+  if (modules.length > 0) console.log(`[afterPack] signed ${modules.length} native module(s) with ${identity}`);
+}
+
+function verifyNativeModuleSignatures(context) {
+  if (context.electronPlatformName !== 'darwin') return;
+  if (signingIdentity() === '' && !notarize) return;
+  const appDir = macAppDir(context);
+  const executable = path.join(appDir, 'Contents', 'MacOS', context.packager.appInfo.productFilename);
+  const appTeam = teamIdentifier(executable);
+  if (appTeam === null) throw new Error(`the app executable is not signed: ${executable}`);
+  for (const file of nativeModulesIn(appDir)) {
+    const verify = childProcess.spawnSync('codesign', ['--verify', '--strict', file], { encoding: 'utf8' });
+    if (verify.status !== 0) {
+      throw new Error(`native module signature is invalid: ${file}\n${verify.stderr ?? ''}`);
+    }
+    const team = teamIdentifier(file);
+    if (team !== appTeam) {
+      throw new Error(`native module ${file} is signed by team ${team ?? 'none'}, expected ${appTeam}`);
+    }
+  }
 }
 
 module.exports = {
@@ -105,6 +173,11 @@ module.exports = {
     await embedTahoeIconCatalog(context);
     patchCanaryUpdateConfig(context);
     injectLinuxMetainfo(context);
+    signNativeModules(context);
+  },
+
+  afterSign: async (context) => {
+    verifyNativeModuleSignatures(context);
   },
 
   protocols: canary || preview ? [] : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
@@ -204,7 +277,7 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
   },
 
-  extraMetadata: { desktopName: canary ? 'kimi-code-canary.desktop' : 'kimi-code.desktop' },
+  extraMetadata: { desktopName: linuxChannel === null ? 'kimi-code.desktop' : `kimi-code-${linuxChannel}.desktop` },
 
   linux: {
     syncDesktopName: true,
@@ -212,20 +285,20 @@ module.exports = {
     target: ['AppImage', 'deb', 'rpm'],
     artifactName,
     maintainer: 'Moonshot AI',
-    executableName: canary ? 'kimi-code-canary' : 'kimi-code',
-    ...(canary ? { icon: 'build/icon-canary.png' } : {}),
+    executableName: linuxChannel === null ? 'kimi-code' : `kimi-code-${linuxChannel}`,
+    ...(iconChannel ? { icon: `build/icon-${iconChannel}.png` } : {}),
     description: 'Kimi Code Desktop - Everything you love about Kimi Code, now on desktop',
   },
 
   deb: {
-    ...(canary ? { packageName: 'kimi-code-canary' } : {}),
+    ...(linuxChannel === null ? {} : { packageName: `kimi-code-${linuxChannel}` }),
     fpm: [
       `${path.join(__dirname, 'dist-app', 'linux-metainfo', LINUX_METAINFO_NAME)}=/usr/share/metainfo/${LINUX_METAINFO_NAME}`,
     ],
   },
 
   rpm: {
-    ...(canary ? { packageName: 'kimi-code-canary' } : {}),
+    ...(linuxChannel === null ? {} : { packageName: `kimi-code-${linuxChannel}` }),
     fpm: [
       `${path.join(__dirname, 'dist-app', 'linux-metainfo', LINUX_METAINFO_NAME)}=/usr/share/metainfo/${LINUX_METAINFO_NAME}`,
     ],

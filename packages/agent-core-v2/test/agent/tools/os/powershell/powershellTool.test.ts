@@ -1,12 +1,14 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { Readable, type Writable } from 'node:stream';
+import { PassThrough, Readable, type Writable } from 'node:stream';
 
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { shellPayloadExePath, shellPayloadPinOf } from '#/_base/execEnv/shellPayload';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentTaskService, RegisterAgentTaskOptions } from '#/agent/task/task';
 import type { AgentTask, AgentTaskInfo, AgentTaskSettlement } from '#/agent/task/types';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { getAgentToolContributions } from '#/agent/toolRegistry/toolContribution';
+import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import {
   type PowerShellExecutable,
   type PowerShellInput,
@@ -392,5 +394,159 @@ describe('PowerShellTool', () => {
     const result = await executeTool(tool, { command: 'Get-Date' });
     expect(result.isError).toBe(true);
     expect(result.output).toContain('PowerShell was not found');
+  });
+});
+
+describe('PowerShellTool environment binding', () => {
+  function toolWithEnvironment(
+    spawn: IHostProcessService['spawn'],
+    inspectEnvironment: () => FakeEnvironment,
+    acquireEnvironment: () => FakeEnvironment,
+  ): PowerShellTool {
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn,
+    } as unknown as IHostProcessService;
+    const ctx = createTestCtx();
+    const runtime: IAgentEnvironmentService = {
+      _serviceBrand: undefined,
+      onDidChange: () => ({ dispose: () => {} }),
+      isAvailable: () => true,
+      inspect: () => inspectEnvironment(),
+      acquire: () => ({
+        environment: acquireEnvironment(),
+        track: (resource: unknown) => resource,
+        dispose: () => {},
+      }),
+    } as unknown as IAgentEnvironmentService;
+    return new PowerShellTool(
+      runtime,
+      ctx,
+      IProjectContext(ctx.cwd),
+      createMiniTaskService(),
+      { _serviceBrand: undefined, isToolActive: () => true } as unknown as IAgentToolPolicyService,
+      { _serviceBrand: undefined, get: () => undefined } as unknown as IConfigService,
+      { resolveExecutable: async () => ({ path: 'C:\\pwsh.exe', kind: 'pwsh' }) },
+    );
+  }
+
+  function environmentFor(generation: string, process: IHostProcessService): FakeEnvironment {
+    return Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'local', generation },
+        { capabilities: ['process'], pathClass: 'win32' },
+      ),
+      { environment: windowsEnv, process },
+    );
+  }
+
+  it('shows the cwd the process is actually spawned with', async () => {
+    const spawnCalls: Array<{ cwd?: string }> = [];
+    const tool = powerShellTool(
+      async (_command, _args, options) => {
+        spawnCalls.push({ cwd: options?.cwd });
+        return processWithOutput({});
+      },
+      async () => ({ path: 'C:\\pwsh.exe', kind: 'pwsh' }),
+    );
+
+    const execution = tool.resolveExecution({ command: 'Get-Date', cwd: 'sub' });
+    if (execution.isError === true) throw new Error('unexpected error result');
+    const displayCwd = (execution.display as { cwd?: string }).cwd;
+
+    await execution.execute({
+      turnId: 0,
+      toolCallId: 'call_ps',
+      args: { command: 'Get-Date', cwd: 'sub' },
+      signal: new AbortController().signal,
+    } as ExecutableToolContext);
+
+    expect(spawnCalls).toHaveLength(1);
+    expect(displayCwd).toBe(spawnCalls[0]?.cwd);
+    expect(displayCwd).not.toBe('sub');
+  });
+
+  it('rejects execution when the environment generation changes after resolve', async () => {
+    const spawn = mock().mockResolvedValue(processWithOutput({}));
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn,
+    } as unknown as IHostProcessService;
+    const reviewed = environmentFor('gen-one', processService);
+    const replacement = environmentFor('gen-two', processService);
+    let acquired = reviewed;
+    const tool = toolWithEnvironment(spawn, () => reviewed, () => acquired);
+
+    const execution = tool.resolveExecution({ command: 'Get-Date' });
+    if (execution.isError === true) throw new Error('unexpected error result');
+    acquired = replacement;
+
+    const result = await execution.execute({
+      turnId: 0,
+      toolCallId: 'call_ps',
+      args: { command: 'Get-Date' },
+      signal: new AbortController().signal,
+    } as ExecutableToolContext);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toBe('Environment changed before execution. Retry the tool call.');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProcessTask error reporting', () => {
+  it('reports a dispose failure instead of swallowing it', async () => {
+    const errors: unknown[] = [];
+    setUnexpectedErrorHandler((error) => errors.push(error));
+    try {
+      const proc: IHostProcess = {
+        ...processWithOutput({}),
+        dispose: mock(async () => {
+          throw new Error('dispose exploded');
+        }),
+      };
+      const tasks = createMiniTaskService();
+      const taskId = tasks.registerTask(new ProcessTask(proc, 'cmd', 'desc'), {
+        signal: new AbortController().signal,
+      });
+
+      await tasks.waitForForegroundRelease(taskId);
+
+      expect(errors.map((error) => (error as Error).message)).toContain('dispose exploded');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
+  });
+
+  it('reports a stream drain failure instead of swallowing it', async () => {
+    const errors: unknown[] = [];
+    setUnexpectedErrorHandler((error) => errors.push(error));
+    try {
+      const stdout = new PassThrough();
+      const proc: IHostProcess = {
+        _serviceBrand: undefined,
+        stdin: { end: mock(), write: mock() } as unknown as Writable,
+        stdout,
+        stderr: Readable.from([]),
+        pid: 321,
+        exitCode: null,
+        wait: mock(async () => {
+          stdout.emit('error', new Error('stream exploded'));
+          throw new Error('wait failed');
+        }),
+        kill: mock(async () => {}),
+        dispose: mock(async () => {}),
+      };
+      const tasks = createMiniTaskService();
+      const taskId = tasks.registerTask(new ProcessTask(proc, 'cmd', 'desc'), {
+        signal: new AbortController().signal,
+      });
+
+      await tasks.waitForForegroundRelease(taskId);
+
+      expect(errors.map((error) => (error as Error).message)).toContain('stream exploded');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
   });
 });

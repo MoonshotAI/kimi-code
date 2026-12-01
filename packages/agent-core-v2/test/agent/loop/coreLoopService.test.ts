@@ -16,6 +16,8 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskService } from '#/agent/task/task';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { IEventBus } from '#/app/event/eventBus';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
@@ -698,12 +700,14 @@ describe('core LoopService integration', () => {
     }
   });
 
-  it('publishes detached task lifecycle once with model acknowledgements and final metadata', async () => {
-    const run = async (closeWhileRunning: boolean, completionError?: Error): Promise<void> => {
-      const subject = createTestAgent();
-      await subject.restorePersisted();
-      const gate = createControlledPromise<void>();
-      try {
+  const runDetachedLifecycle = async (
+    closeWhileRunning: boolean,
+    completionError?: Error,
+  ): Promise<void> => {
+    const subject = createTestAgent();
+    await subject.restorePersisted();
+    const gate = createControlledPromise<void>();
+    try {
         const loop = subject.get(IAgentLoopService);
         const promptLifecycle: string[] = [];
         const eventBus = subject.get(IEventBus);
@@ -889,13 +893,19 @@ describe('core LoopService integration', () => {
         gate.resolve();
         (subject as unknown as { root: { dispose(): void } }).root.dispose();
       }
-    };
+  };
 
-    await run(false);
-    await run(true);
-    await run(false, new Error('completion factory blew up'));
-    await run(true, new Error('completion factory blew up'));
-  });
+  it.each([
+    ['completes while the loop stays open', false, undefined],
+    ['closes while the detached task runs', true, undefined],
+    ['reports a completion factory failure', false, new Error('completion factory blew up')],
+    ['closes while a failing detached task runs', true, new Error('completion factory blew up')],
+  ])(
+    'publishes detached task lifecycle once with model acknowledgements and final metadata (%s)',
+    async (_label, closeWhileRunning, completionError) => {
+      await runDetachedLifecycle(closeWhileRunning, completionError);
+    },
+  );
 
   it('waits for loop close before disposing an adopted agent scope', async () => {
     const subject = createTestAgent();
@@ -919,5 +929,69 @@ describe('core LoopService integration', () => {
 
     expect(() => handle.accessor.get(IAgentScopeContext)).toThrow();
     (subject as unknown as { root: { dispose(): void } }).root.dispose();
+  });
+});
+
+describe('loop lifecycle failure paths', () => {
+  let ctx: TestAgentContext;
+
+  afterEach(async () => {
+    await ctx.dispose();
+  });
+
+  it('settles a prompt as failed when the loop fails to start', async () => {
+    ctx = createTestAgent();
+    await ctx.restorePersisted(false);
+    const loop = ctx.get(IAgentLoopService);
+    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(async () => {
+      throw new Error('task history unavailable');
+    });
+
+    const { id } = loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
+    const handle = loop.promptHandle(id);
+    expect(handle).toBeDefined();
+    const completion = await handle!.completion;
+
+    expect(completion.state).toBe('failed');
+    reconcile.mockRestore();
+  });
+
+  it('keeps settled() usable after a background task reconciliation failure', async () => {
+    ctx = createTestAgent();
+    await ctx.restorePersisted();
+    const loop = ctx.get(IAgentLoopService);
+    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(async () => {
+      throw new Error('task history unavailable');
+    });
+
+    await loop.resetLoop();
+    await expect(loop.settled()).resolves.toBeUndefined();
+    reconcile.mockRestore();
+  });
+
+  it('keeps the previous requester when a requester sync fails', async () => {
+    ctx = createTestAgent();
+    await ctx.restorePersisted();
+    const catalog = ctx.get(IProviderCatalogService);
+
+    ctx.mockNextResponse({ type: 'text', text: 'first' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'one' }] });
+    await ctx.untilTurnEnd();
+
+    const create = spyOn(catalog, 'createRequester').mockImplementation(() => {
+      throw new Error('provider catalog unavailable');
+    });
+    await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 3 });
+    create.mockRestore();
+
+    ctx.mockNextResponse({ type: 'text', text: 'second' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'two' }] });
+    await ctx.untilTurnEnd();
+
+    expect(ctx.llmCalls).toHaveLength(2);
+    const ended = ctx.allEvents.filter((entry) => entry.event === 'turn.ended');
+    expect(ended.at(-1)).toEqual(
+      expect.objectContaining({ args: expect.objectContaining({ reason: 'completed' }) }),
+    );
   });
 });

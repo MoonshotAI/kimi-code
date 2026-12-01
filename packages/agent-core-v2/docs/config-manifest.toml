@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (41 sections · 3 overlay(s))
+# Index (42 sections · 3 overlay(s))
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -43,6 +43,7 @@
 #   skills                   src/features/skill/catalog/configSection.ts
 #   subagent                 src/session/subagent/configSection.ts
 #   subagentBackend          src/session/subagent/backend/configSection.ts
+#   superagent               src/features/superAgent/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
 #   thinking                 src/app/kosongConfig/configSection.ts
@@ -579,6 +580,68 @@ timeout_ms = 7200000
   # command: string
   # args: string[]
   # env: record<string, string>
+
+# ##########################################################################
+# superagent
+#   owner: src/features/superAgent/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml · stripEnv
+#   env:
+#     workspace_id <- KIMI_SUPERAGENT_WORKSPACE_ID
+#     accept_mode <- KIMI_SUPERAGENT_ACCEPT_MODE (custom parse)
+#     max_workers <- KIMI_SUPERAGENT_MAX_WORKERS (custom parse)
+#     inbox_dir <- KIMI_SUPERAGENT_INBOX_DIR
+#     worktree_setup_script <- KIMI_SUPERAGENT_WORKTREE_SETUP_SCRIPT
+#     github.repo <- KIMI_SUPERAGENT_GITHUB_REPO
+#     github.token_env <- KIMI_SUPERAGENT_GITHUB_TOKEN_ENV
+#     github.comments <- KIMI_SUPERAGENT_GITHUB_COMMENTS (custom parse)
+#     feishu.app_id <- KIMI_SUPERAGENT_FEISHU_APP_ID
+#     feishu.app_secret_env <- KIMI_SUPERAGENT_FEISHU_APP_SECRET_ENV
+#     feishu.verification_token_env <- KIMI_SUPERAGENT_FEISHU_VERIFICATION_TOKEN_ENV
+#     feishu.encrypt_key_env <- KIMI_SUPERAGENT_FEISHU_ENCRYPT_KEY_ENV
+# ##########################################################################
+
+[superagent]
+# workspace_id: string
+accept_mode = "observe"
+max_workers = 3
+# poll_interval_ms: integer
+# drain_interval_ms: integer
+# source_stale_ms: integer
+# worker_inactive_ms: integer
+# attention_ttl_ms: integer
+# inbox_dir: string
+# worktree_setup_script: string
+allowed = []
+rules = [{ id = "copy", name = "Copy fixes", enabled = true, instruction = "Explicit requests to correct a …
+
+# [superagent.github]
+  # repo: string
+  # token_env: string
+  # base_url: string
+  # me: string
+  # mention: string
+  # bots: string[]
+  # allowed: string[]
+  # comments: boolean
+  # comments_on: "mention" | "thread" | "all"
+  # issues: boolean
+  # pull_requests: boolean
+  # per_page: integer
+  # backfill: boolean
+  # timeout_ms: integer
+
+# [superagent.feishu]
+  # app_id: string
+  # app_secret_env: string
+  # verification_token_env: string
+  # encrypt_key_env: string
+  # mention: string
+  # allowed_chats: string[]
+  # allowed_users: string[]
+  # base_url: string
+  # timeout_ms: integer
+  # timestamp_tolerance_ms: integer
 
 # ##########################################################################
 # swarm

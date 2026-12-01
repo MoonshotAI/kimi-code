@@ -1,3 +1,7 @@
+// DORMANT PATH. No workflow and no package script runs this file. It reads
+// .changeset/release-plan.json, which only scripts/version-release.mjs writes
+// and which the live `changeset version` never produces; revive the pair
+// together and wire them before relying on this contract.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 

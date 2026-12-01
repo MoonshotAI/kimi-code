@@ -51,6 +51,7 @@ export class MemoryStore extends Disposable implements IMemoryStore {
   private contentRevision = 0;
   private readOnlyFlag = false;
   private seeded = false;
+  private seedPromise: Promise<void> | undefined;
   private readonly dir: string;
   private readonly memoryBaseDir: string;
 
@@ -96,12 +97,20 @@ export class MemoryStore extends Disposable implements IMemoryStore {
 
   private async ensureFresh(): Promise<void> {
     if (this.seeded) return;
-    this.seeded = true;
+    this.seedPromise ??= this.seed().finally(() => {
+      this.seedPromise = undefined;
+    });
+    await this.seedPromise;
+  }
+
+  private async seed(): Promise<void> {
     const db = await this.openDb();
     const marker = db.get(`${META_PREFIX}reconciled`) as { readonly at?: number } | undefined;
     const at = typeof marker?.at === 'number' ? marker.at : 0;
-    if (Date.now() - at < RECONCILE_INTERVAL_MS) return;
-    await this.reconcile();
+    if (Date.now() - at >= RECONCILE_INTERVAL_MS) {
+      await this.reconcile();
+    }
+    this.seeded = true;
   }
 
   async get(path: string): Promise<MemoryEntry | undefined> {
@@ -241,6 +250,13 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     const { readdir, stat } = await import('node:fs/promises');
     const { join: joinPath } = await import('pathe');
     const result = new Map<string, string>();
+    const statOrUndefined = async (path: string): Promise<Awaited<ReturnType<typeof stat>> | undefined> => {
+      try {
+        return await stat(path);
+      } catch {
+        return undefined;
+      }
+    };
 
     let entries: string[];
     try {
@@ -252,7 +268,8 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     for (const name of entries) {
       const rel = relPrefix ? `${relPrefix}/${name}` : name;
       const full = joinPath(base, rel);
-      const s = await stat(full);
+      const s = await statOrUndefined(full);
+      if (s === undefined) continue;
       if (s.isDirectory()) {
         const sub = await this.walkDir(base, rel);
         for (const [k, v] of sub) result.set(k, v);

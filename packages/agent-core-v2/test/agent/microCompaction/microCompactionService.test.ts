@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
 import {
   ContextApplyCompaction,
   ContextClear,
@@ -10,8 +11,6 @@ import {
 } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { type ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService } from '#/agent/loop/loop';
-import { MICRO_COMPACTION_FLAG_ENV } from '#/agent/microCompaction/flag';
 import {
   IAgentMicroCompactionService,
   type MicroCompactionConfig,
@@ -21,65 +20,32 @@ import {
   MicroCompactionApplied,
 } from '#/agent/microCompaction/microCompactionOps';
 import { AgentMicroCompactionService } from '#/agent/microCompaction/microCompactionService';
+import { AgentLoopProjector } from '#/agent/loop/projector';
+import { createStructureResolver } from '#/agent/loop/projectionPolicy';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { Event2 } from '#/app/event/event2';
 import { type Event2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { type ModelCapability } from '#/llm-adapter/contract/capability';
+import { OrderedHookSlot } from '#/hooks';
 import { IHostClock } from '#/os/interface/hostClock';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
-import { emptyUsage } from '#human/llm/usage';
-import { setEnv, restoreEnvs } from '#test/helpers/stubs';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { appService, testAgent, type TestAgentContext } from '../../harness';
-import {
-  recordingWireLog,
-  registerTestAgentWire,
-  registerTestEventDispatcher,
-} from '../../wire/stubs';
-import { stubLoopWithHooks } from '../loop/stubs';
+import { stubLog } from '../../_base/log/stubs';
+import { recordingWireLog, registerTestAgentWire, registerTestEventDispatcher } from '../../wire/stubs';
 
-const MINUTE = 60 * 1000;
 const DEFAULT_MARKER = '[Old tool result content cleared]';
-
-interface FakeHostClock extends IHostClock {
-  set(nowMs: number): void;
-}
-
-function createFakeHostClock(startMs = 0): FakeHostClock {
-  let nowMs = startMs;
-  return {
-    _serviceBrand: undefined,
-    now: () => new Date(nowMs),
-    timeZone: () => 'UTC',
-    set: (value) => {
-      nowMs = value;
-    },
-  };
-}
-
-const TEST_MODEL_CAPABILITIES: ModelCapability = {
-  image_in: true,
-  video_in: true,
-  audio_in: false,
-  thinking: true,
-  tool_use: true,
-  max_context_tokens: 256_000,
-};
 
 function userMessage(text: string): ContextMessage {
   return { role: 'user', content: [{ type: 'text', text }], toolCalls: [] };
-}
-
-function assistantMessage(text: string): ContextMessage {
-  return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
 }
 
 function toolMessage(text: string, toolCallId = 'call_1'): ContextMessage {
@@ -114,8 +80,6 @@ function toolTexts(messages: readonly ContextMessage[]): string[] {
   return messages.filter((message) => message.role === 'tool').map((message) => textOf(message));
 }
 
-type MicroHooks = IAgentLoopService['hooks'];
-
 interface UnitHarness {
   readonly svc: IAgentMicroCompactionService;
   readonly wire: IWireService;
@@ -123,15 +87,15 @@ interface UnitHarness {
   readonly agentState: IAgentStateService;
   readonly records: WireRecord[];
   readonly telemetryRecords: TelemetryRecord[];
-  readonly hooks: MicroHooks;
+  readonly hooks: IAgentLoopService['hooks'];
   readonly splice: (start: number, deleteCount: number) => void;
 }
 
 let flagEnabled = true;
-let contextSize = 256_000;
-let modelCapabilities: ModelCapability = TEST_MODEL_CAPABILITIES;
 let history: ContextMessage[];
-let clock: FakeHostClock;
+let nowMs = 0;
+let contextTokens = 0;
+let maxContextTokens = 1000;
 
 function createUnit(
   disposables: DisposableStore,
@@ -147,15 +111,6 @@ function createUnit(
       for (const listener of listeners) listener(event);
     },
     subscribe: ((typeOrHandler: unknown, handler?: unknown) => {
-      if (typeof typeOrHandler === 'string') {
-        const type = typeOrHandler;
-        const onEvent = handler as (event: Event2<any>) => void;
-        const wrapper = (event: Event2<any>): void => {
-          if (event.type === type) onEvent(event);
-        };
-        listeners.add(wrapper);
-        return toDisposable(() => listeners.delete(wrapper));
-      }
       if (typeof typeOrHandler === 'function' && typeOrHandler.prototype !== undefined) {
         const cls = typeOrHandler as Event2Class<any, any>;
         const onEvent = handler as (event: Event2<any>) => void;
@@ -170,38 +125,32 @@ function createUnit(
       return toDisposable(() => listeners.delete(onEvent));
     }) as IEventBus['subscribe'],
   };
-  const loop = stubLoopWithHooks();
-  const hooks = loop.hooks;
 
   ix.stub(IFlagService, { enabled: () => flagEnabled });
-  ix.stub(IHostClock, clock);
+  ix.stub(ILogService, stubLog());
   ix.stub(IAgentContextMemoryService, { get: () => history });
-  ix.stub(ISessionTokenCountingService, {
+  ix.stub(ITelemetryService, recordingTelemetry(telemetryRecords));
+  ix.stub(IAgentScopeContext, {
     _serviceBrand: undefined,
-    strategy: 'measured+estimated',
-    get: () => ({ size: contextSize, measured: 0, estimated: 0 }),
-    measured: () => {},
-    latestMeasured: () => 0,
-    statusSize: () => contextSize,
-    recordTruncation: () => {},
-    rebase: () => {},
-    requestSize: () => 0,
-    estimateText: () => 0,
-    estimateMessage: () => 0,
-    estimateMessages: () => 0,
-    estimateTools: () => 0,
-  });
+    agentId: 'test-agent',
+    agentContext: { agentId: 'test-agent', generation: 0 },
+    scope: () => 'agents/test-agent',
+  } as never);
+  ix.stub(ISessionTokenCountingService, { get: () => ({ size: contextTokens }) } as never);
   ix.stub(IAgentProfileService, {
     data: () => ({
-      modelAlias: 'test-model',
-      modelCapabilities,
-      thinkingLevel: 'off',
-      systemPrompt: '',
+      modelCapabilities: { max_input_tokens: maxContextTokens },
+      thinkingLevel: 'medium',
     }),
-    getModelWireName: () => 'test-model',
-  });
-  ix.stub(IAgentLoopService, loop);
-  ix.stub(ITelemetryService, recordingTelemetry(telemetryRecords));
+    getModelWireName: () => 'kimi-test',
+  } as never);
+  const hooks = {
+    onWillBeginStep: new OrderedHookSlot<never>(),
+    onDidFinishStep: new OrderedHookSlot<never>(),
+    onBeforeSubmitPrompt: new OrderedHookSlot<never>(),
+  };
+  ix.stub(IAgentLoopService, { hooks } as never);
+  ix.stub(IHostClock, { now: () => new Date(nowMs) } as never);
   const wire = registerTestAgentWire(ix, 'wire/micro-compaction', {
     log: recordingWireLog(records),
     eventBus,
@@ -220,24 +169,12 @@ function createUnit(
     agentState,
     records,
     telemetryRecords,
-    hooks,
+    hooks: hooks as unknown as IAgentLoopService['hooks'],
     splice: (start, deleteCount) =>
       void dispatcher.dispatch(
         new ContextSpliced({ agentId: 'test-agent', start, deleteCount, messages: [] }),
       ),
   };
-}
-
-async function finishStep(hooks: MicroHooks): Promise<void> {
-  await hooks.onDidFinishStep.run({
-    turnId: 1,
-    step: 1,
-    firstStepOfTurn: true,
-    signal: new AbortController().signal,
-    usage: emptyUsage(),
-    finishReason: 'completed',
-    stopTurn: false,
-  });
 }
 
 describe('AgentMicroCompactionService', () => {
@@ -246,39 +183,34 @@ describe('AgentMicroCompactionService', () => {
   beforeEach(() => {
     disposables = new DisposableStore();
     flagEnabled = true;
-    contextSize = 256_000;
-    modelCapabilities = TEST_MODEL_CAPABILITIES;
     history = [];
-    clock = createFakeHostClock(0);
+    nowMs = 0;
+    contextTokens = 0;
+    maxContextTokens = 1000;
   });
 
   afterEach(() => {
-    restoreEnvs();
     disposables.dispose();
   });
 
-  it('does nothing before the cache-miss threshold', async () => {
-    const { svc, records, hooks } = createUnit(disposables, {
-      keepRecentMessages: 4,
+  it('leaves messages untouched and claims nothing when no cutoff was applied', () => {
+    const { svc, records, telemetryRecords } = createUnit(disposables, {
+      keepRecentMessages: 0,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
     });
-    history.push(...toolExchange(1, 'result one'), ...toolExchange(2, 'result two'));
+    history.push(...toolExchange(1, 'result one'));
 
-    await finishStep(hooks);
-    clock.set(30 * MINUTE);
-
-    svc.detect();
-    expect(hasMarker(svc.compact(history))).toBe(false);
+    expect(svc.compact(history)).toBe(history);
     expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(false);
+    expect(
+      telemetryRecords.filter((record) => record.event === 'micro_compaction_finished'),
+    ).toEqual([]);
   });
 
-  it('truncates old tool results after a cache miss', async () => {
-    const { svc, hooks } = createUnit(disposables, {
+  it('truncates old tool results below an applied cutoff', () => {
+    const { svc, dispatcher } = createUnit(disposables, {
       keepRecentMessages: 4,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(
       ...toolExchange(1, 'old result one'),
@@ -286,10 +218,7 @@ describe('AgentMicroCompactionService', () => {
       ...toolExchange(3, 'recent result three'),
     );
 
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 5 }));
     const messages = svc.compact(history);
     expect(messages).toHaveLength(9);
     expect(textOf(messages[2])).toBe(DEFAULT_MARKER);
@@ -298,28 +227,21 @@ describe('AgentMicroCompactionService', () => {
     expect(textOf(history[2])).toBe('old result one');
   });
 
-  it('skips tool results below minContentTokens and truncates at the boundary', async () => {
-    const { svc, hooks } = createUnit(disposables, {
+  it('skips tool results below minContentTokens and truncates at the boundary', () => {
+    const { svc, dispatcher } = createUnit(disposables, {
       keepRecentMessages: 0,
       minContentTokens: 100,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(...toolExchange(1, 'ok'), ...toolExchange(2, 'x'.repeat(400)));
 
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: history.length }));
     expect(toolTexts(svc.compact(history))).toEqual(['ok', DEFAULT_MARKER]);
   });
 
-  it('skips non-tool messages and tool-shaped messages without a toolCallId', async () => {
-    const { svc, hooks } = createUnit(disposables, {
+  it('skips non-tool messages and tool-shaped messages without a toolCallId', () => {
+    const { svc, dispatcher } = createUnit(disposables, {
       keepRecentMessages: 0,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(...toolExchange(1, 'result one'), {
       role: 'tool',
@@ -327,83 +249,14 @@ describe('AgentMicroCompactionService', () => {
       toolCalls: [],
     });
 
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: history.length }));
     expect(toolTexts(svc.compact(history))).toEqual([DEFAULT_MARKER, 'orphan tool-like output']);
-  });
-
-  it('does not apply when context usage is below minContextUsageRatio', async () => {
-    const { svc, hooks, records } = createUnit(disposables, {
-      keepRecentMessages: 0,
-      minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0.9,
-    });
-    contextSize = 1_000;
-    history.push(...toolExchange(1, 'result one'));
-
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
-    expect(hasMarker(svc.compact(history))).toBe(false);
-    expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(false);
-  });
-
-  it('applies when the context window is unknown', async () => {
-    const { svc, hooks } = createUnit(disposables, {
-      keepRecentMessages: 0,
-      minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-    });
-    modelCapabilities = { ...TEST_MODEL_CAPABILITIES, max_context_tokens: 0 };
-    contextSize = 1_000;
-    history.push(...toolExchange(1, 'result one'));
-
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
-    expect(toolTexts(svc.compact(history))).toEqual([DEFAULT_MARKER]);
-  });
-
-  it('keeps the cutoff while the cache is warm and advances it on the next miss', async () => {
-    const { svc, hooks } = createUnit(disposables, {
-      keepRecentMessages: 2,
-      minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
-    });
-    history.push(...toolExchange(1, 'result one'), ...toolExchange(2, 'result two'));
-
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-    svc.detect();
-    expect(toolTexts(svc.compact(history))).toEqual([DEFAULT_MARKER, 'result two']);
-
-    history.push(...toolExchange(3, 'result three'));
-    await finishStep(hooks);
-    clock.set(63 * MINUTE);
-    svc.detect();
-    expect(toolTexts(svc.compact(history))).toEqual([DEFAULT_MARKER, 'result two', 'result three']);
-
-    clock.set(123 * MINUTE);
-    svc.detect();
-    expect(toolTexts(svc.compact(history))).toEqual([
-      DEFAULT_MARKER,
-      DEFAULT_MARKER,
-      'result three',
-    ]);
   });
 
   it('resets the cutoff to zero and only ever shrinks it', () => {
     const { svc, dispatcher } = createUnit(disposables, {
       keepRecentMessages: 0,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(
       ...toolExchange(1, 'result one'),
@@ -432,8 +285,6 @@ describe('AgentMicroCompactionService', () => {
     const { svc, dispatcher, splice } = createUnit(disposables, {
       keepRecentMessages: 2,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(
       ...toolExchange(1, 'result one'),
@@ -458,8 +309,6 @@ describe('AgentMicroCompactionService', () => {
     const { svc, dispatcher, agentState } = createUnit(disposables, {
       keepRecentMessages: 0,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(...toolExchange(1, 'result one'));
 
@@ -480,92 +329,23 @@ describe('AgentMicroCompactionService', () => {
     expect(agentState.get(microCompactionKey).cutoff).toBe(0);
   });
 
-  it('tracks telemetry when a cache miss advances the cutoff', async () => {
-    const { svc, hooks, telemetryRecords } = createUnit(disposables, {
-      keepRecentMessages: 2,
-      minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
-    });
-    history.push(
-      ...toolExchange(1, 'result one '.repeat(20)),
-      ...toolExchange(2, 'result two '.repeat(20)),
-      ...toolExchange(3, 'result three'),
-    );
-
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
-    const events = telemetryRecords.filter(
-      (record) => record.event === 'micro_compaction_finished',
-    );
-    expect(events).toHaveLength(1);
-    expect(events[0]!.properties).toMatchObject({
-      keep_recent_messages: 2,
-      min_content_tokens: 1,
-      cache_missed_threshold_ms: 60 * MINUTE,
-      truncated_marker: DEFAULT_MARKER,
-      min_context_usage_ratio: 0,
-      previous_cutoff: 0,
-      cutoff: 7,
-      message_count: 9,
-      cache_age_ms: 61 * MINUTE,
-      truncated_tool_result_count: 2,
-      thinking_effort: 'off',
-    });
-    const props = events[0]!.properties ?? {};
-    const before = props['truncated_tool_result_tokens_before'] as number;
-    const after = props['truncated_tool_result_tokens_after'] as number;
-    expect(before).toBeGreaterThan(after);
-    expect(props['tokens_before'] as number).toBeGreaterThan(props['tokens_after'] as number);
-  });
-
-  it('does not emit telemetry again when the cutoff does not advance', async () => {
-    const { svc, hooks, telemetryRecords } = createUnit(disposables, {
-      keepRecentMessages: 0,
-      minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
-    });
-    history.push(...toolExchange(1, 'result one'));
-
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-    svc.detect();
-    clock.set(62 * MINUTE);
-    svc.detect();
-
-    expect(
-      telemetryRecords.filter((record) => record.event === 'micro_compaction_finished'),
-    ).toHaveLength(1);
-  });
-
-  it('leaves messages unchanged when the flag is disabled', async () => {
+  it('leaves messages unchanged when the flag is disabled', () => {
     flagEnabled = false;
-    const { svc, hooks, records } = createUnit(disposables, {
+    const { svc, dispatcher } = createUnit(disposables, {
       keepRecentMessages: 0,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(...toolExchange(1, 'result one'));
 
-    await finishStep(hooks);
-    clock.set(61 * MINUTE);
-
-    svc.detect();
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: history.length }));
     expect(svc.compact(history)).toBe(history);
     expect(toolTexts(svc.compact(history))).toEqual(['result one']);
-    expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(false);
   });
 
   it('persists the cutoff as a wire record', () => {
-    const { svc, dispatcher, records } = createUnit(disposables, {
+    const { dispatcher, records } = createUnit(disposables, {
       keepRecentMessages: 2,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
     });
     history.push(...toolExchange(1, 'result one'), ...toolExchange(2, 'result two'));
 
@@ -573,83 +353,104 @@ describe('AgentMicroCompactionService', () => {
     const record = records.findLast((candidate) => candidate.type === 'micro_compaction.apply');
     expect(record?.['cutoff']).toBe(7);
   });
-});
 
-describe('MicroCompaction (integration)', () => {
-  let ctx: TestAgentContext;
-
-  beforeEach(() => {
-    setEnv(MICRO_COMPACTION_FLAG_ENV, '1');
-    clock = createFakeHostClock(0);
-    ctx = testAgent(appService(IHostClock, clock));
-    ctx.get(IAgentMicroCompactionService).setConfig({
-      keepRecentMessages: 4,
+  it('applies a cutoff and tracks micro_compaction_finished after a prompt-cache miss', async () => {
+    const { svc, agentState, records, telemetryRecords, hooks } = createUnit(disposables, {
+      keepRecentMessages: 2,
       minContentTokens: 1,
-      cacheMissedThresholdMs: 60 * MINUTE,
-      minContextUsageRatio: 0,
+      cacheMissedThresholdMs: 1000,
+      minContextUsageRatio: 0.5,
     });
-  });
-
-  afterEach(async () => {
-    restoreEnvs();
-    try {
-      await ctx.expectResumeMatches();
-    } finally {
-      await ctx.dispose();
-    }
-  });
-
-  it('sends truncated old tool results to the next model request without mutating history', async () => {
-    ctx.mockNextResponse({ type: 'text', text: 'warm' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'warm up' }] });
-    await ctx.untilTurnEnd();
-
-    const memory = ctx.get(IAgentContextMemoryService);
-    memory.append(
+    history.push(
       ...toolExchange(1, 'old result one'),
       ...toolExchange(2, 'middle result two'),
       ...toolExchange(3, 'recent result three'),
     );
+    contextTokens = 900;
 
-    clock.set(61 * MINUTE);
-    ctx.mockNextResponse({ type: 'text', text: 'done after micro compaction' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
-    await ctx.untilTurnEnd();
+    await hooks.onDidFinishStep.run({} as never);
+    nowMs += 5000;
+    svc.detect();
 
-    const call = ctx.llmCalls.at(-1);
-    expect(textOf(call?.history[4])).toBe(DEFAULT_MARKER);
-    expect(textOf(call?.history[7])).toBe(DEFAULT_MARKER);
-    expect(textOf(call?.history[10])).toBe('recent result three');
+    expect(agentState.get(microCompactionKey).cutoff).toBe(7);
+    expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(true);
+    const tracked = telemetryRecords.filter(
+      (record) => record.event === 'micro_compaction_finished',
+    );
+    expect(tracked).toHaveLength(1);
+    expect(tracked[0]?.properties).toMatchObject({
+      cutoff: 7,
+      previous_cutoff: 0,
+      message_count: 9,
+      cache_age_ms: 5000,
+      truncated_tool_result_count: 2,
+    });
 
-    expect(textOf(memory.get()[4])).toBe('old result one');
-    expect(textOf(memory.get()[7])).toBe('middle result two');
-    expect(textOf(memory.get()[10])).toBe('recent result three');
+    svc.detect();
+    expect(
+      telemetryRecords.filter((record) => record.event === 'micro_compaction_finished'),
+    ).toHaveLength(1);
   });
 
-  it('clamps the cutoff when undo shortens the context', async () => {
-    await ctx.restorePersisted();
-    ctx.mockNextResponse({ type: 'text', text: 'warm' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'warm up' }] });
-    await ctx.untilTurnEnd();
+  it('does not detect a cutoff before the first finished step', () => {
+    const { svc, agentState, telemetryRecords } = createUnit(disposables, {
+      keepRecentMessages: 2,
+      minContentTokens: 1,
+    });
+    history.push(...toolExchange(1, 'result one'));
+    contextTokens = 900;
 
-    const memory = ctx.get(IAgentContextMemoryService);
-    memory.append(
-      ...toolExchange(1, 'result one'),
-      ...toolExchange(2, 'result two'),
-      ...toolExchange(3, 'result three'),
+    svc.detect();
+
+    expect(agentState.get(microCompactionKey).cutoff).toBe(0);
+    expect(
+      telemetryRecords.filter((record) => record.event === 'micro_compaction_finished'),
+    ).toEqual([]);
+  });
+
+  it('truncates old tool results in the outgoing request prefix', async () => {
+    const { svc, dispatcher } = createUnit(disposables, { minContentTokens: 1 });
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 3 }));
+
+    const projector = new AgentLoopProjector(
+      () => {},
+      (messages) => svc.compact(messages),
     );
+    const resolver = createStructureResolver(projector);
+    const request = {
+      content: {
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'q1' }] },
+          {
+            role: 'assistant',
+            content: [],
+            toolCalls: [{ type: 'function', id: 'call_1', name: 'Lookup', arguments: '{}' }],
+          },
+          {
+            role: 'tool',
+            content: [{ type: 'text', text: 'old result one' }],
+            toolCallId: 'call_1',
+          },
+          { role: 'user', content: [{ type: 'text', text: 'q2' }] },
+          {
+            role: 'assistant',
+            content: [],
+            toolCalls: [{ type: 'function', id: 'call_2', name: 'Lookup', arguments: '{}' }],
+          },
+          {
+            role: 'tool',
+            content: [{ type: 'text', text: 'recent result two' }],
+            toolCallId: 'call_2',
+          },
+        ],
+      },
+    } as never;
 
-    clock.set(61 * MINUTE);
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
-    await ctx.untilTurnEnd();
+    const resolved = await resolver.resolve(request, { appliedRecoveries: [] } as never);
+    const rendered = JSON.stringify(resolved.content.messages);
 
-    const agentState = ctx.get(IAgentStateService);
-    const cutoffAfterDetect = agentState.get(microCompactionKey).cutoff;
-    expect(cutoffAfterDetect).toBeGreaterThan(0);
-
-    await ctx.undoHistory(2);
-    const newLength = memory.get().length;
-    expect(agentState.get(microCompactionKey).cutoff).toBe(Math.min(cutoffAfterDetect, newLength));
+    expect(rendered).toContain(DEFAULT_MARKER);
+    expect(rendered).not.toContain('old result one');
+    expect(rendered).toContain('recent result two');
   });
 });

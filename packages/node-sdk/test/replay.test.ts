@@ -308,7 +308,8 @@ describe('foldAgentWireReplay corruption handling', () => {
       'utf-8',
     );
     const salvaged = await foldAgentWireReplay(orphanPath, 10);
-    expect(salvaged.warning).toBe('Skipped 1 corrupt record while replaying session history (line 4).');
+    expect(salvaged.error).toBeUndefined();
+    expect(salvaged.warning).toBeUndefined();
     expect(salvaged.replay).toHaveLength(2);
     expect(salvaged.replay[1]).toMatchObject({
       type: 'message',

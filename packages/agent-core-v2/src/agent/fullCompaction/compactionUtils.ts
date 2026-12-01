@@ -267,20 +267,29 @@ export function snipLargeToolResults<
   return changed ?? [...messages];
 }
 
+interface SnippableTextPart {
+  readonly type: 'text';
+  readonly text: string;
+}
+
+function isSnippableTextPart(part: unknown): part is SnippableTextPart {
+  return (
+    typeof part === 'object' &&
+    part !== null &&
+    (part as { type?: unknown }).type === 'text' &&
+    typeof (part as { text?: unknown }).text === 'string'
+  );
+}
+
 function snipToolResultContent(
   message: { readonly role: string; readonly content: readonly unknown[] },
   minBytes: number,
   headLines: number,
   tailLines: number,
 ): { readonly role: string; readonly content: readonly unknown[] } | typeof message {
-  const textPart = message.content.find(
-    (part): part is { readonly type: 'text'; readonly text: string } =>
-      typeof part === 'object' &&
-      part !== null &&
-      (part as { type?: unknown }).type === 'text' &&
-      typeof (part as { text?: unknown }).text === 'string',
-  );
-  if (textPart === undefined) return message;
+  const textIndex = message.content.findIndex(isSnippableTextPart);
+  if (textIndex < 0) return message;
+  const textPart = message.content[textIndex] as SnippableTextPart;
   if (textPart.text.startsWith(SNIPPED_TOOL_RESULT_MARKER)) return message;
   if (textPart.text.length < minBytes) return message;
 
@@ -293,5 +302,10 @@ function snipToolResultContent(
     `${SNIPPED_TOOL_RESULT_MARKER}${omitted} lines omitted for compaction; ` +
     `re-run the tool if the full output is needed]\n${head}\n` +
     `[... ${omitted} lines omitted ...]\n${tail}`;
-  return { ...message, content: [{ type: 'text' as const, text: replacement }] };
+  return {
+    ...message,
+    content: message.content.map((part, index) =>
+      index === textIndex ? { type: 'text' as const, text: replacement } : part,
+    ),
+  };
 }

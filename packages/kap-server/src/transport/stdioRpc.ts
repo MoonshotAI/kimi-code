@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { chmod, mkdir, rm, stat } from 'node:fs/promises';
+import { chmod, lstat, mkdir, rm, stat } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { createServer, type Socket } from 'node:net';
 import { dirname } from 'node:path';
@@ -10,6 +10,7 @@ import type { WebSocket, WebSocketServer } from 'ws';
 
 import { HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
 import { WS_DEBUG_PATH } from './ws/debug/registerWsDebug';
+import { WS_SUPERAGENT_PATH } from './ws/superagent/registerWsSuperagent';
 import { WS_PATH as WS_PATH_V1 } from './ws/v1/registerWsV1';
 
 export { HOST_RPC_MAX_BODY_BYTES } from './jsonlRpcStream';
@@ -66,7 +67,20 @@ export type RpcFrame =
 export interface RpcStreamOptions {
   readonly app: FastifyInstance;
   readonly wssV1: WebSocketServer;
+  readonly wssSuperagent?: WebSocketServer;
   readonly wssDebug?: WebSocketServer;
+}
+
+export function selectRpcWsServer(
+  path: string,
+  opts: Pick<RpcStreamOptions, 'wssV1' | 'wssSuperagent' | 'wssDebug'>,
+): WebSocketServer | undefined {
+  if (path === WS_PATH_V1 || path.startsWith(`${WS_PATH_V1}?`)) return opts.wssV1;
+  if (path === WS_SUPERAGENT_PATH || path.startsWith(`${WS_SUPERAGENT_PATH}?`)) {
+    return opts.wssSuperagent;
+  }
+  if (path === WS_DEBUG_PATH || path.startsWith(`${WS_DEBUG_PATH}?`)) return opts.wssDebug;
+  return undefined;
 }
 
 class RpcBodyTooLargeError extends Error {
@@ -216,9 +230,7 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
         return;
       }
       if (frame.type === 'ws.open') {
-        const isV1 = frame.path === WS_PATH_V1 || frame.path.startsWith(`${WS_PATH_V1}?`);
-        const isDebug = frame.path === WS_DEBUG_PATH || frame.path.startsWith(`${WS_DEBUG_PATH}?`);
-        const wss = isV1 ? opts.wssV1 : isDebug ? opts.wssDebug : undefined;
+        const wss = selectRpcWsServer(frame.path, opts);
         if (wss === undefined) {
           rpc.write({ type: 'ws.close', id: frame.id, code: 1008, reason: 'unknown ws route' });
           return;
@@ -262,7 +274,13 @@ export async function startUnixRpcServer(
   opts: RpcStreamOptions,
 ): Promise<{ close(): Promise<void> }> {
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
-  await rm(socketPath, { force: true });
+  const existing = await lstat(socketPath).catch(() => undefined);
+  if (existing !== undefined) {
+    if (!existing.isSocket()) {
+      throw new Error(`refusing to replace ${socketPath}: it is not a socket`);
+    }
+    await rm(socketPath, { force: true });
+  }
   const clients = new Set<Socket>();
   const server = createServer((socket) => {
     clients.add(socket);

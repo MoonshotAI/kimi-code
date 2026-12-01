@@ -139,6 +139,12 @@ function isStartupPageAbort(error: unknown): boolean {
   return error instanceof Error && error.message.includes('(-3)') && error.message.includes("loading 'data:");
 }
 
+const TOKEN_PARAM_PATTERN = /([?&#][A-Za-z0-9_-]*token=)[^\s]*/gi;
+
+function redactConnectMessage(message: string): string {
+  return message.replace(TOKEN_PARAM_PATTERN, '$1<redacted>');
+}
+
 function isSameNavigationUrl(currentUrl: string, targetUrl: string): boolean {
   return currentUrl.split('#')[0] === targetUrl.split('#')[0];
 }
@@ -282,11 +288,11 @@ async function connectOnce(win: MainWindow): Promise<void> {
       retry_count: consecutiveConnectFailures,
       error_class: error instanceof Error ? error.name : 'unknown',
     });
-    log.error(`[kimi-desktop] connect failed (stage=${failureStage}): ${message}`);
+    log.error(`[kimi-desktop] connect failed (stage=${failureStage}): ${redactConnectMessage(message)}`);
     logStartup('connect-failed', `stage=${failureStage}`);
     if (!win.isDestroyed()) {
       trackDesktopEvent('startup_failure_screen_shown', {});
-      await win.loadURL(dataUrl(errorHtml(message, diagnosticRoots()))).catch((error: unknown) => {
+      await win.loadURL(dataUrl(errorHtml(redactConnectMessage(message), diagnosticRoots()))).catch((error: unknown) => {
         log.error('[kimi-desktop] startup failure screen load failed', error);
       });
     }

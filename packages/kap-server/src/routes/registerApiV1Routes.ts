@@ -1,6 +1,11 @@
 import { resolve } from 'node:path';
 
-import { IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  IConfigService,
+  ITelemetryService,
+  SUPERAGENT_SECTION,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import { FiberState } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
@@ -26,6 +31,7 @@ import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerFeedbackRoutes } from './feedback';
+import { registerFeishuRoutes } from './feishu';
 import { registerGuiStoreRoutes } from './guiStore';
 import { registerInteractionsRoutes } from './interactions';
 import { registerMcpRoutes } from './mcp';
@@ -50,6 +56,7 @@ import { registerSessionListAndBatchRoutes } from './sessionList';
 import { registerImportProvidersRoute } from '../services/hosts/hostProviders';
 import { registerShutdownRoutes } from './shutdown';
 import { registerSkillsRoutes } from './skills';
+import { registerSuperAgentRoutes, resolveSuperAgentService } from './superagent';
 import { registerToolsRoutes } from './tools';
 import { registerTranscriptRoutes } from './transcript';
 import { registerConversationRoutes } from './conversation';
@@ -135,6 +142,7 @@ export async function registerApiV1Routes(
         opts.remoteControl.service,
         opts.remoteControl.devices,
         opts.remoteControl.homeDir,
+        opts.remoteControl.timings,
       );
       registerCronRoutes(apiV1 as unknown as Parameters<typeof registerCronRoutes>[0], core);
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
@@ -228,6 +236,26 @@ export async function registerApiV1Routes(
         opts.guiStore,
       );
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
+      registerSuperAgentRoutes(
+        apiV1 as unknown as Parameters<typeof registerSuperAgentRoutes>[0],
+        { resolveService: () => resolveSuperAgentService(core) },
+      );
+      await app.register(
+        (feishu) => {
+          registerFeishuRoutes(
+            feishu as unknown as Parameters<typeof registerFeishuRoutes>[0],
+            {
+              resolveService: () => resolveSuperAgentService(core),
+              resolveConfig: async () => {
+                const config = core.accessor.get(IConfigService);
+                await config.ready;
+                return config.get<{ feishu?: unknown } | undefined>(SUPERAGENT_SECTION)?.feishu;
+              },
+            },
+          );
+        },
+        { prefix: '/api/v1' },
+      );
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
         core,

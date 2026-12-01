@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolMedia } from '@moonshot-ai/app-core/client/types';
 
@@ -78,6 +78,20 @@ it.each([
   const items = document.querySelector('.media-preview-menu')?.textContent ?? '';
   expect(items.includes('Reveal in folder')).toBe(visible);
   expect(items.includes('Open with default app')).toBe(visible);
+});
+
+it('recomputes the gallery when the images prop changes', async () => {
+  const props = ref<{ media: ToolMedia; images?: ToolMedia[] }>({ media: shotA, images: [shotA] });
+  app = createApp({ render: () => h(MediaLightbox, props.value) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+
+  props.value = { media: { ...shotB, path: '/srv/app/b.png' }, images: [{ ...shotB, path: '/srv/app/b.png' }] };
+  await nextTick();
+  preview.contextMenu!({ x: 40, y: 40 });
+  await nextTick();
+
+  expect(document.querySelector('.media-preview-menu')?.textContent ?? '').toContain('Copy path');
 });
 
 it('keeps the context menu open on scroll and closes it on resize', async () => {

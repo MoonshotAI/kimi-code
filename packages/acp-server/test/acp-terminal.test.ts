@@ -212,3 +212,121 @@ describe('AcpTerminalProcess truncated output', () => {
     expect(stdout).toBe(`${head}${NOTICE}${tail}`);
   });
 });
+
+describe('AcpTerminalProcess pump serialization', () => {
+  function captureTimers(): { timers: AcpTerminalTimers; polls: Array<() => void> } {
+    const polls: Array<() => void> = [];
+    return {
+      polls,
+      timers: {
+        setInterval: (callback) => {
+          polls.push(callback);
+          return { unref: () => {} };
+        },
+        clearInterval: () => {},
+      },
+    };
+  }
+
+  async function flush(): Promise<void> {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  it('never runs two pumps at once', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const pending: Array<() => void> = [];
+    const handle: IAcpTerminalHandle = {
+      id: 'term-serial',
+      currentOutput: async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise<void>((resolve) => pending.push(resolve));
+        inFlight -= 1;
+        return { output: 'abc', truncated: false };
+      },
+      waitForExit: () => new Promise<never>(() => {}),
+      kill: async () => ({}),
+      release: async () => ({}),
+    };
+    const { timers, polls } = captureTimers();
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    expect(polls).toHaveLength(1);
+    polls[0]!();
+    polls[0]!();
+    await flush();
+    expect(maxInFlight).toBe(1);
+
+    for (let step = 0; step < 4 && pending.length > 0; step += 1) {
+      pending.shift()!();
+      await flush();
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+    expect(maxInFlight).toBe(1);
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('abc');
+  });
+
+  it('lets the final pump of run() wait for an in-flight poll', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let calls = 0;
+    const pending: Array<() => void> = [];
+    let exit!: () => void;
+    const exited = new Promise<{ exitCode: number }>((resolve) => {
+      exit = () => resolve({ exitCode: 0 });
+    });
+    const handle: IAcpTerminalHandle = {
+      id: 'term-final',
+      currentOutput: async () => {
+        calls += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise<void>((resolve) => pending.push(resolve));
+        inFlight -= 1;
+        return { output: calls === 1 ? 'ab' : 'abcd', truncated: false };
+      },
+      waitForExit: () => exited,
+      kill: async () => ({}),
+      release: async () => ({}),
+    };
+    const { timers, polls } = captureTimers();
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    polls[0]!();
+    await flush();
+    expect(maxInFlight).toBe(1);
+
+    exit();
+    await flush();
+    expect(maxInFlight).toBe(1);
+
+    for (let step = 0; step < 4 && pending.length > 0; step += 1) {
+      pending.shift()!();
+      await flush();
+    }
+    await proc.wait();
+
+    expect(maxInFlight).toBe(1);
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('abcd');
+  });
+});

@@ -103,11 +103,39 @@ describe('HostFileSystem walk', () => {
     expect(readdir.mock.calls.map(([path]) => slash(path))).toEqual(['/root', '/root/src']);
   });
 
-  it('skips unreadable directories', async () => {
+  it('reports truncation when a directory cannot be read', async () => {
     const { entries, truncated } = await collect((visit) => fs.walk(join(dir, 'missing'), {}, visit));
 
     expect(entries).toEqual([]);
-    expect(truncated).toBe(false);
+    expect(truncated).toBe(true);
+  });
+
+  it('reports truncation when a subdirectory cannot be read', async () => {
+    const readdir = async (path: string): Promise<readonly HostDirEntry[]> => {
+      if (path === '/root') {
+        return [
+          { name: 'a', isFile: false, isDirectory: true },
+          { name: 'b.ts', isFile: true, isDirectory: false },
+        ];
+      }
+      throw new Error('EACCES');
+    };
+
+    const { entries, truncated } = await collect((visit) => walkDirectoryTree({ readdir }, '/root', {}, visit));
+
+    expect(entries.map((entry) => entry.path)).toEqual(['a']);
+    expect(truncated).toBe(true);
+  });
+
+  it('reports truncation when the depth limit is reached', async () => {
+    const readdir = async (): Promise<readonly HostDirEntry[]> => [
+      { name: 'sub', isFile: false, isDirectory: true },
+    ];
+
+    const { entries, truncated } = await collect((visit) => walkDirectoryTree({ readdir }, '/root', {}, visit));
+
+    expect(entries).toHaveLength(65);
+    expect(truncated).toBe(true);
   });
 
   it('keeps dot-only filenames while pruning ignored directories', async () => {

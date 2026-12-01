@@ -456,6 +456,9 @@ export class KimiChatProvider implements ChatProvider {
             baseURL: this._baseUrl,
             defaultHeaders: this._defaultHeaders,
             fetch: createSharedFetch(),
+            // The SDK's internal backoff sleep never observes the turn's
+            // AbortSignal, so retry is owned by the engine's step-retry layer.
+            maxRetries: 0,
           } as ConstructorParameters<typeof OpenAI>[0]);
     this._reasoningKeyDialect = new ReasoningKeyDialect();
   }
@@ -528,7 +531,6 @@ export class KimiChatProvider implements ChatProvider {
     // Remove undefined values from kwargs
     for (const key of Object.keys(kwargs)) {
       if (kwargs[key] === undefined) {
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete kwargs[key];
       }
     }
@@ -541,7 +543,6 @@ export class KimiChatProvider implements ChatProvider {
     if (kwargs['max_completion_tokens'] === undefined && kwargs['max_tokens'] !== undefined) {
       kwargs['max_completion_tokens'] = kwargs['max_tokens'];
     }
-    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
     delete kwargs['max_tokens'];
 
     const { extra_body: extraBody, ...requestKwargs } = kwargs;
@@ -659,6 +660,9 @@ export class KimiChatProvider implements ChatProvider {
           baseURL: this._baseUrl,
           defaultHeaders,
           fetch: createSharedFetch(),
+          // Same reason as the constructor-time client: the SDK's internal
+          // backoff sleep never observes the turn's AbortSignal.
+          maxRetries: 0,
         } as ConstructorParameters<typeof OpenAI>[0]);
       },
     );

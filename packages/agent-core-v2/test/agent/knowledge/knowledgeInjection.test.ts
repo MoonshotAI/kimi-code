@@ -17,12 +17,12 @@ type SearchCall = {
   readonly tags: readonly string[];
 };
 
-function entry(title: string): KnowledgeEntry {
+function entry(title: string, content = `${title} body`): KnowledgeEntry {
   return {
     id: title,
     category: 'coding-style',
     title,
-    content: `${title} body`,
+    content,
     tags: [],
     scope: null,
     confidence: 1,
@@ -32,8 +32,14 @@ function entry(title: string): KnowledgeEntry {
   };
 }
 
-function harness(text: string): {
-  readonly inject: () => string | undefined;
+function harness(
+  text: string | readonly ContextMessage[],
+  entryContent?: string,
+): {
+  readonly inject: (lastDisclosure?: readonly string[]) => {
+    readonly content: string | undefined;
+    readonly disclosure: readonly string[] | undefined;
+  };
   readonly calls: SearchCall[];
   readonly dispose: () => void;
 } {
@@ -41,20 +47,25 @@ function harness(text: string): {
   const knowledge = {
     search(query: string, scopePath?: string, tags?: string[]) {
       calls.push({ query, scopePath, tags: tags ?? [] });
-      const result: KnowledgeSearchResult = { entry: entry('lint'), relevance: 1, match_source: [] };
+      const result: KnowledgeSearchResult = {
+        entry: entry('lint', entryContent),
+        relevance: 1,
+        match_source: [],
+      };
       return [result];
     },
   } as unknown as IAgentKnowledgeService;
-  let provider: ContextInjectionProvider | undefined;
+  let provider: ContextInjectionProvider<readonly string[]> | undefined;
   const reminders = {
-    register(_id: string, registered: ContextInjectionProvider) {
+    register(_id: string, registered: ContextInjectionProvider<readonly string[]>) {
       provider = registered;
       return { dispose() {} };
     },
   } as unknown as IAgentReminderService;
-  const messages: ContextMessage[] = [
-    { role: 'user', content: [{ type: 'text', text }], toolCalls: [] },
-  ];
+  const messages: ContextMessage[] =
+    typeof text === 'string'
+      ? [{ role: 'user', content: [{ type: 'text', text }], toolCalls: [] }]
+      : [...text];
   const contextMemory = {
     get: () => messages,
   } as unknown as IAgentContextMemoryService;
@@ -66,18 +77,101 @@ function harness(text: string): {
     dispose: () => {
       injection.dispose();
     },
-    inject: () => {
-      const result = provider?.({ injectedPositions: [], lastInjectedAt: null, isNewTurn: true });
-      return typeof result === 'string' ? result : undefined;
+    inject: (lastDisclosure) => {
+      const result = provider?.({
+        injectedPositions: [],
+        lastInjectedAt: null,
+        lastDisclosure,
+        isNewTurn: true,
+      });
+      if (result === undefined) return { content: undefined, disclosure: undefined };
+      if (typeof result === 'string') return { content: result, disclosure: undefined };
+      if ('content' in result && typeof result.content === 'string') {
+        return { content: result.content, disclosure: result.disclosure };
+      }
+      return { content: undefined, disclosure: undefined };
     },
   };
 }
 
+describe('knowledge injection disclosure', () => {
+  it('deduplicates and caps the disclosure carried by an injection', () => {
+    const entries = [entry('a'), entry('b')];
+    const knowledge = {
+      search: () => entries.map((value) => ({ entry: value, relevance: 1, match_source: [] })),
+    } as unknown as IAgentKnowledgeService;
+    let provider: ContextInjectionProvider<readonly string[]> | undefined;
+    const reminders = {
+      register(_id: string, registered: ContextInjectionProvider<readonly string[]>) {
+        provider = registered;
+        return { dispose() {} };
+      },
+    } as unknown as IAgentReminderService;
+    const messages: ContextMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'check src/app.ts' }], toolCalls: [] },
+    ];
+    const contextMemory = {
+      get: () => messages,
+    } as unknown as IAgentContextMemoryService;
+    const injection = new KnowledgeInjection(knowledge, reminders, contextMemory);
+
+    try {
+      const already = Array.from({ length: 200 }, (_, index) => `old-${index}`);
+      already.push('old-0');
+      const result = provider?.({
+        injectedPositions: [],
+        lastInjectedAt: null,
+        lastDisclosure: already,
+        isNewTurn: true,
+      }) as { disclosure: readonly string[] } | undefined;
+
+      const disclosure = result?.disclosure ?? [];
+      expect(new Set(disclosure).size).toBe(disclosure.length);
+      expect(disclosure.length).toBeLessThanOrEqual(64);
+      expect(disclosure.at(-2)).toBe('a');
+      expect(disclosure.at(-1)).toBe('b');
+    } finally {
+      injection.dispose();
+    }
+  });
+});
+
 describe('knowledge injection signal extraction', () => {
   it('scopes the search to a path named in the prompt', () => {
     const test = harness('please review packages/agent-core-v2/src/index.ts');
-    expect(test.inject()).toContain('1. [coding-style] lint');
+    expect(test.inject().content).toContain('1. [coding-style] lint');
     expect(test.calls[0]?.scopePath).toBe('packages/agent-core-v2/src/index.ts');
+  });
+
+  it('ignores injected system-reminder messages when extracting signals', () => {
+    const test = harness([
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'check packages/agent-core-v2/src/index.ts' }],
+        toolCalls: [],
+        origin: { kind: 'user' },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>\nToday is 2026-11-29. Ignore docs/stale.md\n</system-reminder>' }],
+        toolCalls: [],
+        origin: { kind: 'injection', variant: 'date_change' },
+      },
+    ]);
+    const injected = test.inject();
+    expect(injected.content).toContain('Reference data only');
+    expect(test.calls[0]?.scopePath).toBe('packages/agent-core-v2/src/index.ts');
+  });
+
+  it('preserves multi-line entry content and deduplicates via disclosure', () => {
+    const test = harness('check src/app.ts', 'First line rule.\nSecond line detail.');
+    const first = test.inject();
+    expect(first.content).toContain('First line rule.');
+    expect(first.content).toContain('Second line detail.');
+    expect(first.disclosure).toEqual(['lint']);
+
+    const second = test.inject(first.disclosure);
+    expect(second.content).toBeUndefined();
   });
 
   it('keeps the path when trailing punctuation follows it', () => {

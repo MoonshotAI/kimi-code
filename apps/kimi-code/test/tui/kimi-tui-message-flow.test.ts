@@ -9311,6 +9311,42 @@ capabilities = ["image_in", "video_in"]
     expect(transcript).not.toContain('more lines');
   });
 
+  it('drops the shell stream when the engine backgrounds the command itself', async () => {
+    type ShellResult = {
+      stdout: string;
+      stderr: string;
+      isError: boolean;
+      backgrounded: boolean;
+    };
+    let resolveCmd!: (value: ShellResult) => void;
+    const runShellCommand = mock(
+      () =>
+        new Promise<ShellResult>((resolve) => {
+          resolveCmd = resolve;
+        }),
+    );
+    const session = makeSession({ runShellCommand });
+    const { driver } = await makeDriver(session);
+    driver.state.appState.inputMode = 'bash';
+    driver.state.editor.inputMode = 'bash';
+
+    driver.handleUserInput('sleep 600');
+    await Promise.resolve();
+    const streams = (driver as unknown as { shellOutputStreams: Map<string, unknown> })
+      .shellOutputStreams;
+    expect(streams.size).toBe(1);
+
+    // The engine moved the command to the background on its own (foreground
+    // timeout), so the TUI detach path never ran.
+    resolveCmd({ stdout: 'task_id: bash-1\n', stderr: '', isError: false, backgrounded: true });
+
+    await waitForAssertion(() => {
+      expect(streams.size).toBe(0);
+    });
+    const transcript = stripSgr(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('Moved to background.');
+  });
+
   it('renders cron fired events as distinct transcript entries', async () => {
     const { driver } = await makeDriver();
 

@@ -17,6 +17,7 @@ import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
@@ -25,8 +26,10 @@ import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventService } from '#/app/event/event';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { IProjectService, type Project } from '#/app/project/project';
 import { WorkspaceService } from '#/app/project/projectService';
 import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
@@ -38,6 +41,7 @@ import {
 import { IProjectAliases } from '#/app/projectAliases/projectAliases';
 import { WorkspaceAliasesService } from '#/app/projectAliases/projectAliasesService';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { recordingTelemetry } from '../telemetry/stubs';
 
 interface SessionIndexLine {
   readonly sessionId: string;
@@ -114,6 +118,17 @@ describe('WorkspaceAliasesService (file-backed)', () => {
         IProjectLocalConfigService,
         new FileProjectLocalConfigService(stubBootstrap(homeDir), hostFs),
       ),
+      stubPair(ITelemetryService, recordingTelemetry([])),
+      stubPair(IHostEnvironment, {
+        ready: Promise.resolve(),
+        homeDir,
+      } as unknown as IHostEnvironment),
+      stubPair(IProjectTrustStore, {
+        forRoot: () => ({ isPersistedTrusted: () => false, refresh: async () => false }),
+        forRoots: () => ({ isPersistedTrusted: () => false, refresh: async () => false }),
+        forProject: () => ({ isPersistedTrusted: () => false, refresh: async () => false }),
+        carry: async () => {},
+      } as unknown as IProjectTrustStore),
       stubPair(IEventService, {
         publish: () => {},
         subscribe: () => ({ dispose: () => {} }),

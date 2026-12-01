@@ -176,6 +176,23 @@ describe('SpecModeInjection cadence', () => {
     expect(text).not.toContain('Spec mode still active');
   });
 
+  it('does not treat injected reminders as user messages for throttling', async () => {
+    await injectDynamic(ctx);
+    appendAssistantTurn(ctx, context, 'assistant one');
+    context.append({
+      role: 'user',
+      content: [{ type: 'text', text: '<system-reminder>\nother reminder\n</system-reminder>' }],
+      toolCalls: [],
+      origin: { kind: 'injection', variant: 'date_change' },
+    });
+    appendAssistantTurn(ctx, context, 'assistant two');
+    await injectDynamic(ctx);
+
+    const text = lastSpecReminder(context);
+    expect(text).toContain('Spec mode still active');
+    expect(text).not.toContain('Acceptance criteria are the part that matters most');
+  });
+
   it('refreshes the full reminder after a user message', async () => {
     await injectDynamic(ctx);
     ctx.appendUserMessage([{ type: 'text', text: 'next task' }]);

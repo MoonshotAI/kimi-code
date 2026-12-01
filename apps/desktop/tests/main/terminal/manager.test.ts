@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   createTerminalManager,
   defaultShellEnv,
+  MAX_TERMINALS,
   resolveDefaultShell,
   type PtyProcess,
   type SpawnPty,
@@ -341,6 +342,16 @@ describe('createTerminalManager', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('refuses to create more terminals than the cap allows', async () => {
+    const { deps, spawns } = makeDeps();
+    const manager = createTerminalManager(deps);
+    for (let index = 0; index < MAX_TERMINALS; index += 1) await manager.create({});
+    expect(spawns).toHaveLength(MAX_TERMINALS);
+    await expect(manager.create({})).rejects.toThrow(`terminal limit reached (${MAX_TERMINALS})`);
+    expect(spawns).toHaveLength(MAX_TERMINALS);
+    expect(manager.size()).toBe(MAX_TERMINALS);
   });
 
   it('a pty that throws on kill does not break close/killAll', async () => {

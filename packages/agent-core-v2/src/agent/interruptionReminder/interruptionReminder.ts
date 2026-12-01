@@ -2,7 +2,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 
 export interface IAgentInterruptionReminderService {
   readonly _serviceBrand: undefined;
-  notifyUserCancellation(reason: unknown): void;
+  notifyUserCancellation(turnId: number, reason?: unknown): void;
 }
 
 export const IAgentInterruptionReminderService = createDecorator<IAgentInterruptionReminderService>(

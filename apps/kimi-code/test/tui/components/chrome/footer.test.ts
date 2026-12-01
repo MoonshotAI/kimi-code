@@ -122,6 +122,29 @@ describe('FooterComponent', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
+  it('stops the environment spinner ticker when the footer is disposed', () => {
+    const footer = new FooterComponent({
+      ...appState,
+      environment: {
+        environmentId: 'dev-box',
+        type: 'ssh',
+        status: 'connecting',
+        cwd: '/remote/proj',
+      },
+    });
+    const ticker = (
+      footer as unknown as {
+        environmentSpinner: { dispose: () => void; start: () => void; stop: () => void };
+      }
+    ).environmentSpinner;
+    const dispose = jest.spyOn(ticker, 'dispose');
+
+    footer.dispose();
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect((ticker as unknown as { timer: unknown }).timer).toBeNull();
+  });
+
   it('shows the remote git badge from the binding and keeps it through a disconnect', () => {
     const status = {
       branch: 'feat/remote-badge',

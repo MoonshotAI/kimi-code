@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -91,6 +91,8 @@ type PluginInspection = Pick<
 >;
 
 const INSPECTION_CACHE_LIMIT = 20;
+
+const PRESERVED_PLUGIN_DATA_FILES: readonly string[] = ['watchlist.json'];
 
 export class PluginManager {
   private readonly kimiHomeDir: string;
@@ -873,6 +875,7 @@ async function copyPluginToManagedRoot(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    if (movedPreviousRoot) await preservePluginData(previousRoot, stagingRoot);
     await rename(stagingRoot, managedRoot);
     published = true;
     return {
@@ -884,6 +887,48 @@ async function copyPluginToManagedRoot(
     if (movedPreviousRoot) await rename(previousRoot, managedRoot);
     throw error;
   }
+}
+
+async function preservePluginData(previousRoot: string, stagingRoot: string): Promise<void> {
+  const declared = new Set<string>(PRESERVED_PLUGIN_DATA_FILES);
+  for (const root of [previousRoot, stagingRoot]) {
+    const parsed = await readManifestIfPresent(root);
+    for (const entry of parsed?.manifest?.persistentFiles ?? []) declared.add(entry);
+  }
+  const previousReal = await realpath(previousRoot).catch(() => previousRoot);
+  for (const relativePath of declared) {
+    const source = path.resolve(previousReal, relativePath);
+    if (!isContainedPath(source, previousReal)) continue;
+    const info = await lstatIfPresent(source);
+    if (info === undefined || (!info.isFile() && !info.isDirectory())) continue;
+    const target = path.resolve(stagingRoot, relativePath);
+    if (!isContainedPath(target, stagingRoot)) continue;
+    await mkdir(path.dirname(target), { recursive: true });
+    await rm(target, { recursive: true, force: true });
+    await cp(source, target, { recursive: true });
+  }
+}
+
+async function readManifestIfPresent(root: string): Promise<ParsedManifestResult | undefined> {
+  try {
+    return await parseManifest(root);
+  } catch {
+    return;
+  }
+}
+
+async function lstatIfPresent(target: string) {
+  try {
+    return await lstat(target);
+  } catch {
+    return;
+  }
+}
+
+function isContainedPath(candidate: string, root: string): boolean {
+  const relative = path.relative(root, candidate);
+  if (relative.length === 0 || path.isAbsolute(relative)) return false;
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`);
 }
 
 async function rollbackManagedPluginCopy(copy: ManagedPluginCopy): Promise<void> {

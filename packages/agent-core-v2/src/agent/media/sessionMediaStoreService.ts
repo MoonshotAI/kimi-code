@@ -120,20 +120,25 @@ export class SessionMediaStoreService implements ISessionMediaStore {
     const ext = extname(input.name) || (mediaExtensionForMime(input.mimeType) ?? '.bin');
     const key = this.keyFor(input.fileId, ext);
     const existingSize = await this.storage.size(this.scope, key);
-    if (existingSize !== input.size) {
-      const source = input.stream() as NodeJS.ReadableStream & AsyncIterable<Uint8Array>;
-      await this.storage.writeStream(this.scope, key, source, {
-        atomic: true,
-        signal: input.signal,
-      });
-    }
-    input.signal?.throwIfAborted();
-    await this.documents.set(this.scope, this.metadataKey(input.fileId), {
+    const metadata = this.documents.set(this.scope, this.metadataKey(input.fileId), {
       version: 1,
       key,
       name: input.name,
       mediaType: input.mimeType,
     });
+    if (existingSize !== input.size) {
+      const source = input.stream() as NodeJS.ReadableStream & AsyncIterable<Uint8Array>;
+      await Promise.all([
+        this.storage.writeStream(this.scope, key, source, {
+          atomic: true,
+          signal: input.signal,
+        }),
+        metadata,
+      ]);
+    } else {
+      await metadata;
+    }
+    input.signal?.throwIfAborted();
     return this.storage.pathFor(this.scope, key);
   }
 

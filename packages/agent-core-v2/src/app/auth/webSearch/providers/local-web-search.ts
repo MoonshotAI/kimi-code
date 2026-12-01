@@ -95,6 +95,7 @@ export interface LocalWebSearchProviderOptions {
   env?: Record<string, string | undefined>;
   concurrency?: number;
   engineTimeoutMs?: number;
+  quorumGraceMs?: number;
 }
 
 function isAbortLike(error: unknown): boolean {
@@ -108,6 +109,7 @@ export class LocalWebSearchProvider implements WebSearchProvider {
   private readonly limit: number;
   private readonly concurrency: number;
   private readonly engineTimeoutMs: number;
+  private readonly quorumGraceMs: number;
 
   constructor(options: LocalWebSearchProviderOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
@@ -120,6 +122,7 @@ export class LocalWebSearchProvider implements WebSearchProvider {
         ? 1
         : Math.max(1, options.concurrency ?? resolveSearchConcurrency(env));
     this.engineTimeoutMs = options.engineTimeoutMs ?? DEFAULT_ENGINE_TIMEOUT_MS;
+    this.quorumGraceMs = options.quorumGraceMs ?? QUORUM_ENGINE_GRACE_MS;
   }
 
   async search(query: string, options?: WebSearchOptions): Promise<WebSearchResult[]> {
@@ -282,7 +285,7 @@ export class LocalWebSearchProvider implements WebSearchProvider {
             totalRawResults += results.length;
             if (!this.explicitEngine && batch.length > 1 && this.engineTimeoutMs > 0) {
               if (nonEmptyEngines >= 2 && totalRawResults >= limit) {
-                scheduleGraceCutoff(QUORUM_ENGINE_GRACE_MS);
+                scheduleGraceCutoff(this.quorumGraceMs);
               } else {
                 scheduleGraceCutoff(SINGLE_ENGINE_GRACE_MS);
               }

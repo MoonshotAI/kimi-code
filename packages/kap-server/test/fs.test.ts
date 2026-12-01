@@ -55,6 +55,7 @@ describe('server-v2 /api/v1 fs routes', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-home-'));
+    hasFd();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -92,13 +93,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
+  let fdAvailable: boolean | undefined;
+
   function hasFd(): boolean {
-    try {
-      execFileSync('fd', ['--version'], { stdio: 'ignore' });
-      return true;
-    } catch {
-      return false;
-    }
+    fdAvailable ??= (() => {
+      try {
+        execFileSync('fd', ['--version'], { stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    return fdAvailable;
   }
 
   async function createSession(): Promise<string> {
@@ -1319,6 +1325,21 @@ describe('server-v2 /api/v1 fs routes', () => {
       });
       expect(filtered.code).toBe(0);
       expect(filtered.data.items.map((i) => i.path)).toEqual(['ignored-visible.ts']);
+    } finally {
+      await removeTempHome(extra);
+    }
+  });
+
+  it('fs:suggest truncates an exact directory match at the requested limit', async () => {
+    const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-extra-'));
+    try {
+      await writeFile(join(extra, '.gitignore'), 'ignored-extra.ts\n.tmp/**\n');
+      await writeFile(join(extra, 'ignored-extra.ts'), '');
+      await writeFile(join(extra, 'ignored-visible.ts'), '');
+      await mkdir(join(extra, '.tmp'));
+      await writeFile(join(extra, '.tmp', 'ignored.ts'), '');
+      for (let i = 0; i < 25; i++) await writeFile(join(extra, `weak-${i}.tmp.ts`), '');
+      git(extra, 'init');
 
       const exact = await postRootSuggest<{ items: SuggestItemWire[]; truncated: boolean }>({
         roots: [extra],

@@ -428,7 +428,32 @@ async function findSessionDir(home: string, sessionId: string): Promise<string |
   return null;
 }
 
-async function scanWire(path: string): Promise<{ count: number; protocolVersion: string }> {
+interface WireScan {
+  count: number;
+  protocolVersion: string;
+}
+
+/** `scanWire` streams and JSON-parses a whole wire file, and the session list
+ *  does that for every session on every request. Cache each result against the
+ *  file's (size, mtime) so a repeated list — and every repeat of
+ *  `readSessionDetail` — costs one stat per wire instead of a full parse. An
+ *  appended wire changes its size, so live sessions still report fresh counts;
+ *  a failed scan is never cached. */
+const wireScanCache = new Map<string, { size: number; mtimeMs: number; scan: WireScan }>();
+const WIRE_SCAN_CACHE_LIMIT = 10_000;
+
+async function scanWire(path: string): Promise<WireScan> {
+  const stats = await stat(path).catch(() => null);
+  const cached = wireScanCache.get(path);
+  if (
+    stats !== null &&
+    cached !== undefined &&
+    cached.size === stats.size &&
+    cached.mtimeMs === stats.mtimeMs
+  ) {
+    return cached.scan;
+  }
+
   const stream = createReadStream(path, { encoding: 'utf8' });
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
   let count = 0;
@@ -461,7 +486,12 @@ async function scanWire(path: string): Promise<{ count: number; protocolVersion:
   if (protocolVersion === null) {
     throw new Error('wire file is empty');
   }
-  return { count, protocolVersion };
+  const scan: WireScan = { count, protocolVersion };
+  if (stats !== null) {
+    if (wireScanCache.size >= WIRE_SCAN_CACHE_LIMIT) wireScanCache.clear();
+    wireScanCache.set(path, { size: stats.size, mtimeMs: stats.mtimeMs, scan });
+  }
+  return scan;
 }
 
 function normalizeAgentType(value: unknown, agentId: string): AgentInfo['type'] {

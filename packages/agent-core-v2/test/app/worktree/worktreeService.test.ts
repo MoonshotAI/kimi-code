@@ -1,6 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +18,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { PassThrough } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -45,6 +47,7 @@ import type { Environment } from '#/environment/environment';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import { stubFlag } from '../flag/stubs';
 
@@ -57,17 +60,17 @@ function git(cwd: string, ...args: string[]): string {
 function initRepo(dir: string): void {
   mkdirSync(dir, { recursive: true });
   git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.email', 'test@example.com');
-  git(dir, 'config', 'user.name', 'Test');
-  git(dir, 'config', 'commit.gpgsign', 'false');
+  appendFileSync(
+    join(dir, '.git', 'config'),
+    '[user]\n\temail = test@example.com\n\tname = Test\n[commit]\n\tgpgsign = false\n',
+  );
 }
 
-function commitFile(dir: string, file: string, content: string): string {
+function commitFile(dir: string, file: string, content: string): void {
   mkdirSync(join(dir, file, '..'), { recursive: true });
   writeFileSync(join(dir, file), content);
   git(dir, 'add', '--', file);
   git(dir, 'commit', '-q', '-m', `add ${file}`);
-  return git(dir, 'rev-parse', 'HEAD');
 }
 
 function registeredPaths(repo: string): string[] {
@@ -88,6 +91,18 @@ async function failure(promise: Promise<unknown>): Promise<Error2> {
   );
   if (!(outcome instanceof Error2)) throw new Error(`expected an Error2 rejection, got ${String(outcome)}`);
   return outcome;
+}
+
+function staged<T>(name: string, arrange: () => Promise<T>, body: (value: T) => Promise<void>): void {
+  let value!: T;
+  describe(name, () => {
+    beforeEach(async () => {
+      value = await arrange();
+    });
+    it(name, async () => {
+      await body(value);
+    });
+  });
 }
 
 const real = (path: string): string => realpathSync.native(path).replaceAll('\\', '/');
@@ -138,6 +153,41 @@ describe('worktree names', () => {
   });
 });
 
+const templateRoot = mkdtempSync(join(tmpdir(), 'worktree-template-'));
+const templateRepo = join(templateRoot, 'repo');
+initRepo(templateRepo);
+commitFile(templateRepo, 'README.md', 'hello\n');
+
+const templateSuper = join(templateRoot, 'super');
+initRepo(templateSuper);
+commitFile(templateSuper, 'README.md', 'super\n');
+git(templateSuper, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', templateRepo, 'sub');
+
+const subFixtureRoot = mkdtempSync(join(tmpdir(), 'worktree-subfixture-'));
+const subFixtureRepo = join(subFixtureRoot, 'repo');
+const subFixturePlain = join(subFixtureRoot, 'wt-plain');
+const subFixtureSub = join(subFixtureRoot, 'wt-sub');
+{
+  const source = join(subFixtureRoot, 'source');
+  initRepo(source);
+  commitFile(source, 'lib.txt', 'v1\n');
+  initRepo(subFixtureRepo);
+  commitFile(subFixtureRepo, 'README.md', 'hello\n');
+  git(subFixtureRepo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'vendor/lib');
+  git(subFixtureRepo, 'commit', '-q', '-m', 'add submodule');
+  git(subFixtureRepo, 'worktree', 'add', '-q', '--detach', subFixturePlain, 'HEAD');
+  git(subFixtureRepo, 'worktree', 'add', '-q', '--detach', subFixtureSub, 'HEAD');
+  git(subFixtureSub, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q');
+}
+const subFixtureTemplate = mkdtempSync(join(tmpdir(), 'worktree-subtemplate-'));
+cpSync(subFixtureRoot, subFixtureTemplate, { recursive: true });
+
+afterAll(() => {
+  rmSync(templateRoot, { recursive: true, force: true });
+  rmSync(subFixtureRoot, { recursive: true, force: true });
+  rmSync(subFixtureTemplate, { recursive: true, force: true });
+});
+
 describe('WorktreeService', () => {
   let root: string;
   let home: string;
@@ -155,8 +205,7 @@ describe('WorktreeService', () => {
     root = real(root).replaceAll('\\', '/');
     home = join(root, 'home');
     repo = join(root, 'repo');
-    initRepo(repo);
-    commitFile(repo, 'README.md', 'hello\n');
+    cpSync(templateRepo, repo, { recursive: true });
     realRepo = real(repo).replaceAll('\\', '/');
     flagEnabled = true;
     indexed = [];
@@ -183,10 +232,10 @@ describe('WorktreeService', () => {
           ready: Promise.resolve(),
           inspect: () => environment,
           acquire: () => lease,
-          acquireWhenReady: async () => lease,
+          acquireWhenReady: () => Promise.resolve(lease),
         });
         reg.definePartialInstance(IBootstrapService, { homeDir: home, scope: () => 'sessions' });
-        reg.definePartialInstance(ISessionIndex, { listRecent: async () => ({ items: indexed }) });
+        reg.definePartialInstance(ISessionIndex, { listRecent: () => Promise.resolve({ items: indexed }) });
         reg.definePartialInstance(ILogService, { warn: () => {} });
         reg.define(ISessionPresence, SessionPresenceService);
         reg.defineInstance(IFlagService, stubFlag((id) => id === 'worktree' && flagEnabled));
@@ -211,45 +260,50 @@ describe('WorktreeService', () => {
   }
 
   describe('create', () => {
-    it('creates a detached checkout of the source HEAD without a new branch', async () => {
-      const events: WorktreeCreateEvent[] = [];
-      const head = git(repo, 'rev-parse', 'HEAD');
-
-      const created = await service.create({ cwd: repo, name: 'fix-login' }, { onEvent: (event) => events.push(event) });
-
-      const path = join(kimiDir(), 'fix-login');
-      expect(created.worktree).toEqual({
-        path,
-        name: 'fix-login',
-        head,
-        branch: undefined,
-        missing: false,
-        managed: true,
-      });
-      expect(created.repoRoot).toBe(realRepo);
-      expect(created.sourceRoot).toBe(realRepo);
-      expect(created.cwd).toBe(path);
-      expect(created.cwdFallback).toBe(false);
-      expect(created.sourceDirty).toBe(false);
-      expect(created.setupScript).toBeUndefined();
-      expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
-      expect(() => git(path, 'symbolic-ref', '-q', 'HEAD')).toThrow();
-      expect(branches(repo)).toEqual(['main']);
-      expect(registeredPaths(repo)).toEqual([realRepo, path]);
-      expect(events.filter((event) => event.type === 'step')).toEqual(
-        (['check', 'add', 'include'] as const).flatMap((step) => [
-          { type: 'step', step, status: 'started' },
-          { type: 'step', step, status: 'finished' },
-        ]),
-      );
-      expect(
-        events.some((event) => event.type === 'output' && event.step === 'add' && event.text.includes('HEAD is now at')),
-      ).toBe(true);
-      const planned = events.findIndex((event) => event.type === 'planned');
-      expect(events[planned]).toEqual({ type: 'planned', name: 'fix-login', path, head });
-      expect(events[planned - 1]).toEqual({ type: 'step', step: 'check', status: 'finished' });
-      expect(events[planned + 1]).toEqual({ type: 'step', step: 'add', status: 'started' });
-    });
+    staged(
+      'creates a detached checkout of the source HEAD without a new branch',
+      async () => {
+        const events: WorktreeCreateEvent[] = [];
+        const head = git(repo, 'rev-parse', 'HEAD');
+        const created = await service.create({ cwd: repo, name: 'fix-login' }, { onEvent: (event) => events.push(event) });
+        return { events, head, created };
+      },
+      ({ events, head, created }) => {
+        const path = join(kimiDir(), 'fix-login');
+        expect(created.worktree).toEqual({
+          path,
+          name: 'fix-login',
+          head,
+          branch: undefined,
+          missing: false,
+          managed: true,
+        });
+        expect(created.repoRoot).toBe(realRepo);
+        expect(created.sourceRoot).toBe(realRepo);
+        expect(created.cwd).toBe(path);
+        expect(created.cwdFallback).toBe(false);
+        expect(created.sourceDirty).toBe(false);
+        expect(created.setupScript).toBeUndefined();
+        expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
+        expect(() => git(path, 'symbolic-ref', '-q', 'HEAD')).toThrow();
+        expect(branches(repo)).toEqual(['main']);
+        expect(registeredPaths(repo)).toEqual([realRepo, path]);
+        expect(events.filter((event) => event.type === 'step')).toEqual(
+          (['check', 'add', 'include'] as const).flatMap((step) => [
+            { type: 'step', step, status: 'started' },
+            { type: 'step', step, status: 'finished' },
+          ]),
+        );
+        expect(
+          events.some((event) => event.type === 'output' && event.step === 'add' && event.text.includes('HEAD is now at')),
+        ).toBe(true);
+        const planned = events.findIndex((event) => event.type === 'planned');
+        expect(events[planned]).toEqual({ type: 'planned', name: 'fix-login', path, head });
+        expect(events[planned - 1]).toEqual({ type: 'step', step: 'check', status: 'finished' });
+        expect(events[planned + 1]).toEqual({ type: 'step', step: 'add', status: 'started' });
+        return Promise.resolve();
+      },
+    );
 
     it('reports the generated name before creating the checkout', async () => {
       const events: WorktreeCreateEvent[] = [];
@@ -295,23 +349,28 @@ describe('WorktreeService', () => {
       expect(error.code).toBe('worktree.base_not_found');
     });
 
-    it('refuses a name already used by a directory or a registration', async () => {
-      const first = await create({ name: 'dup' });
-      writeFileSync(join(first.worktree.path, 'work.txt'), 'keep me\n');
+    staged(
+      'refuses a name already used by a directory or a registration',
+      async () => {
+        const first = await create({ name: 'dup' });
+        writeFileSync(join(first.worktree.path, 'work.txt'), 'keep me\n');
+        return first;
+      },
+      async (first) => {
+        const again = await failure(create({ name: 'DUP' }));
+        expect(again.code).toBe('worktree.already_exists');
+        expect(again.details?.['path']).toBe(first.worktree.path);
+        expect(readFileSync(join(first.worktree.path, 'work.txt'), 'utf8')).toBe('keep me\n');
 
-      const again = await failure(create({ name: 'DUP' }));
-      expect(again.code).toBe('worktree.already_exists');
-      expect(again.details?.['path']).toBe(first.worktree.path);
-      expect(readFileSync(join(first.worktree.path, 'work.txt'), 'utf8')).toBe('keep me\n');
-
-      const gone = await create({ name: 'gone' });
-      rmSync(gone.worktree.path, { recursive: true, force: true });
-      const stale = await failure(create({ name: 'gone' }));
-      expect(stale.code).toBe('worktree.already_exists');
-      expect(stale.details?.['path']).toBe(gone.worktree.path);
-      expect(registeredPaths(repo)).toContain(gone.worktree.path);
-      expect(existsSync(gone.worktree.path)).toBe(false);
-    });
+        const gone = await create({ name: 'gone' });
+        rmSync(gone.worktree.path, { recursive: true, force: true });
+        const stale = await failure(create({ name: 'gone' }));
+        expect(stale.code).toBe('worktree.already_exists');
+        expect(stale.details?.['path']).toBe(gone.worktree.path);
+        expect(registeredPaths(repo)).toContain(gone.worktree.path);
+        expect(existsSync(gone.worktree.path)).toBe(false);
+      },
+    );
 
     it('rejects an invalid name before touching the disk', async () => {
       const error = await failure(create({ name: 'feat/login' }));
@@ -359,111 +418,154 @@ describe('WorktreeService', () => {
     });
 
     describe('supports additional git repository layouts', () => {
-      it('creates, lists, and removes worktrees from a bare repository linked worktree', async () => {
-        const bare = join(root, 'bare.git');
-        git(root, 'clone', '-q', '--bare', repo, bare);
-        const realBare = real(bare);
-        const linked = join(root, 'bare-linked');
-        git(bare, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+      describe('creates, lists, and removes worktrees from a bare repository linked worktree', () => {
+        let realBare: string;
+        let linked: string;
+        let created: CreatedWorktree;
+        let listing: Awaited<ReturnType<IWorktreeService['list']>>;
+        let check: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
 
-        const created = await service.create({ cwd: linked, name: 'from-bare' });
-        expect(created.repoRoot).toBe(realBare);
-        expect(created.sourceRoot).toBe(real(linked));
-
-        const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realBare);
-        expect(listing.currentCheckoutRoot).toBe(created.worktree.path);
-        expect(listing.bare).toBe(true);
-        expect(listing.repoBranch).toBeUndefined();
-        expect(listing.repoHead).toBeUndefined();
-        expect(listing.worktrees.map(({ name, managed }) => ({ name, managed }))).toEqual([
-          { name: 'from-bare', managed: true },
-          { name: 'bare-linked', managed: false },
-        ]);
-
-        const check = await service.inspectRemoval({ repoRoot: realBare, path: created.worktree.path, deleteBranch: false });
-        expect(check.uncommittedFiles).toBe(0);
-        await service.remove({
-          repoRoot: realBare,
-          path: created.worktree.path,
-          deleteBranch: false,
-          discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+        beforeEach(() => {
+          const bare = join(root, 'bare.git');
+          git(root, 'clone', '-q', '--bare', repo, bare);
+          realBare = real(bare);
         });
-        expect(existsSync(created.worktree.path)).toBe(false);
+
+        beforeEach(async () => {
+          linked = join(root, 'bare-linked');
+          git(realBare, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+          created = await service.create({ cwd: linked, name: 'from-bare' });
+        });
+
+        beforeEach(async () => {
+          listing = await service.list(created.worktree.path);
+          check = await service.inspectRemoval({
+            repoRoot: realBare,
+            path: created.worktree.path,
+            deleteBranch: false,
+          });
+        });
+
+        it('creates, lists, and removes worktrees from a bare repository linked worktree', async () => {
+          expect(created.repoRoot).toBe(realBare);
+          expect(created.sourceRoot).toBe(real(linked));
+          expect(listing.repoRoot).toBe(realBare);
+          expect(listing.currentCheckoutRoot).toBe(created.worktree.path);
+          expect(listing.bare).toBe(true);
+          expect(listing.repoBranch).toBeUndefined();
+          expect(listing.repoHead).toBeUndefined();
+          expect(listing.worktrees.map(({ name, managed }) => ({ name, managed }))).toEqual([
+            { name: 'from-bare', managed: true },
+            { name: 'bare-linked', managed: false },
+          ]);
+          expect(check.uncommittedFiles).toBe(0);
+
+          await service.remove({
+            repoRoot: realBare,
+            path: created.worktree.path,
+            deleteBranch: false,
+            discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+          });
+          expect(existsSync(created.worktree.path)).toBe(false);
+        });
       });
 
-      it('creates, lists, and removes worktrees from a git submodule', async () => {
-        const superproject = join(root, 'super');
-        initRepo(superproject);
-        commitFile(superproject, 'README.md', 'super\n');
-        git(superproject, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'sub');
-        const sub = join(superproject, 'sub');
-        const realSub = real(sub);
+      describe('creates, lists, and removes worktrees from a git submodule', () => {
+        let sub: string;
+        let realSub: string;
+        let created: CreatedWorktree;
+        let listing: Awaited<ReturnType<IWorktreeService['list']>>;
 
-        const created = await service.create({ cwd: sub, name: 'sub-wt' });
-        expect(created.repoRoot).toBe(realSub);
-        expect(created.sourceRoot).toBe(realSub);
-
-        const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realSub);
-        expect(listing.bare).toBe(false);
-        expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sub-wt']);
-
-        await service.remove({
-          repoRoot: realSub,
-          path: created.worktree.path,
-          deleteBranch: false,
-          discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+        beforeEach(() => {
+          cpSync(templateSuper, join(root, 'super'), { recursive: true });
+          sub = join(root, 'super', 'sub');
+          realSub = real(sub);
         });
-        expect(existsSync(created.worktree.path)).toBe(false);
+
+        beforeEach(async () => {
+          created = await service.create({ cwd: sub, name: 'sub-wt' });
+        });
+
+        beforeEach(async () => {
+          listing = await service.list(created.worktree.path);
+        });
+
+        beforeEach(async () => {
+          await service.remove({
+            repoRoot: realSub,
+            path: created.worktree.path,
+            deleteBranch: false,
+            discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+          });
+        });
+
+        it('creates, lists, and removes worktrees from a git submodule', () => {
+          expect(created.repoRoot).toBe(realSub);
+          expect(created.sourceRoot).toBe(realSub);
+          expect(listing.repoRoot).toBe(realSub);
+          expect(listing.bare).toBe(false);
+          expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sub-wt']);
+          expect(existsSync(created.worktree.path)).toBe(false);
+        });
       });
 
-      it('creates, lists, and removes worktrees from a separate-git-dir checkout with core.worktree', async () => {
-        const separateGit = join(root, 'separate.git');
-        const separateCheckout = join(root, 'separate-checkout');
-        git(root, 'init', '-q', '-b', 'main', '--separate-git-dir', separateGit, separateCheckout);
-        git(separateCheckout, 'config', 'user.email', 'test@example.com');
-        git(separateCheckout, 'config', 'user.name', 'Test');
-        git(separateCheckout, 'config', 'commit.gpgsign', 'false');
-        git(separateCheckout, 'config', 'core.worktree', real(separateCheckout));
-        commitFile(separateCheckout, 'README.md', 'separate\n');
-        const realSeparate = real(separateCheckout);
+      staged(
+        'creates, lists, and removes worktrees from a separate-git-dir checkout with core.worktree',
+        async () => {
+          const separateGit = join(root, 'separate.git');
+          const separateCheckout = join(root, 'separate-checkout');
+          git(root, 'init', '-q', '-b', 'main', '--separate-git-dir', separateGit, separateCheckout);
+          appendFileSync(
+            join(separateGit, 'config'),
+            '[user]\n\temail = test@example.com\n\tname = Test\n[commit]\n\tgpgsign = false\n',
+          );
+          git(separateCheckout, 'config', 'core.worktree', real(separateCheckout));
+          commitFile(separateCheckout, 'README.md', 'separate\n');
+          const realSeparate = real(separateCheckout);
+          const created = await service.create({ cwd: separateCheckout, name: 'sep-wt' });
+          return { realSeparate, created };
+        },
+        async ({ realSeparate, created }) => {
+          expect(created.repoRoot).toBe(realSeparate);
 
-        const created = await service.create({ cwd: separateCheckout, name: 'sep-wt' });
-        expect(created.repoRoot).toBe(realSeparate);
+          const listing = await service.list(created.worktree.path);
+          expect(listing.repoRoot).toBe(realSeparate);
+          expect(listing.bare).toBe(false);
+          expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sep-wt']);
 
-        const listing = await service.list(created.worktree.path);
-        expect(listing.repoRoot).toBe(realSeparate);
-        expect(listing.bare).toBe(false);
-        expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['sep-wt']);
-
-        await service.remove({
-          repoRoot: realSeparate,
-          path: created.worktree.path,
-          deleteBranch: false,
-          discard: { uncommittedFiles: 0, uniqueCommits: 0 },
-        });
-        expect(existsSync(created.worktree.path)).toBe(false);
-      });
+          await service.remove({
+            repoRoot: realSeparate,
+            path: created.worktree.path,
+            deleteBranch: false,
+            discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+          });
+          expect(existsSync(created.worktree.path)).toBe(false);
+        },
+      );
     });
 
-    it('maps the starting subdirectory into the worktree and falls back to the root', async () => {
-      commitFile(repo, 'packages/foo/index.ts', 'export {};\n');
-      mkdirSync(join(repo, 'scratch', 'deep'), { recursive: true });
+    staged(
+      'maps the starting subdirectory into the worktree and falls back to the root',
+      () => {
+        commitFile(repo, 'packages/foo/index.ts', 'export {};\n');
+        mkdirSync(join(repo, 'scratch', 'deep'), { recursive: true });
+        commitFile(repo, '..cache/data.txt', 'ok\n');
+        return Promise.resolve();
+      },
+      async () => {
+        const mapped = await create({ name: 'mapped', cwd: join(repo, 'packages', 'foo') });
+        expect(mapped.cwd).toBe(join(mapped.worktree.path, 'packages', 'foo'));
+        expect(mapped.cwdFallback).toBe(false);
 
-      const mapped = await create({ name: 'mapped', cwd: join(repo, 'packages', 'foo') });
-      expect(mapped.cwd).toBe(join(mapped.worktree.path, 'packages', 'foo'));
-      expect(mapped.cwdFallback).toBe(false);
+        const fallback = await create({ name: 'fallback', cwd: join(repo, 'scratch', 'deep') });
+        expect(fallback.cwd).toBe(fallback.worktree.path);
+        expect(fallback.cwdFallback).toBe(true);
 
-      const fallback = await create({ name: 'fallback', cwd: join(repo, 'scratch', 'deep') });
-      expect(fallback.cwd).toBe(fallback.worktree.path);
-      expect(fallback.cwdFallback).toBe(true);
-
-      commitFile(repo, '..cache/data.txt', 'ok\n');
-      const dotdot = await create({ name: 'dotdot', cwd: join(repo, '..cache') });
-      expect(dotdot.cwd).toBe(join(dotdot.worktree.path, '..cache'));
-      expect(dotdot.cwdFallback).toBe(false);
-    });
+        const dotdot = await create({ name: 'dotdot', cwd: join(repo, '..cache') });
+        expect(dotdot.cwd).toBe(join(dotdot.worktree.path, '..cache'));
+        expect(dotdot.cwdFallback).toBe(false);
+      },
+    );
 
     it.skipIf(isWindows)('copies ignored files listed in .worktreeinclude and nothing else', async () => {
       commitFile(repo, '.gitignore', '.env\nconfig/*.local\nlinked.env\n');
@@ -489,19 +591,27 @@ describe('WorktreeService', () => {
       expect(readFileSync(join(created.worktree.path, 'tracked.txt'), 'utf8').replaceAll('\r\n', '\n')).toBe('committed\n');
     });
 
-    it('reports uncommitted source changes without carrying them over', async () => {
-      commitFile(repo, 'tracked.txt', 'committed\n');
-      writeFileSync(join(repo, 'tracked.txt'), 'edited\n');
-      writeFileSync(join(repo, 'new.txt'), 'new\n');
-      const before = git(repo, 'status', '--porcelain');
+    staged(
+      'reports uncommitted source changes without carrying them over',
+      () => {
+        commitFile(repo, 'tracked.txt', 'committed\n');
+        writeFileSync(join(repo, 'tracked.txt'), 'edited\n');
+        writeFileSync(join(repo, 'new.txt'), 'new\n');
+        return Promise.resolve();
+      },
+      async () => {
+        const before = git(repo, 'status', '--porcelain');
 
-      const created = await create({ name: 'dirty' });
+        const created = await create({ name: 'dirty' });
 
-      expect(created.sourceDirty).toBe(true);
-      expect(git(repo, 'status', '--porcelain')).toBe(before);
-      expect(readFileSync(join(created.worktree.path, 'tracked.txt'), 'utf8').replaceAll('\r\n', '\n')).toBe('committed\n');
-      expect(existsSync(join(created.worktree.path, 'new.txt'))).toBe(false);
-    });
+        expect(created.sourceDirty).toBe(true);
+        expect(git(repo, 'status', '--porcelain')).toBe(before);
+        expect(readFileSync(join(created.worktree.path, 'tracked.txt'), 'utf8').replaceAll('\r\n', '\n')).toBe(
+          'committed\n',
+        );
+        expect(existsSync(join(created.worktree.path, 'new.txt'))).toBe(false);
+      },
+    );
 
     it('points at the setup script of the source checkout without running it', async () => {
       mkdirSync(join(repo, '.kimi-code'));
@@ -885,91 +995,128 @@ describe('WorktreeService', () => {
       expect(existsSync(created.worktree.path)).toBe(false);
     });
 
-    it('refuses to drop uncommitted files unless told to', async () => {
-      commitFile(repo, 'tracked.txt', 'committed\n');
-      const created = await create({ name: 'edited' });
-      const wt = created.worktree.path;
-      writeFileSync(join(wt, 'tracked.txt'), 'edited\n');
-      mkdirSync(join(wt, 'notes'));
-      writeFileSync(join(wt, 'notes', 'a.md'), 'a\n');
-      writeFileSync(join(wt, 'notes', 'b.md'), 'b\n');
-      git(wt, 'mv', 'README.md', 'README.txt');
+    staged(
+      'refuses to drop uncommitted files unless told to',
+      async () => {
+        commitFile(repo, 'tracked.txt', 'committed\n');
+        const created = await create({ name: 'edited' });
+        const wt = created.worktree.path;
+        writeFileSync(join(wt, 'tracked.txt'), 'edited\n');
+        mkdirSync(join(wt, 'notes'));
+        writeFileSync(join(wt, 'notes', 'a.md'), 'a\n');
+        writeFileSync(join(wt, 'notes', 'b.md'), 'b\n');
+        git(wt, 'mv', 'README.md', 'README.txt');
+        return wt;
+      },
+      async (wt) => {
+        expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uncommittedFiles).toBe(4);
+        const refused = await failure(service.remove(removal(wt)));
+        expect(refused.code).toBe('worktree.has_uncommitted');
+        expect(readFileSync(join(wt, 'tracked.txt'), 'utf8')).toBe('edited\n');
 
-      expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uncommittedFiles).toBe(4);
-      const refused = await failure(service.remove(removal(wt)));
-      expect(refused.code).toBe('worktree.has_uncommitted');
-      expect(readFileSync(join(wt, 'tracked.txt'), 'utf8')).toBe('edited\n');
+        await service.remove(removal(wt, { discard: { uncommittedFiles: 4, uniqueCommits: 0 } }));
+        expect(existsSync(wt)).toBe(false);
+        expect(registeredPaths(repo)).toEqual([realRepo]);
+      },
+    );
 
-      await service.remove(removal(wt, { discard: { uncommittedFiles: 4, uniqueCommits: 0 } }));
-      expect(existsSync(wt)).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+    describe('refuses to discard files or commits that appeared after the caller looked', () => {
+      let wt: string;
+      let agreed: { uncommittedFiles: number; uniqueCommits: number };
+      let refusedUncommitted: Error2;
+      let secondContent: string;
+      let refusedCommits: Error2;
+
+      beforeEach(async () => {
+        const created = await create({ name: 'racy' });
+        wt = created.worktree.path;
+        commitFile(wt, 'one.txt', 'one\n');
+        writeFileSync(join(wt, 'first.txt'), 'first\n');
+        const seen = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+        agreed = { uncommittedFiles: seen.uncommittedFiles, uniqueCommits: seen.uniqueCommits };
+      });
+
+      beforeEach(async () => {
+        writeFileSync(join(wt, 'second.txt'), 'second\n');
+        refusedUncommitted = await failure(service.remove(removal(wt, { discard: agreed })));
+        secondContent = readFileSync(join(wt, 'second.txt'), 'utf8');
+        rmSync(join(wt, 'second.txt'));
+        commitFile(wt, 'two.txt', 'two\n');
+      });
+
+      beforeEach(async () => {
+        refusedCommits = await failure(service.remove(removal(wt, { discard: agreed })));
+      });
+
+      it('refuses to discard files or commits that appeared after the caller looked', async () => {
+        expect(agreed).toEqual({ uncommittedFiles: 1, uniqueCommits: 1 });
+        expect(refusedUncommitted.code).toBe('worktree.has_uncommitted');
+        expect(secondContent).toBe('second\n');
+        expect(refusedCommits.code).toBe('worktree.has_unique_commits');
+        expect(existsSync(join(wt, 'two.txt'))).toBe(true);
+
+        await service.remove(removal(wt, { discard: 'all' }));
+        expect(existsSync(wt)).toBe(false);
+      });
     });
 
-    it('refuses to discard files or commits that appeared after the caller looked', async () => {
-      const created = await create({ name: 'racy' });
-      const wt = created.worktree.path;
-      commitFile(wt, 'one.txt', 'one\n');
-      writeFileSync(join(wt, 'first.txt'), 'first\n');
-      const seen = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
-      const agreed = { uncommittedFiles: seen.uncommittedFiles, uniqueCommits: seen.uniqueCommits };
-      expect(agreed).toEqual({ uncommittedFiles: 1, uniqueCommits: 1 });
+    describe('counts edits that skip-worktree or assume-unchanged hide from git status', () => {
+      const files = ['skipped.txt', 'assumed.txt', 'assumed-deleted.txt', 'assumed-dir.txt', 'untouched.txt', 'sparse.txt'];
+      let wt: string;
 
-      writeFileSync(join(wt, 'second.txt'), 'second\n');
-      expect((await failure(service.remove(removal(wt, { discard: agreed })))).code).toBe('worktree.has_uncommitted');
-      expect(readFileSync(join(wt, 'second.txt'), 'utf8')).toBe('second\n');
+      beforeEach(async () => {
+        const created = await create({ name: 'hidden-edits' });
+        wt = created.worktree.path;
+        for (const file of files) writeFileSync(join(wt, file), 'committed\n');
+        git(wt, 'add', '--', ...files);
+        git(wt, 'commit', '-q', '-m', 'add hidden-edit fixtures');
+        if (!isWindows) {
+          symlinkSync('target-a', join(wt, 'assumed-link'));
+          git(wt, 'add', 'assumed-link');
+          git(wt, 'commit', '-q', '-m', 'add assumed-link');
+        }
+        git(repo, 'branch', 'keep', git(wt, 'rev-parse', 'HEAD'));
+        git(wt, 'update-index', '--skip-worktree', 'skipped.txt', 'sparse.txt');
+        git(
+          wt,
+          'update-index',
+          '--assume-unchanged',
+          'assumed.txt',
+          'assumed-deleted.txt',
+          'assumed-dir.txt',
+          'untouched.txt',
+          ...(isWindows ? [] : ['assumed-link']),
+        );
+        writeFileSync(join(wt, 'skipped.txt'), 'local edit\n');
+        writeFileSync(join(wt, 'assumed.txt'), 'local edit\n');
+        rmSync(join(wt, 'assumed-deleted.txt'));
+        rmSync(join(wt, 'assumed-dir.txt'));
+        mkdirSync(join(wt, 'assumed-dir.txt'));
+        rmSync(join(wt, 'sparse.txt'));
+        if (!isWindows) {
+          rmSync(join(wt, 'assumed-link'));
+          symlinkSync('target-b', join(wt, 'assumed-link'));
+        }
+      });
 
-      rmSync(join(wt, 'second.txt'));
-      commitFile(wt, 'two.txt', 'two\n');
-      expect((await failure(service.remove(removal(wt, { discard: agreed })))).code).toBe('worktree.has_unique_commits');
-      expect(existsSync(join(wt, 'two.txt'))).toBe(true);
+      let seen: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let refused: Error2;
 
-      await service.remove(removal(wt, { discard: 'all' }));
-      expect(existsSync(wt)).toBe(false);
-    });
+      beforeEach(async () => {
+        expect(git(wt, 'status', '--porcelain')).toBe('');
+        seen = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+        refused = await failure(service.remove(removal(wt)));
+      });
 
-    it('counts edits that skip-worktree or assume-unchanged hide from git status', async () => {
-      const created = await create({ name: 'hidden-edits' });
-      const wt = created.worktree.path;
-      for (const file of ['skipped.txt', 'assumed.txt', 'assumed-deleted.txt', 'assumed-dir.txt', 'untouched.txt', 'sparse.txt']) {
-        commitFile(wt, file, 'committed\n');
-      }
-      if (!isWindows) {
-        symlinkSync('target-a', join(wt, 'assumed-link'));
-        git(wt, 'add', 'assumed-link');
-        git(wt, 'commit', '-q', '-m', 'add assumed-link');
-      }
-      git(repo, 'branch', 'keep', git(wt, 'rev-parse', 'HEAD'));
-      git(wt, 'update-index', '--skip-worktree', 'skipped.txt', 'sparse.txt');
-      git(
-        wt,
-        'update-index',
-        '--assume-unchanged',
-        'assumed.txt',
-        'assumed-deleted.txt',
-        'assumed-dir.txt',
-        'untouched.txt',
-        ...(isWindows ? [] : ['assumed-link']),
-      );
-      writeFileSync(join(wt, 'skipped.txt'), 'local edit\n');
-      writeFileSync(join(wt, 'assumed.txt'), 'local edit\n');
-      rmSync(join(wt, 'assumed-deleted.txt'));
-      rmSync(join(wt, 'assumed-dir.txt'));
-      mkdirSync(join(wt, 'assumed-dir.txt'));
-      rmSync(join(wt, 'sparse.txt'));
-      if (!isWindows) {
-        rmSync(join(wt, 'assumed-link'));
-        symlinkSync('target-b', join(wt, 'assumed-link'));
-      }
-      expect(git(wt, 'status', '--porcelain')).toBe('');
+      it('counts edits that skip-worktree or assume-unchanged hide from git status', async () => {
+        const expectedCount = isWindows ? 4 : 5;
+        expect(seen.uncommittedFiles).toBe(expectedCount);
+        expect(refused.code).toBe('worktree.has_uncommitted');
+        expect(readFileSync(join(wt, 'skipped.txt'), 'utf8')).toBe('local edit\n');
 
-      const expectedCount = isWindows ? 4 : 5;
-      const seen = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
-      expect(seen.uncommittedFiles).toBe(expectedCount);
-      expect((await failure(service.remove(removal(wt)))).code).toBe('worktree.has_uncommitted');
-      expect(readFileSync(join(wt, 'skipped.txt'), 'utf8')).toBe('local edit\n');
-
-      await service.remove(removal(wt, { discard: { uncommittedFiles: expectedCount, uniqueCommits: 0 } }));
-      expect(existsSync(wt)).toBe(false);
+        await service.remove(removal(wt, { discard: { uncommittedFiles: expectedCount, uniqueCommits: 0 } }));
+        expect(existsSync(wt)).toBe(false);
+      });
     });
 
     it('refuses removal while the worktree flag is off', async () => {
@@ -981,21 +1128,26 @@ describe('WorktreeService', () => {
       expect(existsSync(created.worktree.path)).toBe(true);
     });
 
-    it('rejects non-finite or negative discard thresholds instead of bypassing removal guards', async () => {
-      const created = await create({ name: 'nan-discard' });
-      const wt = created.worktree.path;
-      writeFileSync(join(wt, 'dirty.txt'), 'dirty\n');
-
-      for (const bad of [
-        { uncommittedFiles: Number.NaN, uniqueCommits: 0 },
-        { uncommittedFiles: 0, uniqueCommits: Number.NaN },
-        { uncommittedFiles: Number.POSITIVE_INFINITY, uniqueCommits: 0 },
-        { uncommittedFiles: -1, uniqueCommits: 0 },
-      ]) {
-        await expect(service.remove(removal(wt, { discard: bad }))).rejects.toThrow(/discard/i);
-        expect(existsSync(wt)).toBe(true);
-      }
-    });
+    staged(
+      'rejects non-finite or negative discard thresholds instead of bypassing removal guards',
+      async () => {
+        const created = await create({ name: 'nan-discard' });
+        const wt = created.worktree.path;
+        writeFileSync(join(wt, 'dirty.txt'), 'dirty\n');
+        return wt;
+      },
+      async (wt) => {
+        for (const bad of [
+          { uncommittedFiles: Number.NaN, uniqueCommits: 0 },
+          { uncommittedFiles: 0, uniqueCommits: Number.NaN },
+          { uncommittedFiles: Number.POSITIVE_INFINITY, uniqueCommits: 0 },
+          { uncommittedFiles: -1, uniqueCommits: 0 },
+        ]) {
+          await expect(service.remove(removal(wt, { discard: bad }))).rejects.toThrow(/discard/i);
+          expect(existsSync(wt)).toBe(true);
+        }
+      },
+    );
 
     it('keeps a branch created concurrently by another process when worktree add fails', async () => {
       const racingTip = git(repo, 'rev-parse', 'HEAD');
@@ -1016,37 +1168,60 @@ describe('WorktreeService', () => {
       expect(git(repo, 'rev-parse', 'refs/heads/raced-branch')).toBe(racingTip);
     });
 
-    it('counts commits that only a detached worktree holds', async () => {
-      const created = await create({ name: 'detached-work' });
-      const wt = created.worktree.path;
-      commitFile(wt, 'work.txt', 'work\n');
+    staged(
+      'counts commits that only a detached worktree holds',
+      async () => {
+        const created = await create({ name: 'detached-work' });
+        const wt = created.worktree.path;
+        commitFile(wt, 'work.txt', 'work\n');
+        return {
+          wt,
+          tip: git(wt, 'rev-parse', 'HEAD'),
+          before: await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false }),
+          refused: await failure(service.remove(removal(wt))),
+        };
+      },
+      async ({ wt, tip, before, refused }) => {
+        expect(before.uniqueCommits).toBe(1);
+        expect(refused.code).toBe('worktree.has_unique_commits');
 
-      expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uniqueCommits).toBe(1);
-      expect((await failure(service.remove(removal(wt)))).code).toBe('worktree.has_unique_commits');
+        git(repo, 'branch', 'keep', tip);
+        expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uniqueCommits).toBe(0);
+        await service.remove(removal(wt));
+        expect(existsSync(wt)).toBe(false);
+      },
+    );
 
-      git(repo, 'branch', 'keep', git(wt, 'rev-parse', 'HEAD'));
-      expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uniqueCommits).toBe(0);
-      await service.remove(removal(wt));
-      expect(existsSync(wt)).toBe(false);
-    });
+    describe('counts unpushed, unmerged branch commits only when the branch goes too', () => {
+      let wt: string;
 
-    it('counts unpushed, unmerged branch commits only when the branch goes too', async () => {
-      const created = await create({ name: 'topic-work' });
-      const wt = created.worktree.path;
-      git(wt, 'switch', '-q', '-c', 'topic');
-      commitFile(wt, 'topic.txt', 'topic\n');
-
-      expect(await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: true })).toMatchObject({
-        branch: 'topic',
-        uniqueCommits: 1,
+      beforeEach(async () => {
+        const created = await create({ name: 'topic-work' });
+        wt = created.worktree.path;
+        git(wt, 'switch', '-q', '-c', 'topic');
+        commitFile(wt, 'topic.txt', 'topic\n');
       });
-      expect((await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).uniqueCommits).toBe(0);
-      expect((await failure(service.remove(removal(wt, { deleteBranch: true })))).code).toBe('worktree.has_unique_commits');
-      expect(branches(repo)).toContain('topic');
 
-      await service.remove(removal(wt, { deleteBranch: true, discard: { uncommittedFiles: 0, uniqueCommits: 1 } }));
-      expect(existsSync(wt)).toBe(false);
-      expect(branches(repo)).toEqual(['main']);
+      let withBranch: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let withoutBranch: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let refused: Error2;
+
+      beforeEach(async () => {
+        withBranch = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: true });
+        withoutBranch = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+        refused = await failure(service.remove(removal(wt, { deleteBranch: true })));
+      });
+
+      it('counts unpushed, unmerged branch commits only when the branch goes too', async () => {
+        expect(withBranch).toMatchObject({ branch: 'topic', uniqueCommits: 1 });
+        expect(withoutBranch.uniqueCommits).toBe(0);
+        expect(refused.code).toBe('worktree.has_unique_commits');
+        expect(branches(repo)).toContain('topic');
+
+        await service.remove(removal(wt, { deleteBranch: true, discard: { uncommittedFiles: 0, uniqueCommits: 1 } }));
+        expect(existsSync(wt)).toBe(false);
+        expect(branches(repo)).toEqual(['main']);
+      });
     });
 
     it('does not count branch commits merged into another branch', async () => {
@@ -1173,65 +1348,83 @@ describe('WorktreeService', () => {
       expect(branches(repo)).not.toContain('branch-b');
     });
 
-    it('detects initialized git submodules and requires force to remove the worktree', async () => {
-      const subSource = mkdtempSync(join(tmpdir(), 'kimi-sub-source-'));
-      try {
-        git(subSource, 'init', '-q');
-        git(subSource, 'config', 'user.email', 'test@example.com');
-        git(subSource, 'config', 'user.name', 'Test');
-        git(subSource, 'config', 'commit.gpgsign', 'false');
-        commitFile(subSource, 'lib.txt', 'v1\n');
+    describe('detects initialized git submodules and requires force to remove the worktree', () => {
+      let beforeInit: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let check: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let refused: Error2;
 
-        git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', subSource, 'vendor/lib');
-        git(repo, 'commit', '-q', '-m', 'add submodule');
+      beforeEach(() => {
+        rmSync(subFixtureRoot, { recursive: true, force: true });
+        cpSync(subFixtureTemplate, subFixtureRoot, { recursive: true });
+        repo = subFixtureRepo;
+        realRepo = real(subFixtureRepo);
+      });
 
-        const created = await create({ name: 'with-sub' });
-        const wt = created.worktree.path;
-        const beforeInit = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+      beforeEach(async () => {
+        beforeInit = await service.inspectRemoval({
+          repoRoot: realRepo,
+          path: subFixturePlain,
+          deleteBranch: false,
+        });
+        check = await service.inspectRemoval({ repoRoot: realRepo, path: subFixtureSub, deleteBranch: false });
+      });
+
+      beforeEach(async () => {
+        refused = await failure(service.remove(removal(subFixtureSub, { discard: 'all' })));
+      });
+
+      it('detects initialized git submodules and requires force to remove the worktree', async () => {
         expect(beforeInit.hasSubmodules).toBeUndefined();
-
-        git(wt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q');
-
-        const check = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
         expect(check.hasSubmodules).toBe(true);
-
-        const refused = await failure(service.remove(removal(wt, { discard: 'all' })));
         expect(refused.code).toBe('worktree.git_failed');
         expect(refused.details?.['stderr']).toContain('submodules');
-        expect(existsSync(wt)).toBe(true);
+        expect(existsSync(subFixtureSub)).toBe(true);
 
-        await service.remove({ ...removal(wt), force: true });
-        expect(existsSync(wt)).toBe(false);
-        expect(registeredPaths(repo)).toEqual([realRepo]);
-      } finally {
-        rmSync(subSource, { recursive: true, force: true });
-      }
+        await service.remove({ ...removal(subFixtureSub), force: true });
+        expect(existsSync(subFixtureSub)).toBe(false);
+        expect(registeredPaths(repo)).toEqual([realRepo, real(subFixturePlain)]);
+      });
     });
 
-    it('detects locked worktrees (including unavailable removable-drive paths) and requires force to remove them', async () => {
-      const created = await create({ name: 'locked-wt' });
-      const wt = created.worktree.path;
-      git(repo, 'worktree', 'lock', '--reason', 'on external drive', wt);
+    describe('detects locked worktrees (including unavailable removable-drive paths) and requires force to remove them', () => {
+      let wt: string;
+      let check: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
+      let refused: Error2;
+      let existedBefore: boolean;
+      let listedMissing: Awaited<ReturnType<IWorktreeService['list']>>;
+      let checkMissing: Awaited<ReturnType<IWorktreeService['inspectRemoval']>>;
 
-      const check = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
-      expect(check.locked).toBe(true);
-      expect(check.missing).toBe(false);
+      beforeEach(async () => {
+        const created = await create({ name: 'locked-wt' });
+        wt = created.worktree.path;
+        git(repo, 'worktree', 'lock', '--reason', 'on external drive', wt);
+      });
 
-      const refused = await failure(service.remove(removal(wt, { discard: 'all' })));
-      expect(refused.code).toBe('worktree.git_failed');
-      expect(refused.details?.['stderr']).toContain('locked');
-      expect(existsSync(wt)).toBe(true);
+      beforeEach(async () => {
+        check = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+        refused = await failure(service.remove(removal(wt, { discard: 'all' })));
+        existedBefore = existsSync(wt);
+      });
 
-      rmSync(wt, { recursive: true, force: true });
-      const listedMissing = await service.list(repo);
-      expect(listedMissing.worktrees.find((item) => item.name === 'locked-wt')?.missing).toBe(true);
+      beforeEach(async () => {
+        rmSync(wt, { recursive: true, force: true });
+        listedMissing = await service.list(repo);
+        checkMissing = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
+      });
 
-      const checkMissing = await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false });
-      expect(checkMissing.locked).toBe(true);
-      expect(checkMissing.missing).toBe(true);
+      it('detects locked worktrees (including unavailable removable-drive paths) and requires force to remove them', async () => {
+        expect(check.locked).toBe(true);
+        expect(check.missing).toBe(false);
+        expect(refused.code).toBe('worktree.git_failed');
+        expect(refused.details?.['stderr']).toContain('locked');
+        expect(existedBefore).toBe(true);
+        expect(listedMissing.worktrees.find((item) => item.name === 'locked-wt')?.missing).toBe(true);
+        expect(checkMissing.locked).toBe(true);
+        expect(checkMissing.missing).toBe(true);
 
-      await service.remove({ ...removal(wt), force: true });
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+        await service.remove({ ...removal(wt), force: true });
+        expect(registeredPaths(repo)).toEqual([realRepo]);
+      });
     });
   });
 
@@ -1336,29 +1529,39 @@ describe('WorktreeService', () => {
       return { repoRoot: realRepo, path, deleteBranch: false, discard: { uncommittedFiles: 0, uniqueCommits: 0 } };
     }
 
-    it('reports open and closed sessions and refuses removal while another session is open', async () => {
-      const created = await create({ name: 'busy' });
-      const wt = created.worktree.path;
-      const open = presence.markOpen(indexSession('open-here', join(wt, 'packages')));
-      indexSession('closed-here', wt);
-      indexSession('in-source', realRepo);
-      indexed.push({ id: 'remote', workspaceId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
-      const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false };
+    staged(
+      'reports open and closed sessions and refuses removal while another session is open',
+      async () => {
+        const created = await create({ name: 'busy' });
+        const wt = created.worktree.path;
+        const open = presence.markOpen(indexSession('open-here', join(wt, 'packages')));
+        indexSession('closed-here', wt);
+        indexSession('in-source', realRepo);
+        indexed.push({ id: 'remote', workspaceId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
+        const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false };
+        return {
+          wt,
+          open,
+          seen: await service.inspectRemoval(inspect),
+          excluded: await service.inspectRemoval({ ...inspect, excludeSessionId: 'open-here' }),
+        };
+      },
+      async ({ wt, open, seen, excluded }) => {
+        expect(seen).toMatchObject({ openSessionIds: ['open-here'], closedSessionCount: 1 });
+        expect(excluded).toMatchObject({
+          openSessionIds: [],
+          closedSessionCount: 1,
+        });
+        const refused = await failure(service.remove(removal(wt)));
+        expect(refused.code).toBe('worktree.in_use');
+        expect(refused.details).toEqual({ path: wt, openSessionIds: ['open-here'] });
+        expect(existsSync(wt)).toBe(true);
 
-      expect(await service.inspectRemoval(inspect)).toMatchObject({ openSessionIds: ['open-here'], closedSessionCount: 1 });
-      expect(await service.inspectRemoval({ ...inspect, excludeSessionId: 'open-here' })).toMatchObject({
-        openSessionIds: [],
-        closedSessionCount: 1,
-      });
-      const refused = await failure(service.remove(removal(wt)));
-      expect(refused.code).toBe('worktree.in_use');
-      expect(refused.details).toEqual({ path: wt, openSessionIds: ['open-here'] });
-      expect(existsSync(wt)).toBe(true);
-
-      await service.remove({ ...removal(wt), excludeSessionId: 'open-here' });
-      expect(existsSync(wt)).toBe(false);
-      open.dispose();
-    });
+        await service.remove({ ...removal(wt), excludeSessionId: 'open-here' });
+        expect(existsSync(wt)).toBe(false);
+        open.dispose();
+      },
+    );
 
     it('counts a session whose marker was left by a dead process as closed', async () => {
       const created = await create({ name: 'crashed' });
@@ -1413,53 +1616,68 @@ describe('WorktreeService', () => {
       expect(readdirSync(markers)).toEqual([]);
     });
 
-    it('keeps a worktree busy when another client holds a live marker for the excluded session', async () => {
-      const created = await create({ name: 'shared-session' });
-      const wt = created.worktree.path;
-      const sessionDir = indexSession('shared', wt);
-      const own = presence.markOpen(sessionDir);
-      const markers = join(sessionDir, SESSION_PRESENCE_DIR);
-      writeFileSync(
-        join(markers, `${process.pid}-other-client.json`),
-        JSON.stringify({ version: 1, pid: process.pid, hostname: hostname(), startedAt: Math.round(performance.timeOrigin) }),
-      );
-      const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false, excludeSessionId: 'shared' };
+    staged(
+      'keeps a worktree busy when another client holds a live marker for the excluded session',
+      async () => {
+        const created = await create({ name: 'shared-session' });
+        const wt = created.worktree.path;
+        const sessionDir = indexSession('shared', wt);
+        const own = presence.markOpen(sessionDir);
+        const markers = join(sessionDir, SESSION_PRESENCE_DIR);
+        writeFileSync(
+          join(markers, `${process.pid}-other-client.json`),
+          JSON.stringify({ version: 1, pid: process.pid, hostname: hostname(), startedAt: Math.round(performance.timeOrigin) }),
+        );
+        const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false, excludeSessionId: 'shared' };
+        return { wt, own, seen: await service.inspectRemoval(inspect) };
+      },
+      async ({ wt, own, seen }) => {
+        expect(seen).toMatchObject({ openSessionIds: ['shared'] });
+        expect((await failure(service.remove({ ...removal(wt), excludeSessionId: 'shared' }))).code).toBe('worktree.in_use');
+        expect(existsSync(wt)).toBe(true);
+        own.dispose();
+      },
+    );
 
-      expect(await service.inspectRemoval(inspect)).toMatchObject({ openSessionIds: ['shared'] });
-      expect((await failure(service.remove({ ...removal(wt), excludeSessionId: 'shared' }))).code).toBe('worktree.in_use');
-      expect(existsSync(wt)).toBe(true);
-      own.dispose();
-    });
+    staged(
+      'persists presence markers even when the worktree flag is off so another flag-enabled client sees the open session',
+      async () => {
+        const created = await create({ name: 'flag-off-open' });
+        const wt = created.worktree.path;
+        const sessionDir = indexSession('early', wt);
+        const markers = join(sessionDir, SESSION_PRESENCE_DIR);
 
-    it('persists presence markers even when the worktree flag is off so another flag-enabled client sees the open session', async () => {
-      const created = await create({ name: 'flag-off-open' });
-      const wt = created.worktree.path;
-      const sessionDir = indexSession('early', wt);
-      const markers = join(sessionDir, SESSION_PRESENCE_DIR);
+        flagEnabled = false;
+        const open = presence.markOpen(sessionDir);
+        const written = readdirSync(markers);
+        flagEnabled = true;
+        return {
+          wt,
+          open,
+          markers,
+          written,
+          seen: await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false }),
+          refused: await failure(service.remove(removal(wt))),
+        };
+      },
+      async ({ wt, open, markers, written, seen, refused }) => {
+        expect(written).toHaveLength(1);
+        expect(seen).toMatchObject({ openSessionIds: ['early'], closedSessionCount: 0 });
+        expect(refused.code).toBe('worktree.in_use');
 
-      flagEnabled = false;
-      const open = presence.markOpen(sessionDir);
-      expect(readdirSync(markers)).toHaveLength(1);
-
-      flagEnabled = true;
-      expect(await service.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })).toMatchObject({
-        openSessionIds: ['early'],
-        closedSessionCount: 0,
-      });
-      expect((await failure(service.remove(removal(wt)))).code).toBe('worktree.in_use');
-
-      open.dispose();
-      expect(readdirSync(markers)).toEqual([]);
-      await service.remove(removal(wt));
-      expect(existsSync(wt)).toBe(false);
-    });
+        open.dispose();
+        expect(readdirSync(markers)).toEqual([]);
+        await service.remove(removal(wt));
+        expect(existsSync(wt)).toBe(false);
+      },
+    );
   });
 
   describe('process stream and cancellation edge cases', () => {
-    function withCustomProcess<T>(
-      customProcess: Pick<HostProcessService, 'spawn'>,
-      run: (customService: IWorktreeService) => Promise<T>,
-    ): Promise<T> {
+    function buildCustomProcessService(customProcess: Pick<HostProcessService, 'spawn'>): {
+      readonly service: IWorktreeService;
+      readonly dispose: () => void;
+    } {
       const localDisposables = new DisposableStore();
       const env = { process: customProcess } as unknown as Environment;
       const lease = { environment: env, track: <U>(resource: U): U => resource, dispose: () => {} };
@@ -1468,25 +1686,33 @@ describe('WorktreeService', () => {
         additionalServices: (reg) => {
           reg.defineInstance(IHostFileSystem, hostFs);
           reg.definePartialInstance(IProjectService, {
-            peekImplicit: async (dir: string) => ({ id: encodeWorkDirKey(dir), root: dir }),
+            peekImplicit: (dir: string) => Promise.resolve({ id: encodeWorkDirKey(dir), root: dir }),
           });
           reg.definePartialInstance(IEnvironmentService, {
             _serviceBrand: undefined,
             ready: Promise.resolve(),
             inspect: () => env,
             acquire: () => lease,
-            acquireWhenReady: async () => lease,
+            acquireWhenReady: () => Promise.resolve(lease),
           });
           reg.definePartialInstance(IBootstrapService, { homeDir: home, scope: () => 'sessions' });
-          reg.definePartialInstance(ISessionIndex, { listRecent: async () => ({ items: [] }) });
+          reg.definePartialInstance(ISessionIndex, { listRecent: () => Promise.resolve({ items: [] }) });
           reg.definePartialInstance(ILogService, { warn: () => {} });
           reg.define(ISessionPresence, SessionPresenceService);
           reg.defineInstance(IFlagService, stubFlag(true));
           reg.define(IWorktreeService, WorktreeService);
         },
       });
-      return run(ix.get(IWorktreeService)).finally(() => {
-        localDisposables.dispose();
+      return { service: ix.get(IWorktreeService), dispose: () =>{  localDisposables.dispose(); } };
+    }
+
+    function withCustomProcess<T>(
+      customProcess: Pick<HostProcessService, 'spawn'>,
+      run: (customService: IWorktreeService) => Promise<T>,
+    ): Promise<T> {
+      const built = buildCustomProcessService(customProcess);
+      return run(built.service).finally(() => {
+        built.dispose();
       });
     }
 
@@ -1494,6 +1720,10 @@ describe('WorktreeService', () => {
       const created = await create({ name: 'slow-stdout' });
       const wt = created.worktree.path;
       const realProcess = new HostProcessService();
+      let markScheduled!: () => void;
+      const scheduled = new Promise<void>((resolve) => {
+        markScheduled = resolve;
+      });
       const delayedProcess: Pick<HostProcessService, 'spawn'> = {
         spawn: async (command, args, options) => {
           const proc = await realProcess.spawn(command, args, options);
@@ -1509,6 +1739,7 @@ describe('WorktreeService', () => {
               delayedStdout.write('?? slow-untracked.txt\0');
               delayedStdout.end();
             }, 1_150);
+            markScheduled();
           });
           return {
             ...proc,
@@ -1524,43 +1755,241 @@ describe('WorktreeService', () => {
           };
         },
       };
-      const check = await withCustomProcess(delayedProcess, (customService) =>
-        customService.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false }),
-      );
-      expect(check.uncommittedFiles).toBe(1);
+      jest.useFakeTimers();
+      try {
+        const pending = withCustomProcess(delayedProcess, (customService) =>
+          customService.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false }),
+        );
+        await scheduled;
+        await jest.advanceTimersByTime(1_200);
+        const check = await pending;
+        expect(check.uncommittedFiles).toBe(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
-    it('rolls back a newly created branch when cancellation races update-ref completion', async () => {
+    describe('rolls back a newly created branch when cancellation races update-ref completion', () => {
+      let controller: AbortController;
+      let custom: ReturnType<typeof buildCustomProcessService>;
+      let error: Error2;
+
+      beforeEach(() => {
+        controller = new AbortController();
+        const realProcess = new HostProcessService();
+        const racingProcess: Pick<HostProcessService, 'spawn'> = {
+          spawn: async (command, args, options) => {
+            const proc = await realProcess.spawn(command, args, options);
+            if (args?.[0] !== 'update-ref' || args[1] !== 'refs/heads/raced-branch') return proc;
+            return {
+              ...proc,
+              get exitCode(): number | null {
+                return proc.exitCode;
+              },
+              stdin: proc.stdin,
+              stdout: proc.stdout,
+              stderr: proc.stderr,
+              wait: async () => {
+                const code = await proc.wait();
+                controller.abort();
+                await new Promise((resolvePromise) => {
+                  setTimeout(resolvePromise, 20);
+                });
+                return code;
+              },
+              kill: (sig?: NodeJS.Signals) => proc.kill(sig),
+              dispose: () => proc.dispose(),
+            };
+          },
+        };
+        custom = buildCustomProcessService(racingProcess);
+      });
+
+      beforeEach(async () => {
+        error = await failure(
+          custom.service.create({ cwd: repo, name: 'raced', branch: 'raced-branch' }, { signal: controller.signal }),
+        );
+      });
+
+      afterEach(() => {
+        custom.dispose();
+      });
+
+      it('rolls back a newly created branch when cancellation races update-ref completion', () => {
+        expect(error.code).toBe('worktree.cancelled');
+        expect(branches(repo)).toEqual(['main']);
+        expect(existsSync(join(kimiDir(), 'raced'))).toBe(false);
+      });
+    });
+  });
+
+  describe('cleanup failures and unusual index paths', () => {
+    function scriptedProcess(
+      respond: (stdin: string) => {
+        readonly exitCode: number;
+        readonly stdout: string;
+        readonly stderr: string;
+      },
+    ): IHostProcess {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const chunks: string[] = [];
+      let exitCode = 0;
+      let settle!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      stdin.on('data', (chunk: Buffer | string) => {
+        chunks.push(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+      });
+      stdin.on('end', () => {
+        const result = respond(chunks.join(''));
+        exitCode = result.exitCode;
+        if (result.stdout !== '') stdout.write(result.stdout);
+        if (result.stderr !== '') stderr.write(result.stderr);
+        stdout.end();
+        stderr.end();
+        settle();
+      });
+      return {
+        _serviceBrand: undefined,
+        pid: process.pid,
+        exitCode: null,
+        stdin,
+        stdout,
+        stderr,
+        wait: async () => {
+          await finished;
+          return exitCode;
+        },
+        kill: async () => {},
+        dispose: () => {},
+      };
+    }
+
+    function withCustomHost<T>(
+      overrides: {
+        readonly fs?: IHostFileSystem;
+        readonly process?: Pick<HostProcessService, 'spawn'>;
+      },
+      run: (customService: IWorktreeService) => Promise<T>,
+    ): Promise<T> {
+      const localDisposables = new DisposableStore();
+      const environment = {
+        process: overrides.process ?? new HostProcessService(),
+      } as unknown as Environment;
+      const lease = { environment, track: <U>(resource: U): U => resource, dispose: () => {} };
+      const ix = createServices(localDisposables, {
+        additionalServices: (reg) => {
+          reg.defineInstance(IHostFileSystem, overrides.fs ?? new HostFileSystem());
+          reg.definePartialInstance(IProjectService, {
+            peekImplicit: (dir: string) => Promise.resolve({ id: encodeWorkDirKey(dir), root: dir }),
+          });
+          reg.definePartialInstance(IEnvironmentService, {
+            _serviceBrand: undefined,
+            ready: Promise.resolve(),
+            inspect: () => environment,
+            acquire: () => lease,
+            acquireWhenReady: () => Promise.resolve(lease),
+          });
+          reg.definePartialInstance(IBootstrapService, { homeDir: home, scope: () => 'sessions' });
+          reg.definePartialInstance(ISessionIndex, { listRecent: () => Promise.resolve({ items: [] }) });
+          reg.definePartialInstance(ILogService, { warn: () => {} });
+          reg.define(ISessionPresence, SessionPresenceService);
+          reg.defineInstance(IFlagService, stubFlag(true));
+          reg.define(IWorktreeService, WorktreeService);
+        },
+      });
+      return run(ix.get(IWorktreeService)).finally(() => {
+        localDisposables.dispose();
+      });
+    }
+
+    it('reports a cleanup failure instead of swallowing it', async () => {
+      const realFs = new HostFileSystem();
+      const failingFs = Object.create(realFs) as IHostFileSystem;
+      failingFs.remove = () => Promise.reject(new Error('device busy'));
       const controller = new AbortController();
-      const realProcess = new HostProcessService();
-      const racingProcess: Pick<HostProcessService, 'spawn'> = {
-        spawn: async (command, args, options) => {
-          const proc = await realProcess.spawn(command, args, options);
-          if (args?.[0] !== 'update-ref' || args[1] !== 'refs/heads/raced-branch') return proc;
-          return {
-            ...proc,
-            stdin: proc.stdin,
-            stdout: proc.stdout,
-            stderr: proc.stderr,
-            wait: async () => {
-              const code = await proc.wait();
-              controller.abort();
-              await new Promise((resolvePromise) => {
-                setTimeout(resolvePromise, 20);
-              });
-              return code;
+
+      const error = await withCustomHost({ fs: failingFs }, (customService) =>
+        failure(
+          customService.create(
+            { cwd: repo, name: 'cleanup-fails' },
+            {
+              signal: controller.signal,
+              onEvent: (event) => {
+                if (event.type === 'step' && event.step === 'add' && event.status === 'finished') {
+                  controller.abort();
+                }
+              },
             },
-            kill: (sig?: NodeJS.Signals) => proc.kill(sig),
-            dispose: () => proc.dispose(),
-          };
+          ),
+        ),
+      );
+
+      expect(error.code).toBe('worktree.cancelled');
+      expect(error.message).toContain('device busy');
+      expect(error.details?.['cleanupError']).toContain('device busy');
+    });
+
+    it('counts a hidden index entry whose path contains a newline instead of failing the check', async () => {
+      const created = await create({ name: 'newline-hidden' });
+      const wt = created.worktree.path;
+      commitFile(wt, 'plain.txt', 'committed\n');
+      git(wt, 'update-index', '--assume-unchanged', 'plain.txt');
+      const object = git(wt, 'rev-parse', 'HEAD:plain.txt');
+      const newlinePath = 'we\nird.txt';
+      const listed = `h 100644 ${object} 0\tplain.txt\0h 100644 ${object} 0\t${newlinePath}\0`;
+
+      const realFs = new HostFileSystem();
+      const fs = Object.create(realFs) as IHostFileSystem;
+      fs.lstat = (path: string) =>
+        Promise.resolve(
+          path.endsWith(newlinePath)
+            ? { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1 }
+            : realFs.lstat(path),
+        );
+
+      const realProcess = new HostProcessService();
+      const fakeProcess: Pick<HostProcessService, 'spawn'> = {
+        spawn: (command, args, options) => {
+          const cwd = options?.cwd ?? '';
+          if (args?.[0] === 'ls-files') {
+            return Promise.resolve(scriptedProcess(() => ({ exitCode: 0, stdout: listed, stderr: '' })));
+          }
+          if (args?.[0] === 'hash-object' && args.includes('--stdin-paths')) {
+            return Promise.resolve(
+              scriptedProcess((stdin) => {
+                const lines = stdin.split('\n').filter((line) => line !== '');
+                const missing = lines.find((line) => !existsSync(join(cwd, line)));
+                if (missing !== undefined) {
+                  return {
+                    exitCode: 128,
+                    stdout: '',
+                    stderr: `fatal: could not open '${missing}' for reading: No such file or directory`,
+                  };
+                }
+                return {
+                  exitCode: 0,
+                  stdout: `${lines.map(() => object).join('\n')}\n`,
+                  stderr: '',
+                };
+              }),
+            );
+          }
+          if (args?.[0] === 'hash-object') {
+            return Promise.resolve(scriptedProcess(() => ({ exitCode: 0, stdout: `${object}\n`, stderr: '' })));
+          }
+          return Promise.resolve(realProcess.spawn(command, args, options));
         },
       };
-      const error = await withCustomProcess(racingProcess, (customService) =>
-        failure(customService.create({ cwd: repo, name: 'raced', branch: 'raced-branch' }, { signal: controller.signal })),
+
+      const check = await withCustomHost({ fs, process: fakeProcess }, (customService) =>
+        customService.inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false }),
       );
-      expect(error.code).toBe('worktree.cancelled');
-      expect(branches(repo)).toEqual(['main']);
-      expect(existsSync(join(kimiDir(), 'raced'))).toBe(false);
+
+      expect(check.uncommittedFiles).toBe(0);
     });
   });
 });

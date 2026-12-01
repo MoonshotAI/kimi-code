@@ -136,6 +136,13 @@ describe('NumberInput', () => {
     expect(value.value).toBeNull();
   });
 
+  it('clamps a step from an empty value when the bounds exclude zero', async () => {
+    const { value, inc } = mount(null, { min: Number.NEGATIVE_INFINITY, max: -5 });
+    inc.click();
+    await nextTick();
+    expect(value.value).toBe(-5);
+  });
+
   it('steps with ArrowUp and ArrowDown', async () => {
     const { value, input } = mount(13);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));

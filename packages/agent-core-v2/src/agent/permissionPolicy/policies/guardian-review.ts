@@ -36,7 +36,10 @@ export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
           reason: { guardian: `denied (${verdict.riskLevel}): ${verdict.rationale}` },
         };
       case 'bypass':
-        return undefined;
+        return {
+          kind: 'ask',
+          reason: { guardian: `review unavailable (${verdict.reason})` },
+        };
     }
   }
 }

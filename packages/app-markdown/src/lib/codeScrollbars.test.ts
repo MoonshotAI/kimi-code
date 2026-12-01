@@ -111,6 +111,38 @@ describe('table scroll edge fades', () => {
   });
 });
 
+describe('scroll handler cost', () => {
+  it('reads the idle delay once at attach instead of on every scroll event', () => {
+    const extraRoot = document.createElement('div');
+    const extraHost = document.createElement('div');
+    const extraWrapper = document.createElement('div');
+    extraWrapper.className = 'table-node-wrapper';
+    extraWrapper.append(document.createElement('table'));
+    extraHost.append(extraWrapper);
+    extraRoot.append(extraHost);
+    document.body.append(extraRoot);
+    const extra = createCodeScrollbars(extraRoot);
+    extra.sync();
+    runFrames();
+
+    const real = globalThis.getComputedStyle;
+    let reads = 0;
+    vi.stubGlobal('getComputedStyle', ((element: Element, pseudo?: string | null) => {
+      reads += 1;
+      return real(element, pseudo ?? undefined);
+    }) as typeof getComputedStyle);
+
+    extraWrapper.scrollLeft = 10;
+    extraWrapper.dispatchEvent(new Event('scroll'));
+    extraWrapper.dispatchEvent(new Event('scroll'));
+
+    expect(reads).toBe(0);
+
+    extra.destroy();
+    extraRoot.remove();
+  });
+});
+
 describe('extra scroll viewports', () => {
   function mountViewport(options?: Parameters<typeof createCodeScrollbars>[1]) {
     const extraRoot = document.createElement('div');

@@ -43,18 +43,78 @@ function resolveServerOrigin(): string {
 
 const INJECTED_ORIGIN_KEY = 'kimi-desktop-server-origin';
 
+function acceptsInjectedOrigin(): boolean {
+  if (desktopVariant) return true;
+  const location = typeof window !== 'undefined' ? window.location : undefined;
+  if (location === undefined || location === null) return false;
+  const protocol = location.protocol;
+  if (typeof protocol === 'string' && protocol !== '') return protocol === 'app:';
+  const origin = location.origin;
+  if (typeof origin !== 'string' || origin === '') return false;
+  try {
+    return new URL(origin).protocol === 'app:';
+  } catch {
+    return false;
+  }
+}
+
+function isHttpServerOrigin(raw: string): boolean {
+  try {
+    const protocol = new URL(raw).protocol;
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isSameOriginAsPage(raw: string): boolean {
+  const location = typeof window !== 'undefined' ? window.location : undefined;
+  const pageOrigin = location?.origin;
+  if (typeof pageOrigin !== 'string' || pageOrigin === '') return false;
+  try {
+    return new URL(raw).origin === pageOrigin;
+  } catch {
+    return false;
+  }
+}
+
+function clearInjectedOrigin(): void {
+  try {
+    window.sessionStorage?.removeItem(INJECTED_ORIGIN_KEY);
+  } catch {}
+}
+
+function storedInjectedOrigin(): string | null {
+  try {
+    return window.sessionStorage?.getItem(INJECTED_ORIGIN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function injectedServerOrigin(): string | undefined {
   if (typeof window === 'undefined') return undefined;
-  const fromQuery = new URLSearchParams(window.location.search).get('kimi_origin');
-  try {
-    if (fromQuery) {
-      window.sessionStorage.setItem(INJECTED_ORIGIN_KEY, fromQuery);
-      return fromQuery;
-    }
-    return window.sessionStorage.getItem(INJECTED_ORIGIN_KEY) ?? undefined;
-  } catch {
-    return fromQuery ?? undefined;
+  const stored = storedInjectedOrigin();
+  if (!acceptsInjectedOrigin()) {
+    if (stored === null || stored === '') return undefined;
+    if (isHttpServerOrigin(stored) && isSameOriginAsPage(stored)) return stored;
+    clearInjectedOrigin();
+    return undefined;
   }
+  const rawQuery = new URLSearchParams(window.location?.search ?? '').get('kimi_origin');
+  const fromQuery = rawQuery !== null && rawQuery !== '' ? rawQuery : null;
+  const candidate = fromQuery ?? stored ?? undefined;
+  if (candidate === undefined) return undefined;
+  if (!isHttpServerOrigin(candidate)) {
+    clearInjectedOrigin();
+    return undefined;
+  }
+  if (fromQuery !== null) {
+    try {
+      window.sessionStorage?.setItem(INJECTED_ORIGIN_KEY, fromQuery);
+    } catch {}
+  }
+  return candidate;
 }
 
 export function normalizeServerOrigin(value: string | undefined): string {

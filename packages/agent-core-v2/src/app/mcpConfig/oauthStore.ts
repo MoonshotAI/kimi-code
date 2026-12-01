@@ -5,6 +5,7 @@ import { hostname, userInfo } from 'node:os';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { LifecycleScope } from '#/app/scopes';
 import type { McpOAuthStore } from '#/mcpCore/oauth/store';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -101,23 +102,49 @@ async function decrypt(blob: EncryptedBlob): Promise<string> {
   return decrypted.toString('utf8');
 }
 
-export function createMcpOAuthStore(docs: IAtomicDocumentStore): McpOAuthStore {
+export interface McpOAuthStoreOptions {
+  readonly onUnreadable?: (key: string, error: unknown) => void;
+}
+
+function isEncryptedBlob(raw: unknown): raw is EncryptedBlob {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'iv' in raw &&
+    'tag' in raw &&
+    'data' in raw
+  );
+}
+
+export function createMcpOAuthStore(
+  docs: IAtomicDocumentStore,
+  options: McpOAuthStoreOptions = {},
+): McpOAuthStore {
+  const report = (key: string, error: unknown): void => {
+    options.onUnreadable?.(key, error);
+  };
   return {
     async read<T>(key: string): Promise<T | undefined> {
+      let raw: EncryptedBlob | T | undefined;
       try {
-        const raw = await docs.get<EncryptedBlob | T>(CREDENTIALS_SCOPE, key);
-        if (raw === undefined) return undefined;
-        if (
-          typeof raw === 'object' &&
-          raw !== null &&
-          'iv' in raw &&
-          'tag' in raw &&
-          'data' in raw
-        ) {
-          return JSON.parse(await decrypt(raw as EncryptedBlob)) as T;
-        }
-        return raw as T;
-      } catch {
+        raw = await docs.get<EncryptedBlob | T>(CREDENTIALS_SCOPE, key);
+      } catch (error) {
+        report(key, error);
+        return undefined;
+      }
+      if (raw === undefined) return undefined;
+      if (!isEncryptedBlob(raw)) return raw as T;
+      let plaintext: string;
+      try {
+        plaintext = await decrypt(raw);
+      } catch (error) {
+        report(key, error);
+        return undefined;
+      }
+      try {
+        return JSON.parse(plaintext) as T;
+      } catch (error) {
+        report(key, error);
         return undefined;
       }
     },
@@ -139,8 +166,18 @@ export class McpOAuthStoreAdapter implements IMcpOAuthStore {
 
   private readonly delegate: McpOAuthStore;
 
-  constructor(@IAtomicDocumentStore docs: IAtomicDocumentStore) {
-    this.delegate = createMcpOAuthStore(docs);
+  constructor(
+    @IAtomicDocumentStore docs: IAtomicDocumentStore,
+    @ILogService private readonly log: ILogService,
+  ) {
+    this.delegate = createMcpOAuthStore(docs, {
+      onUnreadable: (key, error) => {
+        this.log.warn('mcp oauth credential could not be read; keeping the stored ciphertext', {
+          key,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    });
   }
 
   read<T>(key: string): Promise<T | undefined> {

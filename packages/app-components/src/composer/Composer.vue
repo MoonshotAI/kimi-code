@@ -618,8 +618,8 @@ onMounted(() => {
       text.value = value;
       if (!restoringInputHistory) handleInput();
     },
-    onSnapshotChange: (snapshot) => {
-      if (inventoryReady && editorSessionScope === attachmentScope()) saveDraftSnapshot(scopeId.value, snapshot);
+    onSnapshotChange: () => {
+      if (inventoryReady && editorSessionScope === attachmentScope() && editor !== null) saveDraftSnapshot(scopeId.value, editor.getSnapshot());
     },
     onBrowserReferenceOpen: (id, anchor) => { void showBrowserReference(id, anchor); },
     onBrowserReferencesChange: refreshBrowserReferences,

@@ -155,29 +155,25 @@ function analyzeInvocation(
     return analyzeInvocation(normalizeCommandName(inner), rest.slice(1), dropped, cwd, ctx);
   }
   if (LAUNCH_WRAPPERS.has(name)) {
+    if (name === 'env' && hasEnvSplitStringOption(args)) {
+      return { veto: unanalyzableVeto(), cwd };
+    }
     const rest = dropLaunchWrapperOperands(name, args);
     const inner = rest[0];
     if (inner === undefined) return { cwd };
     return analyzeInvocation(normalizeCommandName(inner), rest.slice(1), dropped, cwd, ctx);
   }
   if (NESTED_SHELLS.has(name)) {
-    let payloadIndex = -1;
-    for (let i = 0; i < args.length; i += 1) {
-      const arg = args[i]!;
-      if (arg === '--') break;
-      if (/^-[a-zA-Z]+$/.test(arg)) {
-        if (arg.includes('c')) payloadIndex = i + 1;
-      } else {
-        break;
-      }
-    }
-    const payload = payloadIndex < 0 ? undefined : args[payloadIndex];
-    if (payload === undefined || ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { cwd };
-    const veto = analyzeSource(payload, cwd, ctx.layout, ctx.parse, ctx.depth + 1);
+    const resolved = resolveNestedShellPayload(args);
+    if (resolved.kind === 'none') return { cwd };
+    if (resolved.kind === 'unanalyzable') return { veto: unanalyzableVeto(), cwd };
+    if (ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { veto: unanalyzableVeto(), cwd };
+    const veto = analyzeSource(resolved.source, cwd, ctx.layout, ctx.parse, ctx.depth + 1);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
   if (name === 'eval') {
-    if (args.length === 0 || ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { cwd };
+    if (args.length === 0) return { cwd };
+    if (ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { veto: unanalyzableVeto(), cwd };
     const veto = analyzeSource(args.join(' '), cwd, ctx.layout, ctx.parse, ctx.depth + 1);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
@@ -455,6 +451,48 @@ const WRAPPER_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 ]);
 
 const NESTED_SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash']);
+
+const SHORT_OPTION_CLUSTER = /^-[a-zA-Z]+$/;
+
+type NestedShellPayload =
+  | { readonly kind: 'payload'; readonly source: string }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unanalyzable' };
+
+function hasLaterCommandFlag(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--') return false;
+    if (SHORT_OPTION_CLUSTER.test(arg) && arg.includes('c')) return true;
+  }
+  return false;
+}
+
+function resolveNestedShellPayload(args: readonly string[]): NestedShellPayload {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '--') return { kind: 'none' };
+    if (SHORT_OPTION_CLUSTER.test(arg)) {
+      if (!arg.includes('c')) continue;
+      const payload = args[i + 1];
+      return payload === undefined
+        ? { kind: 'unanalyzable' }
+        : { kind: 'payload', source: payload };
+    }
+    return hasLaterCommandFlag(args.slice(i + 1))
+      ? { kind: 'unanalyzable' }
+      : { kind: 'none' };
+  }
+  return { kind: 'none' };
+}
+
+function hasEnvSplitStringOption(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--') return false;
+    if (arg === '--split-string' || arg.startsWith('--split-string=')) return true;
+    if (SHORT_OPTION_CLUSTER.test(arg) && arg.includes('S')) return true;
+  }
+  return false;
+}
 
 function dropLeadingOptions(args: readonly string[], valueOptions: ReadonlySet<string>): string[] {
   for (let i = 0; i < args.length; i += 1) {

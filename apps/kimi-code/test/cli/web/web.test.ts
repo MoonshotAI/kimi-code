@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import * as childProcessModule from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -159,6 +159,7 @@ describe('kimi web', () => {
     expect(server?.commands.map((c) => c.name()).toSorted()).toEqual([
       'ensure-daemon',
       'kill',
+      'log-cap',
       'rotate-token',
     ]);
     let parsedOpts: Record<string, unknown> | undefined;
@@ -935,6 +936,7 @@ function makeLegacyKillDeps(overrides: Partial<LegacyKillDeps> = {}): {
     requestShutdown: async () => {
       state.shutdownCalls += 1;
     },
+    confirmServer: async () => true,
     resolveToken: () => undefined,
     signalPid: (pid, signal) => {
       signals.push({ pid, signal });
@@ -1051,17 +1053,51 @@ describe('`kimi server kill` (deprecated, legacy servers only)', () => {
     await expect(handleLegacyKillCommand(deps)).rejects.toThrow(/insufficient permissions/);
   });
 
-  it('skips the API path when the lock records no port', async () => {
+  it('refuses to signal a lock that records no port to confirm the pid against', async () => {
     const { handleLegacyKillCommand } = await import('#/cli/sub/web/legacy-kill');
-    const { deps, signals, state, clock } = makeLegacyKillDeps({
+    const { deps, signals, state, writes } = makeLegacyKillDeps({
       readLock: async () => ({ pid: 1234 }),
-      // Alive at the initial check, dead when the SIGTERM grace polls.
-      pidAlive: () => clock.t < 50,
+      pidAlive: () => true,
     });
 
     await handleLegacyKillCommand(deps);
 
     expect(state.shutdownCalls).toBe(0);
+    expect(signals).toEqual([]);
+    expect(state.removeCalls).toBe(0);
+    expect(writes.join('')).toContain('No running legacy Kimi server.');
+  });
+
+  it('refuses to signal a pid whose recorded origin does not answer as a Kimi server', async () => {
+    const { handleLegacyKillCommand } = await import('#/cli/sub/web/legacy-kill');
+    const { deps, signals, state, writes } = makeLegacyKillDeps({
+      readLock: async () => legacyLock,
+      pidAlive: () => true,
+      confirmServer: async () => false,
+    });
+
+    await handleLegacyKillCommand(deps);
+
+    expect(signals).toEqual([]);
+    expect(state.removeCalls).toBe(0);
+    expect(writes.join('')).toContain('No running legacy Kimi server.');
+  });
+
+  it('confirms the recorded origin before touching the pid', async () => {
+    const { handleLegacyKillCommand } = await import('#/cli/sub/web/legacy-kill');
+    const seen: string[] = [];
+    const { deps, signals, clock } = makeLegacyKillDeps({
+      readLock: async () => legacyLock,
+      pidAlive: () => clock.t < 50,
+      confirmServer: async (origin) => {
+        seen.push(origin);
+        return true;
+      },
+    });
+
+    await handleLegacyKillCommand(deps);
+
+    expect(seen).toEqual(['http://127.0.0.1:58627']);
     expect(signals).toEqual([{ pid: 1234, signal: 'SIGTERM' }]);
   });
 
@@ -1236,6 +1272,104 @@ describe('`kimi server ensure-daemon`', () => {
     writeFileSync(lockPath, '');
     await expect(ensureDaemon(makeDeps())).resolves.toMatchObject({ version: '1.0.0' });
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('only releases a lock it still owns', async () => {
+    const { acquireLock } = await import('#/cli/sub/web/ensure-daemon');
+    const lockPath = join(homeDir, 'server', 'owned.lock');
+    const release = await acquireLock(lockPath, async () => {});
+    expect(readFileSync(lockPath, 'utf8')).toBe(String(process.pid));
+
+    // Another process took the lock over (e.g. after a stale sweep).
+    writeFileSync(lockPath, '424242');
+    await release();
+
+    expect(existsSync(lockPath)).toBe(true);
+    expect(readFileSync(lockPath, 'utf8')).toBe('424242');
+  });
+
+  it('never lets two acquirers hold the same lock at once', async () => {
+    const { acquireLock } = await import('#/cli/sub/web/ensure-daemon');
+    const lockPath = join(homeDir, 'server', 'concurrent.lock');
+    let holders = 0;
+    let maxHolders = 0;
+    const run = async (): Promise<void> => {
+      const release = await acquireLock(
+        lockPath,
+        () => new Promise<void>((resolve) => setTimeout(resolve, 1)),
+      );
+      holders += 1;
+      maxHolders = Math.max(maxHolders, holders);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      holders -= 1;
+      await release();
+    };
+
+    await Promise.all([run(), run(), run()]);
+
+    expect(maxHolders).toBe(1);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('rotates an oversized daemon log before a new server truncates it', async () => {
+    const { rotateDaemonLog } = await import('#/cli/sub/web/ensure-daemon');
+    const logPath = join(homeDir, 'server', 'ensure-daemon.log');
+    mkdirSync(join(homeDir, 'server'), { recursive: true });
+
+    writeFileSync(logPath, 'small');
+    rotateDaemonLog(logPath);
+    expect(readFileSync(logPath, 'utf8')).toBe('small');
+
+    const oversized = 8 * 1024 * 1024 + 1;
+    writeFileSync(logPath, Buffer.alloc(oversized, 0x61));
+    rotateDaemonLog(logPath);
+
+    expect(existsSync(logPath)).toBe(false);
+    expect(statSync(`${logPath}.1`).size).toBe(oversized);
+  });
+});
+
+describe('web startup failure reporting', () => {
+  it('keeps the original startup error when the onShutdown hook also throws', async () => {
+    const { reportStartupFailure } = await import('#/cli/sub/web/run');
+    const original = new Error('onReady exploded');
+    let cleanups = 0;
+
+    await expect(
+      reportStartupFailure(
+        original,
+        () => {
+          throw new Error('onShutdown exploded');
+        },
+        async () => {
+          cleanups += 1;
+        },
+      ),
+    ).rejects.toBe(original);
+
+    expect(cleanups).toBe(1);
+    expect((original as Error & { shutdownError?: Error }).shutdownError?.message).toBe(
+      'onShutdown exploded',
+    );
+  });
+
+  it('keeps the original startup error when a cleanup step throws', async () => {
+    const { reportStartupFailure } = await import('#/cli/sub/web/run');
+    const original = new Error('onReady exploded');
+
+    await expect(
+      reportStartupFailure(
+        original,
+        async () => {},
+        async () => {
+          throw new Error('close exploded');
+        },
+      ),
+    ).rejects.toBe(original);
+
+    expect((original as Error & { cleanupError?: Error }).cleanupError?.message).toBe(
+      'close exploded',
+    );
   });
 });
 

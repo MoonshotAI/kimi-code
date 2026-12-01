@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { LifecycleScope } from '#/app/scopes';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 
@@ -16,6 +17,7 @@ import {
 } from './fileService';
 
 const BLOB_SCOPE = 'files';
+const BLOB_KEY_PREFIX = 'f_';
 const INDEX_SCOPE = 'file';
 const INDEX_KEY = 'index.json';
 
@@ -143,9 +145,10 @@ export class FileServiceImpl implements IFileService {
       this.indexCache = new Map();
       return;
     }
+    let map: Map<string, FileMeta>;
     try {
       const parsed = JSON.parse(textDecoder.decode(raw)) as IndexFile;
-      const map = new Map<string, FileMeta>();
+      map = new Map<string, FileMeta>();
       if (parsed && Array.isArray(parsed.files)) {
         for (const f of parsed.files) {
           if (isFileMeta(f)) {
@@ -153,10 +156,31 @@ export class FileServiceImpl implements IFileService {
           }
         }
       }
-      this.indexCache = map;
-      await this.pruneExpired();
     } catch {
+      await this.blobs
+        .put(INDEX_SCOPE, `${INDEX_KEY}.corrupt-${String(Date.now())}`, raw)
+        .catch((error: unknown) => onUnexpectedError(error));
       this.indexCache = new Map();
+      await this.removeOrphanBlobs();
+      await this.writeIndex();
+      return;
+    }
+    this.indexCache = map;
+    await this.pruneExpired();
+  }
+
+  private async removeOrphanBlobs(): Promise<void> {
+    const known = this.indexCache ?? new Map<string, FileMeta>();
+    let keys: readonly string[];
+    try {
+      keys = await this.blobs.list(BLOB_SCOPE, BLOB_KEY_PREFIX);
+    } catch (error) {
+      onUnexpectedError(error);
+      return;
+    }
+    for (const key of keys) {
+      if (known.has(key) || !isFileId(key)) continue;
+      await this.blobs.delete(BLOB_SCOPE, key).catch((error: unknown) => onUnexpectedError(error));
     }
   }
 
@@ -164,9 +188,11 @@ export class FileServiceImpl implements IFileService {
     const cache = this.indexCache;
     if (cache === undefined) return;
     const now = Date.now();
-    const expired = [...cache.values()].filter(
-      (meta) => meta.expires_at !== undefined && Date.parse(meta.expires_at) <= now,
-    );
+    const expired = [...cache.values()].filter((meta) => {
+      if (meta.expires_at === undefined) return false;
+      const expiresAt = Date.parse(meta.expires_at);
+      return Number.isNaN(expiresAt) || expiresAt <= now;
+    });
     if (expired.length === 0) return;
     for (const meta of expired) {
       cache.delete(meta.id);

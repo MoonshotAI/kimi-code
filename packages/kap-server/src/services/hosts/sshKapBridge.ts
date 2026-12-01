@@ -61,6 +61,8 @@ const SSH_OPTIONS = [
 const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+export const SSH_BOOTSTRAP_MAX_BYTES = 1024 * 1024;
+export const SSH_STDERR_TAIL_CHARS = 64 * 1024;
 const RETRYABLE: ReadonlySet<HostConnectFailure> = new Set([
   'connection_refused',
   'host_unreachable',
@@ -77,6 +79,11 @@ const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
 
 function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function appendStderrTail(current: string, chunk: string): string {
+  const next = current + chunk;
+  return next.length <= SSH_STDERR_TAIL_CHARS ? next : next.slice(next.length - SSH_STDERR_TAIL_CHARS);
 }
 
 export function remoteBinCommand(remoteBin: string | undefined): string {
@@ -389,6 +396,10 @@ export class SshKapBridge {
       };
 
       const onStdout = (chunk: Buffer): void => {
+        if (bootstrap.length + chunk.length > SSH_BOOTSTRAP_MAX_BYTES) {
+          finishReject(new HostConnectError('unknown', 'ssh bootstrap output exceeded the limit'));
+          return;
+        }
         bootstrap = Buffer.concat([bootstrap, chunk]);
         const markerIndex = bootstrap.indexOf(`\n${BOOTSTRAP_MARKER}`);
         const markerStart = bootstrap.toString('utf8', 0, BOOTSTRAP_MARKER.length) === BOOTSTRAP_MARKER
@@ -433,10 +444,10 @@ export class SshKapBridge {
       });
 
       child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-        stderr += chunk;
+        stderr = appendStderrTail(stderr, chunk);
       });
       child.on('error', (error) => {
-        stderr += error.message;
+        stderr = appendStderrTail(stderr, error.message);
       });
       child.on('close', (code) => {
         clearTimeout(timer);

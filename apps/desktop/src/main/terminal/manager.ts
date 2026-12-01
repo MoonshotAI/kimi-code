@@ -95,6 +95,7 @@ const MAX_DIMENSION = 500;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 const MAX_INPUT_CHARS = 1_000_000;
+export const MAX_TERMINALS = 32;
 
 function clampDimension(value: number | undefined, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -195,6 +196,9 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     },
 
     async create(options = {}) {
+      if (terminals.size >= MAX_TERMINALS) {
+        throw new Error(`terminal limit reached (${MAX_TERMINALS})`);
+      }
       const gen = currentGeneration;
       const spawn = await loadSpawn();
       const ssh = normalizeTerminalSshTarget(options.ssh);

@@ -19,6 +19,8 @@ import type { WorkflowMeta, WorkflowRunEntry, WorkflowRunResult } from './workfl
 
 const CANCEL_SETTLE_GRACE_MS = 5_000;
 
+const MAX_RETAINED_RUNS = 50;
+
 export interface WorkflowStartInput {
   readonly script: string;
   readonly args?: unknown;
@@ -59,6 +61,7 @@ export class WorkflowService extends Disposable implements IWorkflowService {
             entry.abortController.abort();
           }
         }
+        this.runs.clear();
       }),
     );
   }
@@ -73,6 +76,7 @@ export class WorkflowService extends Disposable implements IWorkflowService {
       abortController: new AbortController(),
     };
     this.runs.set(runId, entry);
+    this.pruneRuns();
 
     const runPromise = this.runWorkflow(runId, input, entry).catch((error) => {
       entry.status = 'failed';
@@ -83,6 +87,15 @@ export class WorkflowService extends Disposable implements IWorkflowService {
     entry.runPromise = runPromise;
 
     return { runId };
+  }
+
+  private pruneRuns(): void {
+    if (this.runs.size <= MAX_RETAINED_RUNS) return;
+    for (const [runId, entry] of this.runs) {
+      if (this.runs.size <= MAX_RETAINED_RUNS) return;
+      if (entry.status === 'running') continue;
+      this.runs.delete(runId);
+    }
   }
 
   private async runWorkflow(
@@ -124,6 +137,8 @@ export class WorkflowService extends Disposable implements IWorkflowService {
       }
       entry.finishedAt = Date.now();
       this.log.warn('workflow.run.failed', { runId, error: entry.error });
+    } finally {
+      this.pruneRuns();
     }
   }
 
@@ -194,6 +209,7 @@ export class WorkflowService extends Disposable implements IWorkflowService {
     if (entry.status === 'running') {
       entry.status = 'cancelled';
       entry.finishedAt = Date.now();
+      this.pruneRuns();
     }
   }
 

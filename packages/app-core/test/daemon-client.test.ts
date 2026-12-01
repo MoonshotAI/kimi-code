@@ -163,6 +163,12 @@ describe('DaemonKimiWebApi lists across hosts', () => {
 
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/workspaces');
   });
+
+  it('rejects instead of answering an empty project list when the daemon fails', async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response('boom', { status: 500 }));
+
+    await expect(hostAwareApi(false).listWorkspaces()).rejects.toThrow();
+  });
 });
 
 describe('DaemonKimiWebApi.sessionRating', () => {

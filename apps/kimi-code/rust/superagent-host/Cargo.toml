@@ -1,0 +1,13 @@
+[package]
+name = "kimi-superagent-host"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal presence and supervision layer that keeps the SuperAgent runtime alive while a Kimi Code window is open"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time", "process", "sync"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

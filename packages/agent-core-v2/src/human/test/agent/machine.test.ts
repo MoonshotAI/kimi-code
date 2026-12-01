@@ -47,8 +47,20 @@ import { createActor, waitFor } from '#/xstate2';
 import { xstateInspectionCollector } from '#/xstateInspection';
 
 import { waitForAssertion } from '../../../../test/helpers/waitFor';
+import type { WaitForTimers } from '../../agent/wait-for';
 
 const model: LlmModel = { provider: 'test', model: 'test-model', capability: UNKNOWN_CAPABILITY };
+
+const immediateTimers: WaitForTimers = {
+  setTimeout: (callback) => {
+    globalThis.setTimeout(() => {
+      callback();
+    }, 0);
+  },
+  clearTimeout: (handle) => {
+    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>);
+  },
+};
 
 function toolCall(id: string, name: string, args: string = '{}'): ToolCall {
   return { type: 'function', id, name, arguments: args };
@@ -85,12 +97,18 @@ function createTestAgent(
   store: AgentEventStore,
   requester: LlmRequester,
   tools: readonly ToolDefinition[] = [],
-  options?: { retry?: LlmRetryOptions; abortTimeoutMs?: number; maxStepsPerTurn?: number },
+  options?: {
+    retry?: LlmRetryOptions;
+    abortTimeoutMs?: number;
+    maxStepsPerTurn?: number;
+    waitForTimers?: WaitForTimers;
+  },
 ) {
   return createActor(
     createAgentMachine({
       abortTimeoutMs: options?.abortTimeoutMs,
       maxStepsPerTurn: options?.maxStepsPerTurn,
+      waitForTimers: options?.waitForTimers,
     }),
     {
       input: {
@@ -568,7 +586,7 @@ describe('agent machine async tools', () => {
     });
     const tools = [bgTool, waitForTool];
     const store = await testStore();
-    const actor = createTestAgent(store, requester, tools);
+    const actor = createTestAgent(store, requester, tools, { waitForTimers: immediateTimers });
     actor.start();
     actor.send({ type: 'input.submit', entry: { message: createUserMessage('hi') } });
 

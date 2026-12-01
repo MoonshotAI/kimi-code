@@ -968,9 +968,12 @@ export class ConfigService extends Disposable implements IConfigService {
   ): Promise<void> {
     this.assertPersistable();
     let onDisk: ResolvedConfig = {};
+    let onDiskText: string | undefined;
     try {
-      const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
+      const snapshot = await this.documentStore.getWithText(CONFIG_SCOPE, this.configKey);
+      const data = snapshot?.value;
       onDisk = data !== undefined && isPlainObject(data) ? data : {};
+      onDiskText = snapshot?.text;
     } catch (error) {
       const message =
         error instanceof TomlError
@@ -987,12 +990,6 @@ export class ConfigService extends Disposable implements IConfigService {
         `Refusing to persist config: ${this.bootstrap.configPath} could not be read; fix the file and reload before writing.`,
         { cause: error },
       );
-    }
-    let onDiskText: string | undefined;
-    try {
-      onDiskText = await this.documentStore.getText(CONFIG_SCOPE, this.configKey);
-    } catch {
-      onDiskText = undefined;
     }
     const stagedRawSnake = cloneRecord(onDisk);
     const stagedRaw = transformTomlData(onDisk, this.registry);

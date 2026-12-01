@@ -9,6 +9,38 @@ let installedUncaughtHandler:
   | null = null;
 let installedRejectionHandler: ((reason: unknown) => void) | null = null;
 
+const MAX_RECORDED_PRIMITIVE_REJECTIONS = 32;
+
+interface RejectionLedger {
+  readonly objects: WeakSet<object>;
+  readonly primitives: unknown[];
+}
+
+function createRejectionLedger(): RejectionLedger {
+  return { objects: new WeakSet<object>(), primitives: [] };
+}
+
+function isObjectReason(reason: unknown): reason is object {
+  return (typeof reason === 'object' && reason !== null) || typeof reason === 'function';
+}
+
+function wasRecorded(ledger: RejectionLedger, reason: unknown): boolean {
+  if (isObjectReason(reason)) return ledger.objects.has(reason);
+  return ledger.primitives.includes(reason);
+}
+
+function recordRejection(ledger: RejectionLedger, reason: unknown): void {
+  if (isObjectReason(reason)) {
+    ledger.objects.add(reason);
+    return;
+  }
+  if (ledger.primitives.includes(reason)) return;
+  ledger.primitives.push(reason);
+  if (ledger.primitives.length > MAX_RECORDED_PRIMITIVE_REJECTIONS) {
+    ledger.primitives.shift();
+  }
+}
+
 export function setCrashPhase(nextPhase: CrashPhase): void {
   phase = nextPhase;
 }
@@ -23,7 +55,7 @@ export function installCrashHandlersForClient(client: TelemetryClient): () => vo
       uninstallCrashHandlers();
     };
   }
-  const recordedRejections = new Set<unknown>();
+  const recordedRejections = createRejectionLedger();
   const trackCrash = (errorType: string, source: string) => {
     try {
       client.track('crash', {
@@ -36,7 +68,7 @@ export function installCrashHandlersForClient(client: TelemetryClient): () => vo
   };
   installedUncaughtHandler = (error, origin) => {
     if (isAbortError(error)) return;
-    if (recordedRejections.has(error)) return;
+    if (wasRecorded(recordedRejections, error)) return;
     trackCrash(crashErrorType(error), origin);
   };
   process.on('uncaughtExceptionMonitor', installedUncaughtHandler);
@@ -44,7 +76,7 @@ export function installCrashHandlersForClient(client: TelemetryClient): () => vo
     const soleListener = process.listenerCount('unhandledRejection') === 1;
     if (!isAbortError(reason)) {
       trackCrash(crashErrorType(reason), 'unhandledRejection');
-      recordedRejections.add(reason);
+      recordRejection(recordedRejections, reason);
     }
     if (soleListener && !isAbortError(reason)) {
       throw reason;

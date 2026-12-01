@@ -18,6 +18,12 @@ const UNSAFE_CHARS_GLOBAL = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g;
 const ALL_CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
+ * Control bytes that must not be printed as-is, minus the two layout characters
+ * a rendered line legitimately carries: newline (line breaks) and tab.
+ */
+const UNSAFE_PRINTED_CHARS_GLOBAL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/**
  * True when `text` contains a control byte that could terminate or extend a
  * terminal escape sequence (BEL, ESC, CR, C1 range, ...). Tab is allowed: it
  * is ordinary layout, not an injection vector.
@@ -48,4 +54,14 @@ export function sanitizeTitleParameter(title: string): string {
 		.replace(/[\t\n\r\u00a0]+/g, " ")
 		.replace(ALL_CONTROL_CHARS_GLOBAL, "")
 		.trim();
+}
+
+/**
+ * Replace every control byte that would make the terminal do something other
+ * than print text (BEL, ESC, CR, backspace, DEL, C1 range) with U+FFFD, for
+ * text that is printed as-is rather than written inside an escape sequence.
+ * Newlines and tabs survive: they are layout, not an injection vector.
+ */
+export function sanitizeTerminalText(text: string): string {
+	return text.replace(UNSAFE_PRINTED_CHARS_GLOBAL, "\uFFFD");
 }

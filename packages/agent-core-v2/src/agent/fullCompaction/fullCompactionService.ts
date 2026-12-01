@@ -18,6 +18,7 @@ import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/sc
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 import { IEventBus } from '#/app/event/eventBus';
+import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -343,9 +344,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
     }
     try {
-      void this.dispatcher.dispatch(
-        new FullCompactionBegin({ ...data, agentId: this.agent.agentId }),
-      );
+      this.dispatch(new FullCompactionBegin({ ...data, agentId: this.agent.agentId }));
 
       const active = this.createActiveCompaction(
         data.source,
@@ -435,12 +434,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private cancelActive(active: ActiveCompaction): boolean {
     if (this._compacting !== active) return false;
-    void this.dispatcher.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId }));
+    this.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId }));
     this._compacting = null;
     if (!active.abortController.signal.aborted) {
       active.abortController.abort();
     }
-    void this.dispatcher.dispatch(new CompactionCancelled({ agentId: this.agent.agentId }));
+    this.dispatch(new CompactionCancelled({ agentId: this.agent.agentId }));
     return true;
   }
 
@@ -454,7 +453,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private normalizeAfterReplay(): void {
     if (this.states.get(fullCompactionKey).phase !== 'running') return;
-    void this.dispatcher.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId }));
+    this.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId }));
+  }
+
+  private dispatch(event: Event2<any>): void {
+    void this.dispatcher
+      .dispatch(event)
+      .catch((error: unknown) => this.log.warn('fullCompaction.dispatchFailed', {
+        event: event.type,
+        error,
+      }));
   }
 
   private resetForTurn(): void {
@@ -543,7 +551,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (active === null) return;
     active.blockedByTurn = true;
     this.propagateBlockingAbort(active, signal);
-    void this.dispatcher.dispatch(new CompactionBlocked({ agentId: this.agent.agentId, turnId }));
+    this.dispatch(new CompactionBlocked({ agentId: this.agent.agentId, turnId }));
     try {
       await active.promise;
     } catch (error) {
@@ -585,9 +593,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       }
       const { contextSummary: _contextSummary, ...eventResult } = result;
       void _contextSummary;
-      void this.dispatcher.dispatch(
-        new CompactionCompleted({ agentId: this.agent.agentId, result: eventResult }),
-      );
+      this.dispatch(new CompactionCompleted({ agentId: this.agent.agentId, result: eventResult }));
       return result;
     } catch (error) {
       if (active.abortController.signal.aborted || isAbortError(error)) {
@@ -601,9 +607,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       if (blockedByTurn) {
         throw error;
       }
-      void this.dispatcher.dispatch(
-        new AgentErrorEvent({ ...toKimiErrorPayload(error), agentId: this.agent.agentId }),
-      );
+      this.dispatch(new AgentErrorEvent({ ...toKimiErrorPayload(error), agentId: this.agent.agentId }));
       throw error;
     } finally {
       try {

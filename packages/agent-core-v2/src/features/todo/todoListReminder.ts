@@ -139,7 +139,7 @@ function renderTodoListReminder(todos: readonly TodoItem[], stepsSinceLastWrite:
       ? `${progress}, none in_progress`
       : `${progress}, "${current.title}" still in_progress`;
   return [
-    `The todo list has not been updated in the last ${String(stepsSinceLastWrite)} steps (${status}). If an item is finished, mark it done; the TodoList call can go in the same response as your next tool call. If the list no longer matches the current work, rewrite or clear it. If the list still matches your progress, no update is needed; this is just a gentle reminder. Never mention this reminder to the user.`,
+    `The todo list has not been updated in the last ${String(stepsSinceLastWrite)} steps (${status}). Mark finished items done (batched with your next tool call), or rewrite/clear the list if the plan changed. If the list still matches your progress, no update is needed. Do not mention this reminder to the user.`,
     '',
     'Current todo list:',
     renderTodoItems(todos),

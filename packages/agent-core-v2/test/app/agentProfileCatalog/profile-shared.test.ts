@@ -127,6 +127,11 @@ describe('systemPromptVars', () => {
     expect(
       systemPromptVars({ osKind: 'Windows' }, { skillActive: true })['windows_notes'],
     ).toContain('IMPORTANT: You are on Windows');
+    expect(
+      systemPromptVars({ osKind: 'Windows', shellName: 'PowerShell' }, { skillActive: true })[
+        'windows_notes'
+      ],
+    ).toContain('Match command syntax to the active shell (PowerShell)');
     expect(systemPromptVars({ osKind: 'macOS' }, { skillActive: true })['windows_notes']).toBe('');
   });
 
@@ -631,6 +636,14 @@ describe('systemPromptVars todo_list_guidance', () => {
     expect(withTodo).toContain(`\n\n${TODO_LIST_GUIDANCE}\n\nBefore you finalize a reply`);
     expect(withoutTodo).not.toContain(TODO_LIST_GUIDANCE);
     expect(withoutTodo).toMatch(/[^\n]\n\nBefore you finalize a reply/);
+
+    const readOnlyResult = renderSystemPromptResult(
+      '',
+      { todoListActive: true },
+      { skillActive: false, readOnly: true },
+    );
+    expect(readOnlyResult.droppedVars).toBeUndefined();
+    expect(readOnlyResult.text).not.toContain(TODO_LIST_GUIDANCE);
   });
 });
 

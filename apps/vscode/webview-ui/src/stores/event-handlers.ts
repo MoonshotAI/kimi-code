@@ -267,7 +267,13 @@ function applyEventToSteps(
 
       const paths = extractDiffPaths(result.return_value.display);
       if (paths.length > 0) {
-        void bridge.trackFiles(paths);
+        void bridge.trackFiles(paths).catch((error: unknown) => {
+          toast.error(
+            t('bridgeErrors.requestFailed', {
+              detail: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        });
       }
 
       break;

@@ -43,6 +43,30 @@ async function withRetry<T>(
 
 const pad = (n: number) => 'x'.repeat(n);
 
+/** A read-only open never creates the cluster (root, meta file or shard dirs),
+ *  so a reader process that starts before the writer has created it must poll
+ *  until it appears instead of silently materializing an empty cluster. */
+async function openReadOnly(
+  dir: string,
+  shardCount: string,
+  timeoutMs = 120_000,
+): Promise<ClusterDb<unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await ClusterDb.open({
+        dir,
+        shardCount: Number(shardCount),
+        valueCodec: 'json',
+        readOnly: true,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || Date.now() > deadline) throw error;
+      await sleep(50);
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const stats = { retries: 0 };
 
@@ -89,12 +113,7 @@ async function main(): Promise<void> {
   if (mode === 'verify') {
     // verify <dir> <shardCount> <prefix> <n>
     const [dir, shardCount, prefix, n] = rest;
-    const db = await ClusterDb.open({
-      dir: dir!,
-      shardCount: Number(shardCount),
-      valueCodec: 'json',
-      readOnly: true,
-    });
+    const db = await openReadOnly(dir!, shardCount!);
     const count = Number(n);
     let found = 0;
     for (let i = 0; i < count; i++) {
@@ -113,12 +132,7 @@ async function main(): Promise<void> {
   if (mode === 'wait-read') {
     // wait-read <dir> <shardCount> <key> <expectedI> <timeoutMs>
     const [dir, shardCount, key, expectedI, timeoutMs] = rest;
-    const db = await ClusterDb.open({
-      dir: dir!,
-      shardCount: Number(shardCount),
-      valueCodec: 'json',
-      readOnly: true,
-    });
+    const db = await openReadOnly(dir!, shardCount!, Number(timeoutMs));
     const t0 = performance.now();
     const deadline = t0 + Number(timeoutMs);
     for (;;) {

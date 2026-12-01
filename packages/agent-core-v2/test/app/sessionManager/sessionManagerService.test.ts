@@ -7,21 +7,31 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { Error2 } from '#/_base/errors/errors';
 import type { ILogService } from '#/_base/log/log';
 import type { IConfigService } from '#/app/config/config';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import type { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
+import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { reloadOnStale } from '#/app/sessionManager/sessionLookup';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { ErrorCodes } from '#/errors';
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { Program } from '#/program/program';
 import type { ProgramSessionControllerInput } from '#/program/programDependencies';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
+import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { fakeEnvironment, connectableEnvironment } from '../../environment/stubs';
 import type {
   SessionArchivedEvent,
@@ -1152,5 +1162,172 @@ describe('reloadOnStale', () => {
     ).rejects.toBe(occupied);
 
     expect(order).toEqual([]);
+  });
+});
+
+describe('SessionManager move', () => {
+  it('appends a session index line for the destination after a successful move', async () => {
+    const appended: { scope: string; key: string; data: string }[] = [];
+    const metadata = {
+      id: 'session-1',
+      createdAt: 1,
+      updatedAt: 2,
+      archived: false,
+      cwd: '/src',
+      agents: { main: {} },
+    };
+    const context = makeSessionContext({
+      sessionId: 'session-1',
+      workspaceId: 'ws-source',
+      sessionDir: '/home/.kimi/sessions/ws-source/session-1',
+      sessionScope: 'sessions/ws-source/session-1',
+      cwd: '/src',
+    });
+
+    const accessorOf = (entries: readonly [unknown, unknown][]): ServicesAccessor =>
+      ({ get: (id: unknown) => new Map(entries).get(id) }) as unknown as ServicesAccessor;
+
+    const agentHandle = (extra: readonly [unknown, unknown][] = []): ISessionScopeHandle =>
+      ({
+        id: 'main',
+        accessor: accessorOf([
+          [IAgentLoopService, { tryAcquireQuiescence: () => ({ dispose: () => {} }) }],
+          [IAgentCronService, { list: () => [] }],
+          ...extra,
+        ]),
+      }) as unknown as ISessionScopeHandle;
+
+    const sourceHandle = {
+      id: 'session-1',
+      accessor: accessorOf([
+        [ISessionContext, context],
+        [IAgentLifecycleService, { list: () => [{ agentId: 'main' }], handleOf: () => agentHandle() }],
+        [ISessionMetadata, { read: async () => metadata }],
+        [ISessionActivityView, { state: () => ({ busy: false, pendingInteraction: 'none' }) }],
+      ]),
+    } as unknown as ISessionScopeHandle;
+
+    const targetHandle = {
+      id: 'session-1',
+      accessor: accessorOf([
+        [
+          IAgentLifecycleService,
+          {
+            list: () => [{ agentId: 'main' }],
+            create: async () => {},
+            handleOf: () =>
+              agentHandle([
+                [
+                  IAgentEnvironmentBindingService,
+                  { current: { environmentId: LOCAL_ENVIRONMENT_ID } },
+                ],
+                [IEventDispatcher, { dispatch: async () => {} }],
+              ]),
+          },
+        ],
+      ]),
+    } as unknown as ISessionScopeHandle;
+
+    const lifecycleController = (handle: ISessionScopeHandle): SessionLifecycleService =>
+      ({
+        onWillCreateSession: Event.None,
+        onDidCreateSession: Event.None,
+        onWillCloseSession: Event.None,
+        onDidCloseSession: Event.None,
+        onDidArchiveSession: Event.None,
+        onDidForkSession: Event.None,
+        resume: async () => handle,
+        close: async () => {},
+        list: () => [handle],
+        dispose: () => {},
+      }) as unknown as SessionLifecycleService;
+
+    const instance = (id: string, controller: SessionLifecycleService) =>
+      ({
+        id,
+        program: {
+          sessionControllerGeneration: `generation-${id}`,
+          createSessionController: () => controller,
+        },
+      }) as unknown as ProjectInstance;
+
+    const instances = new Map<string, ProjectInstance>([
+      ['ws-source', instance('ws-source', lifecycleController(sourceHandle))],
+      ['ws-destination', instance('ws-destination', lifecycleController(targetHandle))],
+    ]);
+    const workspaces = {
+      acquire: async (ref: { workspaceId?: string }) => ({
+        instance: instances.get(ref.workspaceId ?? '')!,
+        dispose: () => {},
+      }),
+      get: (id: string) => instances.get(id),
+    } as unknown as IProjectInstanceManager;
+
+    const targetPath = '/home/.kimi/sessions/ws-destination/session-1';
+    const hostFs = {
+      _serviceBrand: undefined,
+      stat: async (path: string) => {
+        if (path === targetPath) {
+          const error = new Error('not found') as NodeJS.ErrnoException;
+          error.code = 'ENOENT';
+          throw error;
+        }
+        return { isFile: false, isDirectory: true, size: 0 };
+      },
+      realpath: async (path: string) => path,
+      mkdir: async () => {},
+      rename: async () => {},
+    } as unknown as IHostFileSystem;
+
+    const storage = {
+      _serviceBrand: undefined,
+      pathFor: (scope: string, key: string) => (key === '' ? `/home/.kimi/${scope}` : undefined),
+      append: async (scope: string, key: string, data: Uint8Array) => {
+        appended.push({ scope, key, data: new TextDecoder().decode(data) });
+      },
+    } as unknown as IFileSystemStorageService;
+
+    const docs = {
+      _serviceBrand: undefined,
+      get: async () => undefined,
+      set: async () => {},
+    } as unknown as IAtomicDocumentStore;
+
+    const mirror = {
+      _serviceBrand: undefined,
+      record: () => {},
+      drain: async () => {},
+      pending: () => [],
+      evict: async () => {},
+    } as unknown as ISessionIndexMirror;
+
+    const log = { _serviceBrand: undefined, warn: () => {}, info: () => {}, error: () => {} } as unknown as ILogService;
+    const manager = new SessionManager(
+      workspaces,
+      { get: async () => ({ id: 'session-1', workspaceId: 'ws-source', cwd: '/src', createdAt: 1, updatedAt: 2, archived: false }) } as unknown as ISessionIndex,
+      new EnvironmentDeclarationService(
+        { _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => undefined } as unknown as IConfigService,
+        log,
+      ),
+      { ready: Promise.resolve(), current: () => undefined, acquire: () => { throw new Error('unused'); } } as unknown as IEnvironmentService,
+      hostFs,
+      new InMemorySessionLockService(),
+      { homeDir: '/home/.kimi', scope: () => 'sessions' } as unknown as IBootstrapService,
+      docs,
+      storage,
+      mirror,
+    );
+
+    const moved = await manager.move('session-1', { workspaceId: 'ws-destination', root: '/dst' });
+
+    expect(moved).toBe(targetHandle);
+    expect(appended).toHaveLength(1);
+    expect(appended[0]!.scope).toBe('');
+    expect(appended[0]!.key).toBe('session_index.jsonl');
+    expect(JSON.parse(appended[0]!.data.trim())).toEqual({
+      sessionId: 'session-1',
+      sessionDir: targetPath,
+      workDir: '/dst',
+    });
   });
 });

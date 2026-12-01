@@ -8,8 +8,10 @@
 // match (continuation lines, stack traces) is kept verbatim as a level-less,
 // time-less message so nothing is dropped.
 
-import { readdir, readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 import type { LogLine } from './agent-record-types';
 
@@ -71,9 +73,12 @@ export async function discoverLogFiles(baseLogPath: string): Promise<string[]> {
  * stream with continuous line numbers. Returns null when none could be read.
  * The MAX_LINES tail cap applies across the combined set.
  *
- * Memory is bounded: after each file the buffer is trimmed to the last
- * `maxLines` lines, so a multi-hundred-MB log across many rotated files
- * never holds more than `maxLines + <one file's lines>` in memory at once.
+ * Each file is streamed line by line and the buffer is trimmed back to
+ * `maxLines` whenever it grows past twice that, so a multi-hundred-MB log —
+ * even one spread over many rotated files — never holds more than about
+ * `2 * maxLines` lines in memory. A file that cannot be read (or that fails
+ * mid-stream) contributes nothing and marks the result `truncated`, so the UI
+ * never presents a silently partial log as complete.
  */
 export async function readLogs(
   paths: readonly string[],
@@ -82,31 +87,40 @@ export async function readLogs(
   const buffer: string[] = [];
   let totalLines = 0;
   let read = 0;
+  let failed = 0;
 
   for (const path of paths) {
-    let raw: string;
+    const stream = createReadStream(path, { encoding: 'utf8' });
+    const rl = createInterface({ input: stream, crlfDelay: Infinity });
+    let streamError: unknown = null;
+    // readline does not forward input errors on its own; without this listener
+    // an unreadable file would be an uncaught 'error' event, and the iterator
+    // could wait forever for an 'end' that never comes.
+    stream.on('error', (error: unknown) => {
+      streamError = error;
+      rl.close();
+    });
+
+    let aborted = false;
     try {
-      raw = await readFile(path, 'utf8');
+      for await (const line of rl) {
+        buffer.push(line);
+        totalLines += 1;
+        // Trim in batches: an O(n) shift per line would dominate a large log.
+        if (buffer.length > maxLines * 2) buffer.splice(0, buffer.length - maxLines);
+      }
     } catch {
-      continue;
+      aborted = true;
     }
-    read += 1;
-    const lines = raw.split(/\r?\n/);
-    // Drop a single trailing empty line from each file's final newline.
-    if (lines.length > 0 && lines.at(-1) === '') lines.pop();
-    for (const line of lines) {
-      buffer.push(line);
-      totalLines++;
-    }
-    // Trim after each file to bound memory — keep only the tail `maxLines`.
-    if (buffer.length > maxLines) {
-      buffer.splice(0, buffer.length - maxLines);
-    }
+    if (aborted || streamError !== null) failed += 1;
+    else read += 1;
   }
   if (read === 0) return null;
 
-  const truncated = totalLines > buffer.length;
-  const startLineNo = truncated ? totalLines - buffer.length : 0;
+  if (buffer.length > maxLines) buffer.splice(0, buffer.length - maxLines);
+
+  const truncated = totalLines > buffer.length || failed > 0;
+  const startLineNo = totalLines > buffer.length ? totalLines - buffer.length : 0;
 
   const lines: LogLine[] = buffer.map((text, i) => parseLogLine(text, startLineNo + i + 1));
   return { lines, truncated };

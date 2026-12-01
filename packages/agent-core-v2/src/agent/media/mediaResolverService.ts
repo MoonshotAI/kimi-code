@@ -72,6 +72,9 @@ const IMAGE_UNAVAILABLE_TEXT =
   '[image omitted: the uploaded file is no longer available]';
 const IMAGE_MEMO_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const VIDEO_INLINE_MEMO_MAX_BYTES = 16 * 1024 * 1024;
+const VIDEO_INLINE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const MEDIA_READ_MAX_BYTES = 256 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_LOW_BYTES = 10 * 1024 * 1024;
 
@@ -142,6 +145,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     { part: ContentPart; bytes: number; mimeType: string }
   >();
   private imageMemoBytes = 0;
+  private readonly inlineVideoMemo = new Map<string, { part: ContentPart; bytes: number }>();
+  private inlineVideoMemoBytes = 0;
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
@@ -278,6 +283,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
     this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
     this.resolved.delete(coords.cacheKey);
+    this.forgetInlineVideo(coords.cacheKey);
     await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
       .catch(() => undefined);
   }
@@ -560,7 +566,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     };
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
 
-    const memoed = this.resolved.get(coords.cacheKey);
+    const memoed = this.resolved.get(coords.cacheKey) ?? this.memoedInlineVideo(coords.cacheKey);
     if (memoed !== undefined && (memoed.type === 'text' || mediaAcceptsSource(support, memoed))) {
       if (memoed.type === 'text') return videoTag(label);
       if (memoed.type !== 'video_url') return memoed;
@@ -578,8 +584,41 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       signal,
       uploadCache,
     );
-    if (memoize) this.resolved.set(coords.cacheKey, part);
+    if (memoize) this.memoizeResolvedVideo(coords.cacheKey, part);
     return part;
+  }
+
+  private memoedInlineVideo(cacheKey: string): ContentPart | undefined {
+    const entry = this.inlineVideoMemo.get(cacheKey);
+    if (entry === undefined) return undefined;
+    this.inlineVideoMemo.delete(cacheKey);
+    this.inlineVideoMemo.set(cacheKey, entry);
+    return entry.part;
+  }
+
+  private forgetInlineVideo(cacheKey: string): void {
+    const entry = this.inlineVideoMemo.get(cacheKey);
+    if (entry === undefined) return;
+    this.inlineVideoMemo.delete(cacheKey);
+    this.inlineVideoMemoBytes -= entry.bytes;
+  }
+
+  private memoizeResolvedVideo(cacheKey: string, part: ContentPart): void {
+    const bytes = inlinePartBytes(part);
+    if (bytes === 0) {
+      this.resolved.set(cacheKey, part);
+      return;
+    }
+    this.forgetInlineVideo(cacheKey);
+    this.resolved.delete(cacheKey);
+    if (bytes > VIDEO_INLINE_MEMO_MAX_BYTES) return;
+    this.inlineVideoMemo.set(cacheKey, { part, bytes });
+    this.inlineVideoMemoBytes += bytes;
+    for (const [key, entry] of this.inlineVideoMemo) {
+      if (this.inlineVideoMemoBytes <= VIDEO_INLINE_MEMO_MAX_TOTAL_BYTES) return;
+      this.inlineVideoMemo.delete(key);
+      this.inlineVideoMemoBytes -= entry.bytes;
+    }
   }
 
   private async resolveVideoUncached(
@@ -686,14 +725,17 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const file = await this.files.get(ref.fileId);
       const bytes = await readStream(file.stream(), signal);
       return { bytes, filename: file.meta.name };
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (error instanceof MediaTooLargeError) throw error;
       const stored = await this.mediaStore.get(buildDaemonFileUrl(ref.fileId), signal);
       if (stored !== undefined) {
+        if (stored.bytes.byteLength > MEDIA_READ_MAX_BYTES) throw new MediaTooLargeError();
         return { bytes: Buffer.from(stored.bytes), filename: stored.filename };
       }
       const canonical = await this.mediaStore.read(ref.fileId);
       if (canonical === undefined) throw new Error(`media ${ref.fileId} is unavailable`);
+      if (canonical.data.byteLength > MEDIA_READ_MAX_BYTES) throw new MediaTooLargeError();
       return { bytes: Buffer.from(canonical.data), filename: canonical.name };
     }
   }
@@ -834,6 +876,13 @@ function blobKey(cacheKey: string): string {
   return createHash('sha256').update(cacheKey).digest('hex');
 }
 
+class MediaTooLargeError extends Error {
+  constructor() {
+    super(`media exceeds the ${String(MEDIA_READ_MAX_BYTES)} byte read limit`);
+    this.name = 'MediaTooLargeError';
+  }
+}
+
 async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): Promise<Buffer> {
   const onAbort = (): void => {
     const reason = signal?.reason instanceof Error ? signal.reason : undefined;
@@ -841,11 +890,19 @@ async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): 
   };
   signal?.addEventListener('abort', onAbort, { once: true });
   const chunks: Buffer[] = [];
+  let total = 0;
   try {
     signal?.throwIfAborted();
     for await (const chunk of stream) {
       signal?.throwIfAborted();
-      chunks.push(Buffer.from(chunk as string | Uint8Array));
+      const buffer = Buffer.from(chunk as string | Uint8Array);
+      total += buffer.length;
+      if (total > MEDIA_READ_MAX_BYTES) {
+        const error = new MediaTooLargeError();
+        (stream as NodeJS.ReadableStream & { destroy?(error?: Error): void }).destroy?.(error);
+        throw error;
+      }
+      chunks.push(buffer);
     }
     return Buffer.concat(chunks);
   } finally {

@@ -27,6 +27,8 @@ const WINDOWS_PLUGIN_ID = 'kimi-cu-win';
 const APP_BUNDLE = 'KimiCU.app';
 const LAUNCHD_LABEL = 'ai.kimi.cu.service';
 const COMMAND_TIMEOUT_MS = 30_000;
+const PROCESS_STOP_SETTLE_MS = 1_000;
+const SERVICE_START_SETTLE_MS = 1_000;
 const PERMISSIONS_TIMEOUT_MS = 15_000;
 const DETECT_PROBE_TIMEOUT_MS = 3_000;
 const WINDOWS_INSTALLER_PROBE_TIMEOUT_MS = 10_000;
@@ -92,13 +94,18 @@ async function verifyDownloadedChecksum(
   const checksumPath = `${filePath}.sha256`;
   try {
     await downloadToFile(`${url}.sha256`, checksumPath, undefined, fetchImpl);
-  } catch {
-    return;
+  } catch (error) {
+    throw new Error(
+      `Refusing to run ${url}: its published SHA-256 checksum could not be downloaded (${errorMessage(error)})`,
+      { cause: error },
+    );
   }
   try {
     const expected = (await Bun.file(checksumPath).text()).trim().split(/\s+/)[0];
     if (expected === undefined || !/^[0-9a-f]{64}$/i.test(expected)) {
-      return;
+      throw new Error(
+        `Refusing to run ${url}: its published SHA-256 checksum is missing or malformed`,
+      );
     }
     const actual = await sha256File(filePath);
     if (expected.toLowerCase() !== actual) {
@@ -340,6 +347,8 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
   const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
   const probeTimeoutMs = ctx.detectProbeTimeoutMs ?? DETECT_PROBE_TIMEOUT_MS;
   const commandTimeoutMs = ctx.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+  const processStopSettleMs = ctx.processStopSettleMs ?? PROCESS_STOP_SETTLE_MS;
+  const serviceStartSettleMs = ctx.serviceStartSettleMs ?? SERVICE_START_SETTLE_MS;
   const supported = ctx.platform === 'darwin';
   const userMcpConfigPath = path.join(ctx.kimiHomeDir, 'mcp.json');
 
@@ -498,7 +507,7 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
       await bestEffort('pkill', ['-f', `${APP_BUNDLE}/Contents/MacOS/kimi-cu[[:space:]]+${mode}`]);
     }
     await new Promise((resolve) => {
-      setTimeout(resolve, 1_000);
+      setTimeout(resolve, processStopSettleMs);
     });
   }
 
@@ -626,7 +635,7 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
         throw new Error(`kimi-cu install failed: ${registered.stderr || registered.stdout}`);
       }
       await new Promise((resolve) => {
-        setTimeout(resolve, 1_000);
+        setTimeout(resolve, serviceStartSettleMs);
       });
       const running = await serviceRunning().catch(() => false);
       if (!running) {

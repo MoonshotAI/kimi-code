@@ -189,6 +189,30 @@ describe('LspInstance', () => {
 });
 
 describe('LspStdioProvider', () => {
+  it('starts a single language server for concurrent first queries on one workspace', async () => {
+    let spawnCount = 0;
+    const provider = new LspStdioProvider(
+      'typescript',
+      SERVER_CONFIG,
+      {
+        _serviceBrand: undefined,
+        exec: async (_args, options) => {
+          spawnCount += 1;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          return spawnFakeServer(options?.env);
+        },
+      },
+      hostFs,
+    );
+
+    const [first, second] = await Promise.all([provider.query(QUERY), provider.query(QUERY)]);
+
+    expect(spawnCount).toBe(1);
+    expect(first.kind).toBe('locations');
+    expect(second.kind).toBe('locations');
+    await provider.dispose();
+  }, 10_000);
+
   it('rejects a provider query when the server never answers initialize, leaving no instance', async () => {
     const kills: string[] = [];
     let spawnCount = 0;

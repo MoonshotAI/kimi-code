@@ -226,15 +226,25 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
     await mkdir(dirname(this.catalogLockPath), { recursive: true });
     const deadline = Date.now() + WORKSPACE_CATALOG_LOCK_WAIT_MS;
+    let acquired = false;
     for (;;) {
-      if (await this.catalogLock.acquire()) break;
+      if (await this.catalogLock.acquire()) {
+        acquired = true;
+        break;
+      }
       if (Date.now() >= deadline) break;
       await new Promise((resolve) => setTimeout(resolve, WORKSPACE_CATALOG_LOCK_RETRY_MS));
     }
     try {
+      if (!acquired) {
+        throw new StorageError(
+          StorageErrors.codes.STORAGE_LOCKED,
+          `could not acquire ${WORKSPACE_CATALOG_LOCK_KEY} within ${WORKSPACE_CATALOG_LOCK_WAIT_MS}ms`,
+        );
+      }
       return await operation();
     } finally {
-      await this.catalogLock.release().catch(() => undefined);
+      if (acquired) await this.catalogLock.release().catch(() => undefined);
     }
   }
 }

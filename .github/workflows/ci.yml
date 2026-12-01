@@ -17,6 +17,16 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
+  superagent-host:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: cargo test --manifest-path apps/kimi-code/rust/Cargo.toml
+
   build:
     runs-on: ubuntu-latest
 
@@ -188,6 +198,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
       - run: bun run check:lint
+      - run: bun test scripts/checks/*.test.mjs
 
   # Structural review (tools/review): a Zig program that reads the repository
   # itself rather than running the test suite. It cross-checks documentation

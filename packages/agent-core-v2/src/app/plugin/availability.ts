@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 
 import {
@@ -152,19 +153,26 @@ async function readAvailability(filePath: string): Promise<PluginAvailabilityFil
 
 async function withFileLock<T>(lockPath: string, run: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const token = randomUUID();
   for (;;) {
     try {
       const handle = await open(lockPath, 'wx');
-      await handle.close();
+      try {
+        await handle.writeFile(lockOwnerPayload(token), 'utf8');
+      } finally {
+        await handle.close();
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const age = await stat(lockPath)
-        .then((info) => Date.now() - info.mtimeMs)
-        .catch(() => 0);
-      if (age > LOCK_STALE_MS) {
-        await rm(lockPath, { force: true });
-        continue;
+      const first = await readLockSnapshot(lockPath);
+      if (first.ageMs > LOCK_STALE_MS) {
+        const second = await readLockSnapshot(lockPath);
+        const unchanged = second.raw === first.raw && second.ageMs > LOCK_STALE_MS;
+        if (unchanged && !lockOwnerAlive(second.owner)) {
+          await rm(lockPath, { force: true }).catch(() => undefined);
+          continue;
+        }
       }
       if (Date.now() > deadline) {
         throw new Error(`Timed out waiting for the plugin availability lock: ${lockPath}`);
@@ -175,7 +183,69 @@ async function withFileLock<T>(lockPath: string, run: () => Promise<T>): Promise
   try {
     return await run();
   } finally {
-    await rm(lockPath, { force: true }).catch(() => undefined);
+    const current = await readLockSnapshot(lockPath).catch(() => undefined);
+    if (current?.owner?.token === token) {
+      await rm(lockPath, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+interface LockOwner {
+  readonly host: string;
+  readonly pid: number;
+  readonly token: string;
+}
+
+interface LockSnapshot {
+  readonly raw: string | undefined;
+  readonly ageMs: number;
+  readonly owner: LockOwner | undefined;
+}
+
+function lockOwnerPayload(token: string): string {
+  return JSON.stringify({ host: hostname(), pid: process.pid, token });
+}
+
+async function readLockSnapshot(lockPath: string): Promise<LockSnapshot> {
+  const ageMs = await stat(lockPath)
+    .then((info) => Date.now() - info.mtimeMs)
+    .catch(() => 0);
+  let raw: string | undefined;
+  try {
+    raw = await Bun.file(lockPath).text();
+  } catch {
+    raw = undefined;
+  }
+  return { raw, ageMs, owner: parseLockOwner(raw) };
+}
+
+function parseLockOwner(raw: string | undefined): LockOwner | undefined {
+  if (raw === undefined || raw.trim().length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    const record = parsed as Record<string, unknown>;
+    const host = record['host'];
+    const pid = record['pid'];
+    const token = record['token'];
+    if (typeof host !== 'string' || typeof pid !== 'number' || typeof token !== 'string') {
+      return undefined;
+    }
+    return { host, pid, token };
+  } catch {
+    return undefined;
+  }
+}
+
+function lockOwnerAlive(owner: LockOwner | undefined): boolean {
+  if (owner === undefined) return false;
+  if (owner.host !== hostname()) return false;
+  if (owner.pid === process.pid) return true;
+  try {
+    process.kill(owner.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

@@ -88,6 +88,7 @@ const HIDE_GRACE = tokenPx('--duration-fast', 120);
 const HOVER_SLOP = tokenPx('--space-1', 4);
 const COPY_FEEDBACK_MS = tokenPx('--duration-flash', 1000);
 const PROBE_CACHE_TTL = 30_000;
+const PROBE_CACHE_MAX = 256;
 
 function buildPathText(path: string): HTMLElement {
   const text = document.createElement('div');
@@ -512,6 +513,20 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     return at !== undefined && Date.now() - at < PROBE_CACHE_TTL;
   }
 
+  function rememberProbe(key: string): void {
+    const now = Date.now();
+    probeCache.delete(key);
+    probeCache.set(key, now);
+    for (const [cachedKey, at] of probeCache) {
+      if (now - at >= PROBE_CACHE_TTL) probeCache.delete(cachedKey);
+    }
+    while (probeCache.size > PROBE_CACHE_MAX) {
+      const oldest = probeCache.keys().next().value;
+      if (oldest === undefined) break;
+      probeCache.delete(oldest);
+    }
+  }
+
   function markMissing(target: string, missing: boolean): void {
     for (const pill of document.querySelectorAll<HTMLElement>('.mention-pill')) {
       const actionFor = pill.dataset.mentionActionPath ?? pill.dataset.mentionPath ?? '';
@@ -542,7 +557,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
           if (exists === false) {
             applyStrike(true);
           } else {
-            probeCache.set(key, Date.now());
+            rememberProbe(key);
             applyStrike(false);
           }
           return true;
@@ -552,9 +567,13 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       })();
       probeInflight.set(key, flight);
     }
-    void flight.then((applied) => {
-      if (applied && shownProbeKey === key) bubble?.querySelector('.mention-tip-spinner')?.remove();
-    });
+    void flight
+      .then((applied) => {
+        if (applied && shownProbeKey === key) bubble?.querySelector('.mention-tip-spinner')?.remove();
+      })
+      .catch(() => {
+        if (shownProbeKey === key) bubble?.querySelector('.mention-tip-spinner')?.remove();
+      });
   }
 
   function degradeSkillPill(pill: HTMLElement): void {
@@ -659,18 +678,23 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
           ctl.setPlaceholder('uploading');
         } else if (fileId !== undefined && host.resolveAttachmentPreviewUrl) {
           ctl.setPlaceholder('loading');
-          void host.resolveAttachmentPreviewUrl({ fileId, sessionId, kind }).then((url) => {
-            if (mediaPopoverCtl !== ctl) {
-              if (url !== null) URL.revokeObjectURL(url);
-              return;
-            }
-            if (url === null) {
-              ctl.setPlaceholder('unavailable');
-              return;
-            }
-            ctl.mintedUrl = url;
-            ctl.setPreview(url);
-          });
+          void host
+            .resolveAttachmentPreviewUrl({ fileId, sessionId, kind })
+            .then((url) => {
+              if (mediaPopoverCtl !== ctl) {
+                if (url !== null) URL.revokeObjectURL(url);
+                return;
+              }
+              if (url === null) {
+                ctl.setPlaceholder('unavailable');
+                return;
+              }
+              ctl.mintedUrl = url;
+              ctl.setPreview(url);
+            })
+            .catch(() => {
+              if (mediaPopoverCtl === ctl) ctl.setPlaceholder('unavailable');
+            });
         } else if (openUrl !== '') {
           ctl.setPreview(openUrl);
         } else {

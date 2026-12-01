@@ -7,6 +7,8 @@ import { ulid } from 'ulid';
 
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
+const STALE_HEARTBEAT_MULTIPLIER = 3;
+
 export const DEFAULT_SERVER_DIR = join(resolveKimiHome(), 'server');
 export const DEFAULT_SERVER_INSTANCES_DIR = join(DEFAULT_SERVER_DIR, 'instances');
 
@@ -144,7 +146,10 @@ async function writeFileAtomic(filePath: string, content: string): Promise<void>
   }
 }
 
-async function sweepStale(instancesDir: string): Promise<void> {
+async function sweepStale(
+  instancesDir: string,
+  isStale: (info: ServerInstanceInfo) => boolean,
+): Promise<void> {
   let names: string[];
   try {
     names = await readdir(instancesDir);
@@ -156,7 +161,7 @@ async function sweepStale(instancesDir: string): Promise<void> {
     names.filter(isInstanceFile).map(async (name) => {
       const filePath = join(instancesDir, name);
       const info = await readInstanceFile(filePath);
-      if (info === undefined || pidAlive(info.pid)) return;
+      if (info === undefined || !isStale(info)) return;
       try {
         await unlink(filePath);
       } catch (error) {
@@ -166,7 +171,10 @@ async function sweepStale(instancesDir: string): Promise<void> {
   );
 }
 
-async function listLiveInternal(instancesDir: string): Promise<readonly ServerInstanceInfo[]> {
+async function listLiveInternal(
+  instancesDir: string,
+  isStale: (info: ServerInstanceInfo) => boolean,
+): Promise<readonly ServerInstanceInfo[]> {
   let names: string[];
   try {
     names = await readdir(instancesDir);
@@ -180,7 +188,7 @@ async function listLiveInternal(instancesDir: string): Promise<readonly ServerIn
       const filePath = join(instancesDir, name);
       const info = await readInstanceFile(filePath);
       if (info === undefined) return;
-      if (!pidAlive(info.pid)) {
+      if (isStale(info)) {
         try {
           await unlink(filePath);
         } catch (error) {
@@ -199,13 +207,16 @@ export function createInstanceRegistry(options: InstanceRegistryOptions = {}): I
   const instancesDir = options.instancesDir ?? DEFAULT_SERVER_INSTANCES_DIR;
   const now = options.now ?? Date.now;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
+  const staleAfterMs = heartbeatIntervalMs * STALE_HEARTBEAT_MULTIPLIER;
+  const isStale = (info: ServerInstanceInfo): boolean =>
+    !pidAlive(info.pid) || now() - info.heartbeatAt > staleAfterMs;
 
   return {
     async register(info) {
       const serverId = ulid();
       const filePath = join(instancesDir, `${serverId}.json`);
       await mkdir(instancesDir, { recursive: true });
-      await sweepStale(instancesDir);
+      await sweepStale(instancesDir, isStale);
 
       const state: { port: number; released: boolean } = { port: info.port, released: false };
 
@@ -266,7 +277,7 @@ export function createInstanceRegistry(options: InstanceRegistryOptions = {}): I
     },
 
     listLive() {
-      return listLiveInternal(instancesDir);
+      return listLiveInternal(instancesDir, isStale);
     },
   };
 }

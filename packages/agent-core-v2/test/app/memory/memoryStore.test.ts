@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -133,5 +133,38 @@ describe('MemoryStore', () => {
 
     expect(await fsp.readFile(join(storeDir, 'db.indexes.json'), 'utf8')).toBe(corruptSidecar);
     expect(await fsp.readdir(storeDir)).toContain('db.indexes.json');
+  });
+
+  it('skips an entry whose stat fails and still indexes the rest of the tree', async () => {
+    const dir = join(homeDir, 'memory', 'global');
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(join(dir, 'alpha.md'), '# alpha\nbody', 'utf-8');
+    const dangling = join(dir, 'dangling.md');
+    if (process.platform === 'win32') {
+      await fsp.symlink(join(dir, 'missing-target'), dangling, 'junction');
+    } else {
+      await fsp.symlink(join(dir, 'missing-target'), dangling);
+    }
+
+    const store = build();
+
+    await expect(store.list()).resolves.toEqual(['global/alpha.md']);
+    await expect(store.get('global/alpha.md')).resolves.toMatchObject({ title: 'alpha' });
+  });
+
+  it('retries the reconcile after a failed seed instead of staying unseeded forever', async () => {
+    const store = build();
+    const original = store.reconcile.bind(store);
+    let calls = 0;
+    const spy = spyOn(store, 'reconcile').mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('transient reconcile failure');
+      await original();
+    });
+
+    await expect(store.list()).rejects.toThrow('transient reconcile failure');
+    await expect(store.list()).resolves.toEqual([]);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
   });
 });

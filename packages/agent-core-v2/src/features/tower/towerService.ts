@@ -1,6 +1,7 @@
 import { isAbsolute, join, resolve } from 'node:path';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
@@ -513,12 +514,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private dispatchEnter(): void {
-    void this.dispatcher.dispatch(
-      new TowerModeEnter({
-        agentId: this.agentCtx.agentId,
-        sessionId: this.sessionCtx.sessionId,
-      }),
-    );
+    void this.dispatcher
+      .dispatch(
+        new TowerModeEnter({
+          agentId: this.agentCtx.agentId,
+          sessionId: this.sessionCtx.sessionId,
+        }),
+      )
+      .catch(onUnexpectedError);
   }
 
   async exit(reason: TowerExitReason = 'user'): Promise<void> {
@@ -526,7 +529,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.lastPublished = false;
     this.dropInboxWake();
     this.unregisterTowerTools();
-    void this.dispatcher.dispatch(new TowerModeExit({ agentId: this.agentCtx.agentId }));
+    void this.dispatcher
+      .dispatch(new TowerModeExit({ agentId: this.agentCtx.agentId }))
+      .catch(onUnexpectedError);
     this.telemetry.track2('tower_mode_exit', { reason });
     await this.releaseTowerOwnership();
   }
@@ -939,9 +944,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (this.agentCtx.agentId !== 'main') return;
     this.registerTowerTools();
     this.lastPublished = true;
-    void this.dispatcher.dispatch(
-      new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: true }),
-    );
+    void this.dispatcher
+      .dispatch(new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: true }))
+      .catch(onUnexpectedError);
   }
 
   private readonly towerToolRegistrations = new Map<string, ToolRegistration>();
@@ -976,9 +981,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (!effective) this.dropInboxWake();
     if (this.lastPublished === effective) return;
     this.lastPublished = effective;
-    void this.dispatcher.dispatch(
-      new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: effective }),
-    );
+    void this.dispatcher
+      .dispatch(new AgentStatusUpdated({ agentId: this.agentCtx.agentId, towerMode: effective }))
+      .catch(onUnexpectedError);
   }
 }
 

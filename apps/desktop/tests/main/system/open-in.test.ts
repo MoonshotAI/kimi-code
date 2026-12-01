@@ -4,8 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { listAvailableOpenInApps, openInApp, OPEN_IN_APP_IDS } from '../../../src/main/system/open-in';
-import type { RegQuery } from '../../../src/main/system/win-registry';
+import type * as WinRegistry from '../../../src/main/system/win-registry';
 import { SYMLINKS } from '../../support/symlink';
+
+// The catalog falls back to the real `reg query` child process whenever a
+// caller does not inject `queryReg`, which is far slower than a unit test may
+// spend and makes the result depend on the machine. Every case below either
+// injects its own registry double or expects no registry hit at all.
+vi.mock('../../../src/main/system/win-registry', async (importOriginal) => ({
+  ...(await importOriginal<typeof WinRegistry>()),
+  queryRegValue: () => Promise.resolve(null),
+}));
 
 const HOME = '/Users/test';
 
@@ -356,7 +365,7 @@ describe('listAvailableOpenInApps (win32)', () => {
       }),
     ].map((app) => app.id);
 
-    expect([...OPEN_IN_APP_IDS].sort()).toEqual([...new Set([...macIds, ...windowsIds])].sort());
+    expect([...OPEN_IN_APP_IDS].toSorted()).toEqual([...new Set([...macIds, ...windowsIds])].toSorted());
   });
 
   it('always includes File Explorer and a PowerShell-backed Terminal on Windows', async () => {
@@ -738,7 +747,7 @@ describe('openInApp (win32)', () => {
     expect(runDetached).toHaveBeenCalledWith(WT_ALIAS, ['-d', '/work/dir'], { consoleWindow: false });
   });
 
-  it('falls back to Windows PowerShell via `cmd /c start` when the Windows Terminal alias is unavailable', async () => {
+  it('falls back to Windows PowerShell launched directly with the directory as cwd', async () => {
     const runDetached = vi.fn().mockResolvedValue({ error: null });
     const targetPath = 'C:\\work\\%USERNAME%\\repo; & whoami';
     const result = await openInApp('windows-terminal', targetPath, {
@@ -749,17 +758,31 @@ describe('openInApp (win32)', () => {
     });
     expect(result).toEqual({ ok: true });
     expect(runDetached).toHaveBeenCalledWith(
-      'cmd.exe',
-      [
-        '/c',
-        'start',
-        '"PowerShell"',
-        '/D',
-        '"%KIMI_CODE_OPEN_IN_DIR%"',
-        join('D:\\Win', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ],
-      { consoleWindow: true, env: { KIMI_CODE_OPEN_IN_DIR: targetPath } },
+      join('D:\\Win', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [],
+      { consoleWindow: true, cwd: targetPath },
     );
+  });
+
+  it('never routes the terminal launch through a command shell', async () => {
+    const runDetached = vi.fn().mockResolvedValue({ error: null });
+    const targetPath = 'C:\\work\\evil" & calc.exe & "x';
+    await openInApp('windows-terminal', targetPath, {
+      platform: 'win32',
+      env: { ...WIN_ENV, SystemRoot: 'D:\\Win' },
+      exists: () => false,
+      runDetached,
+    });
+    const [command, args, options] = runDetached.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { consoleWindow?: boolean; cwd?: string; env?: NodeJS.ProcessEnv },
+    ];
+    expect(command).not.toBe('cmd.exe');
+    expect(command.endsWith('powershell.exe')).toBe(true);
+    expect(args).toEqual([]);
+    expect(options.cwd).toBe(targetPath);
+    expect(options.env).toBeUndefined();
   });
 
   it('launches Git Bash at the workspace directory', async () => {
@@ -874,8 +897,8 @@ const VSCODE_USER_UNINSTALL_KEY =
   'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{F8A2A208-72B3-4D61-95FC-8A65D340689B}_is1';
 const GIT_INSTALL_KEY = 'HKLM\\SOFTWARE\\GitForWindows';
 
-function fakeQueryReg(entries: Record<string, string>): RegQuery {
-  return async (key, valueName) => entries[`${key}::${valueName ?? ''}`] ?? null;
+function fakeQueryReg(entries: Record<string, string>): WinRegistry.RegQuery {
+  return (key, valueName) => Promise.resolve(entries[`${key}::${valueName ?? ''}`] ?? null);
 }
 
 describe('win32 custom install dir fallback', () => {

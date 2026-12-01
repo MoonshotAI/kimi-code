@@ -55,4 +55,17 @@ describe('LLM headers timeout', () => {
       HTTP_PROXY: 'not-a-url',
     })).toBeUndefined();
   });
+
+  it('as an API consumer, I want the replaced dispatcher closed when the cache key changes', () => {
+    const first = getLlmHeadersTimeoutDispatcher(11_000, { no_proxy: 'first.example' }) as unknown as {
+      closed: boolean;
+    };
+    expect(first).toBeDefined();
+    expect(first.closed).toBe(false);
+
+    const second = getLlmHeadersTimeoutDispatcher(11_000, { no_proxy: 'second.example' });
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+    expect(first.closed).toBe(true);
+  });
 });

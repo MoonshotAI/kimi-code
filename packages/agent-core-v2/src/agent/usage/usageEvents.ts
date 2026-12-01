@@ -19,6 +19,7 @@ export interface AgentStatusUpdatedPayload {
   towerExitReason?: TowerExitReason;
   planMode?: boolean;
   specMode?: boolean;
+  superagentMode?: boolean;
   model?: string;
   thinkingEffort?: string;
   maxContextTokens?: number;

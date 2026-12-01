@@ -1,3 +1,5 @@
+import { log } from '#/utils/log';
+
 import { isPromiseLike } from './result';
 
 export type HookFunction = (...args: never[]) => unknown;
@@ -86,6 +88,7 @@ export interface HookChainControl {
   invokeSync(item: HookItem, args: readonly unknown[]): unknown;
   notify(item: HookItem, args: readonly unknown[]): void;
   suspend(item: HookItem): void;
+  fail(item: HookItem, error: unknown): void;
 }
 
 export type HookChains<H extends { [P in keyof H]: HookFunction }> = {
@@ -121,7 +124,14 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
     for (const listener of listeners) {
       try {
         listener(event);
-      } catch {
+      } catch (error) {
+        log.warn(
+          {
+            hookEvent: event.type,
+            reason: error instanceof Error ? error.message : String(error),
+          },
+          'hook registry listener failed',
+        );
         continue;
       }
     }
@@ -191,6 +201,9 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
     },
     suspend(item) {
       setPaused(item.id, item.point, true, 'failed');
+    },
+    fail(item, error) {
+      failNonBlocking(item, error);
     },
   };
 

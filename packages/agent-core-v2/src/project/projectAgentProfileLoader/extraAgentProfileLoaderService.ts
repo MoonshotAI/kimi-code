@@ -21,6 +21,8 @@ import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { IExtraAgentProfileLoader } from './extraAgentProfileLoader';
 import { profilesFromDiscovery } from './internal/agentProfileFromFile';
 
+const EXTRA_AGENT_DIRS_LISTING_HINT_THRESHOLD = 40;
+
 export class ExtraAgentProfileLoaderService
   extends AgentProfileLoaderBase
   implements IExtraAgentProfileLoader
@@ -67,7 +69,7 @@ export class ExtraAgentProfileLoaderService
   protected async load(): Promise<AgentProfileContribution> {
     await this.configService.ready;
     const dirs = this.configService.get<ExtraAgentDirsConfig>(EXTRA_AGENT_DIRS_SECTION) ?? [];
-    return profilesFromDiscovery(
+    const contribution = profilesFromDiscovery(
       await discoverAgentFiles(
         this.fs,
         await configuredAgentRoots(
@@ -84,5 +86,11 @@ export class ExtraAgentProfileLoaderService
       ),
       (context) => this.user.getDefaultProfile().renderSystemPrompt(context),
     );
+    if (contribution.profiles.length > EXTRA_AGENT_DIRS_LISTING_HINT_THRESHOLD) {
+      this.log.warn(
+        `extra agent dirs contributed ${String(contribution.profiles.length)} agent profiles; the Agent tool description lists only a bounded number of discovered types, so name the type explicitly or route through a skill`,
+      );
+    }
+    return contribution;
   }
 }

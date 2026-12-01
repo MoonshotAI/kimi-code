@@ -65,7 +65,7 @@ function stepBy(direction: 1 | -1): void {
   if (props.disabled) return;
   const base = effective.value ?? (direction > 0 ? props.min : props.max);
   const next = Number.isFinite(base) ? clamp(base + direction * props.step) : 0;
-  set(Number.isFinite(next) ? next : 0);
+  set(clamp(Number.isFinite(next) ? next : 0));
 }
 
 function commit(): void {

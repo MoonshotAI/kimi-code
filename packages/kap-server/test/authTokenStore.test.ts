@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -134,11 +134,15 @@ describe('tokenStore', () => {
     const rotated = 'r'.repeat(original.length);
     await writePrivateFile(store.tokenPath, rotated);
 
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
-
-    expect(store.getToken()).toBe(rotated);
-    expect(store.isValid(rotated)).toBe(true);
-    expect(store.isValid(original)).toBe(false);
+    const statAt = Date.now();
+    setSystemTime(statAt + 1_100);
+    try {
+      expect(store.getToken()).toBe(rotated);
+      expect(store.isValid(rotated)).toBe(true);
+      expect(store.isValid(original)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
     await store.dispose();
   });
 });

@@ -4,7 +4,7 @@ import {
   type BashSyntaxNode,
   normalizeBashCommandName,
 } from '#/app/bashParser/bashParser';
-import { findGitWorkTree } from '#/app/git/workTree';
+import { findGitWorkTree, type GitWorkTree } from '#/app/git/workTree';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
@@ -28,7 +28,9 @@ import {
   GIT_SUBCOMMAND_SPECS,
   GREP_FLAG_SPEC,
   NO_ARG_READ_ONLY_COMMANDS,
+  OUTPUT_OPERAND_COMMANDS,
   RG_FLAG_SPEC,
+  SHORT_OPTION_SPECS,
   ZERO_FILE_COMMAND_SPECS,
   hasUnsafeControlOrBidi,
   hasUnsafeGitFormat,
@@ -207,6 +209,13 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
         return reject();
       }
       const marker = await findGitWorkTree(fs, resolvedCwd);
+      if (
+        readOnly.usesGit &&
+        marker !== null &&
+        await gitRepositoryDeclaresPrograms(fs, marker, view.path)
+      ) {
+        return reject();
+      }
       const targets = [cwd, ...paths as string[]];
       const resolvedPaths: ([string, string] | undefined)[] = [];
       for (let index = 0; index < targets.length; index += 8) {
@@ -222,7 +231,7 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
             return undefined;
           }
         })));
-        if (context.signal.aborted) return undefined;
+        if (context.signal.aborted) return reject();
       }
       if (resolvedPaths.some((entry) => entry === undefined)) return reject();
       const checks = resolvedPaths as [string, string][];
@@ -274,6 +283,80 @@ async function hasBareGitIndicators(
     fs.stat(pathApi.join(dir, 'refs')).then((stat) => stat.isDirectory, () => false),
   ]);
   return head && (objects || refs);
+}
+
+const MAX_GIT_CONFIG_BYTES = 1024 * 1024;
+const GIT_CONFIG_FILE_NAMES: readonly string[] = ['config', 'config.worktree'];
+const UNSAFE_GIT_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
+  'alias',
+  'include',
+  'includeif',
+  'pager',
+]);
+const UNSAFE_GIT_CONFIG_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  core: new Set(['fsmonitor', 'pager']),
+  diff: new Set(['external', 'command', 'textconv']),
+};
+const GIT_CONFIG_SECTION_RE = /^\[\s*([A-Za-z0-9.-]+)/;
+const GIT_CONFIG_KEY_RE = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=|$)/;
+
+type GitConfigRead =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'text'; readonly text: string };
+
+function gitConfigDeclaresPrograms(text: string): boolean {
+  let section = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\uFEFF/, '').trim();
+    if (line.length === 0 || line.startsWith('#') || line.startsWith(';')) continue;
+    const header = GIT_CONFIG_SECTION_RE.exec(line);
+    if (header !== null) {
+      section = header[1]!.toLowerCase();
+      continue;
+    }
+    const entry = GIT_CONFIG_KEY_RE.exec(line);
+    if (entry === null) continue;
+    const key = entry[1]!.toLowerCase();
+    if (UNSAFE_GIT_CONFIG_SECTIONS.has(section)) return true;
+    if (UNSAFE_GIT_CONFIG_KEYS[section]?.has(key) === true) return true;
+  }
+  return false;
+}
+
+async function readGitConfigFile(fs: IHostFileSystem, path: string): Promise<GitConfigRead> {
+  try {
+    const stat = await fs.lstat(path);
+    if (!stat.isFile || stat.isSymbolicLink === true || stat.size > MAX_GIT_CONFIG_BYTES) {
+      return { kind: 'unreadable' };
+    }
+    return { kind: 'text', text: await fs.readText(path) };
+  } catch (error) {
+    return isHostFsNotFound(error) ? { kind: 'missing' } : { kind: 'unreadable' };
+  }
+}
+
+async function gitRepositoryDeclaresPrograms(
+  fs: IHostFileSystem,
+  marker: GitWorkTree,
+  pathApi: { join(...parts: readonly string[]): string },
+): Promise<boolean> {
+  const dirs = [marker.controlDirPath];
+  const commondir = await readGitConfigFile(fs, pathApi.join(marker.controlDirPath, 'commondir'));
+  if (commondir.kind === 'unreadable') return true;
+  if (commondir.kind === 'text') {
+    const relative = commondir.text.replace(/^\uFEFF/, '').trim();
+    if (relative.length === 0) return true;
+    dirs.push(pathApi.join(marker.controlDirPath, relative));
+  }
+  for (const dir of dirs) {
+    for (const name of GIT_CONFIG_FILE_NAMES) {
+      const read = await readGitConfigFile(fs, pathApi.join(dir, name));
+      if (read.kind === 'unreadable') return true;
+      if (read.kind === 'text' && gitConfigDeclaresPrograms(read.text)) return true;
+    }
+  }
+  return false;
 }
 
 interface CollectedCommand {
@@ -527,12 +610,26 @@ function analyzeCd(args: readonly BashSyntaxNode[]): string | undefined {
   return literal;
 }
 
+function hasOutputShortOption(name: string, args: readonly string[]): boolean {
+  const spec = SHORT_OPTION_SPECS[name];
+  if (spec === undefined) return false;
+  for (const arg of args) {
+    if (arg === '--') return false;
+    if (arg.length < 2 || !arg.startsWith('-') || arg.startsWith('--')) continue;
+    for (let index = 1; index < arg.length; index++) {
+      if (spec[`-${arg[index]}`] === 'output') return true;
+    }
+  }
+  return false;
+}
+
 function analyzeUnwrappedInvocation(
   name: string,
   args: readonly string[],
   basePaths: readonly string[],
   depth: number,
 ): AnalyzedCommandResult | undefined {
+  if (OUTPUT_OPERAND_COMMANDS.has(name) || hasOutputShortOption(name, args)) return undefined;
   if (depth < 2 && name === 'command') {
     if (args.length === 2 && (args[0] === '-v' || args[0] === '-V') && isPlainCommandToken(args[1]!)) {
       return analyzedCommand([...basePaths], false, false, false, name);
@@ -912,7 +1009,7 @@ function isDangerousLongOption(arg: string): boolean {
   if (!arg.startsWith('--') || arg.length <= 2) return false;
   const eqIndex = arg.indexOf('=');
   const name = eqIndex >= 0 ? arg.slice(0, eqIndex) : arg;
-  return name.length >= 4 && DANGEROUS_LONG_OPTIONS.some((option) => option.startsWith(name));
+  return name.length >= 3 && DANGEROUS_LONG_OPTIONS.some((option) => option.startsWith(name));
 }
 
 function analyzeBasicFileCommand(
@@ -934,6 +1031,8 @@ function analyzeBasicFileCommand(
     return undefined;
   }
   if (operands.some(isDangerousLongOption)) return undefined;
+  const spec = SHORT_OPTION_SPECS[name];
+  if (spec === undefined) return undefined;
   const paths = [...basePaths];
   for (let index = 0; index < operands.length; index++) {
     const text = operands[index]!;
@@ -944,11 +1043,21 @@ function analyzeBasicFileCommand(
     if (text === '--version' || text === '--help') continue;
     if (/^--[a-zA-Z][a-zA-Z0-9-]*=/.test(text)) continue;
     if (/^--[a-zA-Z][a-zA-Z0-9-]*$/.test(text)) continue;
-    if (/^-[a-zA-Z]+$/.test(text)) {
-      if ((name === 'head' || name === 'tail') && (text === '-n' || text === '-c')) index++;
+    if (text === '-' || !text.startsWith('-')) {
+      paths.push(text);
       continue;
     }
-    paths.push(text);
+    for (let charIndex = 1; charIndex < text.length; charIndex++) {
+      const kind = spec[`-${text[charIndex]}`];
+      if (kind === undefined || kind === 'output') return undefined;
+      if (kind === 'none') continue;
+      const attached = text.slice(charIndex + 1);
+      if (attached.length === 0) {
+        if (operands[index + 1] === undefined) return undefined;
+        index++;
+      }
+      break;
+    }
   }
   return paths;
 }

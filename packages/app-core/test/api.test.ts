@@ -320,6 +320,45 @@ describe('DaemonHttpClient.getBlob maxBytes', () => {
     const blob = await client.getBlob('/fs:content', { path: '/small.txt' }, { maxBytes: 10 });
     expect(blob.size).toBe(3);
   });
+
+  it('rejects a chunked body that grows past the cap and cancels the stream', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(8));
+        controller.enqueue(new Uint8Array(8));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    ));
+    const client = makeClient({});
+
+    await expect(
+      client.getBlob('/fs:content', { path: '/big.log' }, { maxBytes: 10 }),
+    ).rejects.toMatchObject({ name: 'FileTooLargeError', limit: 10 });
+    expect(cancelled).toBe(true);
+  });
+
+  it('returns a chunked body that stays within the cap', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(4));
+        controller.enqueue(new Uint8Array(4));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    ));
+    const client = makeClient({});
+
+    const blob = await client.getBlob('/fs:content', { path: '/small.log' }, { maxBytes: 10 });
+    expect(blob.size).toBe(8);
+  });
 });
 
 describe('DaemonHttpClient.getBlob error envelopes', () => {

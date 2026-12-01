@@ -52,6 +52,7 @@ const KNOWN_TOP_LEVEL_FIELDS = [
   'skillInstructions',
   'systemPrompt',
   'systemPromptPath',
+  'persistentFiles',
 ] as const;
 
 export interface ParsedManifestResult {
@@ -168,6 +169,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     interface: readInterface(raw['interface']),
     skillInstructions,
     systemPrompt,
+    persistentFiles: readPersistentFiles(raw['persistentFiles'], diagnostics),
   };
 
   return {
@@ -326,6 +328,22 @@ async function resolvePluginPathField(input: {
     return undefined;
   }
   return real;
+}
+
+function readPersistentFiles(
+  raw: unknown,
+  diagnostics: PluginDiagnostic[],
+): readonly string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw === 'string') return [raw];
+  if (!Array.isArray(raw) || !raw.every((entry) => typeof entry === 'string')) {
+    diagnostics.push({
+      severity: 'warn',
+      message: '"persistentFiles" must be a string or string[]',
+    });
+    return undefined;
+  }
+  return [...raw];
 }
 
 function readSessionStart(

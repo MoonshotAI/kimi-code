@@ -2,12 +2,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { CappedDebugLog } from "./debug-log.ts";
 import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
 import { SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
 import { asciiVisibleWidth, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
 
 const KITTY_SEQUENCE_PREFIX = "\x1b_G";
 const MAX_RENDER_WRITE_CHARS = 1024 * 1024;
+const DEBUG_RENDER_DIRECTORY = "/tmp/tui";
+const DEBUG_RENDER_PATH = path.join(DEBUG_RENDER_DIRECTORY, "render.log");
+let debugRenderDirectoryReady = false;
 
 /**
  * Streams terminal output in 1 MiB chunks so a full render never forms one string large enough to exceed V8's limit.
@@ -145,6 +149,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 	private hardwareCursorRow = 0;
 	private maxLinesRendered = 0;
 	private previousViewportTop = 0;
+	private redrawLog?: CappedDebugLog;
 
 	captureRenderState(): TuiMainScreenRenderState {
 		return {
@@ -380,10 +385,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		const redrawLogDirectory = process.env["PI_TUI_DEBUG_REDRAW"] === "1" ? this.logDirectory : undefined;
 		const logRedraw = (reason: string): void => {
 			if (redrawLogDirectory === undefined) return;
-			const logPath = path.join(redrawLogDirectory, "pi-tui-debug.log");
+			this.redrawLog ??= new CappedDebugLog(path.join(redrawLogDirectory, "pi-tui-debug.log"));
 			const msg = `[${new Date().toISOString()}] fullRender: ${reason} (prev=${this.previousLines.length}, new=${newLines.length}, height=${height})\n`;
-			fs.mkdirSync(path.dirname(logPath), { recursive: true });
-			fs.appendFileSync(logPath, msg);
+			this.redrawLog.append(msg);
 		};
 
 		// First render - just output everything without clearing (assumes clean screen)
@@ -607,9 +611,6 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		output.append("\x1b[?2026l"); // End synchronized output
 
 		if (process.env["PI_TUI_DEBUG"] === "1") {
-			const debugDir = "/tmp/tui";
-			fs.mkdirSync(debugDir, { recursive: true });
-			const debugPath = path.join(debugDir, `render-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
 			const debugData = [
 				`firstChanged: ${firstChanged}`,
 				`viewportTop: ${viewportTop}`,
@@ -632,7 +633,12 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				"=== buffer ===",
 				`[${output.length} chars written in bounded chunks]`,
 			].join("\n");
-			fs.writeFileSync(debugPath, debugData);
+			// One file, overwritten per frame: a session must not accumulate one dump per render.
+			if (!debugRenderDirectoryReady) {
+				fs.mkdirSync(DEBUG_RENDER_DIRECTORY, { recursive: true });
+				debugRenderDirectoryReady = true;
+			}
+			fs.writeFileSync(DEBUG_RENDER_PATH, debugData);
 		}
 
 		output.flush();

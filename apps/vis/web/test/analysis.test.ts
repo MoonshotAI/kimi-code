@@ -459,4 +459,45 @@ describe('analyzeWire', () => {
     expect(analysis.turns[0]?.steps[0]?.isError).toBe(true);
     expect(analysis.turns[0]?.outcome).toBe('failed');
   });
+
+  // `tool.result.result` is asserted by the type only; the server tolerates a
+  // null / non-object payload, so `analyzeWire` must too instead of throwing
+  // on `ev.result.isError` (which blanked the whole timeline view).
+  it.each([
+    ['null result', null],
+    ['missing result', undefined],
+    ['string result', 'broken'],
+    ['numeric result', 42],
+  ])('does not throw on a tool.result with a %s', (_label, result) => {
+    line = 0;
+    const entries = [
+      e(
+        { type: 'turn.prompt', input: [{ type: 'text', text: 'start' }], origin: { kind: 'user' } },
+        1000,
+      ),
+      loop({ type: 'step.begin', uuid: 's1', turnId: 'T', step: 0 }, 1100),
+      loop(
+        {
+          type: 'tool.call',
+          uuid: 'tc1',
+          turnId: 'T',
+          step: 0,
+          stepUuid: 's1',
+          toolCallId: 'c1',
+          name: 'Read',
+        },
+        1200,
+      ),
+      loop({ type: 'tool.result', parentUuid: 'tc1', toolCallId: 'c1', result }, 1500),
+    ] as unknown as WireEntry[];
+
+    let analysis: ReturnType<typeof analyzeWire> | undefined;
+    expect(() => {
+      analysis = analyzeWire(entries);
+    }).not.toThrow();
+    const node = analysis!.turns[0]!.steps[0]!.toolCalls[0]!;
+    expect(node.isError).toBe(false);
+    expect(node.truncated).toBe(false);
+    expect(node.outputBytes).toBe(0);
+  });
 });

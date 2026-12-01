@@ -83,6 +83,8 @@ import { registerTestAgentWireServices } from '../../wire/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 
+import { systemHostTimers } from '../../helpers/hostTimers';
+
 type ToolExecutorEvent = {
   readonly type: 'tool.result';
   readonly toolCallId: string;
@@ -377,6 +379,7 @@ describe('AgentToolExecutorService', () => {
       stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      systemHostTimers,
     );
     registry.register(tool);
     const resolveExecution = spyOn(tool, 'resolveExecution');
@@ -597,6 +600,30 @@ describe('AgentToolExecutorService', () => {
       ]),
     );
     expect(first.calls).toHaveLength(1);
+    expect(second.calls).toEqual([]);
+  });
+
+  it('skips later tool calls when a slowly prepared execution requests stopBatchAfterThis', async () => {
+    const slow = new SlowPrepareTool('slow-stop', 40);
+    const second = new TestTool('second');
+    registry.register(slow);
+    registry.register(second);
+
+    const results = await execute([
+      toolCall('call_slow_stop', 'slow-stop', {}),
+      toolCall('call_second', 'second', {}),
+    ]);
+
+    expect(results).toHaveLength(2);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ output: 'slow result', stopBatchAfterThis: true }),
+        expect.objectContaining({
+          output: 'Tool skipped because a previous tool call stopped the turn.',
+          isError: true,
+        }),
+      ]),
+    );
     expect(second.calls).toEqual([]);
   });
 
@@ -2179,6 +2206,31 @@ class TestTool implements ExecutableTool<Record<string, unknown>> {
             output: typeof args['text'] === 'string' ? args['text'] : `${this.name} result`,
           }
         );
+      },
+    };
+  }
+}
+
+class SlowPrepareTool implements ExecutableTool<Record<string, unknown>> {
+  readonly description = 'Slow prepare tool.';
+  readonly parameters = { type: 'object', additionalProperties: true };
+  readonly calls: ExecutableToolContext[] = [];
+
+  constructor(
+    readonly name: string,
+    private readonly prepareTurns: number,
+  ) {}
+
+  async resolveExecution(): Promise<ToolExecution> {
+    for (let turn = 0; turn < this.prepareTurns; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    return {
+      approvalRule: this.name,
+      stopBatchAfterThis: true,
+      execute: async (ctx) => {
+        this.calls.push(ctx);
+        return { output: 'slow result' };
       },
     };
   }

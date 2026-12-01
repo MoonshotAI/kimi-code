@@ -23,6 +23,52 @@ export function filterSessionEvents(
   return documents.filter((document) => predicates.every((predicate) => predicate(document)));
 }
 
+export function sessionQueryTerms(query: string): readonly string[] {
+  const terms = [...new Set(tokenize(query))];
+  if (terms.length === 0) {
+    throw new Error2(
+      SessionQueryErrors.codes.SESSION_QUERY_INVALID_FILTER,
+      'session search query must contain searchable text',
+    );
+  }
+  return terms;
+}
+
+function matchesQuery(text: string, queryTerms: ReadonlySet<string>): boolean {
+  for (const term of tokenize(text)) {
+    if (queryTerms.has(term)) return true;
+  }
+  return false;
+}
+
+function toHit(
+  document: SessionEventSearchDocument,
+  queryTerms: readonly string[],
+): SessionEventSearchHit {
+  return {
+    sessionId: document.sessionId,
+    seq: document.seq,
+    type: document.type,
+    time: document.time,
+    snippet: buildSnippet(document.text, queryTerms),
+  };
+}
+
+export function bestEventMatch(
+  documents: readonly SessionEventSearchDocument[],
+  queryTerms: readonly string[],
+): SessionEventSearchHit | undefined {
+  const termSet = new Set(queryTerms);
+  let best: SessionEventSearchHit | undefined;
+  for (const document of documents) {
+    if (document.text.length === 0) continue;
+    if (!matchesQuery(document.text, termSet)) continue;
+    const hit = toHit(document, queryTerms);
+    if (best === undefined || hit.time > best.time) best = hit;
+  }
+  return best;
+}
+
 export function searchEventDocuments(
   documents: readonly SessionEventSearchDocument[],
   query: string,
@@ -30,32 +76,15 @@ export function searchEventDocuments(
   cursor?: SessionSearchCursor,
 ): { items: SessionEventSearchHit[]; nextCursor?: SessionSearchCursor } {
   const pageSize = Math.min(Math.max(1, Math.trunc(limit)), MAX_PAGE_LIMIT);
-  const queryTerms = [...new Set(tokenize(query))];
-  if (queryTerms.length === 0) {
-    throw new Error2(
-      SessionQueryErrors.codes.SESSION_QUERY_INVALID_FILTER,
-      'session search query must contain searchable text',
-    );
-  }
+  const queryTerms = sessionQueryTerms(query);
+  const termSet = new Set(queryTerms);
 
   const ranked: SessionEventSearchHit[] = [];
   for (const document of documents) {
     const text = document.text;
     if (text.length === 0) continue;
-    const terms = tokenize(text);
-    const score = queryTerms.reduce(
-      (sum, term) => sum + terms.filter((candidate) => candidate === term).length,
-      0,
-    );
-    if (score === 0) continue;
-    const snippet = buildSnippet(text, queryTerms);
-    ranked.push({
-      sessionId: document.sessionId,
-      seq: document.seq,
-      type: document.type,
-      time: document.time,
-      snippet,
-    });
+    if (!matchesQuery(text, termSet)) continue;
+    ranked.push(toHit(document, queryTerms));
   }
   ranked.sort((a, b) => b.time - a.time);
 

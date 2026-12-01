@@ -58,6 +58,11 @@ export class EventHub<
 > implements KlientEvents<TPayloadMap> {
   private readonly listeners = new Map<string, Set<AnyListener>>();
   private readonly subs = new Map<string, SharedSub>();
+  /** Registrations grouped by their underlying source key, built once. */
+  private readonly registrationsByKey = new Map<
+    string,
+    ReadonlyArray<{ readonly event: string; readonly reg: EventRegistration }>
+  >();
   private readonly errorListeners = new Set<(error: Error) => void>();
   private closed = false;
   private idleNotified = false;
@@ -76,6 +81,17 @@ export class EventHub<
   ) {
     this.onIdle = onIdle;
     this.onRevive = onRevive;
+    const byKey = new Map<string, Array<{ event: string; reg: EventRegistration }>>();
+    for (const [event, reg] of Object.entries(registrations)) {
+      const key = keyOf(reg);
+      const bucket = byKey.get(key);
+      if (bucket === undefined) {
+        byKey.set(key, [{ event, reg }]);
+      } else {
+        bucket.push({ event, reg });
+      }
+    }
+    this.registrationsByKey = byKey;
   }
 
   on<E extends keyof TPayloadMap & string>(
@@ -220,8 +236,10 @@ export class EventHub<
 
   /** Fan one raw payload out to the registrations attached to this source. */
   private deliver(key: string, raw: unknown): void {
-    for (const [event, reg] of Object.entries(this.registrations)) {
-      if (keyOf(reg) !== key || !this.listeners.has(event)) continue;
+    const entries = this.registrationsByKey.get(key);
+    if (entries === undefined) return;
+    for (const { event, reg } of entries) {
+      if (!this.listeners.has(event)) continue;
       if (reg.kind === 'bus') {
         // Global bus events are `{ type, payload }` facts; only registered
         // types are forwarded, with the payload unwrapped.

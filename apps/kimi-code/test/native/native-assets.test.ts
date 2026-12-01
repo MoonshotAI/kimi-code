@@ -253,6 +253,51 @@ describe('native assets', () => {
     }
   });
 
+  it('only verifies the requested runtime file instead of the whole asset tree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-targeted-'));
+    try {
+      const { manifest, source } = fakeManifest(
+        {
+          'node_modules/fake-native/package.json': '{"main":"index.js"}',
+          'node_modules/fake-native/index.js': "module.exports = { value: 'ok' };\n",
+        },
+        'export const worker = true;\n',
+      );
+      const reads: string[] = [];
+      const counting: NativeAssetSource = {
+        getAssetKeys: () => source.getAssetKeys(),
+        getRawAsset: (assetKey) => {
+          reads.push(assetKey);
+          return source.getRawAsset(assetKey);
+        },
+      };
+
+      const workerPath = getMinidbTextBuildWorkerFile({
+        cacheBase: dir,
+        manifest,
+        source: counting,
+        version: 'test',
+      });
+      expect(workerPath).not.toBeNull();
+      expect(reads).toEqual(['native/test-target/runtime/minidb-text-build-worker']);
+
+      reads.length = 0;
+      const packageRoot = getNativePackageRoot('fake-native', {
+        cacheBase: dir,
+        manifest,
+        source: counting,
+        version: 'test',
+      });
+      expect(packageRoot).not.toBeNull();
+      expect(reads).toEqual([
+        'native/test-target/node_modules/fake-native/package.json',
+        'native/test-target/node_modules/fake-native/index.js',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects unsupported or structurally incomplete native manifest versions', () => {
     const valid = fakeManifest({}, 'worker').manifest;
     const cases: Array<{ manifest: unknown; error: RegExp }> = [

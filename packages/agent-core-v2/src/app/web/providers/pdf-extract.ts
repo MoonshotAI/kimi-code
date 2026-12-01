@@ -2,6 +2,7 @@ import { inflateRawSync, inflateSync } from 'node:zlib';
 
 const STREAM_MARKER = 'stream';
 const ENDSTREAM_MARKER = 'endstream';
+const MAX_DECOMPRESSED_STREAM_BYTES = 32 * 1024 * 1024;
 
 function isPdfBytes(bytes: Uint8Array): boolean {
   return (
@@ -139,6 +140,7 @@ function extractOperatorsFromBlock(block: string): string {
   let i = 0;
   let pendingStrings: string[] = [];
   let inArray = false;
+  const lastCloseAngle = block.lastIndexOf('>');
 
   while (i < block.length) {
     const ch = block[i];
@@ -148,7 +150,7 @@ function extractOperatorsFromBlock(block: string): string {
       i = parsed.nextIndex;
       continue;
     }
-    if (ch === '<' && block[i + 1] !== '<') {
+    if (ch === '<' && block[i + 1] !== '<' && i + 1 <= lastCloseAngle) {
       const close = block.indexOf('>', i + 1);
       if (close !== -1) {
         pendingStrings.push(decodePdfHexString(block.slice(i + 1, close)));
@@ -206,10 +208,10 @@ function tryDecompressStream(rawBytes: Uint8Array, dictHint: string): Uint8Array
     (rawBytes[1] === 0x01 || rawBytes[1] === 0x5e || rawBytes[1] === 0x9c || rawBytes[1] === 0xda);
   if (!mentionsFlate && !looksZlib) return rawBytes;
   try {
-    return inflateSync(rawBytes);
+    return inflateSync(rawBytes, { maxOutputLength: MAX_DECOMPRESSED_STREAM_BYTES });
   } catch {
     try {
-      return inflateRawSync(rawBytes);
+      return inflateRawSync(rawBytes, { maxOutputLength: MAX_DECOMPRESSED_STREAM_BYTES });
     } catch {
       return rawBytes;
     }

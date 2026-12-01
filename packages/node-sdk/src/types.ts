@@ -495,6 +495,11 @@ export interface ListSessionsOptions {
    * filtered set.
    */
   readonly limit?: number;
+  /**
+   * Include SuperAgent router and worker sessions. They are hidden by
+   * default, matching the server session list.
+   */
+  readonly includeSuperAgent?: boolean;
   /** Keyset cursor: return the page strictly older than this session id. */
   readonly before?: string;
 }
@@ -599,6 +604,7 @@ export interface SessionStatus {
     readonly waivers: readonly string[];
   };
   readonly towerMode?: boolean;
+  readonly superagentMode?: boolean;
   readonly contextTokens: number;
   readonly maxContextTokens: number;
   readonly contextUsage: number;

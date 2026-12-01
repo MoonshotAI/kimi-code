@@ -38,14 +38,6 @@ export async function writeFileAtomicDurable(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
     await rename(tmpPath, filePath);
     renamed = true;
     await syncDir(dirname(filePath));
@@ -92,14 +84,6 @@ export async function atomicWrite(
     } finally {
       await fh.close();
     }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
-    }
     signal?.throwIfAborted();
     await rename(tmpPath, filePath);
     renamed = true;
@@ -144,14 +128,6 @@ export async function atomicWriteStream(
       await fh.sync();
     } finally {
       await fh.close();
-    }
-    if (process.platform === 'win32') {
-      try {
-        await unlink(filePath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT') throw error;
-      }
     }
     signal?.throwIfAborted();
     await rename(tmpPath, filePath);

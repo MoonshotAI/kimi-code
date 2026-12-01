@@ -176,6 +176,49 @@ describe('engineFetch http3 adaptation', () => {
   });
 });
 
+describe('engineFetch body deadline', () => {
+  beforeEach(() => {
+    resetH3States();
+    setEnv('KIMI_CODE_SEARCH_H3', '0');
+    undiciFetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    restoreGlobals();
+    restoreEnvs();
+  });
+
+  it('keeps the request deadline armed until the body has been read', async () => {
+    let requestSignal: AbortSignal | undefined;
+    undiciFetchMock.mockImplementation(
+      (async (_input: unknown, init?: { signal?: AbortSignal }) => {
+        requestSignal = init?.signal;
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers(),
+          body: null,
+          text: () =>
+            new Promise<string>((_resolve, reject) => {
+              requestSignal?.addEventListener('abort', () => {
+                reject(new Error('The operation was aborted.'));
+              });
+            }),
+        } as unknown as Response;
+      }) as never,
+    );
+
+    const response = await engineFetch(URL_, { timeoutMs: 50 });
+    const error = await response.text().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+
+    expect((error as Error).message).toBe('The operation was aborted.');
+  }, 3000);
+});
+
 describe('h3Fetch direct routing behind a proxy', () => {
   const savedProxyEnv: Record<string, string | undefined> = {};
 
@@ -197,51 +240,59 @@ describe('h3Fetch direct routing behind a proxy', () => {
     restoreEnvs();
   });
 
-  it('exempts the target host from proxy env while an h3 request is in flight', async () => {
+  it('routes the single request directly without touching the proxy env', async () => {
     setEnv('HTTPS_PROXY', 'http://proxy.example:8080');
     let seenNoProxy: string | undefined;
+    let seenProxy: unknown;
     setGlobal(
       'fetch',
-      mock(async () => {
+      mock(async (_url: string | URL, init?: RequestInit) => {
         seenNoProxy = process.env['NO_PROXY'];
+        seenProxy = (init as { proxy?: unknown } | undefined)?.proxy;
         return new Response('ok', { status: 200 });
       }),
     );
 
     await h3Fetch('https://h3.test/search?q=x', { timeoutMs: 1000 });
 
-    expect(seenNoProxy).toContain('h3.test');
+    expect(seenProxy).toBe(false);
+    expect(seenNoProxy).toBeUndefined();
     expect(process.env['NO_PROXY']).toBeUndefined();
     expect(process.env['no_proxy']).toBeUndefined();
   });
 
-  it('restores a pre-existing NO_PROXY verbatim afterwards', async () => {
+  it('leaves a pre-existing NO_PROXY untouched for the whole request', async () => {
     setEnv('HTTPS_PROXY', 'http://proxy.example:8080');
     setEnv('NO_PROXY', 'internal.example,*.corp.example');
     setGlobal(
       'fetch',
       mock(async () => new Response('ok', { status: 200 })),
     );
+    const before = {
+      NO_PROXY: process.env['NO_PROXY'],
+      no_proxy: process.env['no_proxy'],
+    };
 
     await h3Fetch('https://h3.test/', { timeoutMs: 1000 });
 
-    expect(process.env['NO_PROXY']).toBe('internal.example,*.corp.example');
-    expect(process.env['no_proxy']).toBe(
-      process.platform === 'win32' ? 'internal.example,*.corp.example' : undefined,
-    );
+    expect(before.NO_PROXY).toBe('internal.example,*.corp.example');
+    expect(process.env['NO_PROXY']).toBe(before.NO_PROXY);
+    expect(process.env['no_proxy']).toBe(before.no_proxy);
   });
 
-  it('keeps earlier hosts exempt until their own concurrent calls finish', async () => {
+  it('does not leak a concurrent request host into another in-flight request', async () => {
     setEnv('HTTPS_PROXY', 'http://proxy.example:8080');
     let releaseFirst!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseFirst = resolve;
     });
     const snapshots: (string | undefined)[] = [];
+    const proxies: unknown[] = [];
     setGlobal(
       'fetch',
-      mock(async (_url: string | URL) => {
+      mock(async (_url: string | URL, init?: RequestInit) => {
         snapshots.push(process.env['NO_PROXY']);
+        proxies.push((init as { proxy?: unknown } | undefined)?.proxy);
         if (snapshots.length === 1) await gate;
         return new Response('ok', { status: 200 });
       }),
@@ -250,11 +301,26 @@ describe('h3Fetch direct routing behind a proxy', () => {
     const first = h3Fetch('https://a.test/', { timeoutMs: 5000 });
     const second = h3Fetch('https://b.test/', { timeoutMs: 5000 });
     await second;
-    expect(snapshots[1]).toContain('a.test');
-    expect(snapshots[1]).toContain('b.test');
-
     releaseFirst();
     await first;
+
+    expect(snapshots).toEqual([undefined, undefined]);
+    expect(proxies).toEqual([false, false]);
     expect(process.env['NO_PROXY']).toBeUndefined();
+  });
+
+  it('does not request direct routing when no proxy is configured', async () => {
+    let seenProxy: unknown = 'unset';
+    setGlobal(
+      'fetch',
+      mock(async (_url: string | URL, init?: RequestInit) => {
+        seenProxy = (init as { proxy?: unknown } | undefined)?.proxy;
+        return new Response('ok', { status: 200 });
+      }),
+    );
+
+    await h3Fetch('https://h3.test/', { timeoutMs: 1000 });
+
+    expect(seenProxy).toBeUndefined();
   });
 });

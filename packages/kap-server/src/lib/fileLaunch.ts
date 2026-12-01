@@ -18,11 +18,7 @@ export function openFileCommandFor(
   if (editor !== undefined) {
     const target =
       supportsLineTarget(editor) && line !== undefined ? `${absolutePath}:${line}` : absolutePath;
-    return {
-      command: `${editor} ${quoteShellArg(target, platform)}`,
-      args: [],
-      shell: true,
-    };
+    return editorCommand(editor, [target], platform);
   }
 
   switch (platform) {
@@ -156,12 +152,41 @@ function openInVsCodeLike(
   platform: NodeJS.Platform,
 ): LaunchCommand {
   const target = line !== undefined ? `${absolutePath}:${line}` : absolutePath;
-  const flag = line !== undefined ? '-g ' : '';
+  return editorCommand(binary, line !== undefined ? ['-g', target] : [target], platform);
+}
+
+function editorCommand(
+  commandLine: string,
+  args: readonly string[],
+  platform: NodeJS.Platform,
+): LaunchCommand {
+  const [command = '', ...rest] = splitCommandLine(commandLine);
   return {
-    command: `${binary} ${flag}${quoteShellArg(target, platform)}`,
-    args: [],
-    shell: true,
+    command: platform === 'win32' ? resolveWindowsProgram(command) : command,
+    args: [...rest, ...args],
+    shell: false,
   };
+}
+
+function splitCommandLine(value: string): string[] {
+  return (value.match(/"[^"]*"|\S+/g) ?? []).map((token) =>
+    token.length >= 2 && token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token,
+  );
+}
+
+function resolveWindowsProgram(command: string): string {
+  if (command.length === 0 || /[\\/]/.test(command) || /\.[A-Za-z0-9]+$/.test(command)) return command;
+  const dirs = (process.env['PATH'] ?? '').split(';').filter((dir) => dir.length > 0);
+  const extensions = (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter((ext) => ext.length > 0);
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = path.join(dir, `${command}${ext}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return command;
 }
 
 function openInFinder(

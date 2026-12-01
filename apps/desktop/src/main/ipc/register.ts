@@ -163,6 +163,8 @@ function isMainRendererSender(sender: WebContents): boolean {
   return win !== null && !win.isDestroyed() && sender === win.webContents;
 }
 
+const OPEN_IN_UNSAFE_PATH = /["\u0000-\u001f\u007f]/;
+
 function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
   const raw = value as Record<string, unknown>;
@@ -263,7 +265,12 @@ export function registerIpcHandlers(): void {
     }),
   );
   ipcMain.handle(IPC.openInApp, async (_event, appId: unknown, path: unknown) => {
-    if (typeof appId !== 'string' || typeof path !== 'string' || path.trim() === '') {
+    if (
+      typeof appId !== 'string'
+      || typeof path !== 'string'
+      || path.trim() === ''
+      || OPEN_IN_UNSAFE_PATH.test(path)
+    ) {
       return { ok: false as const, error: 'invalid open-in arguments' };
     }
     const result = await openInApp(appId, path);

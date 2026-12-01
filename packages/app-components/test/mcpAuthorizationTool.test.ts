@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import McpAuthorizationTool from '../src/chat/tool-calls/McpAuthorizationTool.vue';
@@ -57,6 +57,32 @@ describe('McpAuthorizationTool', () => {
     expect(host.querySelector('a')?.getAttribute('href')).toBe(request.authorizationUrl);
     expect(host.textContent).toContain('Open authorization page');
     expect(host.textContent).toContain('Copy link');
+  });
+
+  it('does not link or open a URL that is not an MCP authorization URL', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    mount({
+      status: 'running',
+      mcpAuth: {
+        phase: 'waiting',
+        serverName: 'example',
+        request: {
+          serverName: 'example',
+          waitId: 'wait-1',
+          authorizationUrl: 'javascript:alert(1)',
+          expiresAt: Date.now() + 60_000,
+        },
+      },
+    });
+    await nextTick();
+
+    expect(host.querySelector('a')).toBeNull();
+    const button = [...host.querySelectorAll('button')].find((candidate) =>
+      candidate.textContent?.includes('Open authorization page'),
+    );
+    button!.click();
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it('renders the terminal phases without an authorization link', async () => {

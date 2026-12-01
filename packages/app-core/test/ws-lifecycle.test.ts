@@ -199,6 +199,24 @@ describe('DaemonEventSocket reconnect + staleness', () => {
     ]);
   });
 
+  it('forwards a session.meta.updated frame to the event handler', () => {
+    const onWireEvent = vi.fn();
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: { ...makeHandlers(), onWireEvent } });
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+
+    const frame = {
+      type: 'session.meta.updated',
+      session_id: 'sess_1',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { type: 'session.meta.updated', agentId: 'main', sessionId: 'sess_1', title: 'Generated' },
+    };
+    ws.emitMessage(frame);
+
+    expect(onWireEvent).toHaveBeenCalledExactlyOnceWith(frame);
+  });
+
   it('reconnect() is a no-op after close()', () => {
     const handlers = makeHandlers();
     const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers });

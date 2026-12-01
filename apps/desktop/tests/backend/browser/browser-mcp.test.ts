@@ -356,6 +356,77 @@ describe('Desktop Browser MCP', () => {
   });
 });
 
+it('bounds the session table and retires the least recently used session', async () => {
+  handle = await startDesktopBrowserMcp({ token: 'lru-token', host });
+  const clients: Client[] = [];
+  const transports: StreamableHTTPClientTransport[] = [];
+  try {
+    for (let index = 0; index < 33; index += 1) {
+      const transport = new StreamableHTTPClientTransport(new URL(handle.url), {
+        requestInit: { headers: { Authorization: 'Bearer lru-token', 'X-Kimi-Session-Id': `owner-${index}` } },
+      });
+      const next = new Client({ name: 'browser-mcp-lru', version: '1.0.0' });
+      await next.connect(transport);
+      clients.push(next);
+      transports.push(transport);
+    }
+
+    const oldestId = transports[0]!.sessionId;
+    expect(oldestId).toBeTruthy();
+    const response = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer lru-token',
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'mcp-session-id': oldestId!,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(response.status).toBe(404);
+    await response.arrayBuffer();
+  } finally {
+    await Promise.all(clients.map((entry) => entry.close().catch(() => undefined)));
+  }
+});
+
+it('closes only the MCP sessions of the chat session that ended', async () => {
+  handle = await startDesktopBrowserMcp({ token: 'owner-token', host });
+  const makeClient = async (owner: string) => {
+    const transport = new StreamableHTTPClientTransport(new URL(handle!.url), {
+      requestInit: { headers: { Authorization: 'Bearer owner-token', 'X-Kimi-Session-Id': owner } },
+    });
+    const next = new Client({ name: 'browser-mcp-owner', version: '1.0.0' });
+    await next.connect(transport);
+    return { client: next, transport };
+  };
+  const ended = await makeClient('session-ended');
+  const kept = await makeClient('session-kept');
+  try {
+    await handle.closeSessionsForOwner('session-ended');
+
+    const response = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer owner-token',
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'mcp-session-id': ended.transport.sessionId!,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(response.status).toBe(404);
+    await response.arrayBuffer();
+
+    expect((await kept.client.listTools()).tools[0]?.name).toBe('run');
+  } finally {
+    await Promise.all([
+      ended.client.close().catch(() => undefined),
+      kept.client.close().catch(() => undefined),
+    ]);
+  }
+});
+
 it('rejects malformed unauthenticated request targets and keeps serving valid clients', async () => {
   const connected = await connect();
   const url = new URL(handle!.url);

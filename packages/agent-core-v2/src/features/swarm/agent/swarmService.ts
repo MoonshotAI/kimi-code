@@ -1,6 +1,7 @@
 import { t } from '@moonshot-ai/kimi-i18n';
 
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -93,7 +94,9 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
         'Swarm mode requires the AgentSwarm tool; enable it before entering swarm mode',
       );
     }
-    void this.dispatcher.dispatch(new SwarmModeEnter({ agentId: this.agentCtx.agentId, trigger }));
+    void this.dispatcher
+      .dispatch(new SwarmModeEnter({ agentId: this.agentCtx.agentId, trigger }))
+      .catch(onUnexpectedError);
     const properties: SwarmModeTransitionEvent = { trigger };
     this.telemetry.track2('swarm_mode_entered', properties);
   }
@@ -102,7 +105,9 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     const trigger = this.agentState.get(swarmKey);
     if (trigger === null) return;
     const history = this.context.get();
-    void this.dispatcher.dispatch(new SwarmModeExit({ agentId: this.agentCtx.agentId }));
+    void this.dispatcher
+      .dispatch(new SwarmModeExit({ agentId: this.agentCtx.agentId }))
+      .catch(onUnexpectedError);
     this.telemetry.track2('swarm_mode_exited', { trigger });
     this.context.publishTrailingRemoval(history);
   }

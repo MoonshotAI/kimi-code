@@ -200,6 +200,14 @@ kimi
 | `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_API_KEY` | 该 embeddings 端点的 API key | 任意非空字符串 |
 | `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_MODEL` | embeddings 模型名，默认 `text-embedding-3-small` | 模型名 |
 | `KIMI_CODE_EXPERIMENTAL_TOWER` | 启用实验性 [Tower 多 Agent 协作](../guides/tower.md) 和 `/tower` 命令，需在启动前设置。持久配置等价于在 `config.toml` 中设置 `[experimental] tower = true`；在运行中的 CLI 里修改该配置后，需要重启 Kimi Code。`KIMI_CODE_EXPERIMENTAL_FLAG=1` 仅在未显式配置 `[experimental] tower` 时启用 Tower；`tower = false` 会优先于总开关，而本变量可覆盖该配置 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_EXPERIMENTAL_SUPERAGENT` | 在 `kimi web` 中启用实验性 [SuperAgent 模式](../guides/superagent.md) 与 `/superagent` 命令，需在服务启动前设置。持久配置等价于在 `config.toml` 中设置 `[experimental] superagent = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也会启用 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_SUPERAGENT_WORKSPACE_ID` | SuperAgent 运行时绑定的工作区；优先级高于 `[superagent] workspace_id` | 非空字符串 |
+| `KIMI_SUPERAGENT_ACCEPT_MODE` | SuperAgent 准入模式；优先级高于 `[superagent] accept_mode` | `off`、`observe` 或 `auto`；其他值被忽略 |
+| `KIMI_SUPERAGENT_MAX_WORKERS` | worker 会话上限；优先级高于 `[superagent] max_workers` | 正整数；其他值被忽略 |
+| `KIMI_SUPERAGENT_INBOX_DIR` | 本地 inbox 目录；优先级高于 `[superagent] inbox_dir` | 非空路径 |
+| `KIMI_SUPERAGENT_GITHUB_REPO` | GitHub 事件源仓库，`owner/name` 形式；优先级高于 `[superagent.github] repo` | 非空字符串 |
+| `KIMI_SUPERAGENT_GITHUB_TOKEN_ENV` | 保存 GitHub token 的环境变量名；优先级高于 `[superagent.github] token_env` | 环境变量名 |
+| `KIMI_SUPERAGENT_GITHUB_COMMENTS` | 是否轮询 Issue 与 Pull Request 评论；优先级高于 `[superagent.github] comments` | 真值：`1`/`true`；假值：`0`/`false` |
 | `KIMI_CODE_EXPERIMENTAL_MICRO_COMPACTION` | 实验性微压缩：prompt 缓存未命中后，把外发请求里较早的的超大工具结果替换成标记，让重建的前缀保持较小。仅本进程生效；持久配置等价于 `[experimental] micro_compaction = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也会启用 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_OPERATION_LOG` | 启用实验性 Operation Log：在本地 Git 仓库中记录前台工具操作，启用 `/operation`，并允许 `/undo` 恢复仓库视图。仅本进程生效；持久配置等价于 `[experimental] operation_log = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也会启用 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_OPERATION_LOG_MAX_OPERATIONS` | 最大操作数，优先级高于 `[operationLog] maxOperations`（默认 `1000`）。超限追加会失败，不会淘汰历史 | 正整数；非法值被忽略 |

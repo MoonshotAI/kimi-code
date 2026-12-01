@@ -34,6 +34,7 @@ import {
   PROMPT_OPTIMIZER_SYSTEM_PROMPT,
   PROMPT_OPTIMIZER_TRUNCATION_MARKER,
 } from '../../../../packages/agent-core-v2/src/features/promptOptimizer/promptOptimizer';
+import type { RetrySleep } from '../benchmark/runner';
 import { runMeasureTurn, type MeasureTurn } from './toolLoop';
 import { MEASURE_TOOLS } from './tools';
 
@@ -390,6 +391,8 @@ export async function runMeasurement(options: {
   readonly model: string;
   /** One round of the conversation; see `toolLoop.ts` for why it is injected. */
   readonly turn: MeasureTurn;
+  /** Replaces the real backoff wait between attempts; see `RetrySleep`. */
+  readonly sleep?: RetrySleep;
   readonly dryRun: boolean;
 }): Promise<MeasureReport> {
   const drafts = options.drafts ?? MEASURE_DRAFTS;
@@ -407,6 +410,7 @@ export async function runMeasurement(options: {
           cwd: options.cwd,
           turn: options.turn,
           label,
+          sleep: options.sleep,
         });
         runs.push(measureDraft(draft, response.content));
       } catch (error) {

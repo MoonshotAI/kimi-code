@@ -13,6 +13,19 @@ export const KAP_SEARCH_WORKER_ASSET = Object.freeze({
   mode: 0o644,
 });
 
+export const SUPERAGENT_HOST_ASSET = Object.freeze({
+  key: 'superagent-host',
+  mode: 0o755,
+});
+
+export function superAgentHostBinaryName(platform = process.platform) {
+  return platform === 'win32' ? 'kimi-superagent-host.exe' : 'kimi-superagent-host';
+}
+
+export function superAgentHostRelativePath(platform = process.platform) {
+  return `runtime/superagent-host/${superAgentHostBinaryName(platform)}`;
+}
+
 export function buildManifestKey(target) {
   return `native/${target}/manifest.json`;
 }

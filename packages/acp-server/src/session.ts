@@ -427,6 +427,10 @@ export class AcpSession {
         driver.resolve({ stopReason: 'cancelled' });
       });
     }
+    this.toolCallStreamArgs.clear();
+    this.toolLocations.clear();
+    this.bashCallsAwaitingTerminal.clear();
+    this.terminalBackedCalls.clear();
     this.interactionBridge.dispose();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -918,6 +922,22 @@ export class AcpSession {
    * Terminals with no matching call (e.g. a subagent's — this session only
    * follows the main agent's events) stay unattached.
    */
+  private forgetTurnToolCalls(turnId: number): void {
+    const prefix = `${turnId}:`;
+    for (const key of [...this.toolCallStreamArgs.keys()]) {
+      if (key.startsWith(prefix)) this.toolCallStreamArgs.delete(key);
+    }
+    for (const key of [...this.toolLocations.keys()]) {
+      if (key.startsWith(prefix)) this.toolLocations.delete(key);
+    }
+    for (const key of [...this.bashCallsAwaitingTerminal.keys()]) {
+      if (key.startsWith(prefix)) this.bashCallsAwaitingTerminal.delete(key);
+    }
+    for (const key of [...this.terminalBackedCalls.keys()]) {
+      if (key.startsWith(prefix)) this.terminalBackedCalls.delete(key);
+    }
+  }
+
   private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
     if (event.sessionId !== this.sessionId) return;
     let bestKey: string | undefined;
@@ -979,6 +999,7 @@ export class AcpSession {
   }
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
+    this.forgetTurnToolCalls(event.turnId);
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;

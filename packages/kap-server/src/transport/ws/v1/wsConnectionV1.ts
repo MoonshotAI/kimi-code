@@ -50,7 +50,8 @@ const DEFAULT_FLUSH_INTERVAL_MS = 16;
 const DEFAULT_MAX_BATCH_SIZE = 64;
 const DEFAULT_HIGH_WATER_MARK_BYTES = 1 << 20;
 const DEFAULT_BACKPRESSURE_RETRY_MS = 5;
-const DEFAULT_BACKPRESSURE_MAX_DELAY_MS = 100;
+const DEFAULT_MAX_PENDING_FRAMES = 10_000;
+const OVERFLOW_CLOSE_CODE = 1013;
 
 interface InboundFrame {
   type: string;
@@ -68,6 +69,7 @@ export interface WsConnectionV1Options {
   readonly flushIntervalMs?: number;
   readonly maxBatchSize?: number;
   readonly highWaterMarkBytes?: number;
+  readonly maxPendingFrames?: number;
   readonly heartbeatIntervalMs?: number;
   readonly clock?: Clock;
 }
@@ -83,6 +85,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   private readonly flushIntervalMs: number;
   private readonly maxBatchSize: number;
   private readonly highWaterMarkBytes: number;
+  private readonly maxPendingFrames: number;
   private readonly heartbeatIntervalMs: number;
   private readonly taskRequests: TaskRequests;
   private readonly logger?: BroadcastLogger;
@@ -97,7 +100,6 @@ export class WsConnectionV1 implements BroadcastTarget {
   private seedSessionId: string | undefined;
   private flushTimer?: TimerHandle;
   private backpressureRetryTimer?: TimerHandle;
-  private backpressureSince?: number;
 
   private heartbeatTimer?: TimerHandle;
   private lastHeartbeatAt: number;
@@ -117,6 +119,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
     this.maxBatchSize = opts.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE;
     this.highWaterMarkBytes = opts.highWaterMarkBytes ?? DEFAULT_HIGH_WATER_MARK_BYTES;
+    this.maxPendingFrames = opts.maxPendingFrames ?? DEFAULT_MAX_PENDING_FRAMES;
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.taskRequests = new TaskRequests(opts.taskSource, {
       respond: (requestId, code, msg, task) => {
@@ -397,7 +400,7 @@ export class WsConnectionV1 implements BroadcastTarget {
 
   private sendSubscribedFrame(msg: unknown): void {
     if (this.closed) return;
-    this.outbound.push(msg);
+    if (!this.enqueue(msg)) return;
     if (this.outbound.length >= this.maxBatchSize) {
       this.flush();
       return;
@@ -407,8 +410,23 @@ export class WsConnectionV1 implements BroadcastTarget {
 
   private sendImmediateFrame(msg: unknown): void {
     if (this.closed) return;
-    this.outbound.push(msg);
+    if (!this.enqueue(msg)) return;
     this.flush();
+  }
+
+  private enqueue(msg: unknown): boolean {
+    this.outbound.push(msg);
+    if (this.outbound.length <= this.maxPendingFrames) return true;
+    this.closeForOverflow();
+    return false;
+  }
+
+  private closeForOverflow(): void {
+    this.outbound = [];
+    this.onClose();
+    try {
+      this.socket.close(OVERFLOW_CLOSE_CODE, 'outbound buffer overflow');
+    } catch {}
   }
 
   private scheduleFlush(): void {
@@ -435,7 +453,6 @@ export class WsConnectionV1 implements BroadcastTarget {
       this.deferForBackpressure();
       return;
     }
-    this.backpressureSince = undefined;
 
     const frames = coalesceFrames(this.outbound);
     this.outbound = [];
@@ -448,12 +465,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   }
 
   private deferForBackpressure(): void {
-    const now = this.clock.now();
-    if (this.backpressureSince === undefined) this.backpressureSince = now;
-    if (now - this.backpressureSince >= DEFAULT_BACKPRESSURE_MAX_DELAY_MS) {
-      this.flush(true);
-      return;
-    }
+    this.outbound = coalesceFrames(this.outbound);
     if (this.backpressureRetryTimer !== undefined) return;
     this.backpressureRetryTimer = this.clock.setTimeout(() => {
       this.backpressureRetryTimer = undefined;

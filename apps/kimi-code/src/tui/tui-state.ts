@@ -16,6 +16,7 @@ import { STATUS_SURFACE_MAX_ROWS } from './components/chrome/status-surface/budg
 import { StatusSurfaceComponent } from './components/chrome/status-surface/index';
 import { ApprovalRegion } from './components/chrome/status-surface/regions/approval-region';
 import { StatsRegion } from './components/chrome/status-surface/regions/stats-region';
+import { SuperAgentRegion } from './components/chrome/status-surface/regions/superagent-region';
 import { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
 import { CustomEditor } from './components/editor/custom-editor';
 import { StatusMessageComponent } from './components/messages/status-message';
@@ -125,17 +126,21 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   // by the same segment builder the footer used before its second line stopped
   // carrying them.
   const statsRegion = new StatsRegion();
+  const superAgentRegion = new SuperAgentRegion();
   // The approval region renders the panel the dialog host builds for each
   // request, so it holds no panel of its own until one arrives.
   const approvalRegion = new ApprovalRegion();
-  // The stats readout and a pending approval both declare the left column, so
-  // they stack in one band when there is no updates box, and the surface
-  // widens that column to the whole band because there is no right half to
-  // split against. The updates box takes the right column whenever the left
-  // one has anything in it.
+  // The stats readout, the SuperAgent line and a pending approval all declare
+  // the left column, so they stack in one band when there is no updates box,
+  // and the surface widens that column to the whole band because there is no
+  // right half to split against. The updates box takes the right column
+  // whenever the left one has anything in it.
   const approvalPresent = (): boolean => !approvalRegion.isEmpty();
-  updatesRegion.setSiblingProbe(() => !statsRegion.isEmpty() || approvalPresent());
+  updatesRegion.setSiblingProbe(
+    () => !statsRegion.isEmpty() || approvalPresent() || !superAgentRegion.isEmpty(),
+  );
   statusSurface.setRegion(statsRegion);
+  statusSurface.setRegion(superAgentRegion);
   statusSurface.setRegion(updatesRegion);
   statusSurface.setRegion(approvalRegion);
   const statusSurfaceContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
@@ -228,6 +233,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     notifyPanel,
     updatesRegion,
     statsRegion,
+    superagentRegion: superAgentRegion,
     approvalRegion,
     queueContainer,
     btwPanelContainer,

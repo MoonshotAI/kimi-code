@@ -36,7 +36,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test --timeout 10000 --path-ignore-patterns=\"test-fixtures/**\""
+    "test": "bun test --timeout 1000 --path-ignore-patterns=\"test-fixtures/**\""
   },
   "dependencies": {
     "smol-toml": "^1.6.1",

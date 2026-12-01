@@ -1,10 +1,12 @@
 import { expect, jest, mock, vi } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
 import { compileScript, compileTemplate, parse, registerTS } from '@vue/compiler-sfc';
+
+import { collectIconSpecifiers, iconScanRoots } from './icon-scan-roots';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -80,23 +82,7 @@ Bun.plugin({
 registerTS(() => createRequire(import.meta.url)('typescript') as never);
 
 const repoRoot = join(import.meta.dirname, '../..');
-const iconSpecifiers = new Set<string>();
-function collectIcons(directory: string): void {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue;
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      collectIcons(path);
-      continue;
-    }
-    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.vue')) continue;
-    const source = readFileSync(path, 'utf8');
-    for (const match of source.matchAll(/~icons\/[A-Za-z0-9_./?=&-]+/g)) {
-      iconSpecifiers.add(match[0]);
-    }
-  }
-}
-collectIcons(join(repoRoot, 'packages'));
+const iconSpecifiers = collectIconSpecifiers(iconScanRoots(process.cwd(), repoRoot));
 function rawIconSvg(specifier: string): string {
   const match = /^~icons\/([^/]+)\/([^?]+)\?raw$/.exec(specifier);
   if (match === null) return '<svg xmlns="http://www.w3.org/2000/svg"></svg>';

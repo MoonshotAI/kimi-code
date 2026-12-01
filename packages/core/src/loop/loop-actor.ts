@@ -4,6 +4,7 @@ import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm
 import { isToolDetachAck } from '#/tool/tool-executor';
 import type { ToolExecutionResponse, ToolResult } from '#/tool/types';
 import { createAbortScope, withAbort, type AbortScope } from '#/utils/abort';
+import { log } from '#/utils/log';
 import { waitEvent, type WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolContext, LoopToolExecutor } from './create-loop';
 import type { LoopCommand, LoopInput, UnfinishedTurn } from './contract/command';
@@ -307,6 +308,7 @@ type ActorMessage =
   | { readonly type: 'abort.expired'; readonly turn: LiveTurn }
   | { readonly type: 'continue'; readonly force: boolean }
   | { readonly type: 'close' }
+  | { readonly type: 'close.expired'; readonly turn: LiveTurn }
   | {
     readonly type: 'close.detached';
     readonly completions: readonly { readonly slot: LiveTool; readonly outcome: AsyncToolOutcome; readonly message: UserMessage }[];
@@ -477,30 +479,39 @@ class LoopActor implements Loop {
     void promise.then(
       (value) => {
         this.post(done(value));
-        this.kick();
+        this.kickGuarded();
       },
       (error: unknown) => {
         this.post(failed(error));
-        this.kick();
+        this.kickGuarded();
       },
     );
+  }
+
+  private reportError(error: unknown, event: LoopEmitted | undefined): void {
+    if (this.onListenerError !== undefined) {
+      try {
+        this.onListenerError(error, event);
+        return;
+      } catch (handlerError) {
+        log.warn({ err: error, handlerError, eventType: event?.type }, 'loop listener error handler failed');
+        return;
+      }
+    }
+    log.warn({ err: error, eventType: event?.type }, 'loop listener failed');
+  }
+
+  private kickGuarded(): void {
+    try {
+      this.kick();
+    } catch (error) {
+      this.reportError(error, undefined);
+    }
   }
 
   private kick(): void {
     if (this.kicking || this.dispatching) return;
     this.kicking = true;
-    let failed = false;
-    let failure: unknown;
-    const deliver = (): void => {
-      try {
-        this.drainEvents();
-      } catch (error) {
-        if (!failed) {
-          failed = true;
-          failure = error;
-        }
-      }
-    };
     try {
       while (true) {
         if (!this.resetting && !this.hasPendingCompletions && this.completionContinuation !== undefined) {
@@ -509,12 +520,12 @@ class LoopActor implements Loop {
           continuation();
           continue;
         }
-        deliver();
+        this.drainEvents();
         this.settleTurnCompletions();
         const message = this.messages.shift();
         if (message !== undefined) this.handle(message);
         else if (!this.schedule()) {
-          deliver();
+          this.drainEvents();
           this.settleTurnCompletions();
           break;
         }
@@ -524,40 +535,24 @@ class LoopActor implements Loop {
       this.settleIdle();
       this.settleClose();
     }
-    if (failed) throw failure;
   }
 
   private drainEvents(): void {
     if (this.dispatching) return;
     this.dispatching = true;
-    let failed = false;
-    let failure: unknown;
-    const capture = (error: unknown): void => {
-      if (failed) return;
-      failed = true;
-      failure = error;
-    };
     try {
       for (let event = this.events.shift(); event !== undefined; event = this.events.shift()) {
         for (const listener of Array.from(this.listeners)) {
           try {
             listener(event);
           } catch (error) {
-            if (this.onListenerError === undefined) capture(error);
-            else {
-              try {
-                this.onListenerError(error, event);
-              } catch (listenerError) {
-                capture(listenerError);
-              }
-            }
+            this.reportError(error, event);
           }
         }
       }
     } finally {
       this.dispatching = false;
     }
-    if (failed) throw failure;
   }
 
   private settleTurnCompletions(): void {
@@ -770,6 +765,9 @@ class LoopActor implements Loop {
         return;
       case 'close':
         this.closeRuntime();
+        return;
+      case 'close.expired':
+        this.expireClose(message.turn);
         return;
       case 'close.detached':
         this.completeDetachedClose(message.completions);
@@ -1027,6 +1025,7 @@ class LoopActor implements Loop {
       this.requesterError = undefined;
       this.toolsSettled = false;
       this.completionHandoff = false;
+      this.completionContinuation = undefined;
       this.held = true;
     } catch (error) {
       this.held = held;
@@ -1112,7 +1111,7 @@ class LoopActor implements Loop {
         turn.onAbort = () => {
           if (this.turn !== turn || !this.open()) return;
           this.post({ type: 'abort.requested', turn, reason: signal.reason, continueAfterAbort: false });
-          this.kick();
+          this.kickGuarded();
         };
         signal.addEventListener('abort', turn.onAbort, { once: true });
       }
@@ -1248,20 +1247,30 @@ class LoopActor implements Loop {
       }
     }
     if (turn.phase === 'requesting') {
-      turn.abortGrace = setTimeout(() => {
-        this.post({ type: 'abort.expired', turn });
-        this.kick();
-      }, this.abortGraceMs);
+      this.armAbortGrace(turn);
       return;
     }
     if (turn.phase === 'acting') {
+      this.armAbortGrace(turn);
       if (this.step !== undefined) {
         this.settleUnstartedTools(turn, this.step, reason);
         if (allSettled(this.step)) this.post({ type: 'acting.complete', turn, step: this.step });
       }
       return;
     }
+    if (turn.phase === 'batching') {
+      this.armAbortGrace(turn);
+      return;
+    }
     this.post({ type: 'abort.expired', turn });
+  }
+
+  private armAbortGrace(turn: LiveTurn): void {
+    if (turn.abortGrace !== undefined) return;
+    turn.abortGrace = setTimeout(() => {
+      this.post({ type: 'abort.expired', turn });
+      this.kickGuarded();
+    }, this.abortGraceMs);
   }
 
   private expireAbort(turn: LiveTurn): void {
@@ -1272,7 +1281,7 @@ class LoopActor implements Loop {
       return;
     }
     if (turn.phase === 'acting' || turn.phase === 'batching') {
-      this.settleToolsAndFinish(turn);
+      this.settleToolsAndFinish(turn, true);
       return;
     }
     this.post({ type: 'turn.finish', turn });
@@ -1537,7 +1546,7 @@ class LoopActor implements Loop {
       },
       (event) => {
         this.post({ type: 'llm.progress', turn, step, event });
-        this.kick();
+        this.kickGuarded();
       },
     );
     this.complete(turn, outcome, (result) => ({ type: 'llm.completed', turn, step, outcome: result }));
@@ -1750,7 +1759,7 @@ class LoopActor implements Loop {
   private executeTool(slot: LiveTool): void {
     const prepared = (): void => {
       this.post({ type: 'tool.prepared', slot });
-      this.kick();
+      this.kickGuarded();
     };
     const unsubscribe = slot.handler.observe((event) => {
       if (event.type !== 'change') return;
@@ -1764,16 +1773,16 @@ class LoopActor implements Loop {
     });
     void Promise.resolve(slot.handler).then((response) => {
       this.post({ type: 'tool.responded', slot, response });
-      this.kick();
+      this.kickGuarded();
     }, (error: unknown) => {
       unsubscribe();
       this.post({ type: 'tool.failed', slot, error });
-      this.kick();
+      this.kickGuarded();
     });
     void slot.handler.wait().then((result) => {
       unsubscribe();
       this.post({ type: 'tool.completed', slot, result });
-      this.kick();
+      this.kickGuarded();
     }, () => undefined);
   }
 
@@ -1872,11 +1881,11 @@ class LoopActor implements Loop {
         }, completion);
         void slot.completionMessage.then((message) => {
           this.post({ type: 'tool.detached_completed', slot, outcome, completion: message });
-          this.kick();
+          this.kickGuarded();
         }, (error: unknown) => {
           if (this.phase === 'closed') {
             this.closeDetached();
-            this.kick();
+            this.kickGuarded();
             return;
           }
           const failed: AsyncToolOutcome = { type: 'failed', error };
@@ -1893,7 +1902,7 @@ class LoopActor implements Loop {
           void fallback().then((message) => {
             if (this.phase === 'closed') return;
             this.post({ type: 'tool.detached_rejected', slot, outcome: failed, completion: message });
-            this.kick();
+            this.kickGuarded();
           });
         });
       }
@@ -1984,15 +1993,34 @@ class LoopActor implements Loop {
     }
   }
 
-  private settleToolsAndFinish(turn: LiveTurn): void {
-    if (!this.isCurrent(turn)) return;
+  private forceSettleTools(turn: LiveTurn, step: StepState, reason: unknown): void {
+    for (const call of step.calls) {
+      if (step.settled[call.key] !== undefined) continue;
+      const slot = this.tools.get(call.key);
+      if (slot !== undefined) {
+        slot.done = true;
+        this.tools.delete(call.key);
+        this.notifyTool(slot);
+      }
+      const outcome = abortedToolOutcome(call.toolCall, reason);
+      this.record({ type: 'tool.ended', toolCallId: call.toolCall.id, outcome, detached: false });
+      settle(step, call.key, outcome);
+    }
+  }
+
+  private settleToolsAndFinish(turn: LiveTurn, force = false): void {
+    if (this.turn !== turn) return;
     const step = this.step;
     if (step === undefined) {
       this.post({ type: 'turn.finish', turn });
       return;
     }
-    this.settleUnstartedTools(turn, step, turn.outcome?.type === 'aborted' ? turn.outcome.reason : undefined);
-    if (!allSettled(step)) return;
+    const reason = turn.outcome?.type === 'aborted' ? turn.outcome.reason : undefined;
+    this.settleUnstartedTools(turn, step, reason);
+    if (!allSettled(step)) {
+      if (!force) return;
+      this.forceSettleTools(turn, step, reason);
+    }
     this.appendToolEntries(turn, step);
     this.finalizeStep(turn, step);
     this.post({ type: 'turn.finish', turn });
@@ -2251,6 +2279,7 @@ class LoopActor implements Loop {
       this.settleUnstartedTools(turn, step, reason);
       if (!allSettled(step)) {
         turn.phase = 'acting';
+        this.armCloseGrace(turn);
         return;
       }
       this.appendToolEntries(turn, step);
@@ -2260,6 +2289,19 @@ class LoopActor implements Loop {
     }
     if (step !== undefined) this.finalizeStep(turn, step);
     this.finishTurn(turn);
+  }
+
+  private armCloseGrace(turn: LiveTurn): void {
+    if (turn.abortGrace !== undefined) return;
+    turn.abortGrace = setTimeout(() => {
+      this.post({ type: 'close.expired', turn });
+      this.kickGuarded();
+    }, this.abortGraceMs);
+  }
+
+  private expireClose(turn: LiveTurn): void {
+    if (this.turn !== turn) return;
+    this.settleToolsAndFinish(turn, true);
   }
 
   private closeDetached(): void {
@@ -2302,11 +2344,11 @@ class LoopActor implements Loop {
         this.post({ type: 'close.detached', completions });
         const failure = completions.find((item) => item.failure !== undefined)?.failure;
         if (failure !== undefined) this.post({ type: 'close.failed', error: failure.error });
-        this.kick();
+        this.kickGuarded();
       },
       (error: unknown) => {
         this.post({ type: 'close.failed', error });
-        this.kick();
+        this.kickGuarded();
       },
     );
   }

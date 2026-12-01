@@ -194,7 +194,7 @@ describe('uploadArchive', () => {
           fileCount: 1,
         },
         3,
-        { filename: 'repo.zip', timeoutMs: 10_000 },
+        { filename: 'repo.zip', timeoutMs: 10_000, retryBaseDelayMs: 5 },
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(api.completeUpload).toHaveBeenCalledWith({

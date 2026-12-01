@@ -111,6 +111,33 @@ describe('warningsStore list operations', () => {
     store.dismissWsError();
     expect(store.warnings).toEqual([{ severity: 'error', title: 'other', position: 'bottom-right' }]);
   });
+
+  it('drops a notice that repeats one already listed', () => {
+    const store = warningsStore();
+    store.pushWarning({ severity: 'error', title: 'same', message: 'boom' });
+    store.pushWarning({ severity: 'error', title: 'same', message: 'boom' });
+    expect(store.warnings).toHaveLength(1);
+
+    store.pushWarning({ severity: 'error', title: 'same', message: 'other' });
+    expect(store.warnings).toHaveLength(2);
+  });
+
+  it('keeps at most 50 notices and drops the oldest', () => {
+    const store = warningsStore();
+    for (let index = 0; index < 60; index += 1) {
+      store.pushWarning({ severity: 'info', title: `notice-${index}` });
+    }
+    expect(store.warnings).toHaveLength(50);
+    expect(store.warnings[0]?.title).toBe('notice-10');
+    expect(store.warnings.at(-1)?.title).toBe('notice-59');
+  });
+
+  it('caps a replaced list as well', () => {
+    const store = warningsStore();
+    store.setWarnings(Array.from({ length: 60 }, (_, index) => ({ severity: 'info' as const, title: `n-${index}` })));
+    expect(store.warnings).toHaveLength(50);
+    expect(store.warnings[0]?.title).toBe('n-10');
+  });
 });
 
 describe('warningDetail', () => {

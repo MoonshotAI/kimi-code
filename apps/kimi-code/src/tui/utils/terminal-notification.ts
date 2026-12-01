@@ -26,8 +26,8 @@ export function notifyTerminalOnce(
   const { enabled, condition } = state.appState.notifications;
   if (!enabled) return;
   if (state.terminalState.notificationKeys.has(key)) return;
-  state.terminalState.notificationKeys.add(key);
   if (condition === 'unfocused' && state.terminalState.focused) return;
+  state.terminalState.notificationKeys.add(key);
   emitTerminalNotification(state.terminal, notification, {
     supportsOsc9: state.terminalState.supportsOsc9,
     insideTmux: state.terminalState.insideTmux,

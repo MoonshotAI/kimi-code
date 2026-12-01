@@ -143,7 +143,6 @@ export function renderPanelFrame(options: PanelFrameOptions): string[] {
   return out.map((line) => truncateToWidth(line, safeWidth, '…'));
 }
 
-// oxlint-disable-next-line no-control-regex -- ESC (\x1b) is required to match ANSI SGR escape sequences
 const ANSI_SGR = /\u001B\[[0-9;]*m/g;
 
 /** Visible text of a row, with SGR sequences removed (mirrors the editor's). */

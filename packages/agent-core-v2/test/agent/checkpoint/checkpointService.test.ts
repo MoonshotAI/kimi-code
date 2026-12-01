@@ -3,9 +3,19 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IAgentCheckpointService } from '#/agent/checkpoint/checkpointService';
+import { toDisposable } from '#/_base/di/lifecycle';
+import {
+  AgentCheckpointService,
+  CHECKPOINT_MAX_TURNS,
+  IAgentCheckpointService,
+  type CheckpointRestoredPayload,
+} from '#/agent/checkpoint/checkpointService';
+import type { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { IAgentProfileService } from '#/agent/profile/profile';
+import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import type { ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -13,6 +23,7 @@ import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import type { ExecutableTool } from '#/tool/toolContract';
 import { ToolAccesses } from '#/tool/toolContract';
 
@@ -179,5 +190,194 @@ describe('file checkpoints', () => {
     expect(
       event.conflicts.some((c) => c.path.endsWith('c.txt') && c.reason === 'unknown_preimage'),
     ).toBe(true);
+  });
+});
+
+interface CheckpointHarness {
+  readonly service: AgentCheckpointService;
+  readonly storage: InMemoryStorageService;
+  readonly scope: string;
+  readonly published: CheckpointRestoredPayload[];
+  readonly history: unknown[];
+  write(turnId: number, path: string, content: string): Promise<void>;
+  undo(): Promise<void>;
+}
+
+function createCheckpointHarness(): CheckpointHarness {
+  const storage = new InMemoryStorageService();
+  const published: CheckpointRestoredPayload[] = [];
+  const history: unknown[] = [];
+  let willExecute: ((event: WillExecuteToolEvent) => void) | undefined;
+  let didExecute:
+    | ((
+        ctx: ToolDidExecuteContext,
+        next: (ctx?: ToolDidExecuteContext) => Promise<void>,
+      ) => unknown)
+    | undefined;
+  let participant: { reconcileAfterUndo(): Promise<void> } | undefined;
+
+  const toolExecutor = {
+    onWillExecuteTool: (listener: (event: WillExecuteToolEvent) => void) => {
+      willExecute = listener;
+      return toDisposable(() => {});
+    },
+    hooks: {
+      onDidExecuteTool: {
+        register: (
+          _id: string,
+          handler: (
+            ctx: ToolDidExecuteContext,
+            next: (ctx?: ToolDidExecuteContext) => Promise<void>,
+          ) => unknown,
+        ) => {
+          didExecute = handler;
+          return toDisposable(() => {});
+        },
+      },
+    },
+  } as unknown as IAgentToolExecutorService;
+
+  const context = { get: () => history } as unknown as IAgentContextMemoryService;
+  const undoRegistry = {
+    register: (registered: { reconcileAfterUndo(): Promise<void> }) => {
+      participant = registered;
+      return toDisposable(() => {});
+    },
+  } as unknown as IAgentConversationUndoParticipantRegistry;
+  const agent = {
+    scope: (subKey?: string) => (subKey === undefined ? 'agent' : `agent/${subKey}`),
+  } as unknown as IAgentScopeContext;
+  const eventBus = {
+    publish: (event: unknown) => {
+      published.push(event as CheckpointRestoredPayload);
+    },
+  } as unknown as IEventBus;
+  const flags = { enabled: () => false } as unknown as IFlagService;
+
+  const service = new AgentCheckpointService(
+    toolExecutor,
+    context,
+    undoRegistry,
+    agent,
+    storage,
+    new HostFileSystem(),
+    eventBus,
+    flags,
+  );
+
+  return {
+    service,
+    storage,
+    scope: 'agent/checkpoints',
+    published,
+    history,
+    write: async (turnId, path, content) => {
+      if (willExecute === undefined || didExecute === undefined) {
+        throw new Error('checkpoint hooks were not registered');
+      }
+      const waits: Promise<unknown>[] = [];
+      willExecute({
+        turnId,
+        execution: { accesses: [{ kind: 'file', operation: 'write', path }] },
+        waitUntil: (thenable: Promise<unknown>) => {
+          waits.push(thenable);
+        },
+      } as unknown as WillExecuteToolEvent);
+      await Promise.all(waits);
+      await writeFile(path, content, 'utf8');
+      await didExecute(
+        {
+          turnId,
+          outcome: 'executed',
+          accesses: [{ kind: 'file', operation: 'write', path }],
+        } as unknown as ToolDidExecuteContext,
+        async () => {},
+      );
+    },
+    undo: async () => {
+      if (participant === undefined) throw new Error('checkpoint undo participant was not registered');
+      await participant.reconcileAfterUndo();
+    },
+  };
+}
+
+describe('file checkpoint restore order and blob lifecycle', () => {
+  it('restores the newest group first so a multi-turn undo lands on the oldest preimage', async () => {
+    const target = join(workDir, 'multi.txt');
+    await writeFile(target, 'P0', 'utf8');
+    const harness = createCheckpointHarness();
+
+    harness.history.length = 10;
+    await harness.write(5, target, 'P1');
+    harness.history.length = 12;
+    await harness.write(6, target, 'P2');
+
+    harness.history.length = 4;
+    await harness.undo();
+
+    expect(await readFile(target, 'utf8')).toBe('P0');
+    expect(harness.published).toHaveLength(1);
+    expect(harness.published.at(0)?.conflicts).toEqual([]);
+    expect(harness.published.at(0)?.restored).toEqual([target]);
+  });
+
+  it('keeps a manual edit made after the newest write and reports it once', async () => {
+    const target = join(workDir, 'guard.txt');
+    await writeFile(target, 'P0', 'utf8');
+    const harness = createCheckpointHarness();
+
+    harness.history.length = 10;
+    await harness.write(5, target, 'P1');
+    harness.history.length = 12;
+    await harness.write(6, target, 'P2');
+    await writeFile(target, 'manual edit', 'utf8');
+
+    harness.history.length = 4;
+    await harness.undo();
+
+    expect(await readFile(target, 'utf8')).toBe('manual edit');
+    expect(harness.published.at(0)?.conflicts).toEqual([{ path: target, reason: 'manual_edit' }]);
+  });
+
+  it('deletes the preimage blobs of undone turns', async () => {
+    const target = join(workDir, 'gc.txt');
+    await writeFile(target, 'before', 'utf8');
+    const harness = createCheckpointHarness();
+
+    harness.history.length = 10;
+    await harness.write(5, target, 'after');
+    expect(await harness.storage.list(harness.scope)).toHaveLength(1);
+
+    harness.history.length = 4;
+    await harness.undo();
+
+    expect(await harness.storage.list(harness.scope)).toEqual([]);
+  });
+
+  it('deletes the preimage blobs of evicted turns', async () => {
+    const harness = createCheckpointHarness();
+    for (let turnId = 1; turnId <= CHECKPOINT_MAX_TURNS + 1; turnId += 1) {
+      const target = join(workDir, `evict-${turnId}.txt`);
+      await writeFile(target, `before-${turnId}`, 'utf8');
+      harness.history.length = turnId * 2;
+      await harness.write(turnId, target, `after-${turnId}`);
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(await harness.storage.list(harness.scope)).toHaveLength(CHECKPOINT_MAX_TURNS);
+  });
+
+  it('clears the checkpoint scope on dispose', async () => {
+    const target = join(workDir, 'dispose.txt');
+    await writeFile(target, 'before', 'utf8');
+    const harness = createCheckpointHarness();
+
+    harness.history.length = 10;
+    await harness.write(5, target, 'after');
+    expect(await harness.storage.list(harness.scope)).toHaveLength(1);
+
+    await harness.service.dispose();
+
+    expect(await harness.storage.list(harness.scope)).toEqual([]);
   });
 });

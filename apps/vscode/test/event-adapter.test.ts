@@ -579,6 +579,73 @@ describe('event adapter (projects SDK events into the legacy Webview contract)',
     });
   });
 
+  it('drops subagent routing and pending tool displays when a main turn ends', () => {
+    const spawned = adaptSdkEvent(createEventAdapterState(), {
+      type: 'subagent.spawned',
+      sessionId: 'session-1',
+      agentId: 'main',
+      subagentId: 'child-1',
+      subagentName: 'coder',
+      parentToolCallId: 'agent-call-1',
+      parentAgentId: 'main',
+      runInBackground: false,
+    });
+    const started = adaptSdkEvent(spawned.state, {
+      type: 'tool.call.started',
+      sessionId: 'session-1',
+      agentId: 'main',
+      turnId: 7,
+      toolCallId: 'todo-1',
+      name: 'TodoList',
+      args: {},
+      display: {
+        kind: 'todo_list',
+        items: [{ title: 'Ship it', status: 'done' }],
+      },
+    });
+
+    expect(Object.keys(started.state.subagentParents)).toEqual(['child-1']);
+    expect(Object.keys(started.state.toolDisplays)).toEqual(['todo-1']);
+
+    const ended = adaptSdkEvent(started.state, {
+      type: 'turn.ended',
+      sessionId: 'session-1',
+      agentId: 'main',
+      turnId: 7,
+      reason: 'completed',
+      durationMs: 50,
+    });
+
+    expect(ended.terminal).toBeDefined();
+    expect(ended.state.subagentParents).toEqual({});
+    expect(ended.state.toolDisplays).toEqual({});
+  });
+
+  it('keeps turn-scoped routing state while a subagent turn ends', () => {
+    const spawned = adaptSdkEvent(createEventAdapterState(), {
+      type: 'subagent.spawned',
+      sessionId: 'session-1',
+      agentId: 'main',
+      subagentId: 'child-1',
+      subagentName: 'coder',
+      parentToolCallId: 'agent-call-1',
+      parentAgentId: 'main',
+      runInBackground: false,
+    });
+
+    const ended = adaptSdkEvent(spawned.state, {
+      type: 'turn.ended',
+      sessionId: 'session-1',
+      agentId: 'child-1',
+      turnId: 1,
+      reason: 'completed',
+      durationMs: 10,
+    });
+
+    expect(ended.terminal).toBeUndefined();
+    expect(Object.keys(ended.state.subagentParents)).toEqual(['child-1']);
+  });
+
   it('emits a bridge error with the caller-selected phase when the SDK reports an error', () => {
     const result = adaptSdkEvent(
       createEventAdapterState(),

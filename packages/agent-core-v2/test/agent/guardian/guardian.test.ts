@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 
 import type { IAgentGuardianService } from '#/agent/guardian/guardianService';
-import { GuardianService, parseAssessment } from '#/agent/guardian/guardianService';
+import {
+  GUARDIAN_CIRCUIT_COOLDOWN_MS,
+  GuardianService,
+  parseAssessment,
+} from '#/agent/guardian/guardianService';
 import { GuardianReviewPermissionPolicyService } from '#/agent/permissionPolicy/policies/guardian-review';
 import type { PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
@@ -155,12 +159,16 @@ describe('GuardianReviewPermissionPolicyService', () => {
     expect(result?.kind).toBe('ask');
   });
 
-  it('bypasses when the review is unavailable', async () => {
+  it('asks a human when the review is unavailable', async () => {
     const policy = new GuardianReviewPermissionPolicyService(
       mockMode('yolo'),
       mockGuardian(true, { verdict: 'bypass', reason: 'circuit open' }),
     );
-    expect(await policy.evaluate(hookContext({}))).toBeUndefined();
+    const result = (await policy.evaluate(hookContext({}))) as PermissionPolicyResult;
+    expect(result?.kind).toBe('ask');
+    expect((result as { reason?: Record<string, string> }).reason?.['guardian']).toContain(
+      'circuit open',
+    );
   });
 });
 
@@ -229,6 +237,26 @@ describe('GuardianService circuit breaker', () => {
     setVerdict(denyVerdict);
     await service.review(ctx);
     await service.review(ctx);
+    expect(service.circuitOpen).toBe(false);
+  });
+
+  it('probes again after the cooldown and closes the circuit on an allow', async () => {
+    const { service, setVerdict } = reviewService();
+    setVerdict(denyVerdict);
+    const ctx = hookContext({});
+    for (let i = 0; i < 3; i += 1) {
+      await service.review(ctx);
+    }
+    expect(service.circuitOpen).toBe(true);
+    expect((await service.review(ctx)).verdict).toBe('bypass');
+
+    const openedAt = Date.now();
+    const now = spyOn(Date, 'now').mockReturnValue(openedAt + GUARDIAN_CIRCUIT_COOLDOWN_MS + 1);
+    setVerdict(allowVerdict);
+    const verdict = await service.review(ctx);
+    now.mockRestore();
+
+    expect(verdict.verdict).toBe('allow');
     expect(service.circuitOpen).toBe(false);
   });
 });

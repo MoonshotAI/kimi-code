@@ -63,3 +63,36 @@ describe('WebCache FTS5 external-content index', () => {
     expect(hits.some((hit) => hit.url === 'https://example.com/filler-0')).toBe(false);
   });
 });
+
+describe('WebCache scheme-aware keys', () => {
+  it('never serves an http entry for an https lookup in the sqlite backend', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'web-cache-scheme-'));
+    const cache = new WebCache({ dbPath: join(dir, 'cache.sqlite') });
+    try {
+      cache.put({ url: 'http://example.com/page', content: 'insecure body', kind: 'extracted' });
+
+      expect(cache.get('https://example.com/page')).toBeUndefined();
+      expect(cache.get('http://example.com/page')?.content).toBe('insecure body');
+      expect(cache.get('http://example.com/page?utm_source=x')?.content).toBe('insecure body');
+
+      cache.put({ url: 'https://example.com/other', content: 'secure body', kind: 'extracted' });
+      expect(cache.get('http://example.com/other')).toBeUndefined();
+      expect(cache.get('https://example.com/other')?.content).toBe('secure body');
+    } finally {
+      cache.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('never serves an http entry for an https lookup in the memory backend', () => {
+    const cache = new WebCache();
+    try {
+      cache.put({ url: 'http://example.com/page', content: 'insecure body', kind: 'extracted' });
+
+      expect(cache.get('https://example.com/page')).toBeUndefined();
+      expect(cache.get('http://example.com/page')?.content).toBe('insecure body');
+    } finally {
+      cache.close();
+    }
+  });
+});

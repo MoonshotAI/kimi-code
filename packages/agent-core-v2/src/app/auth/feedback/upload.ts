@@ -49,6 +49,7 @@ export interface UploadArchiveOptions {
   readonly timeoutMs?: number;
   readonly concurrency?: number;
   readonly maxRetries?: number;
+  readonly retryBaseDelayMs?: number;
   readonly onProgress?: (uploadedBytes: number, totalBytes: number) => void;
   readonly signal?: AbortSignal;
   readonly redirect?: 'error';
@@ -155,6 +156,7 @@ async function uploadOnePartWithRetry(
   options: UploadArchiveOptions,
 ): Promise<CompletedUploadPart> {
   const maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+  const baseDelayMs = Math.max(0, options.retryBaseDelayMs ?? RETRY_BASE_DELAY_MS);
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     options.signal?.throwIfAborted();
@@ -164,7 +166,7 @@ async function uploadOnePartWithRetry(
       lastError = error;
       options.signal?.throwIfAborted();
       if (attempt === maxRetries || !isRetryable(error)) break;
-      await delay(RETRY_BASE_DELAY_MS * 2 ** attempt, undefined, { signal: options.signal });
+      await delay(baseDelayMs * 2 ** attempt, undefined, { signal: options.signal });
     }
   }
   throw lastError;

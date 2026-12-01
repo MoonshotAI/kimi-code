@@ -41,6 +41,21 @@ export function isValidUndoCount(count: number): boolean {
   return Number.isSafeInteger(count) && count > 0;
 }
 
+export function latestUserPromptText(history: readonly ContextMessage[]): string {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index];
+    if (message?.role !== 'user') continue;
+    const kind = message.origin?.kind;
+    if (kind === 'injection' || kind === 'compaction_summary') continue;
+    const parts: string[] = [];
+    for (const part of message.content ?? []) {
+      if (part.type === 'text' && part.text.length > 0) parts.push(part.text);
+    }
+    if (parts.length > 0) return parts.join('\n');
+  }
+  return '';
+}
+
 registerUndoableProtocol({
   events: {
     appendMessage: ContextAppendMessage,

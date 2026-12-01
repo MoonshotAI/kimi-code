@@ -82,6 +82,7 @@ async function probeGitControlDir(
     const stat = await fs.stat(dotGitPath);
     if (stat.isDirectory) return dotGitPath;
     if (!stat.isFile) return null;
+    if (!isPlainSmallFile(stat, MAX_POINTER_BYTES)) return null;
 
     const content = await fs.readText(dotGitPath);
     return parseGitDirPointer(content, markerParent) ?? null;

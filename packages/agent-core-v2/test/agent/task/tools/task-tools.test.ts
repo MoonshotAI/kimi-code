@@ -31,8 +31,7 @@ import { TaskOutputInputSchema } from '#/agent/tools/task/task-output/task-outpu
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
 import { TaskStopInputSchema } from '#/agent/tools/task/task-stop/task-stop';
 import { TaskStopTool } from '#/agent/tools/task/task-stop/taskStopTool';
-import { WaitForInputSchema } from '#/agent/tools/task/task-wait/task-wait';
-import { IWaitForTool } from '#/agent/tools/task/task-wait/task-wait';
+import { IWaitForTool, WaitForInputSchema } from '#/agent/tools/task/task-wait/task-wait';
 import {
   WaitForTool,
   startWaitProgress,
@@ -41,17 +40,27 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import type { ITaskHandle } from '#/app/task/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
+import { IHostTimers } from '#/os/interface/hostTimers';
 import { compileToolArgsValidator, validateToolArgs } from '#/tool/args-validator';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
-import { agentService, createTestAgent, telemetryServices } from '../../../harness';
+import { agentService, appService, createTestAgent, telemetryServices } from '../../../harness';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
 import { stubLoopWithHooks } from '../../loop/stubs';
 
+import { shortTimeoutHostTimers, systemHostTimers } from '../../../helpers/hostTimers';
+
 const signal = new AbortController().signal;
+
+const fastTimers = shortTimeoutHostTimers();
+
+{
+  const warmup = createTestAgent();
+  await warmup.dispose();
+}
 
 function context<Input>(toolCallId: string, args: Input, executionSignal: AbortSignal = signal) {
   return { turnId: 0, toolCallId, args, signal: executionSignal };
@@ -801,6 +810,7 @@ describe('WaitForTool', () => {
       stubFlag(true),
       stubGoal(),
       agentScope(),
+      systemHostTimers,
     );
 
     expect(tool.name).toBe('WaitFor');
@@ -826,7 +836,7 @@ describe('WaitForTool', () => {
   it('returns error and tracks task_not_found for an unknown task_id', async () => {
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(new FakeTaskService(), telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(new FakeTaskService(), telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_unknown', { timeout: 10, task_id: 'bash-unknown0' }),
     );
 
@@ -843,7 +853,7 @@ describe('WaitForTool', () => {
   it('returns immediately without waiting when no background tasks are running', async () => {
     const tasks = new FakeTaskService();
     const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_none', { timeout: 10 }),
     );
     const output = outputString(result);
@@ -868,7 +878,7 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_done', { timeout: 10, task_id: taskId }),
     );
     const output = outputString(result);
@@ -900,7 +910,7 @@ describe('WaitForTool', () => {
     const onUpdate = mock();
 
     await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       {
         ...context('wait_done_at_once', { timeout: 10, task_id: taskId }),
         onUpdate,
@@ -925,7 +935,7 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_extras', { timeout: 10, task_id: 'bash-wait001' }),
     );
     const output = outputString(result);
@@ -958,7 +968,7 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_any', { timeout: 10 }),
     );
     const output = outputString(result);
@@ -984,7 +994,7 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_timeout', { timeout: 10, task_id: 'bash-running9' }),
     );
     const output = outputString(result);
@@ -1012,7 +1022,7 @@ describe('WaitForTool', () => {
     const { records, telemetry } = waitTelemetry();
     const controller = new AbortController();
     const pending = executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_abort', { timeout: 90, task_id: 'bash-abort01' }, controller.signal),
     );
     controller.abort();
@@ -1033,7 +1043,7 @@ describe('WaitForTool', () => {
 
     const controller = new AbortController();
     const pending = executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_abort_any', { timeout: 90 }, controller.signal),
     );
     controller.abort();
@@ -1058,7 +1068,7 @@ describe('WaitForTool', () => {
 
     await expect(
       executeTool(
-        new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+        new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
         context('wait_fmt_fail', { timeout: 10, task_id: taskId }),
       ),
     ).rejects.toThrow('snapshot read failed');
@@ -1080,7 +1090,7 @@ describe('WaitForTool', () => {
     };
 
     const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
       context('wait_losers', { timeout: 90 }),
     );
 
@@ -1093,7 +1103,7 @@ describe('WaitForTool', () => {
     tasks.add(processTask({ taskId: 'bash-flagoff1' }));
 
     const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(false), stubGoal(), agentScope()),
+      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(false), stubGoal(), agentScope(), systemHostTimers),
       context('wait_flag_off', { timeout: 10, task_id: 'bash-flagoff1' }),
     );
 
@@ -1206,7 +1216,7 @@ describe('WaitForTool (harness)', () => {
   it.each(['specific', 'any'] as const)(
     'steers out of a running %s wait without losing tool history or stopping the background task',
     async (target) => {
-      const ctx = createTestAgent();
+      const ctx = createTestAgent(appService(IHostTimers, fastTimers));
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
@@ -1282,7 +1292,7 @@ describe('WaitForTool (harness)', () => {
   it.each(['before-request', 'before-tool'] as const)(
     'settles every wait after %s steering and can wait again after consuming the new input',
     async (timing) => {
-      const ctx = createTestAgent();
+      const ctx = createTestAgent(appService(IHostTimers, fastTimers));
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
@@ -1397,7 +1407,7 @@ describe('WaitForTool (harness)', () => {
   it.each(['steer-first', 'completion-first'] as const)(
     'reports task completion once when it races with steering (%s)',
     async (order) => {
-      const ctx = createTestAgent();
+      const ctx = createTestAgent(appService(IHostTimers, fastTimers));
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
@@ -1569,7 +1579,7 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('returns from a wait on a task that never settles once the timeout elapses', async () => {
-    const ctx = createTestAgent();
+    const ctx = createTestAgent(appService(IHostTimers, fastTimers));
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IWaitForTool);

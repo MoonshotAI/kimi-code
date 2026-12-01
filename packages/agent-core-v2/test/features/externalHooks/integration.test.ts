@@ -517,6 +517,78 @@ describe('IExternalHooksRunnerService integration', () => {
     }
   });
 
+  it('tells the Stop hook that a stop-hook continuation turn is active', async () => {
+    const disposables = new DisposableStore();
+    let ix: TestInstantiationService | undefined;
+    try {
+      const loop = stubLoopWithHooks();
+      const context = stubContextMemory();
+      const stopInputs: unknown[] = [];
+      const hookEngine = {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        triggerBlock: async (_event: string, args: { inputData?: unknown }) => {
+          stopInputs.push(args.inputData);
+          return undefined;
+        },
+      };
+
+      ix = createServices(disposables, {
+        strict: true,
+        additionalServices: (reg) => {
+          registerStateServices(reg);
+          registerTestAgentWireServices(reg, 'wire/external-hooks');
+          reg.defineInstance(IBootstrapService, stubBootstrap());
+          reg.defineInstance(ISessionContext, stubSessionContext());
+          reg.defineInstance(ISessionMetadata, stubSessionMetadata());
+          reg.definePartialInstance(IConfigService, {});
+          reg.definePartialInstance(IPluginService, {});
+          reg.defineInstance(IAgentContextMemoryService, context);
+          reg.defineInstance(IAgentLoopService, loop);
+          registerAgentEventBus(reg);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
+          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentFullCompactionService, {
+            hooks: createHooks(['onWillCompact']),
+          });
+          reg.definePartialInstance(IAgentTaskService, {});
+        },
+      });
+      activateAgentEventBus(ix);
+      ix.set(IExternalHooksRunnerService, stubHookRunner(hookEngine));
+      ix.set(IAgentExternalHooksService, new SyncDescriptor(AgentExternalHooksService));
+      ix.get(IAgentExternalHooksService);
+      const eventBus = ix.get(IEventBus);
+
+      const signal = new AbortController().signal;
+      await loop.hooks.onDidFinishStep.run(makeAfterStep(signal));
+
+      eventBus.publish(
+        new TurnStarted({
+          agentId: 'main',
+          turnId: 0,
+          origin: { kind: 'system_trigger', name: 'stop_hook' },
+        }),
+      );
+      eventBus.publish(
+        new TurnEnded({
+          agentId: 'main',
+          turnId: 0,
+          reason: 'completed',
+          durationMs: 0,
+        }),
+      );
+
+      await waitForAssertion(() => {
+        expect(stopInputs).toHaveLength(1);
+      });
+      expect(stopInputs[0]).toMatchObject({ turnId: 0, stopHookActive: true });
+    } finally {
+      ix?.dispose();
+      disposables.dispose();
+    }
+  });
+
   it('passes permission approval contexts through to PermissionRequest and PermissionResult hooks', async () => {
     const disposables = new DisposableStore();
     let ix: TestInstantiationService | undefined;

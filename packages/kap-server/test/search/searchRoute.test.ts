@@ -322,7 +322,7 @@ describe('server-v2 session routes with the global search DB unavailable', () =>
       );
       const search = await postJson<SearchPageWire>('/api/v1/search', { query: 'anything' });
       expect(search.code).toBe(50001);
-      expect(search.msg).toContain('search index failed to open');
+      expect(search.msg).toBe('internal error');
 
       const list = await getJson<{ items: unknown[] }>('/api/v1/sessions');
       expect(list.code).toBe(0);
@@ -369,7 +369,7 @@ describe('server-v2 /api/v1/search with global search off by default', () => {
       });
       const search = (await res.json()) as Envelope<SearchPageWire>;
       expect(search.code).toBe(50001);
-      expect(search.msg).toContain('global_search');
+      expect(search.msg).toBe('internal error');
 
       const list = await authedFetch(server as RunningServer, base, '/api/v1/sessions');
       expect(list.status).toBe(200);

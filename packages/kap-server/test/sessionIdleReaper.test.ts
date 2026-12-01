@@ -102,6 +102,29 @@ describe('SessionIdleReaper', () => {
       jest.useRealTimers();
     }
   });
+
+  it('does not leave an unhandled rejection when a sweep fails', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', listener);
+    const manager = {
+      list: () => {
+        throw new Error('boom');
+      },
+      closeIfIdle: async () => true,
+    } as unknown as Pick<ISessionManager, 'list' | 'closeIfIdle'>;
+    const reaper = new SessionIdleReaper(manager, fakeLogger(), 1000);
+    try {
+      await expect(reaper.sweep()).rejects.toThrow('boom');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+      await reaper.close();
+    }
+  });
 });
 
 describe('ManagedIdleExit', () => {
@@ -168,5 +191,17 @@ describe('ManagedIdleExit', () => {
     advance(1000);
     await exit.sweep();
     expect(onIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the server alive when a session cannot be closed', async () => {
+    const state = { sessions: 1, connections: 0 };
+    const { exit, onIdle, advance } = setup(state, async () => {
+      state.sessions = 0;
+      throw new Error('close failed');
+    });
+    await exit.sweep();
+    advance(999);
+    await exit.sweep();
+    expect(onIdle).not.toHaveBeenCalled();
   });
 });

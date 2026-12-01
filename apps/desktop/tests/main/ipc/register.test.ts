@@ -6,6 +6,13 @@ import { pathToFileURL } from 'node:url';
 
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../src/shared/browser-data';
+import type * as BrowserAnnotations from '../../../src/main/browser/browser-annotations';
+import type * as BrowserSites from '../../../src/main/browser/browser-sites';
+import type * as UiStateModule from '../../../src/main/app/ui-state';
+import type * as BrowserAgentControl from '../../../src/main/browser/browser-agent-control';
+import type * as BrowserDataModule from '../../../src/main/browser/browser-data';
+import type * as BrowserAutomation from '../../../src/shared/browser-automation';
+import type * as BrowserRun from '../../../src/shared/browser-run';
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -160,7 +167,7 @@ vi.mock('../../../src/main/browser/browser-receipts', () => ({
   withBrowserReceipt: async (_sessionId: string | undefined, work: () => Promise<unknown>) => ({ value: await work(), receiptId: undefined }),
 }));
 vi.mock('../../../src/main/browser/browser-annotations', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../src/main/browser/browser-annotations')>(),
+  ...await importOriginal<typeof BrowserAnnotations>(),
   pickBrowserAnnotation: mocks.browserPickAnnotation,
 }));
 vi.mock('electron', () => ({
@@ -251,7 +258,7 @@ vi.mock('../../../src/main/browser/browser-data', () => ({
   onBrowserDownloadsChanged: (listener: () => void) => { mocks.browserDownloadsListeners.push(listener); return () => {}; },
 }));
 vi.mock('../../../src/main/browser/browser-sites', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../../src/main/browser/browser-sites')>(),
+  ...await importOriginal<typeof BrowserSites>(),
   forgetBrowserSiteVisits: mocks.forgetSiteVisits,
   updateBrowserSiteAutoplay: mocks.updateSiteAutoplay,
   updateBrowserSiteSound: mocks.updateSiteSound,
@@ -317,7 +324,7 @@ vi.mock('../../../src/main/terminal/manager', () => ({
   initTerminalManager: vi.fn(),
 }));
 vi.mock('../../../src/main/app/ui-state', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../src/main/app/ui-state')>(),
+  ...await importOriginal<typeof UiStateModule>(),
   isVibrancyEnabled: vi.fn(() => true),
   isLinuxNativeTitleBar: mocks.isLinuxNativeTitleBar,
   markOnboarded: vi.fn(),
@@ -365,6 +372,26 @@ vi.mock('../../../src/main/release/stable-settings-import', () => ({
 import { registerIpcHandlers } from '../../../src/main/ipc/register';
 import { getMainWindow, sendToRenderer } from '../../../src/main/window/main-window';
 import { setMenuShortcuts } from '../../../src/main/shell/menu';
+
+// The subagent-controller case below imports the server, the engine and the
+// real browser data modules inside its body. A first import of that graph costs
+// more than ten seconds of transform and evaluation, which no per-test budget
+// can pay, so the graph is loaded once here while the file itself loads and the
+// test then resolves the same instances from the module registry.
+await Promise.all([
+  import('electron'),
+  import('@moonshot-ai/kap-server'),
+  import('@moonshot-ai/agent-core-v2'),
+  import('../../../src/main/browser/browser-mcp'),
+  import('../../../src/backend/browser/browser-mcp-registration'),
+  import('../../../src/main/browser/browser-automation'),
+  import('../../../src/shared/browser-automation'),
+  import('../../../src/renderer/lib/browserExecutionReadiness'),
+  vi.importActual<typeof BrowserAgentControl>('../../../src/main/browser/browser-agent-control'),
+  vi.importActual<typeof BrowserDataModule>('../../../src/main/browser/browser-data'),
+  vi.importActual<typeof UiStateModule>('../../../src/main/app/ui-state'),
+  import('node:fs/promises'),
+]);
 
 function listener(channel: string): IpcHandler {
   const registered = mocks.listeners.get(channel);
@@ -438,6 +465,14 @@ describe('open-in catalog file path', () => {
   it('passes a validated file path through to listAvailableOpenInApps', async () => {
     await handler(IPC.openInList)({}, '/work/index.html');
     expect(mocks.listAvailableOpenInApps).toHaveBeenCalledWith({ filePath: '/work/index.html' });
+  });
+
+  it('rejects open-in targets that carry quotes or control characters', async () => {
+    for (const path of ['C:\\work\\evil" & calc.exe', 'C:\\work\\bad\u0000path', 'C:\\work\\line\nbreak', '   ']) {
+      const result = await handler(IPC.openInApp)({}, 'windows-terminal', path);
+      expect(result).toEqual({ ok: false, error: 'invalid open-in arguments' });
+    }
+    expect(mocks.openInApp).not.toHaveBeenCalled();
   });
 
   it('drops blank or non-string file paths', async () => {
@@ -819,9 +854,9 @@ describe('native browser IPC', () => {
       import('../../../src/main/browser/browser-automation'),
       import('../../../src/shared/browser-automation'),
       import('../../../src/renderer/lib/browserExecutionReadiness'),
-      vi.importActual<typeof import('../../../src/main/browser/browser-agent-control')>('../../../src/main/browser/browser-agent-control'),
-      vi.importActual<typeof import('../../../src/main/browser/browser-data')>('../../../src/main/browser/browser-data'),
-      vi.importActual<typeof import('../../../src/main/app/ui-state')>('../../../src/main/app/ui-state'),
+      vi.importActual<typeof BrowserAgentControl>('../../../src/main/browser/browser-agent-control'),
+      vi.importActual<typeof BrowserDataModule>('../../../src/main/browser/browser-data'),
+      vi.importActual<typeof UiStateModule>('../../../src/main/app/ui-state'),
       import('node:fs/promises'),
     ]);
     const originalUpdate = mocks.browserUpdatePreferences.getMockImplementation();
@@ -905,9 +940,9 @@ describe('native browser IPC', () => {
       const directCreate = await resolve(direct.agent, 'browser.create_tab', { url: 'https://example.com/' });
       if (!('execute' in dynamicCreate) || !('execute' in directCreate)) throw new Error('browser creation was not resolved');
 
-      type UiState = import('../../../src/shared/browser-automation').BrowserUiState;
-      type UiRequest = import('../../../src/shared/browser-automation').BrowserUiCommandRequest;
-      type Controller = import('../../../src/shared/browser-run').BrowserController;
+      type UiState = BrowserAutomation.BrowserUiState;
+      type UiRequest = BrowserAutomation.BrowserUiCommandRequest;
+      type Controller = BrowserRun.BrowserController;
       let state: UiState = { turnId: null, panelVisible: false, activeTabId: null, controlledTabId: null, controlledLeaseId: null, tabs: [] };
       let controlledController: Controller | undefined;
       let mainRunning = false;

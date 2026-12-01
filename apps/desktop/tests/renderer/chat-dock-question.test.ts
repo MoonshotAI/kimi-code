@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
@@ -86,6 +86,33 @@ function button(label: string): HTMLButtonElement {
 beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
+});
+
+// The first mount of ChatDock compiles its whole render path, which is slower
+// than the per-test budget allows once the suite runs in parallel, so it is
+// paid once here in the hook and thrown away.
+beforeAll(() => {
+  const warmHost = document.createElement('div');
+  document.body.append(warmHost);
+  const warmApp = createApp({
+    setup: () => () => h(ChatDock, {
+      dockPanel: null,
+      bashTasks: [],
+      subagentTasks: [],
+      bashRunning: 0,
+      subagentRunning: 0,
+      todoDoneCount: 0,
+      hasDockWork: false,
+      todos: [],
+      pendingQuestion: undefined,
+    }),
+  });
+  warmApp.use(createKimiI18n({ locale: 'en' }));
+  warmApp.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+  warmApp.provide(panelApiKey, undefined);
+  warmApp.mount(warmHost);
+  warmApp.unmount();
+  warmHost.remove();
 });
 
 afterEach(() => {

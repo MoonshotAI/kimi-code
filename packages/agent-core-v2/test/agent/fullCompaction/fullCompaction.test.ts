@@ -2534,7 +2534,10 @@ describe('FullCompaction', () => {
   it('does not trigger auto compaction from a deferred loaded MCP schema', async () => {
     setEnv(MASTER_ENV, '1');
     const ctx = testAgent(
-      agentService(IAgentToolSelectAnnouncementsService, { _serviceBrand: undefined }),
+      agentService(IAgentToolSelectAnnouncementsService, {
+        _serviceBrand: undefined,
+        dispose: () => {},
+      }),
       {
         initialConfig: {
           providers: {},

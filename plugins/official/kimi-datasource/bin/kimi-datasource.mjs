@@ -28,6 +28,8 @@ const DEFAULT_KIMI_CODE_OAUTH_HOST = 'https://auth.kimi.com';
 const DEFAULT_KIMI_CODE_BASE_URL = 'https://api.kimi.com/coding/v1';
 const REQUEST_TIMEOUT_MS = 30_000;
 const PROTOCOL_VERSION = '2025-06-18';
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const MAX_CONTEXT_PREVIEW_CHARS = 1000;
 
 const NODE_OS = { arch, homedir, hostname, release, type };
 
@@ -183,7 +185,7 @@ async function handleRequest(host, message) {
 async function runTool(host, params) {
   const name = params?.name;
   const args = params?.arguments ?? {};
-  const handler = HANDLERS[name];
+  const handler = typeof name === 'string' && Object.hasOwn(HANDLERS, name) ? HANDLERS[name] : undefined;
   if (handler === undefined) {
     return {
       content: [{ type: 'text', text: `Unknown tool: ${String(name)}` }],
@@ -298,10 +300,63 @@ function resolveKimiHome(host) {
   return explicit && explicit.length > 0 ? explicit : path.join(host.os.homedir(), '.kimi-code');
 }
 
+// The watchlist is user data, so it lives outside the plugin directory: the
+// host replaces the whole managed plugin root on update, reinstall and
+// uninstall, which would silently drop a file kept next to SKILL.md.
+export function resolveWatchlistPath(host) {
+  return path.join(resolveKimiHome(host), 'plugins', 'data', 'kimi-datasource', 'watchlist.json');
+}
+
+export function legacyWatchlistPath() {
+  return path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'watchlist.json');
+}
+
+export async function migrateLegacyWatchlist(legacyPath, targetPath) {
+  let legacy;
+  try {
+    legacy = await readFile(legacyPath, 'utf8');
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+
+  await mkdir(path.dirname(targetPath), { recursive: true });
+  try {
+    await writeFile(targetPath, legacy, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if (isRecord(error) && error.code === 'EEXIST') return false;
+    throw error;
+  }
+  return true;
+}
+
 function datasourceApiUrl(host) {
   const explicit = host.env.KIMI_DATASOURCE_API_URL?.trim();
   if (explicit !== undefined && explicit.length > 0) return explicit;
   return `${kimiCodeBaseUrl(host)}/tools`;
+}
+
+// The access token is only ever sent to the origin its credential was issued
+// for, so an override that points somewhere else is refused before the
+// credential file is even read.
+function assertDatasourceUrlUsesCredentialOrigin(host) {
+  const explicit = host.env.KIMI_DATASOURCE_API_URL?.trim();
+  if (explicit === undefined || explicit.length === 0) return;
+
+  let target;
+  let base;
+  try {
+    target = new URL(explicit);
+    base = new URL(kimiCodeBaseUrl(host));
+  } catch {
+    throw new Error(`KIMI_DATASOURCE_API_URL must be an absolute URL: ${explicit}`);
+  }
+  if (target.origin !== base.origin) {
+    throw new Error(
+      `Refusing to send the Kimi Code access token to ${target.origin}. ` +
+        `KIMI_DATASOURCE_API_URL must stay on the Kimi Code API origin ${base.origin}.`,
+    );
+  }
 }
 
 function kimiCodeBaseUrl(host) {
@@ -371,6 +426,7 @@ async function loadAccessToken(host) {
 }
 
 async function callKimiTool(host, method, params, trace = {}) {
+  assertDatasourceUrlUsesCredentialOrigin(host);
   const { kimiHome, token: initialToken } = await loadAccessToken(host);
   let token = initialToken;
   const toolCallId = host.uuid();
@@ -387,7 +443,7 @@ async function callKimiTool(host, method, params, trace = {}) {
         body: JSON.stringify({ method, params }),
         signal: controller.signal,
       });
-      return { response, text: await response.text() };
+      return { response, text: await readResponseBodyWithLimit(response, MAX_RESPONSE_BYTES) };
     };
 
     let { response, text } = await request(token);
@@ -403,7 +459,7 @@ async function callKimiTool(host, method, params, trace = {}) {
       if (response.status === 401) {
         throw new Error('Kimi Code access_token was rejected. Run /login again and retry.');
       }
-      throw new Error(`HTTP ${response.status} error: ${text}`);
+      throw new Error(`HTTP ${response.status} error: ${truncateForContext(text)}`);
     }
     try {
       return JSON.parse(text);
@@ -418,6 +474,43 @@ async function callKimiTool(host, method, params, trace = {}) {
   } finally {
     host.clearTimeout(timeout);
   }
+}
+
+// Read the body through the stream so an oversized response is cancelled as
+// soon as the cap is exceeded instead of being buffered whole; the caller
+// fails the tool call, so nothing is parsed and no response file is written.
+async function readResponseBodyWithLimit(response, maxBytes) {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Response body too large: ${contentLength} bytes (max ${maxBytes}).`);
+  }
+  if (response.body === null) return '';
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(`Response body too large: ${total} bytes (max ${maxBytes}).`);
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function truncateForContext(value) {
+  const text = typeof value === 'string' ? value : String(value);
+  if (text.length <= MAX_CONTEXT_PREVIEW_CHARS) return text;
+  return `${text.slice(0, MAX_CONTEXT_PREVIEW_CHARS)}… (${text.length} characters total)`;
 }
 
 async function buildHeaders(host, kimiHome, token, toolCallId) {
@@ -469,12 +562,12 @@ function extractText(response) {
 
   if (response.is_success === false) {
     const message = extractChannelText(response.error) ?? JSON.stringify(response);
-    throw new Error(`Tool API returned an error: ${message}`);
+    throw new Error(`Tool API returned an error: ${truncateForContext(message)}`);
   }
 
   const text = extractChannelText(response.result);
   if (text !== undefined) return text;
-  return `Tool API succeeded but did not return user text. Raw response: ${JSON.stringify(response)}`;
+  return `Tool API succeeded but did not return user text. Raw response: ${truncateForContext(JSON.stringify(response))}`;
 }
 
 function extractChannelText(value) {
@@ -572,6 +665,10 @@ async function dispatch(host, message) {
 }
 
 export function start(host = createHost()) {
+  void migrateLegacyWatchlist(legacyWatchlistPath(), resolveWatchlistPath(host)).catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`[kimi-datasource] watchlist migration skipped: ${message}\n`);
+  });
   const rl = readline.createInterface({ input: host.stdin });
   rl.on('line', (line) => {
     const trimmed = line.trim();

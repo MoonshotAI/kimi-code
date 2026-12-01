@@ -1,5 +1,6 @@
 
 import type { ConversationNotice } from '../../conversation/types';
+import { logWarn } from '../../lib/log';
 import { isPlaceholderSessionUsage } from './mappers';
 import type {
   AppApprovalRequest,
@@ -215,6 +216,10 @@ export function reduceAppEvent(
       const raw = event.raw as { _noop?: boolean; type?: string } | null;
       if (raw && raw._noop === true) break;
       const wireType = raw?.type ?? '(unknown)';
+      if (typeof wireType === 'string' && wireType.startsWith('event.')) {
+        logWarn('[kimi-code] unhandled daemon event', { type: wireType });
+        break;
+      }
       next.warnings = [...next.warnings, ctx.t('warnings.unhandledEvent', { type: wireType })];
       break;
     }

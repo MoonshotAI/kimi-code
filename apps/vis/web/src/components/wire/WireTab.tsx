@@ -7,6 +7,7 @@ import { t } from '../../i18n';
 import { computeIssues, topSeverity } from '../../lib/issues';
 import type { AgentRecord, WireEntry } from '../../types';
 import { IssuesDrawer } from './IssuesDrawer';
+import { buildWireSearchIndex, filterWireEntries } from './search';
 import { WireRow, type PairHint } from './WireRow';
 
 interface PairRecord {
@@ -69,6 +70,9 @@ interface WireTabProps {
   initialAgentId?: string;
 }
 
+/** Typing pauses this long before the (whole-wire) filter runs. */
+const SEARCH_DEBOUNCE_MS = 150;
+
 export function WireTab({ sessionId, initialAgentId = 'main' }: WireTabProps) {
   const [agentId, setAgentId] = useState<string>(initialAgentId);
   useEffect(() => {
@@ -79,6 +83,15 @@ export function WireTab({ sessionId, initialAgentId = 'main' }: WireTabProps) {
   const parentRef = useRef<HTMLDivElement>(null);
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [search]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [hoveredPairId, setHoveredPairId] = useState<string | null>(null);
@@ -101,18 +114,15 @@ export function WireTab({ sessionId, initialAgentId = 'main' }: WireTabProps) {
     setHoveredPairId(id);
   }, []);
 
-  const filtered = useMemo(() => {
-    if (search.length === 0) return entries;
-    const needle = search.toLowerCase();
-    return entries.filter((e) => {
-      if (e.data.type.toLowerCase().includes(needle)) return true;
-      try {
-        return JSON.stringify(e.data).toLowerCase().includes(needle);
-      } catch {
-        return false;
-      }
-    });
-  }, [entries, search]);
+  // Lowercased JSON of every record, built once per wire instead of on every
+  // keystroke: stringifying a whole session's records per character froze the
+  // tab on large wires.
+  const searchIndex = useMemo(() => buildWireSearchIndex(entries), [entries]);
+
+  const filtered = useMemo(
+    () => filterWireEntries(entries, searchIndex, debouncedSearch),
+    [entries, searchIndex, debouncedSearch],
+  );
 
   const issues = useMemo(() => computeIssues(entries, warnings), [entries, warnings]);
   const issuesSeverity = topSeverity(issues);

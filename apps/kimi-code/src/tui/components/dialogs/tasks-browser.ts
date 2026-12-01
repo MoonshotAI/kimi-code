@@ -696,8 +696,25 @@ export class TasksPanelComponent extends Container implements Focusable {
 
   /** Which streams the detail shows, and in which order. */
   private streamBlocks(task: BackgroundTaskInfo): readonly ('activity' | 'output')[] {
+    if (!this.streamsInSync(task)) return [];
     if (task.kind !== 'agent') return ['output'];
     return isActiveTaskStatus(task.status) ? ['activity', 'output'] : ['output', 'activity'];
+  }
+
+  /**
+   * The output and activity props belong to `props.selectedTaskId`. When the
+   * list cursor and that id disagree — the cursor moved on its own, or the
+   * selected task left the list — the detail must not attribute another
+   * task's streams to the task it is showing.
+   */
+  private streamsInSync(task: BackgroundTaskInfo): boolean {
+    return this.props.selectedTaskId === task.taskId;
+  }
+
+  private activityUnavailableKey(): string {
+    return this.selectedTask()?.status === 'lost'
+      ? 'tui.dialogs.tasksBrowser.activityUnavailable'
+      : 'tui.dialogs.tasksBrowser.activityNotLive';
   }
 
   /**
@@ -729,9 +746,7 @@ export class TasksPanelComponent extends Container implements Focusable {
   private blockContent(block: 'activity' | 'output', rows: number): string[] {
     if (block === 'activity') {
       if (this.props.activity === undefined) {
-        return [
-          indent(currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.activityUnavailable'))),
-        ];
+        return [indent(currentTheme.fg('textMuted', t(this.activityUnavailableKey())))];
       }
       return this.activityViewer
         .renderLines(Math.max(1, this.detailWidth - DETAIL_INDENT.length), rows)
@@ -760,6 +775,8 @@ export class TasksPanelComponent extends Container implements Focusable {
   }
 
   private outputBytes(): number | undefined {
+    const task = this.selectedTask();
+    if (task === undefined || !this.streamsInSync(task)) return undefined;
     const output = this.props.output;
     if (output === undefined || output.length === 0) return undefined;
     return new TextEncoder().encode(output).length;

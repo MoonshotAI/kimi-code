@@ -199,6 +199,67 @@ describe('SessionEventIndex', () => {
     await index.eventsOf('ws', 's1');
     expect(reads).toBe(2);
   });
+
+  it('evicts the least recently used session once the cache cap is exceeded', async () => {
+    let reads = 0;
+    const logStub = {
+      revision: () => 1,
+      read: () => {
+        reads += 1;
+        return (async function* () {
+          yield { type: 'x', time: 1, text: 't' };
+        })();
+      },
+    };
+    const bootstrapStub = { scope: () => 'sessions' };
+    const index = new SessionEventIndex(
+      bootstrapStub as never,
+      logStub as never,
+      { size: () => 0 } as never,
+    );
+
+    for (let i = 0; i < 40; i += 1) {
+      await index.eventsOf('ws', `s${String(i)}`);
+    }
+    expect(reads).toBe(40);
+
+    await index.eventsOf('ws', 's0');
+    expect(reads).toBe(41);
+
+    await index.eventsOf('ws', 's39');
+    expect(reads).toBe(41);
+  });
+
+  it('keeps a session alive when it is read again before the cap is exceeded', async () => {
+    let reads = 0;
+    const logStub = {
+      revision: () => 1,
+      read: () => {
+        reads += 1;
+        return (async function* () {
+          yield { type: 'x', time: 1, text: 't' };
+        })();
+      },
+    };
+    const bootstrapStub = { scope: () => 'sessions' };
+    const index = new SessionEventIndex(
+      bootstrapStub as never,
+      logStub as never,
+      { size: () => 0 } as never,
+    );
+
+    for (let i = 0; i < 32; i += 1) {
+      await index.eventsOf('ws', `s${String(i)}`);
+    }
+    await index.eventsOf('ws', 's0');
+    expect(reads).toBe(32);
+
+    for (let i = 32; i < 63; i += 1) {
+      await index.eventsOf('ws', `s${String(i)}`);
+    }
+    await index.eventsOf('ws', 's0');
+    expect(reads).toBe(63);
+  });
 });
 
 describe('SessionSearchCursor', () => {

@@ -7,9 +7,17 @@ const MAX_DELAY_MS = 32_000;
 const RETRY_FACTOR = 2;
 const JITTER_FACTOR = 0.25;
 
+export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+export function clampRetryDelayMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0;
+  return Math.min(Math.max(0, ms), MAX_TIMER_DELAY_MS);
+}
+
 export interface LlmRetryOptions {
   readonly maxAttemptsPerStep?: number;
   readonly infiniteRetry?: boolean;
+  readonly backoffDelayMs?: (attemptIndex: number) => number;
 }
 
 export type LlmRetryable = (error: LlmErrorMessage) => boolean;
@@ -26,7 +34,7 @@ export function retryBackoffDelay(attemptIndex: number): number {
 export function readRetryAfterMs(error: LlmErrorMessage): number | undefined {
   const retryAfterMs = llmStatusErrorMessage(error)?.retryAfterMs;
   return retryAfterMs !== null && retryAfterMs !== undefined && retryAfterMs > 0
-    ? retryAfterMs
+    ? clampRetryDelayMs(retryAfterMs)
     : undefined;
 }
 

@@ -142,6 +142,29 @@ export async function startDesktopBackendProcess(
     });
   });
 
+  const waitOrTimeout = (timeoutMs: number): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+      void exitPromise.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
+  const stopChild = async (): Promise<void> => {
+    if (exited || child.pid === undefined) return;
+    try {
+      child.kill('SIGTERM');
+    } catch {}
+    await waitOrTimeout(EXIT_TIMEOUT_MS);
+    if (exited) return;
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+    await waitOrTimeout(EXIT_TIMEOUT_MS);
+  };
+
   child.stderr?.setEncoding('utf8');
   child.stderr?.on('data', (chunk: string) => {
     for (const line of chunk.split(/\r?\n/)) {
@@ -151,14 +174,24 @@ export async function startDesktopBackendProcess(
 
   const ready = await new Promise<ReadyMessage>((resolve, reject) => {
     let buffer = '';
+    let settled = false;
     const timer = setTimeout(() => {
-      reject(new Error(`Bun backend did not report ready within ${READY_TIMEOUT_MS}ms`));
+      fail(new Error(`Bun backend did not report ready within ${READY_TIMEOUT_MS}ms`));
     }, READY_TIMEOUT_MS);
     const cleanup = (): void => {
       clearTimeout(timer);
       child.stdout?.removeListener('data', onData);
       child.removeListener('exit', onExit);
       child.removeListener('error', onError);
+    };
+    const fail = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void stopChild().then(
+        () => reject(error),
+        () => reject(error),
+      );
     };
     const onData = (chunk: string): void => {
       buffer += chunk;
@@ -169,6 +202,8 @@ export async function startDesktopBackendProcess(
         if (line !== '') {
           const message = parseBackendReady(line);
           if (message !== null) {
+            if (settled) return;
+            settled = true;
             cleanup();
             resolve(message);
             return;
@@ -179,12 +214,10 @@ export async function startDesktopBackendProcess(
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
-      cleanup();
-      reject(new Error(`Bun backend exited before ready (code=${String(code)}, signal=${String(signal)})`));
+      fail(new Error(`Bun backend exited before ready (code=${String(code)}, signal=${String(signal)})`));
     };
     const onError = (error: Error): void => {
-      cleanup();
-      reject(error);
+      fail(error);
     };
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', onData);

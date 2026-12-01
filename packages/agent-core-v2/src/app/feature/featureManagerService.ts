@@ -9,6 +9,7 @@ import type {
 import { isServiceIdentifier, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Emitter, type Event } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
 
@@ -53,7 +54,9 @@ export class FeatureManagerService extends Service implements IFeatureManager {
     const name = handle.name;
     const previous = this._units.get(name);
     if (previous !== undefined && previous.handle !== handle) {
-      void previous.handle.dispose();
+      void previous.handle.dispose().catch((error: unknown) => {
+        onUnexpectedError(error);
+      });
     }
     const statics = (isServiceIdentifier(first) ? second : first) as RecipeStatics;
     this._units.set(name, { handle, meta: Object.freeze({ ...statics.meta }) });

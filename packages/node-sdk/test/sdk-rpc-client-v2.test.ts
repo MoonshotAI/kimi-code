@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 /**
  * Scenario: v2 wiring — the harness talks to the in-process agent-core-v2
  * engine (klient memory transport) instead of the v1 KimiCore RPC pair.
@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -4178,21 +4179,52 @@ describe('KimiHarness worktrees', () => {
     return stdout;
   }
 
+  const GIT_IDENTITY_CONFIG =
+    '\n[user]\n\temail = test@example.com\n\tname = Test\n[commit]\n\tgpgsign = false\n';
+
+  let templateRepo: string | undefined;
+  let sharedHarness: KimiHarness | undefined;
+  let sharedHomeDir: string | undefined;
+
+  afterAll(async () => {
+    const harness = sharedHarness;
+    sharedHarness = undefined;
+    if (harness !== undefined) await harness.close().catch(() => undefined);
+    const dir = templateRepo;
+    templateRepo = undefined;
+    if (dir !== undefined) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }).catch(
+        () => undefined,
+      );
+    }
+  });
+
+  async function makeRepo(): Promise<string> {
+    if (templateRepo === undefined) {
+      const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-template-'));
+      await git(dir, 'init', '-q', '-b', 'main');
+      await appendFile(join(dir, '.git', 'config'), GIT_IDENTITY_CONFIG);
+      await writeFile(join(dir, 'README.md'), 'hello\n');
+      await git(dir, 'add', 'README.md');
+      await git(dir, 'commit', '-q', '-m', 'init');
+      templateRepo = dir;
+    }
+    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-repo-'));
+    tempDirs.push(repoDir);
+    await git(repoDir, 'clone', '--quiet', templateRepo, repoDir);
+    await appendFile(join(repoDir, '.git', 'config'), GIT_IDENTITY_CONFIG);
+    return (await realpath(repoDir)).replaceAll('\\', '/');
+  }
+
   async function makeWorktreeHarness(): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
     setEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '1');
-    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
-    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-repo-'));
-    tempDirs.push(homeDir, repoDir);
-    await git(repoDir, 'init', '-q', '-b', 'main');
-    await git(repoDir, 'config', 'user.email', 'test@example.com');
-    await git(repoDir, 'config', 'user.name', 'Test');
-    await git(repoDir, 'config', 'commit.gpgsign', 'false');
-    await writeFile(join(repoDir, 'README.md'), 'hello\n');
-    await git(repoDir, 'add', 'README.md');
-    await git(repoDir, 'commit', '-q', '-m', 'init');
-    const repo = (await realpath(repoDir)).replaceAll('\\', '/');
-    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
-    return { harness, homeDir, repo };
+    if (sharedHarness === undefined || sharedHomeDir === undefined) {
+      sharedHomeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
+      tempDirs.push(sharedHomeDir);
+      sharedHarness = createKimiHarness({ homeDir: sharedHomeDir, identity: TEST_IDENTITY });
+    }
+    const repo = await makeRepo();
+    return { harness: sharedHarness, homeDir: sharedHomeDir, repo };
   }
 
   afterEach(() => {
@@ -4205,8 +4237,8 @@ describe('KimiHarness worktrees', () => {
     }
   });
 
-  it('creates a worktree and resolves work locations cleanly', async () => {
-    const { harness, homeDir, repo } = await makeWorktreeHarness();
+  it('creates a worktree and registers its session under the project', async () => {
+    const { harness, repo } = await makeWorktreeHarness();
     const events: WorktreeCreateEvent[] = [];
     try {
       const source = join(repo, 'packages', 'app');
@@ -4217,7 +4249,6 @@ describe('KimiHarness worktrees', () => {
 
       const created = await harness.createWorktree({ cwd: source, name: 'feat-a' }, { onEvent: (event) => events.push(event) });
       const root = created.worktree.path;
-      const worktree = { root, name: 'feat-a', repoRoot: repo };
       expect(created.cwd).toBe(join(root, 'packages', 'app'));
       expect(events.some((event) => event.type === 'planned' && event.name === 'feat-a')).toBe(true);
 
@@ -4231,6 +4262,23 @@ describe('KimiHarness worktrees', () => {
       await expect(
         harness.listSessionsPage({ workDir: repo, scope: 'repository' as unknown as 'project' }),
       ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+    } finally {
+      restoreEnvs();
+    }
+  });
+
+  it('resolves work locations for the repo, a linked worktree and a managed worktree', async () => {
+    const { harness, homeDir, repo } = await makeWorktreeHarness();
+    try {
+      const source = join(repo, 'packages', 'app');
+      await mkdir(source, { recursive: true });
+      await writeFile(join(source, 'index.ts'), 'export {};\n');
+      await git(repo, 'add', 'packages/app/index.ts');
+      await git(repo, 'commit', '-q', '-m', 'add app');
+
+      const created = await harness.createWorktree({ cwd: source, name: 'feat-a' });
+      const root = created.worktree.path;
+      const worktree = { root, name: 'feat-a', repoRoot: repo };
 
       expect(await harness.resolveWorkLocation(repo)).toStrictEqual({
         cwd: repo,
@@ -4270,12 +4318,12 @@ describe('KimiHarness worktrees', () => {
         isGitRepo: true,
       });
     } finally {
-      await harness.close();
+      restoreEnvs();
     }
   });
 
-  it('restates worktree engine errors as KimiError with their details', async () => {
-    const { harness, homeDir, repo } = await makeWorktreeHarness();
+  it('restates a duplicate worktree name as WORKTREE_ALREADY_EXISTS', async () => {
+    const { harness, repo } = await makeWorktreeHarness();
     try {
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
 
@@ -4285,6 +4333,14 @@ describe('KimiHarness worktrees', () => {
         code: ErrorCodes.WORKTREE_ALREADY_EXISTS,
         details: { path: created.worktree.path },
       });
+    } finally {
+      restoreEnvs();
+    }
+  });
+
+  it('restates an invalid worktree name and a corrupt project index as KimiError', async () => {
+    const { harness, homeDir, repo } = await makeWorktreeHarness();
+    try {
       await expect(harness.createWorktree({ cwd: repo, name: 'feat/login' })).rejects.toMatchObject({
         name: 'KimiError',
         code: ErrorCodes.WORKTREE_INVALID_NAME,
@@ -4295,7 +4351,7 @@ describe('KimiHarness worktrees', () => {
       const locateErr: unknown = await harness.resolveWorkLocation(repo).catch((error: unknown) => error);
       expect(isKimiError(locateErr)).toBe(true);
     } finally {
-      await harness.close();
+      restoreEnvs();
     }
   });
 
@@ -4326,7 +4382,7 @@ describe('KimiHarness worktrees', () => {
     });
   });
 
-  it('lists, inspects and removes a worktree', async () => {
+  it('lists a managed worktree from the repo and from the worktree itself', async () => {
     const { harness, repo } = await makeWorktreeHarness();
     try {
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
@@ -4349,7 +4405,16 @@ describe('KimiHarness worktrees', () => {
         repoHead: head,
         worktrees,
       });
+    } finally {
+      restoreEnvs();
+    }
+  });
 
+  it('inspects a worktree removal and refuses a discard that does not cover its changes', async () => {
+    const { harness, repo } = await makeWorktreeHarness();
+    try {
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
+      const path = created.worktree.path;
       await writeFile(join(path, 'scratch.txt'), 'draft\n');
       const target = { repoRoot: repo, path, deleteBranch: false };
       expect(await harness.inspectWorktreeRemoval(target)).toMatchObject({
@@ -4361,8 +4426,25 @@ describe('KimiHarness worktrees', () => {
       await expect(
         harness.removeWorktree({ ...target, discard: { uncommittedFiles: 0, uniqueCommits: 0 } }),
       ).rejects.toMatchObject({ code: ErrorCodes.WORKTREE_HAS_UNCOMMITTED, details: { path, uncommittedFiles: 1 } });
+    } finally {
+      restoreEnvs();
+    }
+  });
 
-      await harness.removeWorktree({ ...target, discard: { uncommittedFiles: 1, uniqueCommits: 0 } });
+  it('removes a worktree after discarding its changes', async () => {
+    const { harness, repo } = await makeWorktreeHarness();
+    try {
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
+      const path = created.worktree.path;
+      const head = (await git(repo, 'rev-parse', 'HEAD')).trim();
+      await writeFile(join(path, 'scratch.txt'), 'draft\n');
+
+      await harness.removeWorktree({
+        repoRoot: repo,
+        path,
+        deleteBranch: false,
+        discard: { uncommittedFiles: 1, uniqueCommits: 0 },
+      });
       expect(await harness.listWorktrees(repo)).toEqual({
         repoRoot: repo,
         currentCheckoutRoot: repo,
@@ -4373,7 +4455,7 @@ describe('KimiHarness worktrees', () => {
       });
       await expect(readdir(path)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
-      await harness.close();
+      restoreEnvs();
     }
   });
 
@@ -4381,15 +4463,9 @@ describe('KimiHarness worktrees', () => {
     setEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     setEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
-    const repo = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-repo-'));
-    tempDirs.push(homeDir, repo);
+    tempDirs.push(homeDir);
     await writeFile(join(homeDir, 'config.toml'), '[experimental]\nworktree = true\n');
-    await git(repo, 'init', '-q', '-b', 'main');
-    await git(repo, 'config', 'user.email', 'test@example.com');
-    await git(repo, 'config', 'user.name', 'Test');
-    await writeFile(join(repo, 'README.md'), 'hello\n');
-    await git(repo, 'add', 'README.md');
-    await git(repo, 'commit', '-q', '-m', 'init');
+    const repo = await makeRepo();
 
     const creator = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const created = await creator.createWorktree({ cwd: repo, name: 'cfg-remove' });

@@ -1,0 +1,9 @@
+[workspace]
+members = ["superagent-host"]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"

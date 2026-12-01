@@ -39,7 +39,7 @@ export interface CreateLoopOptions {
   readonly abortGraceMs?: number;
   readonly completionMessage?: ToolCompletionFactory;
   readonly shouldQueueTaskNotification?: (taskId: string) => boolean;
-  readonly onListenerError?: (error: unknown, event: LoopEmitted) => void;
+  readonly onListenerError?: (error: unknown, event: LoopEmitted | undefined) => void;
 }
 
 export interface Loop {

@@ -93,6 +93,8 @@ export class TowerProtocolError extends Error {
 
 export const MAX_REVIEW_ROUNDS = 5;
 
+export const MAX_ACTIVITY_LOG_BYTES = 1024 * 1024;
+
 export type TowerReanchorRelation = 'no-branch' | 'up-to-date' | 'stale';
 
 export interface TowerReanchorMissionDigest {
@@ -369,6 +371,7 @@ export async function assertLocalBaseBranch(repoRoot: string, base: string): Pro
 export class TowerStore {
   private readonly stateLockTimeoutMs: number;
   private readonly stateLockPollMs: number;
+  private readonly activityLogScannedTo = new Map<string, number>();
 
   constructor(
     readonly repoRoot: string,
@@ -1028,7 +1031,25 @@ export class TowerStore {
     const parts = [new Date().toISOString(), actor, action];
     if (kv.length > 0) parts.push(kv);
     if (ref !== undefined) parts.push(`ref=${ref}`);
+    await this.rotateActivityLogIfNeeded();
     await appendFile(this.abs(ACTIVITY_LOG), `${parts.join(' ')}\n`, 'utf8');
+  }
+
+  private async rotateActivityLogIfNeeded(): Promise<void> {
+    const file = this.abs(ACTIVITY_LOG);
+    let size: number;
+    try {
+      size = (await stat(file)).size;
+    } catch {
+      return;
+    }
+    if (size < MAX_ACTIVITY_LOG_BYTES) return;
+    const rotated = `${file}.1`;
+    try {
+      await rm(rotated, { force: true });
+      await rename(file, rotated);
+      this.activityLogScannedTo.clear();
+    } catch {}
   }
 
   async recentLog(lines: number): Promise<readonly string[]> {
@@ -2602,6 +2623,12 @@ export class TowerStore {
     if (handle === undefined) return false;
     try {
       const { size } = await handle.stat();
+      const key = `${action}\0${rel}`;
+      const previous = this.activityLogScannedTo.get(key);
+      const floor =
+        previous !== undefined && previous <= size
+          ? await this.lineBoundaryFloor(handle, previous)
+          : 0;
       const actionNeedle = Buffer.from(` ${action} `);
       const refNeedle = Buffer.from(`ref=${rel}`);
       const matches = (line: Buffer): boolean =>
@@ -2610,8 +2637,8 @@ export class TowerStore {
         line.subarray(line.length - refNeedle.length).equals(refNeedle);
       let remainder = Buffer.alloc(0);
       let end = size;
-      while (end > 0) {
-        const start = Math.max(0, end - 16 * 1024);
+      while (end > floor) {
+        const start = Math.max(floor, end - 16 * 1024);
         const buffer = Buffer.allocUnsafe(end - start);
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
         const content = Buffer.concat([buffer.subarray(0, bytesRead), remainder]);
@@ -2619,19 +2646,36 @@ export class TowerStore {
         for (;;) {
           const newline = lineEnd === 0 ? -1 : content.lastIndexOf(0x0a, lineEnd - 1);
           if (newline === -1) {
-            if (start === 0 && matches(content.subarray(0, lineEnd))) return true;
+            if (start === floor && matches(content.subarray(0, lineEnd))) {
+              this.activityLogScannedTo.delete(key);
+              return true;
+            }
             remainder = Buffer.from(content.subarray(0, lineEnd));
             break;
           }
-          if (matches(content.subarray(newline + 1, lineEnd))) return true;
+          if (matches(content.subarray(newline + 1, lineEnd))) {
+            this.activityLogScannedTo.delete(key);
+            return true;
+          }
           lineEnd = newline;
         }
         end = start;
       }
+      this.activityLogScannedTo.set(key, size);
       return false;
     } finally {
       await handle.close();
     }
+  }
+
+  private async lineBoundaryFloor(
+    handle: Awaited<ReturnType<typeof open>>,
+    offset: number,
+  ): Promise<number> {
+    if (offset <= 0) return 0;
+    const probe = Buffer.allocUnsafe(1);
+    const { bytesRead } = await handle.read(probe, 0, 1, offset - 1);
+    return bytesRead === 1 && probe[0] === 0x0a ? offset : 0;
   }
 
   private async hasCachedActivityLogRef(

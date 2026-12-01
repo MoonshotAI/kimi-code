@@ -588,13 +588,13 @@ describe('shouldBlockQuit', () => {
       expect(await second).toBe(true);
     });
 
-    it('waits for a delayed renderer response without falling back to native', async () => {
+    it('answers within the timeout without falling back to native', async () => {
       vi.useFakeTimers();
       try {
         mocks.isRendererReady.mockReturnValue(true);
         busyFetch();
         const pending = shouldBlockQuit(fakeWindow(true));
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(5_000);
         expect(mocks.sendToRenderer).toHaveBeenCalledOnce();
         expect(mocks.showMessageBox).not.toHaveBeenCalled();
 
@@ -604,6 +604,23 @@ describe('shouldBlockQuit', () => {
         expect(mocks.showMessageBox).not.toHaveBeenCalled();
         expect(mocks.sendToRenderer).not.toHaveBeenCalledWith(IPC.quitConfirmCancel, expect.any(Number));
         expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('quit_confirmation', { action: 'quit' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('falls back to the native dialog when the renderer never answers', async () => {
+      vi.useFakeTimers();
+      try {
+        mocks.isRendererReady.mockReturnValue(true);
+        busyFetch();
+        mocks.showMessageBox.mockResolvedValue({ response: 1 });
+        const pending = shouldBlockQuit(fakeWindow(true));
+        await vi.advanceTimersByTimeAsync(12_001);
+        const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
+        expect(mocks.showMessageBox).toHaveBeenCalledOnce();
+        expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirmCancel, requestId);
+        await expect(pending).resolves.toBe(false);
       } finally {
         vi.useRealTimers();
       }

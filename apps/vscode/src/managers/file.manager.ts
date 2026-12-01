@@ -74,6 +74,8 @@ interface ViewState {
 export class FileManager {
   private viewStates = new Map<string, ViewState>();
   private disposables: vscode.Disposable[] = [];
+  private readonly refreshes = new Map<string, Promise<void>>();
+  private readonly refreshQueued = new Set<string>();
 
   constructor(
     private readonly baselineManager: BaselineManager,
@@ -149,14 +151,41 @@ export class FileManager {
     }
   }
 
+  /**
+   * One read per view at a time. A burst of file events for the same view
+   * would otherwise re-read and re-diff every tracked file once per event;
+   * callers that arrive while a read is running wait for it and get a single
+   * follow-up pass that observes the newest state.
+   */
   async refreshChanges(webviewId: string): Promise<void> {
     const state = this.getViewState(webviewId);
     if (state.session === null) {
       this.broadcast(Events.FileChangesUpdated, [], webviewId);
       return;
     }
-    const changes = await this.baselineManager.getChanges(state.session);
-    this.broadcast(Events.FileChangesUpdated, changes, webviewId);
+
+    const running = this.refreshes.get(webviewId);
+    if (running !== undefined) {
+      this.refreshQueued.add(webviewId);
+      await running;
+      return;
+    }
+
+    const session = state.session;
+    const run = (async () => {
+      try {
+        const changes = await this.baselineManager.getChanges(session);
+        this.broadcast(Events.FileChangesUpdated, changes, webviewId);
+      } finally {
+        this.refreshes.delete(webviewId);
+      }
+    })();
+    this.refreshes.set(webviewId, run);
+    await run;
+
+    if (this.refreshQueued.delete(webviewId)) {
+      await this.refreshChanges(webviewId);
+    }
   }
 
   async searchFiles(workDirUri: vscode.Uri, query?: string): Promise<ProjectFile[]> {
@@ -226,5 +255,7 @@ export class FileManager {
     }
     this.disposables = [];
     this.viewStates.clear();
+    this.refreshes.clear();
+    this.refreshQueued.clear();
   }
 }

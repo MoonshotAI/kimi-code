@@ -29,7 +29,7 @@ import type { Model } from '#/provider-catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
-import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
+import { AgentMediaResolverService, mediaResolvedKey } from '#/agent/media/mediaResolverService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -331,7 +331,7 @@ async function generateKimiMediaRequest(
       content: { messages },
       policy: {
         ...policy.asPolicy(),
-        retry: { infiniteRetry },
+        retry: { infiniteRetry, backoffDelayMs: () => 0 },
       },
     }),
     { signal: new AbortController().signal },
@@ -681,6 +681,96 @@ describe('AgentMediaResolverService video strategy', () => {
 
     expect(firstPart(out)).toEqual(msPart('prov-1'));
     expect(upload).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AgentMediaResolverService inline video residency', () => {
+  function inlineVideoResolver(files: Map<string, { name: string; bytes: Buffer }>): {
+    readonly service: IAgentMediaResolverService;
+    readonly states: AgentStateService;
+    readonly gets: number;
+  } {
+    const counting = countingFileService(files);
+    const states = new AgentStateService();
+    const service = new AgentMediaResolverService(
+      counting.service,
+      blobStore(),
+      telemetry,
+      states,
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+    );
+    return {
+      service,
+      states,
+      get gets() {
+        return counting.gets;
+      },
+    };
+  }
+
+  function retainedInlineParts(states: AgentStateService): readonly ContentPart[] {
+    return [...states.get(mediaResolvedKey).values()].filter(
+      (part) => part.type === 'video_url' && part.videoUrl.url.startsWith('data:'),
+    );
+  }
+
+  it('keeps an inlined video base64 out of the agent state map while still memoizing it', async () => {
+    const harness = inlineVideoResolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
+    const req = requester({ protocol: 'anthropic' });
+
+    const first = await resolveMedia(harness.service, [videoMessage(buildKimiFileUrl(FILE_ID))], req);
+    const part = firstPart(first);
+    expect(part.type).toBe('video_url');
+    expect((part as VideoURLPart).videoUrl.url.startsWith('data:')).toBe(true);
+    expect(retainedInlineParts(harness.states)).toEqual([]);
+
+    const second = await resolveMedia(harness.service, [videoMessage(buildKimiFileUrl(FILE_ID))], req);
+    expect(firstPart(second)).toEqual(part);
+    expect(harness.gets).toBe(1);
+  });
+
+  it('re-reads an oversized inline video instead of memoizing its base64', async () => {
+    const big = Buffer.concat([VIDEO_BYTES, Buffer.alloc(13 * 1024 * 1024)]);
+    const harness = inlineVideoResolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: big }]]));
+    const req = requester({ protocol: 'anthropic' });
+
+    const first = await resolveMedia(harness.service, [videoMessage(buildKimiFileUrl(FILE_ID))], req);
+    const second = await resolveMedia(harness.service, [videoMessage(buildKimiFileUrl(FILE_ID))], req);
+
+    expect(firstPart(first).type).toBe('video_url');
+    expect(firstPart(second)).toEqual(firstPart(first));
+    expect(harness.gets).toBe(2);
+    expect(retainedInlineParts(harness.states)).toEqual([]);
+  });
+
+  it('refuses to buffer a stored media blob whose declared size exceeds the read limit', async () => {
+    const stored = new Uint8Array(VIDEO_BYTES);
+    Object.defineProperty(stored, 'byteLength', { value: 300 * 1024 * 1024 });
+    const mediaStore: ISessionMediaStore = {
+      ...stubMediaStore(),
+      get: async () => ({ bytes: stored, mimeType: 'video/mp4', filename: 'clip.mp4' }),
+    };
+    const res = new AgentMediaResolverService(
+      fileService(new Map()),
+      blobStore(),
+      telemetry,
+      new AgentStateService(),
+      mediaStore,
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+    );
+
+    const out = await resolveMedia(
+      res,
+      [videoMessage(buildKimiFileUrl(FILE_ID))],
+      requester({ protocol: 'anthropic' }),
+    );
+
+    expect(firstPart(out)).toEqual({ type: 'text', text: VIDEO_UNAVAILABLE_TEXT });
   });
 });
 

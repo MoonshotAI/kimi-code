@@ -758,14 +758,14 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(code).not.toBe(0);
   });
 
-  it('surfaces the originating stack trace on error', async () => {
+  it('never sends the originating stack trace on error', async () => {
     const { body } = await call<null>(
       'POST',
       rpc('session', ISessionMetadata, 'read', { sid: 'nope' }),
     );
     const json = JSON.stringify(body);
-    expect(json).toContain('"stack"');
-    expect(json).toContain('dispatch');
+    expect(json).not.toContain('"stack"');
+    expect(body.code).toBe(40401);
   });
 });
 

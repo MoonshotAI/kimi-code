@@ -453,7 +453,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     }
   });
 
-  it('returns trust storage errors with their original message and request id', async () => {
+  it('returns trust storage errors as internal errors with a request id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kimi-server-v2-workspaces-trust-error-'));
     try {
       const created = await postJson<WorkspaceWire>('/api/v1/workspaces', { root });
@@ -469,7 +469,7 @@ describe('server-v2 /api/v1/workspaces', () => {
         ];
         for (const response of responses) {
           expect(response.body.code).toBe(50001);
-          expect(response.body.msg).toBe(failure.message);
+          expect(response.body.msg).toBe('internal error');
           expect(response.body.request_id).not.toBe('');
         }
       } finally {
@@ -492,7 +492,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       const write = jest.spyOn(docs, 'set').mockRejectedValueOnce(writeFailure);
       const writeError = await postJson<{ trusted: boolean }>(`/api/v1/workspaces/${id}/trust`);
       expect(writeError.body.code).toBe(50001);
-      expect(writeError.body.msg).toBe(writeFailure.message);
+      expect(writeError.body.msg).toBe('internal error');
       expect(writeError.body.request_id).not.toBe('');
       write.mockRestore();
 
@@ -504,7 +504,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       const deletion = jest.spyOn(docs, 'delete').mockRejectedValueOnce(deleteFailure);
       const deleteError = await postJson<{ trusted: boolean }>(`/api/v1/workspaces/${id}/untrust`);
       expect(deleteError.body.code).toBe(50001);
-      expect(deleteError.body.msg).toBe(deleteFailure.message);
+      expect(deleteError.body.msg).toBe('internal error');
       expect(deleteError.body.request_id).not.toBe('');
       deletion.mockRestore();
 

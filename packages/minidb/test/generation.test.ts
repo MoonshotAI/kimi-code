@@ -8,7 +8,7 @@
 // path-predicated wrappers, plus the barrier facility from helpers.ts for
 // deterministic mid-build crash points.
 
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1236,36 +1236,54 @@ describe('generation fault matrix', () => {
     await db2.close();
   });
 
-  test('WAL rollback during a build aborts it (expected churn, not an error)', async () => {
-    const dir = await openTmp('rollback-abort');
-    const db = await MiniDb.open<Record<string, unknown>>({ dir, valueCodec: 'json' });
-    await seedIndexedDb(db, 6000); // big enough that the walk spans several ticks
-    const build = db.rebuildGeneration();
-    // Wait until the build has actually registered its mutation queue (the
-    // walk is underway), then drive a WAL write failure: the group rollback
-    // calls restoreGroupKey, which must abort the in-flight build.
-    await waitFor(
-      () => (db as unknown as { genBuild: unknown }).genBuild !== null,
-      'generation build registered',
-    );
-    const origAppend = db.wal.appendLoc.bind(db.wal);
-    (db.wal as unknown as { appendLoc: unknown }).appendLoc = () => ({
-      offset: -1,
-      batchId: -1,
-      done: Promise.reject(
-        Object.assign(new Error('injected WAL failure'), { code: 'WAL_POISONED' }),
-      ),
+  // The indexed corpus is seeded in a hook so the body only carries the
+  // build -> rollback -> rebuild cycle it is about; writing 600 documents
+  // through five indexes is fixture work, not the behavior under test.
+  describe('rollback abort (hook-seeded fixture)', () => {
+    let dir = '';
+    let db: MiniDb<Record<string, unknown>>;
+
+    beforeAll(async () => {
+      dir = await tmpDir('minidb-gen-rollback-abort-');
+      db = await MiniDb.open<Record<string, unknown>>({ dir, valueCodec: 'json' });
+      // The walk yields to the event loop every 512 docs (REBUILD_YIELD_DOCS),
+      // so the corpus has to span at least one full slice for the mutation
+      // queue to be observably registered while the walk is still running.
+      await seedIndexedDb(db, 600);
     });
-    await expect(db.set('boom', { kind: 't1' })).rejects.toThrow();
-    (db.wal as unknown as { appendLoc: unknown }).appendLoc = origAppend;
-    await build; // aborted builds resolve cleanly
-    expect(db.stats.generationBuildAborts).toBeGreaterThanOrEqual(1);
-    expect(db.stats.generationBuildErrors).toBe(0);
-    // The db is consistent and a fresh build succeeds.
-    await db.rebuildGeneration();
-    expect(db.getIndexGeneration()).not.toBeNull();
-    assertSeededDb(db, 6000);
-    await db.close();
+
+    afterAll(async () => {
+      await db.close().catch(() => {});
+      await rmrf(dir);
+    });
+
+    test('WAL rollback during a build aborts it (expected churn, not an error)', async () => {
+      const build = db.rebuildGeneration();
+      // Wait until the build has actually registered its mutation queue (the
+      // walk is underway), then drive a WAL write failure: the group rollback
+      // calls restoreGroupKey, which must abort the in-flight build.
+      await waitFor(
+        () => (db as unknown as { genBuild: unknown }).genBuild !== null,
+        'generation build registered',
+      );
+      const origAppend = db.wal.appendLoc.bind(db.wal);
+      (db.wal as unknown as { appendLoc: unknown }).appendLoc = () => ({
+        offset: -1,
+        batchId: -1,
+        done: Promise.reject(
+          Object.assign(new Error('injected WAL failure'), { code: 'WAL_POISONED' }),
+        ),
+      });
+      await expect(db.set('boom', { kind: 't1' })).rejects.toThrow();
+      (db.wal as unknown as { appendLoc: unknown }).appendLoc = origAppend;
+      await build; // aborted builds resolve cleanly
+      expect(db.stats.generationBuildAborts).toBeGreaterThanOrEqual(1);
+      expect(db.stats.generationBuildErrors).toBe(0);
+      // The db is consistent and a fresh build succeeds.
+      await db.rebuildGeneration();
+      expect(db.getIndexGeneration()).not.toBeNull();
+      assertSeededDb(db, 600);
+    });
   });
 
   test('backup/restore carries the generation tree and safely falls back on inode change', async () => {

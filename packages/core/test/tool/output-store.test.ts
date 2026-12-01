@@ -248,3 +248,33 @@ describe('As an output consumer, I want explicit persistence failures and safe f
     expect(await output.read(0, 1)).toBe('x');
   });
 });
+
+describe('output store retention', () => {
+  it('drops a body from the store once every handle is closed', async () => {
+    const store = memoryOutputStore();
+    const output = store.open('evicted');
+    output.append('x'.repeat(1024 * 1024));
+    await output.close();
+
+    const reopened = store.open('evicted');
+    expect(reopened.preview()).toMatchObject({ totalBytes: 0, preview: '' });
+    await reopened.close();
+  });
+
+  it('keeps the body while another handle is still open', async () => {
+    const store = memoryOutputStore();
+    const writer = store.open('shared');
+    const reader = store.open('shared');
+    writer.append('kept');
+    await writer.close();
+
+    const stillOpen = store.open('shared');
+    expect(stillOpen.preview().preview).toBe('kept');
+
+    await reader.close();
+    await stillOpen.close();
+    const afterAllClosed = store.open('shared');
+    expect(afterAllClosed.preview()).toMatchObject({ totalBytes: 0, preview: '' });
+    await afterAllClosed.close();
+  });
+});

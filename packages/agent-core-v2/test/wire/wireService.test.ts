@@ -20,7 +20,7 @@ import {
 } from '#/persistence/interface/storage';
 import { WireError, WireErrors } from '#/wire/errors';
 import { WIRE_MIN_READER_VERSION, WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { wireJournalBackupKey } from '#/wire/repair';
 import { IWireService } from '#/wire/wire';
 import type { ContentPart } from '#human/llm/message';
@@ -93,8 +93,38 @@ function wireOverLog(
   });
 }
 
-describe('WireService seal', () => {
-  it('writes the metadata envelope once and ignores repeated calls', async () => {
+describe('WireService line accounting', () => {
+  it('does not roll the line counter back when a record is appended while the journal is read', async () => {
+    const records: WireRecord[] = [
+      createWireMetadataRecord(),
+      { type: 'wire.test.first', time: 1 } as unknown as WireRecord,
+    ];
+    let target: IWireService | undefined;
+    let injected = false;
+    const stubLog: IAppendLogStore = {
+      ...recordingWireLog(records),
+      read: async function* <R>() {
+        const snapshot = [...records];
+        for (const record of snapshot) {
+          yield record as R;
+          if (!injected && target !== undefined) {
+            injected = true;
+            target.appendRecord({ type: 'wire.test.concurrent', time: 2 } as unknown as WireRecord);
+          }
+        }
+      },
+    };
+
+    const instance = wireOverLog(stubLog, 'concurrent-append');
+    target = instance;
+    await collect(instance.readJournal());
+
+    expect(records).toHaveLength(3);
+    expect(instance.lineCount()).toBe(3);
+  });
+});
+
+describe('WireService seal', () => {  it('writes the metadata envelope once and ignores repeated calls', async () => {
     await wire.seal();
     await wire.seal();
 

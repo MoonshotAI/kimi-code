@@ -12,8 +12,12 @@
  *   bun ../../scripts/run-split-suite.mjs [--shard=N/M] [--bail] [--timeout=MS]
  *                                         [--test-name-pattern=...] [bun test flags]
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+
+import { killProcessTree } from './lib/kill-process-tree.mjs';
+import { discoverSuiteFiles } from './lib/suite-files.mjs';
+import { TEST_TIMEOUT_EXIT_CODE, detectTestTimeout } from './lib/test-timeout-guard.mjs';
 
 const packageDir = process.cwd();
 const preload = resolve(packageDir, '../../scripts/test/bun-vitest-compat.ts');
@@ -27,10 +31,10 @@ const manifest = await Bun.file(resolve(packageDir, 'package.json')).json();
 const extraVitestFiles = manifest.kimi?.vitestSuites ?? [];
 const vitestEnvironment = manifest.kimi?.vitestEnvironment;
 
-// Bun's glob returns backslash paths on Windows; the manifest lists POSIX ones.
-const files = [...new Bun.Glob('{test,src}/**/*.test.ts').scanSync({ cwd: packageDir })]
-  .map((file) => file.replaceAll('\\', '/'))
-  .toSorted((a, b) => a.localeCompare(b));
+// The package runner and this one share one definition of what a test file is
+// (`scripts/lib/suite-files.mjs`), so a `.spec.tsx` or a `src/human/test` suite
+// is discovered the same way by both.
+const files = discoverSuiteFiles(packageDir);
 const vitestFiles = [];
 const bunFiles = [];
 for (const file of files) {
@@ -40,32 +44,73 @@ for (const file of files) {
 
 let failed = false;
 
+function runLeg(label, commandArgs) {
+  return new Promise((resolve) => {
+    const child = spawn(bun, commandArgs, {
+      cwd: packageDir,
+      stdio: ['inherit', 'pipe', 'pipe'],
+    });
+    let captured = '';
+    let aborted = false;
+    const relay = (stream, target) => {
+      stream.on('data', (chunk) => {
+        captured += chunk.toString();
+        target.write(chunk);
+        if (!aborted && detectTestTimeout(captured)) {
+          aborted = true;
+          process.stderr.write(
+            `\nTEST TIMEOUT ${label} — a test exceeded the per-test budget; aborting the run\n`,
+          );
+          killProcessTree(child.pid);
+          resolve(TEST_TIMEOUT_EXIT_CODE);
+        }
+      });
+    };
+    relay(child.stdout, process.stdout);
+    relay(child.stderr, process.stderr);
+    child.on('close', (status) => resolve(status ?? 1));
+    child.on('error', () => resolve(1));
+  });
+}
+
 if (bunFiles.length > 0) {
   // Bun's module mocks are process-wide and cannot be undone, so a partial
   // `vi.mock()` in one file would leak into every later file. One process per
   // file keeps the mocks scoped the way Vitest scopes them.
   const isolate = args.includes('--isolate') ? [] : ['--isolate'];
-  const result = spawnSync(bun, ['test', ...isolate, '--preload', preload, ...args, ...bunFiles], {
-    cwd: packageDir,
-    stdio: 'inherit',
-  });
-  if ((result.status ?? 1) !== 0) failed = true;
+  const timeoutArgs = args.some((arg) => arg.startsWith('--timeout=')) ? [] : ['--timeout=1000'];
+  const status = await runLeg('bun:test', [
+    'test',
+    ...isolate,
+    '--preload',
+    preload,
+    ...timeoutArgs,
+    ...args,
+    ...bunFiles,
+  ]);
+  if (status === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
+  if (status !== 0) failed = true;
 }
 
 if (vitestFiles.length > 0) {
   const vitestArgs = ['--bun', 'vitest', 'run', '--configLoader', 'native'];
   if (vitestEnvironment !== undefined) vitestArgs.push('--environment', vitestEnvironment);
+  let timeoutPushed = false;
   for (const arg of args) {
     if (arg.startsWith('--shard')) vitestArgs.push(arg);
     else if (arg === '--bail') vitestArgs.push('--bail', '1');
-    else if (arg.startsWith('--timeout=')) vitestArgs.push(`--testTimeout=${arg.slice('--timeout='.length)}`);
-    else if (arg.startsWith('--test-name-pattern=')) {
+    else if (arg.startsWith('--timeout=')) {
+      vitestArgs.push(`--testTimeout=${arg.slice('--timeout='.length)}`);
+      timeoutPushed = true;
+    } else if (arg.startsWith('--test-name-pattern=')) {
       vitestArgs.push(`--testNamePattern=${arg.slice('--test-name-pattern='.length)}`);
     }
   }
+  if (!timeoutPushed) vitestArgs.push('--testTimeout=1000');
   vitestArgs.push(...vitestFiles);
-  const result = spawnSync(bun, vitestArgs, { cwd: packageDir, stdio: 'inherit' });
-  if ((result.status ?? 1) !== 0) failed = true;
+  const status = await runLeg('vitest', vitestArgs);
+  if (status === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
+  if (status !== 0) failed = true;
 }
 
 process.exit(failed ? 1 : 0);

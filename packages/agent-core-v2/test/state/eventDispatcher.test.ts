@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { z } from 'zod';
@@ -1227,5 +1227,39 @@ describe('EventDispatcherService', () => {
     expect(agentState.replayableKeys()).not.toContain(removableKey);
     await expect(dispatcher.dispatch(new CounterAdd({ by: 3 }))).resolves.toBeUndefined();
     expect(agentState.get(counterKey).value).toBe(5);
+  });
+
+  it('rejects a dispatch queued behind a rerun restore instead of leaving it pending', async () => {
+    await dispatcher.restore();
+
+    let late: Promise<void> | undefined;
+    disposables.add(
+      bus.subscribe((event) => {
+        if (event.type !== 'state.test.counter.changed') return;
+        queueMicrotask(() => {
+          late = dispatcher.dispatch(new ItemAdd({ item: 'late' }));
+        });
+      }),
+    );
+
+    const rerun = dispatcher.restore();
+    await dispatcher.dispatch(new CounterChanged({ value: 1 }));
+    await rerun;
+
+    const outcome = await Promise.race([
+      new Promise<string>((resolve) => {
+        void late?.then(
+          () => resolve('resolved'),
+          (error: unknown) => resolve(error instanceof Error ? error.message : String(error)),
+        );
+      }),
+      new Promise<string>((resolve) => {
+        setTimeout(() => resolve('pending'), 200);
+      }),
+    ]);
+
+    expect(late).toBeDefined();
+    expect(outcome).toContain('restore finished while the event was still queued');
+    expect(agentState.get(checkpointedKey).items).toEqual([]);
   });
 });

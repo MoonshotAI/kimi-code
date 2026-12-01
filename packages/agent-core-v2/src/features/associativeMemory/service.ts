@@ -7,6 +7,7 @@ import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { classifyGating } from './gating';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
@@ -1466,15 +1467,7 @@ export class AssociativeMemoryService
   }
 
   private lastUserText(): string {
-    const history = this.contextMemory.get();
-    for (let index = history.length - 1; index >= 0; index--) {
-      const message = history[index];
-      if (message?.role !== 'user') continue;
-      for (const part of message.content ?? []) {
-        if ('text' in part && part.text) return part.text;
-      }
-    }
-    return '';
+    return latestUserPromptText(this.contextMemory.get());
   }
 
   private enqueue<T>(job: () => Promise<T>): Promise<T> {

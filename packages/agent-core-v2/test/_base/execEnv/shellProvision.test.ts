@@ -204,8 +204,7 @@ describe('provisionShellPayloadWithPin', () => {
     expect(downloads).toBe(1);
   });
 
-  it('rejects a payload whose hash does not match the pin and leaves no residue', async () => {
-    const pin = testPin();
+  it('rejects a payload whose hash does not match the pin and leaves no residue', async () => {    const pin = testPin();
     const rejected: unknown = await provisionShellPayloadWithPin(
       pin,
       kimiHome,
@@ -249,5 +248,47 @@ describe('provisionShellPayloadWithPin', () => {
       }),
     );
     expect(result.status.exePath.startsWith(shellPayloadInstallDir(kimiHome, pin))).toBe(true);
+  });
+
+  it('provisions two concurrent installs of the same pin without corrupting each other', async () => {
+    const pin = testPin();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started = 0;
+    const stageDirs: string[] = [];
+    const deps: ShellProvisionDeps = {
+      download: async (_url, destPath) => {
+        await writeFile(destPath, 'payload-bytes');
+      },
+      extract: async (_archive, _archiveKind, destDir) => {
+        stageDirs.push(destDir);
+        started += 1;
+        if (started === 2) release();
+        await gate;
+        await mkdir(join(destDir, 'nested'), { recursive: true });
+        await writeFile(join(destDir, 'nested', 'pwsh.exe'), EXE_CONTENT);
+      },
+      now: () => new Date('2026-10-30T00:00:00.000Z'),
+    };
+
+    const results = await Promise.all([
+      provisionShellPayloadWithPin(pin, kimiHome, deps),
+      provisionShellPayloadWithPin(pin, kimiHome, deps),
+    ]);
+
+    expect(new Set(stageDirs).size).toBe(2);
+    expect(results.map((result) => result.status.version)).toEqual([pin.version, pin.version]);
+    expect(
+      await readFile(join(shellPayloadInstallDir(kimiHome, pin), 'nested', 'pwsh.exe'), 'utf8'),
+    ).toBe(EXE_CONTENT);
+    const leftovers = await readdir(shellPayloadsDir(kimiHome));
+    expect(
+      leftovers.filter(
+        (entry) =>
+          entry.startsWith('.tmp-') || entry.startsWith('.old-') || entry.startsWith('.lock-'),
+      ),
+    ).toEqual([]);
   });
 });

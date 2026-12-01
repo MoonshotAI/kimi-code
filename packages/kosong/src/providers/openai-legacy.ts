@@ -27,6 +27,7 @@ import type {
 import type { Tool } from '#/tool';
 import type { TokenUsage } from '#/usage';
 
+import { createSharedFetch } from '../http/undici-agent';
 import type { ToolCallIdPolicy } from '../provider';
 import {
   convertChatCompletionStreamToolCall,
@@ -641,7 +642,6 @@ export class OpenAILegacyChatProvider implements ChatProvider {
     // Remove undefined values from kwargs
     for (const key of Object.keys(kwargs)) {
       if (kwargs[key] === undefined) {
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
         delete kwargs[key];
       }
     }
@@ -747,6 +747,10 @@ export class OpenAILegacyChatProvider implements ChatProvider {
       // server / connection retry is owned by the engine's step-retry layer
       // (observable and cancellable), never by the SDK.
       maxRetries: 0,
+      // Route through the shared undici Agent so keep-alive, the connection
+      // pool, the header/body timeouts and the system CA bundle apply here
+      // exactly as they do for the Kimi adapter.
+      fetch: createSharedFetch(),
     };
     const defaultHeaders = mergeRequestHeaders(this._defaultHeaders, auth?.headers);
     if (defaultHeaders !== undefined) {

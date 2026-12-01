@@ -431,6 +431,82 @@ describe('Kimi runtime (owns shared SDK sessions for Webviews)', () => {
     expect(parts).toHaveLength(1);
   });
 
+  it('does not double-wrap when two different Webviews race to open one session', async () => {
+    const sdk = createFakeHarness();
+    const broadcasts: { event: string; data: unknown; webviewId?: string }[] = [];
+    const runtime = new KimiRuntime({
+      version: '0.6.0',
+      harness: sdk.harness,
+      broadcast: (event, data, webviewId) => {
+        broadcasts.push({ event, data, webviewId });
+      },
+      captureBaseline: () => undefined,
+      log: () => undefined,
+    });
+    const boundary = sdk.addSession('saved-1', '/workspace');
+
+    const [first, second] = await Promise.all([
+      runtime.openSession(openOptions({ webviewId: 'view-1', sessionId: 'saved-1' })),
+      runtime.openSession(openOptions({ webviewId: 'view-2', sessionId: 'saved-1' })),
+    ]);
+
+    expect(second).toBe(first);
+    expect(boundary.subscriptionCount()).toBe(1);
+    expect(boundary.handlerInstallations).toEqual({ approval: 1, question: 1 });
+    expect(sdk.resumeInputs).toHaveLength(1);
+    expect(first.subscribers).toEqual(['view-1', 'view-2']);
+
+    boundary.emit({
+      type: 'assistant.delta',
+      sessionId: 'saved-1',
+      agentId: 'main',
+      turnId: 1,
+      delta: 'Hello',
+    });
+
+    const parts = broadcasts.filter(
+      ({ data }) => (data as { type?: string }).type === 'ContentPart',
+    );
+    expect(parts.map((part) => part.webviewId).toSorted()).toEqual(['view-1', 'view-2']);
+  });
+
+  it('does not double-wrap when two different Webviews race to attach one resumed session', async () => {
+    const sdk = createFakeHarness();
+    const broadcasts: { event: string; data: unknown; webviewId?: string }[] = [];
+    const runtime = new KimiRuntime({
+      version: '0.6.0',
+      harness: sdk.harness,
+      broadcast: (event, data, webviewId) => {
+        broadcasts.push({ event, data, webviewId });
+      },
+      captureBaseline: () => undefined,
+      log: () => undefined,
+    });
+    const boundary = sdk.addSession('saved-1', '/workspace');
+
+    const [first, second] = await Promise.all([
+      runtime.attachResumedSession('view-1', boundary.session),
+      runtime.attachResumedSession('view-2', boundary.session),
+    ]);
+
+    expect(second).toBe(first);
+    expect(boundary.subscriptionCount()).toBe(1);
+    expect(boundary.handlerInstallations).toEqual({ approval: 1, question: 1 });
+
+    boundary.emit({
+      type: 'assistant.delta',
+      sessionId: 'saved-1',
+      agentId: 'main',
+      turnId: 1,
+      delta: 'Hello',
+    });
+
+    const parts = broadcasts.filter(
+      ({ data }) => (data as { type?: string }).type === 'ContentPart',
+    );
+    expect(parts.map((part) => part.webviewId).toSorted()).toEqual(['view-1', 'view-2']);
+  });
+
   it('coalesces two concurrent new-session opens for one view onto one session', async () => {
     const { runtime, sdk } = createRuntime();
 

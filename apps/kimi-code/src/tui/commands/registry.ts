@@ -368,6 +368,17 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: 'always',
   },
   {
+    name: 'superagent',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.superagent');
+    },
+    priority: 60,
+    argumentHint: 'status|start|stop <ticket-id>|pause|resume|panel|policy|sources|tickets',
+    availability: 'always',
+    experimentalFlag: 'superagent',
+  },
+  {
     name: 'mcp',
     aliases: [],
     get description() {

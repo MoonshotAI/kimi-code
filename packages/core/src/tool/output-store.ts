@@ -16,10 +16,12 @@ interface RestoredOutput {
 
 export function memoryOutputStore(): ToolOutputStore {
   const logs = new Map<string, OutputBody>();
+  const tracked = new WeakSet<OutputBody>();
   return {
     open(taskId) {
       const body = logs.get(taskId) ?? new OutputBody();
       logs.set(taskId, body);
+      trackBody(logs, tracked, taskId, body);
       return body.open();
     },
   };
@@ -27,14 +29,31 @@ export function memoryOutputStore(): ToolOutputStore {
 
 export function fileOutputStore(directory: string): ToolOutputStore {
   const logs = new Map<string, OutputBody>();
+  const tracked = new WeakSet<OutputBody>();
   return {
     open(taskId) {
       if (!TASK_ID.test(taskId)) return failedOutput(`Invalid task id: ${taskId}`);
       const body = logs.get(taskId) ?? new FileBody(join(directory, `${taskId}.log`));
       logs.set(taskId, body);
+      trackBody(logs, tracked, taskId, body);
       return body.open();
     },
   };
+}
+
+function trackBody(
+  logs: Map<string, OutputBody>,
+  tracked: WeakSet<OutputBody>,
+  taskId: string,
+  body: OutputBody,
+): void {
+  if (tracked.has(body)) return;
+  tracked.add(body);
+  const unsubscribe = body.onReleased(() => {
+    tracked.delete(body);
+    unsubscribe();
+    if (logs.get(taskId) === body) logs.delete(taskId);
+  });
 }
 
 export class OutputBody {
@@ -43,8 +62,10 @@ export class OutputBody {
   private chunks: string[];
   private failure: string | undefined;
   private writerHeld = false;
+  private openHandles = 0;
   private queue: Promise<void> = Promise.resolve();
   private readonly appendListeners = new Set<(chunk: string, offset: number) => void>();
+  private readonly releasedListeners = new Set<() => void>();
 
   constructor(restored?: RestoredOutput) {
     this.totalBytes = restored?.totalBytes ?? 0;
@@ -56,11 +77,25 @@ export class OutputBody {
   open(): ToolOutput {
     const writer = !this.writerHeld;
     if (writer) this.writerHeld = true;
+    this.openHandles += 1;
     return new OutputHandle(this, writer);
   }
 
   releaseWriter(): void {
     this.writerHeld = false;
+  }
+
+  handleClosed(): void {
+    if (this.openHandles > 0) this.openHandles -= 1;
+    if (this.openHandles > 0) return;
+    for (const listener of Array.from(this.releasedListeners)) listener();
+  }
+
+  onReleased(listener: () => void): () => void {
+    this.releasedListeners.add(listener);
+    return () => {
+      this.releasedListeners.delete(listener);
+    };
   }
 
   onAppend(listener: (chunk: string, offset: number) => void): () => void {
@@ -253,6 +288,7 @@ class OutputHandle implements ToolOutput {
         await this.flush();
       } finally {
         if (writer) this.body.releaseWriter();
+        this.body.handleClosed();
       }
     })();
     return this.closing;

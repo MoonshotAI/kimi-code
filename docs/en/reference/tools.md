@@ -352,6 +352,21 @@ Tower tools coordinate a [Tower multi-agent collaboration](../guides/tower.md) r
 
 **`TowerFinding`** files a structured finding (bug / improve / vuln / idea) into `.tower/comms/findings/` for the tower to route.
 
+## SuperAgent
+
+SuperAgent tools support a [SuperAgent mode](../guides/superagent.md) ticket. They register only while the `superagent` experimental flag is on, and only for the dedicated profiles: the router session sees the route, stop, and read tools, the worker session sees the report, reply, handback, and read tools. The main agent of your own session never receives them.
+
+| Tool | Profile | Description |
+| --- | --- | --- |
+| `SuperAgentRoute` | Router | Decide a candidate message — accept, attach it to an existing ticket, ignore, or unavailable — with one judgement per enabled rule and the direction of the request |
+| `SuperAgentStop` | Router | Stop a live ticket and withdraw its mandate when a person asked to stop the work |
+| `SuperAgentRead` | Router and worker | Read the bound ticket, or the policy and open tickets when no ticket is bound |
+| `SuperAgentReport` | Worker | Report `progress`, `waiting`, `ready`, `blocked`, `failed`, or `dropped`, with a summary and, for `blocked` and `failed`, one concrete question |
+| `SuperAgentReply` | Worker | Send an acknowledgement, an answer, or a result back to the person on the ticket thread |
+| `SuperAgentHandback` | Worker | Hand the ticket back with the reason it is outside the mandate |
+
+`SuperAgentReport` never accepts a ticket id from the model: the ticket is bound to the worker session, so a report can only describe that ticket. `ready` completes the ticket; when the report names a pull request, the ticket follows that pull request until it is merged or closed. `blocked` and `failed` raise an attention that waits for exactly one answer.
+
 ## Next steps
 
 - [Agent & Sub-Agents](../customization/agents.md) — Scheduling mechanics and context isolation for the `Agent` tool

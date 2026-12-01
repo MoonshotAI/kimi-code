@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'pathe';
 
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -78,9 +79,11 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     this._register(
       eventBus.subscribe(ContextUndone, () => {
         this.restoreTelemetryMode();
-        void this.dispatcher.dispatch(
-          new AgentStatusUpdated({ agentId: this.agentCtx.agentId, specMode: this.isActive }),
-        );
+        void this.dispatcher
+          .dispatch(
+            new AgentStatusUpdated({ agentId: this.agentCtx.agentId, specMode: this.isActive }),
+          )
+          .catch(onUnexpectedError);
       }),
     );
     this._register(toolExecutor.onBeforeExecuteTool((event) => this.guardToolExecution(event)));
@@ -127,12 +130,16 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
 
   cancel(id?: string): void {
-    void this.dispatcher.dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }));
+    void this.dispatcher
+      .dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }))
+      .catch(onUnexpectedError);
     this.telemetry.setContext({ mode: 'agent' });
   }
 
   exit(id?: string): void {
-    void this.dispatcher.dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }));
+    void this.dispatcher
+      .dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }))
+      .catch(onUnexpectedError);
     this.telemetry.setContext({ mode: 'agent' });
   }
 

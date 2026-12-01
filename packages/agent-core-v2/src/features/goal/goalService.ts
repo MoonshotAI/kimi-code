@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { abortError } from '#/_base/utils/abort';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
@@ -319,17 +320,19 @@ async function createGoal(
   const objective = validateObjective(context, input.objective);
   prepareForGoalCreation(context, input.replace === true);
   const wallClockResumedAt = Date.now();
-  void context.runtime.dispatch(
-    new GoalCreate({
-      agentId: context.runtime.agent.agentId,
-      goalId: randomUUID(),
-      objective,
-      completionCriterion: normalizeCompletionCriterion(input.completionCriterion),
-      wallClockResumedAt,
-      createdAt: wallClockResumedAt,
-      updatedAt: wallClockResumedAt,
-    }),
-  );
+  void context.runtime
+    .dispatch(
+      new GoalCreate({
+        agentId: context.runtime.agent.agentId,
+        goalId: randomUUID(),
+        objective,
+        completionCriterion: normalizeCompletionCriterion(input.completionCriterion),
+        wallClockResumedAt,
+        createdAt: wallClockResumedAt,
+        updatedAt: wallClockResumedAt,
+      }),
+    )
+    .catch(onUnexpectedError);
   context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
   adoptStarterTurn(context, actor);
   const state = requireState(context);
@@ -370,9 +373,9 @@ async function editGoalObjective(
   }
   const objective = validateObjective(context, input.objective);
   if (objective === state.objective) return toSnapshot(context, state);
-  void context.runtime.dispatch(
-    new GoalUpdate({ agentId: context.runtime.agent.agentId, objective, actor }),
-  );
+  void context.runtime
+    .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, objective, actor }))
+    .catch(onUnexpectedError);
   context.effects.objectiveRevision += 1;
   const snapshot = toSnapshot(context, requireState(context));
   emitGoalUpdated(context, snapshot);
@@ -467,9 +470,9 @@ async function setBudgetLimits(
   assertSupportedAgent(context);
   const state = requireState(context);
   const budgetLimits = { ...state.budgetLimits, ...input.budgetLimits };
-  void context.runtime.dispatch(
-    new GoalUpdate({ agentId: context.runtime.agent.agentId, budgetLimits }),
-  );
+  void context.runtime
+    .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, budgetLimits }))
+    .catch(onUnexpectedError);
   const next = requireState(context);
   emitGoalUpdated(context, toSnapshot(context, next));
   context.runtime.get(ITelemetryService).track2('goal_budget_set', {
@@ -542,15 +545,17 @@ function dispatchCompletion(
   actor: GoalActor,
 ): void {
   const wallClockMs = settleWallClock(context, state);
-  void context.runtime.dispatch(
-    new GoalUpdate({
-      agentId: context.runtime.agent.agentId,
-      status: 'complete',
-      reason,
-      wallClockMs,
-      actor,
-    }),
-  );
+  void context.runtime
+    .dispatch(
+      new GoalUpdate({
+        agentId: context.runtime.agent.agentId,
+        status: 'complete',
+        reason,
+        wallClockMs,
+        actor,
+      }),
+    )
+    .catch(onUnexpectedError);
 }
 
 function emitCompletion(
@@ -598,9 +603,9 @@ function accountTokenUsage(
   const state = context.runtime.getState().goal;
   if (state === null || state.status !== 'active' || !matchesGoal(state, goalId)) return null;
   const tokensUsed = state.tokensUsed + Math.max(0, tokenDelta);
-  void context.runtime.dispatch(
-    new GoalUpdate({ agentId: context.runtime.agent.agentId, tokensUsed }),
-  );
+  void context.runtime
+    .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, tokensUsed }))
+    .catch(onUnexpectedError);
   const next = requireState(context);
   return blockIfBudgetReached(context, next) ?? toSnapshot(context, next);
 }
@@ -609,9 +614,9 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
   const state = context.runtime.getState().goal;
   if (state === null || state.status !== 'active' || !matchesGoal(state, goalId)) return null;
   const turnsUsed = state.turnsUsed + 1;
-  void context.runtime.dispatch(
-    new GoalUpdate({ agentId: context.runtime.agent.agentId, turnsUsed }),
-  );
+  void context.runtime
+    .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, turnsUsed }))
+    .catch(onUnexpectedError);
   const next = requireState(context);
   emitGoalUpdated(context, toSnapshot(context, next));
   context.runtime.get(ITelemetryService).track2('goal_continued', { turns_used: next.turnsUsed });
@@ -991,15 +996,17 @@ function normalizeAfterReplay(context: GoalOperationContext): void {
   if (state.status !== 'active') return;
 
   const reason = 'Paused after agent resume';
-  void context.runtime.dispatch(
-    new GoalUpdate({
-      agentId: context.runtime.agent.agentId,
-      status: 'paused',
-      reason,
-      wallClockMs: settleWallClock(context, state),
-      actor: 'runtime',
-    }),
-  );
+  void context.runtime
+    .dispatch(
+      new GoalUpdate({
+        agentId: context.runtime.agent.agentId,
+        status: 'paused',
+        reason,
+        wallClockMs: settleWallClock(context, state),
+        actor: 'runtime',
+      }),
+    )
+    .catch(onUnexpectedError);
   trackStatusChanged(context, requireState(context), 'runtime');
 }
 
@@ -1025,7 +1032,9 @@ function clearInternal(
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
   context.effects.turnObjectiveRevisions.clear();
-  void context.runtime.dispatch(new GoalClear({ agentId: context.runtime.agent.agentId }));
+  void context.runtime
+    .dispatch(new GoalClear({ agentId: context.runtime.agent.agentId }))
+    .catch(onUnexpectedError);
   if (opts.emit !== false) emitGoalUpdated(context, null);
   if (opts.track !== false)
     context.runtime.get(ITelemetryService).track2('goal_cleared', { actor });
@@ -1056,16 +1065,18 @@ function applyLifecycle(
     context.runtime.send({ type: 'goal.deadline.clear' });
     context.effects.liveWallClockStartedAt = undefined;
   }
-  void context.runtime.dispatch(
-    new GoalUpdate({
-      agentId: context.runtime.agent.agentId,
-      status,
-      reason,
-      wallClockMs,
-      wallClockResumedAt,
-      actor,
-    }),
-  );
+  void context.runtime
+    .dispatch(
+      new GoalUpdate({
+        agentId: context.runtime.agent.agentId,
+        status,
+        reason,
+        wallClockMs,
+        wallClockResumedAt,
+        actor,
+      }),
+    )
+    .catch(onUnexpectedError);
   const next = requireState(context);
   if (status === 'active') adoptStarterTurn(context, actor);
   if (status === 'active') refreshWallClockDeadline(context, next);
@@ -1102,9 +1113,9 @@ function emitGoalUpdated(
   snapshot: GoalSnapshot | null,
   change?: GoalChange,
 ): void {
-  void context.runtime.dispatch(
-    new GoalUpdated({ agentId: context.runtime.agent.agentId, snapshot, change }),
-  );
+  void context.runtime
+    .dispatch(new GoalUpdated({ agentId: context.runtime.agent.agentId, snapshot, change }))
+    .catch(onUnexpectedError);
 }
 
 function settleWallClock(context: GoalOperationContext, state: GoalState): number {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { OldKimiJsonSchema } from '../kimi-cli-schema.js';
 import { sourceKimiJson, sourceSessionsDir } from '../paths.js';
-import { ensureSessionIndexEntry } from '../session-index.js';
+import { ensureSessionIndexEntry, loadSessionIndexIds } from '../session-index.js';
 import type { SessionsSummary } from '../types.js';
 import { classifyLegacySession } from './classify.js';
 import { migrateOneSession } from './migrate-one.js';
@@ -126,6 +126,7 @@ export async function migrateSessionsStep(input: SessionsStepInput): Promise<Ses
   let migrated = 0;
   let alreadyMigrated = 0;
   let processedCount = 0;
+  await loadSessionIndexIds(input.targetHome);
   for (const c of candidates) {
     const result = await migrateOneSession({
       source: c.source,

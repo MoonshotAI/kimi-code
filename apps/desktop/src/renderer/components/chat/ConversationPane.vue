@@ -723,19 +723,22 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 }
 
+let documentListenersDisposed = false;
 onMounted(() => {
   document.addEventListener('selectionchange', onTranscriptSelectionChange);
   nextTick(() => {
-    if (typeof document !== 'undefined') {
-      document.addEventListener('keydown', onKeyDown);
-      document.addEventListener('pointerdown', onDocumentPointerDown, true);
-      document.addEventListener('compositionstart', handleCompositionStart);
-      document.addEventListener('compositionend', handleCompositionEnd);
+    if (documentListenersDisposed || typeof document === 'undefined') {
+      return;
     }
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    document.addEventListener('compositionstart', handleCompositionStart);
+    document.addEventListener('compositionend', handleCompositionEnd);
   });
 });
 
 onUnmounted(() => {
+  documentListenersDisposed = true;
   document.removeEventListener('selectionchange', onTranscriptSelectionChange);
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);

@@ -10,6 +10,8 @@ export function requireProviderApiKey(
   if (apiKey === undefined || apiKey.length === 0) {
     throw new ChatProviderError(
       `${providerName}: apiKey is required. Provide it via the constructor options, the provider's API-key environment variable, options.auth.apiKey on each request, or an OAuth login.`,
+      undefined,
+      false,
     );
   }
   return apiKey;

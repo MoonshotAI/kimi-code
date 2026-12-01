@@ -24,6 +24,8 @@ All `/api/v1/*`, `/openapi.json`, and `/asyncapi.json` endpoints require `Author
    - REST OpenAPI 3.0: `curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/openapi.json" | jq '.paths["/api/v1/sessions/{session_id}:wait"]'`
    - WebSocket AsyncAPI 3.1: `curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/asyncapi.json"`
 
+**Unix socket transport** (`kimi web --socket <path>`): the same REST routes and WebSocket paths are served on a `0600` unix socket as newline-delimited JSON frames instead of HTTP. There is no bearer token on the socket, so the socket file itself is the access boundary. Send `{"type":"http.req","id","method","path","headers","body"?}` and read `{"type":"http.res","id","status","headers","body"?}` (request and response bodies are base64). Open a WebSocket with `{"type":"ws.open","id","path":"/api/v1/ws"}` (or any other WebSocket path, such as `/api/v1/superagent/ws`), then relay `{"type":"ws.msg","id","data"}` in both directions, where `data` is the frame text, and close with `{"type":"ws.close","id","code"?,"reason"?}`. HTTP requests may also be cancelled with `{"type":"http.cancel","id"}`.
+
 ---
 
 ## 2. Request conventions

@@ -373,6 +373,15 @@ describe('POST /api/v1/files (server-v2)', () => {
     expect(tail.statusCode).toBe(206);
     expect(tail.headers['content-range']).toBe(`bytes 30-${data.length - 1}/${data.length}`);
     expect(tail.rawPayload).toEqual(data.subarray(30));
+
+    for (const header of ['bytes=5abc-', 'bytes=1e3-']) {
+      const lenient = await appOf(r).inject({
+        method: 'GET',
+        url: `/api/v1/files/${meta.id}`,
+        headers: { range: header },
+      });
+      expect(lenient.statusCode).toBe(200);
+    }
   });
 
   it('advertises a non-ASCII name through filename* alongside an ASCII fallback', async () => {

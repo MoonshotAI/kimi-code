@@ -318,6 +318,7 @@ export function stashComposerFlavor(flavor: string): string {
 }
 
 export function resolveComposerClipboardMime(content: string): string | undefined {
+  if (content.length > MAX_FLAVOR_JSON_LENGTH) return content;
   try {
     const raw: unknown = JSON.parse(content);
     if (typeof raw === 'object' && raw !== null) {

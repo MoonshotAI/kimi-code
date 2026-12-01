@@ -109,22 +109,15 @@ export function mapError(
       details,
     );
   }
-  if (err instanceof TimeoutError) {
-    return errEnvelope(ErrorCode.INTERNAL_ERROR, err.message, requestId);
-  }
-  return errEnvelope(
-    ErrorCode.INTERNAL_ERROR,
-    err instanceof Error ? err.message : String(err),
-    requestId,
-  );
+  return errEnvelope(ErrorCode.INTERNAL_ERROR, 'internal error', requestId);
 }
 
 export function mapDebugError(
   err: unknown,
   requestId: string,
   reporter?: UnmappedCodeReporter,
-): ReturnType<typeof errEnvelope> & { stack?: string } {
-  return { ...mapError(err, requestId, reporter), stack: err instanceof Error ? err.stack : undefined };
+): ReturnType<typeof errEnvelope> {
+  return mapError(err, requestId, reporter);
 }
 
 export function validationEnvelope(

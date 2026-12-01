@@ -68,6 +68,15 @@ export interface RemoteControlRouteOptions {
   readonly homeDir: string;
   readonly staticEnableError?: string;
   readonly telemetry?: ITelemetryService;
+  readonly timings?: RemoteControlTimings;
+}
+
+export interface RemoteControlTimings {
+  readonly lockReleaseTimeoutMs?: number;
+  readonly lockReleasePollMs?: number;
+  readonly startGateTimeoutMs?: number;
+  readonly logoutTeardownDelayMs?: number;
+  readonly logoutTeardownRetryBaseMs?: number;
 }
 
 export function registerRemoteControlRoutes(
@@ -273,7 +282,7 @@ export function registerRemoteControlRoutes(
         if (status.state !== 'off') {
           await opts.service.disable();
         }
-        const gate = await acquireRemoteControlStartGate(opts.homeDir, opts.devices);
+        const gate = await acquireRemoteControlStartGate(opts.homeDir, opts.devices, opts.timings);
         try {
           await opts.devices.deactivateDevice(req.params.id);
           await opts.service.disable();
@@ -318,7 +327,7 @@ export function registerRemoteControlRoutes(
         if (status.state !== 'off') {
           await opts.service.disable();
         }
-        const gate = await acquireRemoteControlStartGate(opts.homeDir, opts.devices);
+        const gate = await acquireRemoteControlStartGate(opts.homeDir, opts.devices, opts.timings);
         try {
           await opts.devices.deleteDevice(req.params.id);
           await opts.service.disable();
@@ -342,12 +351,16 @@ const START_GATE_TIMEOUT_MS = 10000;
 
 export { REMOTE_CONTROL_LOGOUT_GATE_ORIGIN };
 
-export async function waitForLockRelease(homeDir: string): Promise<void> {
-  const deadline = Date.now() + LOCK_RELEASE_TIMEOUT_MS;
+export async function waitForLockRelease(
+  homeDir: string,
+  timings: RemoteControlTimings = {},
+): Promise<void> {
+  const pollMs = timings.lockReleasePollMs ?? LOCK_RELEASE_POLL_MS;
+  const deadline = Date.now() + (timings.lockReleaseTimeoutMs ?? LOCK_RELEASE_TIMEOUT_MS);
   while (Date.now() < deadline) {
     if ((await inspectRemoteControlLock(homeDir)) === undefined) return;
     await new Promise((resolve) => {
-      setTimeout(resolve, LOCK_RELEASE_POLL_MS);
+      setTimeout(resolve, pollMs);
     });
   }
   throw new Error(
@@ -358,8 +371,9 @@ export async function waitForLockRelease(homeDir: string): Promise<void> {
 export async function acquireRemoteControlStartGate(
   homeDir: string,
   devices: Pick<RemoteControlDeviceClient, 'deactivateDevice'>,
+  timings: RemoteControlTimings = {},
 ): Promise<RemoteControlLock> {
-  const deadline = Date.now() + START_GATE_TIMEOUT_MS;
+  const deadline = Date.now() + (timings.startGateTimeoutMs ?? START_GATE_TIMEOUT_MS);
   for (;;) {
     try {
       return await acquireRemoteControlLock(homeDir, {
@@ -374,7 +388,7 @@ export async function acquireRemoteControlStartGate(
       if (error.holder.localOrigin !== REMOTE_CONTROL_LOGOUT_GATE_ORIGIN) {
         await devices.deactivateDevice(error.holder.deviceId);
       }
-      await waitForLockRelease(homeDir);
+      await waitForLockRelease(homeDir, timings);
     }
   }
 }

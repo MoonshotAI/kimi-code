@@ -74,6 +74,7 @@ export interface WebCliOptions extends ServerCliOptions {
   open?: boolean;
   json?: boolean;
   remoteControl?: boolean;
+  headless?: boolean;
 }
 
 export interface ForegroundControls {
@@ -243,7 +244,7 @@ export async function handleWebCommand(
         skipInstanceRegistry: true,
         logToStderr: true,
       }
-    : parsed;
+    : { ...parsed, ...(opts.headless === true ? { headless: true } : {}) };
   const run = deps.startServerForeground ?? startServerForeground;
   let remoteControl: RemoteControlHandle | undefined;
   await run(runOptions, {
@@ -379,6 +380,39 @@ export async function startServerForeground(
 }
 
 /**
+ * Run the startup-failure teardown without ever replacing the original
+ * failure: an `onShutdown` hook or a cleanup step that also throws has its
+ * error attached to the thrown error instead of taking its place.
+ */
+export async function reportStartupFailure(
+  error: unknown,
+  onShutdown: () => void | Promise<void>,
+  cleanup: () => Promise<void>,
+): Promise<never> {
+  try {
+    await onShutdown();
+  } catch (shutdownError) {
+    attachStartupCleanupError(error, 'shutdownError', shutdownError);
+  }
+  try {
+    await cleanup();
+  } catch (cleanupError) {
+    attachStartupCleanupError(error, 'cleanupError', cleanupError);
+  }
+  throw error;
+}
+
+function attachStartupCleanupError(error: unknown, key: string, value: unknown): void {
+  if (typeof error !== 'object' || error === null) return;
+  Object.defineProperty(error, key, {
+    value,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+}
+
+/**
  * Start the server in the current process and block until shutdown.
  * `onReady` fires once the server is listening.
  */
@@ -442,7 +476,11 @@ async function runServerInProcess(
     level: options.logLevel,
     stream: options.logToStderr === true ? process.stderr : undefined,
   });
-  const webAssetsDir = serverWebAssetsDir();
+  const webAssetsDir = serverWebAssetsDir(
+    process.env,
+    getNativeWebAssetsDir(),
+    options.headless === true,
+  );
   if (webAssetsDir === undefined) {
     logger.info('dev mode: web assets not built; starting the API server without the web UI');
   }
@@ -504,13 +542,16 @@ async function runServerInProcess(
       requestShutdown: (reason) => void shutdown(reason),
     });
   } catch (error) {
-    try {
-      await hooks.onShutdown?.('startup_failed');
-    } finally {
-      await running.close();
-      await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
-    }
-    throw error;
+    await reportStartupFailure(
+      error,
+      async () => {
+        await hooks.onShutdown?.('startup_failed');
+      },
+      async () => {
+        await running.close();
+        await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
+      },
+    );
   }
 
   return new Promise<never>(() => {
@@ -529,7 +570,9 @@ async function runServerInProcess(
 export function serverWebAssetsDir(
   env: NodeJS.ProcessEnv = process.env,
   nativeWebAssetsDir: string | null = getNativeWebAssetsDir(),
+  headless = false,
 ): string | undefined {
+  if (headless) return undefined;
   const dir = resolveServerWebAssetsDir(nativeWebAssetsDir);
   if (env['KIMI_CODE_DEV_SERVER'] === '1' && !existsSync(join(dir, 'index.html'))) {
     return undefined;

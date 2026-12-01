@@ -426,6 +426,8 @@ export class SessionRuntime {
       this.notifyActiveWorkSettled();
     }
     this.cancelledHostActions.clear();
+    this.terminalKeys.clear();
+    this.adapterState = createEventAdapterState();
     await this.session.close();
     this.webviewIds.clear();
   }

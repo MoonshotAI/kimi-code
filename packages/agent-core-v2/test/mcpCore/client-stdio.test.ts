@@ -712,6 +712,67 @@ describe('StdioMcpClient', () => {
     await expect(client.connect()).rejects.toThrow(/Connection closed/);
   }, 10000);
 
+  it('terminates a child that closes stdout but keeps running', async () => {
+    const stdout = new PassThrough();
+    stdout.end();
+    const kills: Array<NodeJS.Signals | undefined> = [];
+    const fakeProc: IHostProcess = {
+      _serviceBrand: undefined,
+      pid: 4243,
+      exitCode: null,
+      stdin: new PassThrough(),
+      stdout,
+      stderr: new PassThrough(),
+      wait: () => new Promise<number>(() => {}),
+      kill: async (signal) => {
+        kills.push(signal);
+      },
+      dispose: () => {},
+    };
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: () => Promise.resolve(fakeProc),
+    };
+    const environment = Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'local', generation: 'test' },
+        { capabilities: ['process'] },
+      ),
+      { process: processService },
+    );
+    const client = new StdioMcpClient(
+      { transport: 'stdio', command: 'fake', args: [] },
+      {
+        environmentResolver: {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+          acquireWhenReady: async () => ({
+            environment,
+            track: (resource) => resource,
+            dispose: () => {},
+          }),
+        },
+        environmentId: 'local',
+        defaultCwd: process.cwd(),
+      },
+    );
+
+    await expect(client.connect()).rejects.toThrow(/Connection closed/);
+
+    const firstKillDeadline = Date.now() + 3000;
+    while (Date.now() < firstKillDeadline && kills.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(kills[0]).toBeUndefined();
+
+    const sigkillDeadline = Date.now() + 8000;
+    while (Date.now() < sigkillDeadline && !kills.includes('SIGKILL')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(kills).toContain('SIGKILL');
+  }, 20000);
+
   it('closes a stdio server by ending its stdin before any forced kill', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-eof-'));
     const eofMarker = join(dir, 'eof');

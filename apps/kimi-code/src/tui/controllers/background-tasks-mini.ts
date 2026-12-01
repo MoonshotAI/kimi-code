@@ -8,6 +8,7 @@ import { BackgroundTasksMiniPanel } from '../components/dialogs/background-tasks
 import type { TasksTab } from '../components/dialogs/tasks-browser';
 import type { CustomEditor } from '../components/editor/custom-editor';
 import type { AppState } from '../types';
+import { isActiveTaskStatus, isTerminalTaskStatus } from '../utils/background-task';
 import type { SessionEventHandler } from './session-event-handler';
 import { TaskPanelController, type TaskPanelState } from './task-panel-controller';
 import { TasksBrowserController } from './tasks-browser';
@@ -41,6 +42,8 @@ export type BackgroundTasksMiniState = TaskPanelState & {
 
 export class BackgroundTasksMiniController extends TaskPanelController<BackgroundTasksMiniState> {
   private hiddenDockEntries: { component: any; options: Record<string, unknown> }[] = [];
+  private lastTasks: readonly BackgroundTaskInfo[] = [];
+  private lastVisibleIds: readonly string[] = [];
 
   constructor(private readonly host: BackgroundTasksMiniHost) {
     super();
@@ -82,7 +85,10 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     if (state.tasksBrowserMini !== undefined) return;
 
     const tab: TasksTab = 'all';
-    const selectedTaskId = tasks.length > 0 ? tasks[0]!.taskId : undefined;
+    this.lastTasks = tasks;
+    const visible = this.visibleTasks(tasks, tab);
+    this.lastVisibleIds = visible.map((task) => task.taskId);
+    const selectedTaskId = visible[0]?.taskId;
     const component = new BackgroundTasksMiniPanel({
       tasks,
       tab,
@@ -174,6 +180,8 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     session: Session,
   ): void {
     const { state } = this.host;
+    this.lastTasks = tasks;
+    const reselected = this.ensureSelection(browser, tasks);
     browser.component.setProps({
       tasks,
       tab: browser.tab,
@@ -194,6 +202,44 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
       onAmplify: () => this.amplify(),
     });
     state.ui.requestRender();
+    if (reselected && browser.selectedTaskId !== undefined) {
+      void this.loadOutput(browser.selectedTaskId);
+    }
+  }
+
+  private visibleTasks(
+    tasks: readonly BackgroundTaskInfo[],
+    tab: TasksTab,
+  ): readonly BackgroundTaskInfo[] {
+    const backgroundOnly = tasks.filter((task) => task.detached !== false);
+    if (tab === 'running') return backgroundOnly.filter((task) => isActiveTaskStatus(task.status));
+    if (tab === 'finished') {
+      return backgroundOnly.filter((task) => isTerminalTaskStatus(task.status));
+    }
+    return backgroundOnly;
+  }
+
+  /**
+   * Keep the selection on a task the current tab shows, so the detail never
+   * ends up describing one task with another task's output.
+   */
+  private ensureSelection(
+    browser: BackgroundTasksMiniState,
+    tasks: readonly BackgroundTaskInfo[],
+  ): boolean {
+    const visible = this.visibleTasks(tasks, browser.tab);
+    const previousIds = this.lastVisibleIds;
+    const visibleIds = visible.map((task) => task.taskId);
+    this.lastVisibleIds = visibleIds;
+    const current = browser.selectedTaskId;
+    if (current !== undefined && visibleIds.includes(current)) return false;
+    const previousIndex = current === undefined ? -1 : previousIds.indexOf(current);
+    const index = previousIndex >= 0 ? Math.min(previousIndex, visible.length - 1) : 0;
+    const next = visible[index] ?? visible[0];
+    browser.selectedTaskId = next?.taskId;
+    browser.output = undefined;
+    browser.outputLoading = next !== undefined;
+    return true;
   }
 
   private handleSelect(taskId: string): void {
@@ -211,6 +257,11 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     const browser = this.host.state.tasksBrowserMini;
     if (browser === undefined) return;
     browser.tab = tab;
+    if (this.ensureSelection(browser, this.lastTasks)) {
+      this.repaint();
+      if (browser.selectedTaskId !== undefined) void this.loadOutput(browser.selectedTaskId);
+      return;
+    }
     this.repaint();
   }
 

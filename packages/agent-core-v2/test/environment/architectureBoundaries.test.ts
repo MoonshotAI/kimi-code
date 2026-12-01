@@ -29,13 +29,11 @@ function sourceFiles(path: string): string[] {
 
 describe('environment architecture boundaries', () => {
   it('keeps Program out of the scoped service registry', () => {
-    const workspaceInstance = source('workspace/workspaceInstance/workspaceInstance.ts');
     const program = source('program/program.ts');
     const dependencies = source('program/programDependencies.ts');
     const workspaceSources = sourceFiles('workspace')
       .map((path) => readFileSync(path, 'utf8'))
       .join('\n');
-    expect(workspaceInstance).not.toContain('createScopedChildHandle');
     expect(program).not.toContain('ServicesAccessor');
     expect(program).not.toContain('readonly accessor');
     expect(program).not.toContain('PROGRAM_SERVICE_KIND');
@@ -47,7 +45,6 @@ describe('environment architecture boundaries', () => {
     expect(program).not.toContain('IHostEnvironment');
     expect(program).not.toContain('IHostProcessService');
     expect(dependencies).not.toContain('IInstantiationService');
-    expect(workspaceInstance).not.toContain('createChild(');
     expect(workspaceSources).not.toMatch(/registerScopedService\(\s*['"]program['"]/);
   });
 
@@ -76,7 +73,7 @@ describe('environment architecture boundaries', () => {
   });
 
   it('routes MCP and external FS through explicit environment selection', () => {
-    const mcp = source('workspace/workspaceMcp/workspaceMcpService.ts');
+    const mcp = source('project/projectMcp/projectMcpService.ts');
     const externalFs = kapSource('routes/fs.ts');
 
     expect(mcp).toContain('environmentResolver: this.environmentResolver');

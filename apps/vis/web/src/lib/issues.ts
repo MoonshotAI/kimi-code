@@ -17,7 +17,7 @@
 
 import { t } from '../i18n';
 import type { WireEntry } from '../types';
-import { readApprovalResult } from './recordGuards';
+import { idSuffix, readApprovalResult, readToolResult } from './recordGuards';
 
 export type IssueSeverity = 'error' | 'warning' | 'info';
 
@@ -68,7 +68,9 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
     const lineNo = entry.lineNo;
     switch (r.type) {
       case 'context.append_loop_event': {
-        const ev = r.event;
+        const rawEvent: unknown = r.event;
+        if (rawEvent === null || typeof rawEvent !== 'object') break;
+        const ev = rawEvent as typeof r.event;
         if (ev.type === 'tool.call') {
           // New in-flight tool call.
           toolCallById.set(ev.toolCallId, { lineNo, name: ev.name });
@@ -81,28 +83,30 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'warning',
               kind: 'missing_tool_result',
               lineNo,
-              summary: `orphan tool.result for #${ev.toolCallId.slice(-8)}`,
+              summary: `orphan tool.result for #${idSuffix(ev.toolCallId)}`,
               detail: t('wireRow.noPrecedingCall'),
             });
           }
           // Environment failure / partial-output signals carried on the result.
           // v1 persisted `truncated` / `message`; v2 persists `note` instead.
-          const result = ev.result as { truncated?: boolean; message?: string; note?: string };
-          if (ev.result.isError === true) {
+          // `result` is type-asserted only — a null / non-object payload from an
+          // imported wire must not throw here (it used to blank the whole app).
+          const result = readToolResult(ev);
+          if (result?.isError === true) {
             out.push({
               severity: 'error',
               kind: 'tool_error',
               lineNo,
-              summary: `${open?.name ?? 'tool'}#${ev.toolCallId.slice(-8)} returned an error`,
+              summary: `${open?.name ?? 'tool'}#${idSuffix(ev.toolCallId)} returned an error`,
               detail: result.message ?? result.note,
             });
           }
-          if (result.truncated === true) {
+          if (result?.truncated === true) {
             out.push({
               severity: 'info',
               kind: 'tool_truncated',
               lineNo,
-              summary: `${open?.name ?? 'tool'}#${ev.toolCallId.slice(-8)} output truncated`,
+              summary: `${open?.name ?? 'tool'}#${idSuffix(ev.toolCallId)} output truncated`,
               detail: 'the model saw a paged/dropped partial result',
             });
           }
@@ -163,7 +167,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
             severity: 'info',
             kind: 'rejected_approval',
             lineNo,
-            summary: `${r.toolName}#${r.toolCallId.slice(-8)} rejected`,
+            summary: `${r.toolName}#${idSuffix(r.toolCallId)} rejected`,
             detail: result.feedback,
           });
         }
@@ -181,7 +185,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       severity: 'warning',
       kind: 'orphan_tool_call',
       lineNo: info.lineNo,
-      summary: `${info.name}#${id.slice(-8)} has no tool.result`,
+      summary: `${info.name}#${idSuffix(id)} has no tool.result`,
       detail: 'tool.call recorded but no matching tool.result found',
     });
   }
@@ -191,7 +195,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       kind: 'incomplete_step',
       lineNo: info.lineNo,
       summary: `step ${info.step} (turn ${info.turnId}) has no step.end`,
-      detail: `uuid ${uuid.slice(-8)}`,
+      detail: `uuid ${idSuffix(uuid)}`,
     });
   }
   if (lastCompactionBegin !== null) {

@@ -511,7 +511,7 @@ describe.skipIf(process.platform === 'win32')('process protocol semantics', () =
 describe('shutdown of a process that is still starting', () => {
   it('kills a spawn that finishes after shutdown begins', async () => {
     const host = new HostProcessService();
-    const manager = new ProcessManager(() => {}, host);
+    const manager = new ProcessManager(() => {}, host, { terminationGraceMs: 50 });
     const script = join(tmpdir(), `remote-exec-starting-${process.pid}.mjs`);
     await writeFile(script, 'setTimeout(() => {}, 30_000);\n');
     const child = await host.spawn(process.execPath, [script], { cwd: tmpdir(), detached: true });

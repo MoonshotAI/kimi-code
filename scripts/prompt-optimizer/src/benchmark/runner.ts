@@ -32,6 +32,8 @@ export interface RunnerConfig {
    * mid-generation.
    */
   maxTokens?: number;
+  /** Replaces the real backoff wait between attempts; see `RetrySleep`. */
+  retrySleep?: RetrySleep;
 }
 
 export interface ToolDefinition {
@@ -82,6 +84,16 @@ export const CALL_ATTEMPTS = 3;
 export const RETRY_DELAY_MS = 400;
 
 /**
+ * The wait between two attempts.
+ *
+ * Injected so a caller that already knows the outcome — a unit test exercising
+ * the exhausted-retry path — does not spend the whole backoff on a real timer.
+ */
+export type RetrySleep = (ms: number) => Promise<void>;
+
+const realRetrySleep: RetrySleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * Call the model, retrying a transient provider fault.
  *
  * Providers answer 200 with a dropped body often enough that a run of a hundred
@@ -96,7 +108,11 @@ export const RETRY_DELAY_MS = 400;
  * that failed without replaying the rounds before it — and without retrying a
  * refusal, which is a model outcome rather than a transport fault.
  */
-export async function callWithRetryFn<T>(fn: () => Promise<T>, label: string): Promise<T> {
+export async function callWithRetryFn<T>(
+  fn: () => Promise<T>,
+  label: string,
+  sleep: RetrySleep = realRetrySleep,
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= CALL_ATTEMPTS; attempt++) {
     try {
@@ -104,7 +120,7 @@ export async function callWithRetryFn<T>(fn: () => Promise<T>, label: string): P
     } catch (error: unknown) {
       lastError = error;
       if (attempt < CALL_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
+        await sleep(RETRY_DELAY_MS * attempt);
       }
     }
   }
@@ -123,7 +139,11 @@ export async function callWithRetry(
   tools: readonly ToolDefinition[] | undefined,
   label: string,
 ): Promise<ModelResponse> {
-  return callWithRetryFn(() => caller(systemPrompt, userMessages, config, tools), label);
+  return callWithRetryFn(
+    () => caller(systemPrompt, userMessages, config, tools),
+    label,
+    config.retrySleep,
+  );
 }
 
 /**

@@ -242,6 +242,10 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
   const tmp = path.join(db.dir, 'db.snapshot.tmp');
   const snap = path.join(db.dir, 'db.snapshot');
   const walTmp = path.join(db.dir, 'db.wal.tmp');
+  // A rollback during this run rewinds keys outside the op stream (see
+  // WritePath.restoreGroupKey), so the snapshot's locs no longer describe the
+  // live records and remapping them would point records at the wrong bytes.
+  const rollbacksAtStart = db.store.rollbacks;
 
   // Phase 1: fence. Every write durable at/before baseOffset is already
   // reflected in the store, because applyOp() runs synchronously in the same
@@ -312,6 +316,20 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
   // rollback itself also fails (e.g. persistent EMFILE), the db stays
   // unwritable but the on-disk snapshot/WAL pair is consistent either way, so
   // the next process open still recovers.
+  // Abandon before the rotation when a failed WAL write rolled the store back
+  // while this compaction ran: the snapshot's locs were captured against the
+  // pre-rollback records, so remapping them would publish pointers to bytes
+  // that no longer belong to those keys. Nothing has been sealed or renamed
+  // yet, so throwing here leaves the db exactly as it was.
+  if (db.store.rollbacks !== rollbacksAtStart) {
+    throw Object.assign(
+      new Error(
+        'compaction abandoned: a failed WAL write rolled the store back during the snapshot phase',
+      ),
+      { code: 'COMPACTION_ROLLED_BACK' },
+    );
+  }
+
   let releaseRotation!: () => void;
   db._rotateLock = new Promise<void>((resolve) => {
     releaseRotation = resolve;
@@ -321,6 +339,7 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
   // the rotation rather than cancelling it mid-flight.
   db.onMaintenancePhase?.('publishing');
   let rotated = false;
+  let snapshotRotated = false;
   let remapped = false;
   // Remap disk-backed value pointers to the new snapshot/WAL files. Guarded
   // against double application: the wal-offset shift is NOT idempotent.
@@ -333,6 +352,18 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
       }
       return snapLocs.get(k);
     });
+    remapped = true;
+  };
+  // The intermediate state a rotation can die in: the new snapshot is in place
+  // but db.wal still holds the OLD FULL log. Snapshot-file pointers must move
+  // to the new snapshot; WAL pointers stay valid as they are (the old full WAL
+  // is still at the path), so only the snapshot side is remapped.
+  const remapSnapshotOnly = (): void => {
+    if (remapped) return;
+    const snapLocs = snapRes.locs;
+    db.store.remapLocs((k: string, loc: ValueLoc) =>
+      loc.file === 'snapshot' ? snapLocs.get(k) : undefined,
+    );
     remapped = true;
   };
   try {
@@ -363,6 +394,7 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
     // (the catch below rolls back) instead of silently weakening the
     // invariant. Platforms without directory fsync degrade via fsyncDir itself.
     await rotateReplace(tmp, snap);
+    snapshotRotated = true;
     await fsyncDir(db.dir, { strict: true, stats: db.stats });
     await rotateReplace(walTmp, db.walPath);
     rotated = true;
@@ -394,12 +426,20 @@ async function runCompaction(db: CompactionTarget): Promise<void> {
       });
       await fresh.open();
       db.wal = fresh;
-      if (rotated) {
-        remap();
-        db.valueReader?.reopenBoth();
-      }
     } catch {
       // Best-effort recovery only — on-disk state is consistent regardless.
+    } finally {
+      // Every exit from a FAILED rotation must re-attach the reader: on Windows
+      // it was closed before the renames, and a reader left closed makes every
+      // disk-backed read throw forever. The pointers are brought in line with
+      // whatever layout the path now holds before the handles are re-attached.
+      try {
+        if (rotated) remap();
+        else if (snapshotRotated) remapSnapshotOnly();
+        db.valueReader?.reopenBoth();
+      } catch {
+        // Same best-effort contract as the rollback above.
+      }
     }
     throw error;
   } finally {

@@ -41,6 +41,18 @@ function turnCurrentId(ctx: ReturnType<typeof testAgent>): number {
   return ctx.agentState.get(turnKey).nextTurnId - 1;
 }
 
+async function removeHomeDir(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'EBUSY' || attempt === 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+
 describe('Agent resume', () => {
   it('does not append metadata when resuming records that include legacy app version', async () => {
     const persistence = new RecordingAgentPersistence([
@@ -660,9 +672,10 @@ describe('Agent resume', () => {
       },
     ] as unknown as WireRecord[]);
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-bg-resume-delivered-'));
+    let ctx: ReturnType<typeof testAgent> | undefined;
     try {
       const backgroundPersistence = createAgentTaskPersistence(homeDir);
-      const ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
+      ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
       await backgroundPersistence.writeTask({
         taskId: 'agent-seen0000',
         kind: 'agent',
@@ -683,7 +696,8 @@ describe('Agent resume', () => {
 
       expect(steer).not.toHaveBeenCalled();
     } finally {
-      await rm(homeDir, { recursive: true, force: true });
+      await ctx?.dispose();
+      await removeHomeDir(homeDir);
     }
   });
 
@@ -746,9 +760,10 @@ describe('Agent resume', () => {
       },
     ] as unknown as WireRecord[]);
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-bg-resume-undelivered-'));
+    let ctx: ReturnType<typeof testAgent> | undefined;
     try {
       const backgroundPersistence = createAgentTaskPersistence(homeDir);
-      const ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
+      ctx = testAgent(homeDirServices(homeDir), { autoConfigure: false, persistence });
       await backgroundPersistence.writeTask({
         taskId: 'agent-new00000',
         kind: 'agent',
@@ -785,7 +800,8 @@ describe('Agent resume', () => {
         }),
       );
     } finally {
-      await rm(homeDir, { recursive: true, force: true });
+      await ctx?.dispose();
+      await removeHomeDir(homeDir);
     }
   });
 

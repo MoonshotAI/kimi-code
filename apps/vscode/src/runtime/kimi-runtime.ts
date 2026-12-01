@@ -59,6 +59,7 @@ export class KimiRuntime {
   private readonly sessions = new Map<string, SessionRuntime>();
   private readonly sessionByView = new Map<string, string>();
   private readonly viewChains = new Map<string, Promise<void>>();
+  private readonly sessionChains = new Map<string, Promise<void>>();
   private closed = false;
 
   constructor(options: KimiRuntimeOptions) {
@@ -100,7 +101,9 @@ export class KimiRuntime {
   }
 
   async openSession(options: OpenSessionOptions): Promise<SessionRuntime> {
-    return this.serializeView(options.webviewId, () => this.openSessionInner(options));
+    const run = (): Promise<SessionRuntime> =>
+      this.serializeView(options.webviewId, () => this.openSessionInner(options));
+    return options.sessionId === undefined ? run() : this.serializeSession(options.sessionId, run);
   }
 
   private async openSessionInner(options: OpenSessionOptions): Promise<SessionRuntime> {
@@ -166,8 +169,10 @@ export class KimiRuntime {
     session: Session,
     defaultYoloMode = false,
   ): Promise<SessionRuntime> {
-    return this.serializeView(webviewId, () =>
-      this.attachResumedSessionInner(webviewId, session, defaultYoloMode),
+    return this.serializeSession(session.id, () =>
+      this.serializeView(webviewId, () =>
+        this.attachResumedSessionInner(webviewId, session, defaultYoloMode),
+      ),
     );
   }
 
@@ -240,6 +245,25 @@ export class KimiRuntime {
     this.viewChains.set(webviewId, next);
     void next.finally(() => {
       if (this.viewChains.get(webviewId) === next) this.viewChains.delete(webviewId);
+    });
+    return run;
+  }
+
+  // Two views may open the same session at once, and the per-view chain above
+  // cannot see that: both callers miss `this.sessions`, both resume and both
+  // wrap, leaking one SessionRuntime and duplicating every streamed event.
+  // Session locks are always taken before view locks, so the two chains cannot
+  // deadlock.
+  private serializeSession<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.sessionChains.get(sessionId) ?? Promise.resolve();
+    const run = prev.then(work, work);
+    const next = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.sessionChains.set(sessionId, next);
+    void next.finally(() => {
+      if (this.sessionChains.get(sessionId) === next) this.sessionChains.delete(sessionId);
     });
     return run;
   }

@@ -44,6 +44,7 @@ export interface ParsedServerOptions {
   authTokenService?: IAuthTokenService;
   skipInstanceRegistry?: boolean;
   logToStderr?: boolean;
+  headless?: boolean;
 }
 
 export interface ServerCliOptions {
@@ -58,6 +59,7 @@ export interface ServerCliOptions {
   webTitle?: string;
   socket?: string;
   managedBy?: string;
+  logToStderr?: boolean;
 }
 
 export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions {
@@ -73,6 +75,7 @@ export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions 
     webTitle: opts.webTitle,
     socketPath: opts.socket,
     managedBy: opts.managedBy,
+    ...(opts.logToStderr === true ? { logToStderr: true } : {}),
   };
 }
 

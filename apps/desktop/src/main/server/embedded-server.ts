@@ -8,7 +8,7 @@ import { startBrowserHostBridge, type BrowserHostBridgeHandle } from '../browser
 import { launchChannel, launchId } from '../diagnostics/log';
 import { getRuntimeLocale } from '../diagnostics/track';
 import { startDesktopSystemMetrics, stopDesktopSystemMetrics } from '../diagnostics/system-metrics';
-import { startDesktopBackendProcess } from './backend-process';
+import { startDesktopBackendProcess, type DesktopBackendProcessHandle } from './backend-process';
 
 export interface DesktopServerHandle {
   readonly origin: string;
@@ -26,12 +26,13 @@ export interface StartDesktopServerOptions {
 
 export async function startDesktopServer(opts: StartDesktopServerOptions): Promise<DesktopServerHandle> {
   let bridge: BrowserHostBridgeHandle | undefined;
+  let backend: DesktopBackendProcessHandle | undefined;
   try {
     bridge = await startBrowserHostBridge();
     const identity = resolveDesktopHostIdentity(resolveKimiHome());
     const firstLaunch = shouldReportFirstLaunch();
     if (firstLaunch) markFirstLaunchReported();
-    const backend = await startDesktopBackendProcess({
+    backend = await startDesktopBackendProcess({
       webAssetsDir: opts.webAssetsDir,
       extraCorsOrigins: opts.extraCorsOrigins,
       debugEndpoints: opts.debugEndpoints,
@@ -46,20 +47,22 @@ export async function startDesktopServer(opts: StartDesktopServerOptions): Promi
       },
     });
     startDesktopSystemMetrics();
+    const started = backend;
     return {
-      origin: backend.origin,
-      port: backend.port,
-      shutdownTelemetry: backend.shutdownTelemetry,
+      origin: started.origin,
+      port: started.port,
+      shutdownTelemetry: started.shutdownTelemetry,
       async close() {
         try {
           stopDesktopSystemMetrics();
-          await backend.close();
+          await started.close();
         } finally {
           await bridge?.close();
         }
       },
     };
   } catch (error) {
+    await backend?.close().catch(() => {});
     await bridge?.close().catch(() => {});
     throw error;
   }

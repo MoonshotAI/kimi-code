@@ -29,6 +29,9 @@ function rejectRequest(response: ServerResponse, error: unknown): void {
 
 const TOOL_NAME = 'run';
 
+const MAX_MCP_SESSIONS = 32;
+const SESSION_IDLE_TTL_MS = 30 * 60_000;
+
 const TOOL_DESCRIPTION = `Browse and interact with web pages in Kimi Code Desktop, using screenshots or element references.
 
 Getting started:
@@ -89,6 +92,7 @@ export interface DesktopBrowserMcpHandle {
     url: string;
     headers: { Authorization: string };
   };
+  closeSessionsForOwner(owner: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -234,8 +238,31 @@ export async function startDesktopBrowserMcp(
   const access = options.access ?? ALWAYS_ALLOWED;
   const sessions = new Map<
     string,
-    { server: Server; transport: StreamableHTTPServerTransport; owner: string | undefined }
+    { server: Server; transport: StreamableHTTPServerTransport; owner: string | undefined; lastUsedAt: number }
   >();
+
+  const retireSession = (id: string, session: { server: Server }): void => {
+    if (sessions.delete(id)) void session.server.close().catch(() => undefined);
+  };
+
+  const pruneSessions = (now: number): void => {
+    for (const [id, session] of [...sessions]) {
+      if (now - session.lastUsedAt > SESSION_IDLE_TTL_MS) retireSession(id, session);
+    }
+    while (sessions.size >= MAX_MCP_SESSIONS) {
+      let oldestId: string | undefined;
+      let oldestAt = Number.POSITIVE_INFINITY;
+      for (const [id, session] of sessions) {
+        if (session.lastUsedAt < oldestAt) {
+          oldestAt = session.lastUsedAt;
+          oldestId = id;
+        }
+      }
+      const oldest = oldestId === undefined ? undefined : sessions.get(oldestId);
+      if (oldestId === undefined || oldest === undefined) break;
+      retireSession(oldestId, oldest);
+    }
+  };
 
   const host = options.host;
   const localFileAddress = options.localFileAddress ?? (() => false);
@@ -261,6 +288,7 @@ export async function startDesktopBrowserMcp(
         response.end(JSON.stringify({ error: 'unknown MCP session' }));
         return;
       }
+      session.lastUsedAt = Date.now();
       void session.transport.handleRequest(request, response).catch(async (error: unknown) => {
         sessions.delete(sessionId);
         rejectRequest(response, error);
@@ -292,7 +320,9 @@ export async function startDesktopBrowserMcp(
         await server.close().catch(() => undefined);
         return;
       }
-      sessions.set(createdId, { server, transport, owner });
+      const now = Date.now();
+      pruneSessions(now);
+      sessions.set(createdId, { server, transport, owner, lastUsedAt: now });
       transport.onclose = () => {
         sessions.delete(createdId);
       };
@@ -323,6 +353,15 @@ export async function startDesktopBrowserMcp(
       transport: 'http',
       url,
       headers: { Authorization: `Bearer ${token}` },
+    },
+    async closeSessionsForOwner(owner) {
+      const closing: Promise<unknown>[] = [];
+      for (const [id, session] of [...sessions]) {
+        if (session.owner !== owner) continue;
+        sessions.delete(id);
+        closing.push(session.server.close().catch(() => undefined));
+      }
+      await Promise.all(closing);
     },
     async close() {
       if (closed) return;

@@ -391,13 +391,23 @@ describe('HostRouter', () => {
   });
 
   it('reports the first connect of a host stream so late hosts get loaded', async () => {
-    const { api, remote } = await setup();
+    const { api, local, remote } = await setup();
     await api.listWorkspaces();
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    let localHandlers: KimiEventHandlers | undefined;
+    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
+      localHandlers = next;
+      return local.stream;
+    });
 
     api.connectEvents(handlers);
     const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
     hostHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).not.toHaveBeenCalled();
+
+    localHandlers!.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenCalledTimes(1);
+
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(1);
 
@@ -405,6 +415,24 @@ describe('HostRouter', () => {
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(2);
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('never reports a connection while this machine is disconnected', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    let localHandlers: KimiEventHandlers | undefined;
+    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
+      localHandlers = next;
+      return local.stream;
+    });
+
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers!.onConnectionChange(false);
+    hostHandlers.onConnectionChange(true);
+
+    expect(handlers.onConnectionChange.mock.calls).toEqual([[false]]);
   });
 
   it('dispatches conversation subscriptions to the stream of the session host', async () => {
@@ -429,7 +457,7 @@ describe('HostRouter', () => {
     expect(local.stream.subscribeConversation).toHaveBeenCalledWith('local-session', 'main');
   });
 
-  it('closes the stream of a disconnected host without surfacing WebSocket errors and resubscribes once ready', async () => {
+  it('closes the stream of a disconnected host, surfaces its WebSocket errors, and resubscribes once ready', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();
     const session = await api.createSession({ workspaceId: 'remote-ws' });
@@ -449,7 +477,7 @@ describe('HostRouter', () => {
     events.subscribeConversation(session.id, 'main');
     events.watchTaskOutput(session.id, 'main', 'task-1');
     hostHandlers!.onError(0, 'WebSocket error', false);
-    expect(handlers.onError).not.toHaveBeenCalled();
+    expect(handlers.onError).toHaveBeenCalledWith(0, 'WebSocket error', false);
 
     localHandlers!.onEvent(
       { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'disconnected', connectError: 'Connection reset' }] },

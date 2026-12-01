@@ -298,14 +298,14 @@ function resolveValidatedManifest(
   return getEmbeddedNativeAssetManifest(source, currentTarget());
 }
 
-function extractNativeAssetTree(
+function extractNativeAssetFiles(
   source: NativeAssetSource,
   manifest: NativeAssetManifest,
   options: NativeAssetOptions,
+  files: readonly NativeAssetFile[],
 ): string {
   const cacheRoot = getNativeAssetCacheRoot(manifest, options);
   const sourceKeys = new Set(source.getAssetKeys());
-  const files = [...manifest.packages.flatMap((pkg) => pkg.files), ...manifest.runtimeFiles];
   for (const file of files) {
     if (!sourceKeys.has(file.assetKey)) {
       throw new Error(`Native asset is missing: ${file.assetKey}`);
@@ -319,6 +319,18 @@ function extractNativeAssetTree(
     }
     ensureFile(resolveAssetPath(cacheRoot, file.relativePath), bytes, file.sha256, file.mode);
   }
+  return cacheRoot;
+}
+
+function extractNativeAssetTree(
+  source: NativeAssetSource,
+  manifest: NativeAssetManifest,
+  options: NativeAssetOptions,
+): string {
+  const cacheRoot = extractNativeAssetFiles(source, manifest, options, [
+    ...manifest.packages.flatMap((pkg) => pkg.files),
+    ...manifest.runtimeFiles,
+  ]);
   ensureEntryFile(cacheRoot);
   return cacheRoot;
 }
@@ -343,7 +355,7 @@ export function getNativeRuntimeFile(key: string, options: NativeAssetOptions = 
   const file = manifest.runtimeFiles.find((entry) => entry.key === key);
   if (file === undefined) return null;
 
-  const cacheRoot = extractNativeAssetTree(source, manifest, options);
+  const cacheRoot = extractNativeAssetFiles(source, manifest, options, [file]);
   return resolveAssetPath(cacheRoot, file.relativePath);
 }
 
@@ -368,7 +380,8 @@ export function getNativePackageRoot(
   const pkg = manifest.packages.find((entry) => entry.name === packageName);
   if (pkg === undefined) return null;
 
-  const cacheRoot = extractNativeAssetTree(source, manifest, options);
+  const cacheRoot = extractNativeAssetFiles(source, manifest, options, pkg.files);
+  ensureEntryFile(cacheRoot);
   return resolveAssetPath(cacheRoot, pkg.root);
 }
 

@@ -26,7 +26,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DESKTOP_DIR="$REPO_ROOT/apps/desktop"
 DIST_DIR="$DESKTOP_DIR/dist-app"
 
-# setup/cleanup 脚本用 $PWD 定位 .ci-signing，统一在仓库根执行。
+# setup/cleanup 脚本用 SIGN_DIR 定位临时签名目录（仓库外的 mktemp -d），统一在仓库根执行。
 cd "$REPO_ROOT"
 
 # 加载仓库根 .env（若存在）。set -a 让其中的赋值自动 export。
@@ -40,8 +40,9 @@ fi
 # ---------------------------------------------------------------------------
 # 0. 本地没有 CI 的 after_script：任何退出路径都要恢复钥匙串。
 #    cleanup 脚本幂等（setup 没跑成功时直接退出 0），失败也不影响主流程退出码。
+#    SIGN_DIR 由 setup 脚本 source 时导出；没跑到那一步时 cleanup 自行退出 0。
 # ---------------------------------------------------------------------------
-trap 'bash "$REPO_ROOT/apps/desktop/scripts/ci/macos-sign-cleanup.sh" || true' EXIT
+trap 'bash "$REPO_ROOT/apps/desktop/scripts/ci/macos-sign-cleanup.sh" "${SIGN_DIR:-}" || true' EXIT
 
 # ---------------------------------------------------------------------------
 # 1. 前置检查
@@ -111,6 +112,12 @@ pnpm --filter kimi-code-app run build:native:screenshot
 pnpm --filter kimi-code-app run build:native:clamshell
 pnpm --filter kimi-code-app exec tsdown
 pnpm --filter kimi-code-app exec electron-builder --config electron-builder.config.cjs --arm64
+
+# 公证在 electron-builder 内部已经跑完（notarytool 读的是 APPLE_API_KEY 指向的
+# 文件路径），私钥不再需要：立刻从磁盘删掉，只留 0700 临时目录里的其他状态。
+if [ -n "${APPLE_API_KEY:-}" ] && [ -f "$APPLE_API_KEY" ]; then
+  rm -f "$APPLE_API_KEY"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. 验证：签名完整、Gatekeeper 接受、公证票据已 staple

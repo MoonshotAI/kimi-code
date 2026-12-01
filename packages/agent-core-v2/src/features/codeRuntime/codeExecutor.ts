@@ -1,17 +1,30 @@
+import type { IHostTimers } from '#/os/interface/hostTimers';
+
 import type { CodeRunOutcome } from './codeRuntime';
 import { CODE_SHIM_SOURCE, CODE_SHIM_SUBCOMMAND } from './codeShimSource';
 import { MEMORY_CAP_BYTES, MemoryCapUnavailableError, createMemoryGuard, type MemoryGuard } from './memoryGuard';
+
+const SYSTEM_HOST_TIMERS: IHostTimers = {
+  _serviceBrand: undefined,
+  setClampedTimeout: (callback, timeoutMs) => globalThis.setTimeout(callback, timeoutMs),
+  setTimeout: (callback, timeoutMs) => globalThis.setTimeout(callback, timeoutMs),
+  clearTimeout: (handle) => {
+    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>);
+  },
+};
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 100_000;
 const STDERR_CAPTURE_CHARS = 4_096;
 const RAW_OUTPUT_CEILING_CHARS = DEFAULT_MAX_OUTPUT_CHARS * 4;
+const IS_WINDOWS = process.platform === 'win32';
 
 export interface CodeRunOptions {
   readonly timeoutMs?: number;
   readonly maxOutputChars?: number;
   readonly signal?: AbortSignal;
+  readonly timers?: IHostTimers;
 }
 
 interface ShimError {
@@ -95,6 +108,7 @@ export async function runCodeInSubprocess(
     MAX_TIMEOUT_MS,
   );
   const maxOutputChars = options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const hostTimers = options.timers ?? SYSTEM_HOST_TIMERS;
 
   let proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'>;
   try {
@@ -104,6 +118,7 @@ export async function runCodeInSubprocess(
       stdout: 'pipe',
       stderr: 'pipe',
       windowsHide: true,
+      ...(IS_WINDOWS ? {} : { detached: true }),
     });
   } catch (error) {
     return {
@@ -116,6 +131,14 @@ export async function runCodeInSubprocess(
   }
 
   const killChild = (): void => {
+    if (!IS_WINDOWS && proc.pid > 0) {
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+        return;
+      } catch (groupError) {
+        if ((groupError as NodeJS.ErrnoException).code === 'ESRCH') return;
+      }
+    }
     try {
       proc.kill();
     } catch (killError) {
@@ -159,7 +182,7 @@ export async function runCodeInSubprocess(
     let settled = false;
     let rawChars = 0;
     let rawLimitHit = false;
-    const timer = setTimeout(() => {
+    const timer = hostTimers.setTimeout(() => {
       settle({
         logs: [...logs],
         error: { kind: 'timeout', message: `program did not finish within ${timeoutMs}ms` },
@@ -167,7 +190,7 @@ export async function runCodeInSubprocess(
     }, timeoutMs);
 
     const cleanup = (): void => {
-      clearTimeout(timer);
+      hostTimers.clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
       guard?.dispose();
       killChild();

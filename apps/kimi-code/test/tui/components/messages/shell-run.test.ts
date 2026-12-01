@@ -283,6 +283,60 @@ describe('ShellRunComponent line-count caching', () => {
   });
 });
 
+describe('ShellRunComponent incremental sanitizing', () => {
+  let component: ShellRunComponent | undefined;
+
+  afterEach(() => {
+    component?.dispose();
+    component = undefined;
+  });
+
+  function create(): ShellRunComponent {
+    component = new ShellRunComponent(() => {});
+    return component;
+  }
+
+  function readClean(c: ShellRunComponent): string {
+    return (c as unknown as { clean: string }).clean;
+  }
+
+  it('strips a control sequence that straddles two chunks', () => {
+    const c = create();
+    c.append('before\u001B[3');
+    c.append('1mafter\n');
+    const rendered = stripTheme(c.render(100).join('\n'));
+    expect(rendered).toContain('beforeafter');
+    expect(rendered).not.toContain('[31m');
+  });
+
+  it('strips an OSC that straddles two chunks', () => {
+    const c = create();
+    c.append('head\u001B]0;ti');
+    c.append('tle\u0007tail\n');
+    const rendered = stripTheme(c.render(100).join('\n'));
+    expect(rendered).toContain('headtail');
+    expect(rendered).not.toContain('title');
+  });
+
+  it('strips an OSC whose string terminator straddles two chunks', () => {
+    const c = create();
+    c.append('a\u001B]0;t\u001B');
+    c.append('\\b\n');
+    const rendered = stripTheme(c.render(100).join('\n'));
+    expect(rendered).toContain('ab');
+    expect(rendered).not.toContain('0;t');
+  });
+
+  it('sanitizes only the arriving chunk instead of the whole buffer', () => {
+    const c = create();
+    c.append('first\n');
+    expect(readClean(c)).toBe('first\n');
+    c.append('second\n');
+    expect(readClean(c)).toBe('first\nsecond\n');
+    expect((c as unknown as { pendingRaw: string }).pendingRaw).toBe('');
+  });
+});
+
 describe('ShellRunComponent theme repaint', () => {
   let component: ShellRunComponent | undefined;
 

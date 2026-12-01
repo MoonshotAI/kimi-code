@@ -857,6 +857,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/compact');
     expect(stopReason).toBe('end_turn');
     expect(chunk).toContain('Context compaction started');
+    await waitForChunk(c, 'Compaction completed.');
   }, 30_000);
 
   it('/compact reports the completion summary as a follow-up agent_message_chunk', async () => {

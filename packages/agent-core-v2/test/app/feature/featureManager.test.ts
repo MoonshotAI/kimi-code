@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { FiberState } from '#/_base/di/fiber';
+import { FiberState, type FiberHandle } from '#/_base/di/fiber';
 import { createDecorator } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { Service } from '#/_base/di/service';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
 
@@ -73,8 +77,7 @@ describe('FeatureManager — dynamic unit assembly at App scope (§5.10)', () =>
     await expect(Promise.resolve()).resolves.toBeUndefined();
   });
 
-  it('carries a recipe-declared static meta into introspection', () => {
-    const { ix, manager } = host();
+  it('carries a recipe-declared static meta into introspection', () => {    const { ix, manager } = host();
     class Documented extends Service {
       static readonly meta = { summary: 'a documented unit' };
     }
@@ -86,5 +89,41 @@ describe('FeatureManager — dynamic unit assembly at App scope (§5.10)', () =>
     manager.provideUnit(IGizmo, Gizmo);
     expect(manager.units().find((unit) => unit.name === 'Gizmo')!.meta).toEqual({});
     ix.dispose();
+  });
+
+  it('records a rejection from the replaced unit dispose', async () => {
+    const { ix, manager } = host();
+    const recorded: unknown[] = [];
+    setUnexpectedErrorHandler((error) => recorded.push(error));
+    try {
+      const internal = manager as unknown as {
+        provide: (first: unknown, second?: unknown, third?: unknown) => FiberHandle;
+      };
+      let call = 0;
+      internal.provide = () => {
+        call += 1;
+        const failing = call === 1;
+        return {
+          name: 'Gizmo',
+          state: FiberState.Active,
+          uid: call,
+          update: async () => {},
+          dispose: async () => {
+            if (failing) throw new Error('dispose failed');
+          },
+        } as unknown as FiberHandle;
+      };
+
+      manager.provideUnit(IGizmo, Gizmo);
+      manager.provideUnit(IGizmo, Gizmo);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(recorded).toHaveLength(1);
+      expect((recorded[0] as Error).message).toContain('dispose failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+      ix.dispose();
+    }
   });
 });

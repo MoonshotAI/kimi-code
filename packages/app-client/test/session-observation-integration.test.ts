@@ -1,9 +1,14 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import type { AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '@moonshot-ai/app-core/conversation';
 import clientSource from '../src/client/useKimiWebClient.ts?raw';
 import { agentState } from './agentFrames';
+
+beforeAll(async () => {
+  vi.resetModules();
+  await import('../src/client/useKimiWebClient');
+});
 
 const AT = '2026-01-01T00:00:00.000Z';
 
@@ -625,21 +630,30 @@ it('settles a registered compaction wait as request-failed when a queued compact
   modelSwitchConfirmStore().resetForTest();
   const wait = modelSwitchConfirmStore().waitCompactionSettled('a', 30_000);
 
-  promptStore().inFlightBySession = { a: true };
-  expect(h.client.compact()).toBe('queued');
-  promptStore().inFlightBySession = {};
-  const follow = await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
-  expect(follow).toBe('queued');
-  await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledTimes(1));
+  vi.useFakeTimers();
+  try {
+    promptStore().inFlightBySession = { a: true };
+    expect(h.client.compact()).toBe('queued');
+    promptStore().inFlightBySession = {};
+    const follow = await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
+    expect(follow).toBe('queued');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.compactSession).toHaveBeenCalledTimes(1);
 
-  await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledTimes(3), { timeout: 10_000 });
-  await expect(wait).resolves.toBe('request-failed');
-  await vi.waitFor(() =>
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.compactSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.compactSession).toHaveBeenCalledTimes(3);
+
+    await expect(wait).resolves.toBe('request-failed');
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.submitPrompt).toHaveBeenCalledWith(
       'a',
       expect.objectContaining({ content: [{ type: 'text', text: 'follow up' }] }),
-    ),
-  );
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('settles a registered compaction wait from the compaction item and leaves the queue resume to the waiter', async () => {

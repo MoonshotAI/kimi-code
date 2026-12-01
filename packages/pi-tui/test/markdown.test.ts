@@ -1798,6 +1798,61 @@ bar`,
 		});
 	});
 
+	describe("Terminal control bytes", () => {
+		afterEach(() => {
+			resetCapabilitiesCache();
+		});
+
+		const unsafeOutput = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+		// The theme itself only emits SGR sequences; everything else in the output that
+		// still carries a control byte came from the Markdown source.
+		const withoutThemeStyling = (output: string): string => output.replace(/\x1b\[[0-9;]*m/g, "");
+
+		it("neutralizes control bytes printed from text, code span, code block and HTML tokens", () => {
+			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
+			const sources = [
+				"text with \u001b]0;PWNED\u0007 inside",
+				"`code \u001b]0;PWNED\u0007`",
+				"```\ncode \u001b]0;PWNED\u0007\n```",
+				"<div>\u001b]0;PWNED\u0007</div>",
+				"[click](\u001b]0;PWNED\u0007)",
+			];
+
+			for (const source of sources) {
+				const joined = new Markdown(source, 0, 0, defaultMarkdownTheme).render(80).join("");
+				expect(
+					unsafeOutput.test(withoutThemeStyling(joined)),
+					`control bytes must not reach the terminal for: ${source}`,
+				).toBe(false);
+				expect(joined.includes("PWNED"), "the printable part of the payload survives").toBeTruthy();
+			}
+		});
+
+		it("neutralizes control bytes in the href printed by the non-hyperlink fallback", () => {
+			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
+			const markdown = new Markdown("[click here](https://example.com/\u001b]2;pwned\u0007)", 0, 0, defaultMarkdownTheme);
+
+			const joined = markdown.render(80).join("");
+
+			expect(joined.includes("click here"), "The visible link text still renders").toBeTruthy();
+			expect(
+				unsafeOutput.test(withoutThemeStyling(joined)),
+				"the printed href must not carry a raw control byte",
+			).toBe(false);
+			expect(joined.includes("https://example.com/\uFFFD]2;pwned\uFFFD"), "unsafe bytes become U+FFFD").toBeTruthy();
+		});
+
+		it("keeps newlines and tabs as layout when a code block carries them", () => {
+			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
+			const markdown = new Markdown("```\nfirst\n\tsecond\n```", 0, 0, defaultMarkdownTheme);
+
+			const lines = markdown.render(80).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+
+			expect(lines.some((line) => line.includes("first")), "first code line renders").toBeTruthy();
+			expect(lines.some((line) => line.includes("second")), "second code line renders").toBeTruthy();
+		});
+	});
+
 	describe("HTML-like tags in text", () => {
 		it("should render content with HTML-like tags as text", () => {
 			// When the model emits something like <thinking>content</thinking> in regular text,

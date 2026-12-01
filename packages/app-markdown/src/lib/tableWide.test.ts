@@ -452,6 +452,31 @@ describe('table actions positioning', () => {
     expect(actionsOf(wrapper).style.left).toBe('604.5px');
   });
 
+  it('keeps computed-style reads out of the positioning hot path', () => {
+    const wrapper = makeWrapper({ rectRight: 600 });
+    const pane = new StubElement();
+    pane.rectRight = 900;
+    pane.clientWidth = 900;
+    pane.overflowX = 'auto';
+    pane.appendChild(hostOf(wrapper));
+    ensureTableWideToggle(wrapper, LABELS);
+
+    let reads = 0;
+    (globalThis as Record<string, unknown>).getComputedStyle = () => {
+      reads += 1;
+      return { columnGap: '6px', overflowX: 'visible' };
+    };
+    for (let frame = 0; frame < 5; frame += 1) {
+      stubOf(wrapper).rectRight = 600 + frame;
+      positionTableActions(wrapper);
+    }
+    expect(reads).toBe(0);
+    expect(actionsOf(wrapper).style.left).toBe('610px');
+
+    StubResizeObserver.instances[0]!.fire();
+    expect(reads).toBeGreaterThan(0);
+  });
+
   it('keeps the actions glued to the frame for every frame of the widen transition', () => {
     vi.useFakeTimers();
     const frames: FrameRequestCallback[] = [];

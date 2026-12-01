@@ -561,6 +561,26 @@ describe('AgentToolApprovalService', () => {
       );
     });
 
+    it('cancels the pending approval interaction when the request is aborted', async () => {
+      useBroker(() => new Promise<ApprovalResponse>(() => {}));
+      const svc = make();
+      const controller = new AbortController();
+
+      const promise = svc.requestToolApproval(
+        makeContext('Bash', {}, { signal: controller.signal }),
+        ask(),
+        'fallback-ask',
+      );
+      const settled = promise.then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      controller.abort(new Error('approval transport closed'));
+      await settled;
+
+      expect(interactions.findAll({ kind: 'approval', resolved: false })).toEqual([]);
+    });
+
     it('folds resolveError continuations into the result instead of rethrowing', async () => {
       useBroker(() => new Promise<ApprovalResponse>(() => {}));
       const svc = make();

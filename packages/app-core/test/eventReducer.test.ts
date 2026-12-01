@@ -244,6 +244,29 @@ describe('turn liveness and session recency', () => {
   });
 });
 
+describe('reduceAppEvent unknown frames', () => {
+  it('logs an unrecognized daemon event instead of adding a permanent warning', () => {
+    const state = createInitialState();
+    const next = reduceAppEvent(
+      state,
+      { type: 'unknown', raw: { type: 'event.config.warning' } },
+      meta(),
+    );
+    expect(next.warnings).toEqual([]);
+  });
+
+  it('still warns about an unknown frame that is not a daemon event', () => {
+    const state = createInitialState();
+    const next = reduceAppEvent(
+      state,
+      { type: 'unknown', raw: { type: 'mystery' } },
+      meta(),
+      { t: (key, params) => `${key}:${String(params?.['type'])}` },
+    );
+    expect(next.warnings).toEqual(['warnings.unhandledEvent:mystery']);
+  });
+});
+
 describe('isModelTurnErrorNotice', () => {
   it('recognizes errors owned by the session failure card', () => {
     for (const code of [

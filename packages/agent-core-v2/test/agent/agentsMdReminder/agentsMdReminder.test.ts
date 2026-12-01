@@ -716,6 +716,48 @@ describe('agentsMdReminder Bash coverage', () => {
   });
 });
 
+describe('agentsMdReminder probing failures', () => {
+  it('logs a warning when probing fails instead of swallowing the error', async () => {
+    const warnings: string[] = [];
+    const log = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    } satisfies ILogService;
+    const telemetry = {
+      ...recordingTelemetry([]),
+      track2: () => {
+        throw new Error('telemetry boom');
+      },
+    } satisfies ITelemetryService;
+    const h = createHarness({ log, telemetry });
+    const subDir = join(workDir, 'packages', 'kap-server');
+    await writeAgentsMd(subDir);
+
+    await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
+
+    expect(warnings).toContain('agentsMdReminder.probeFailed');
+  });
+
+  it('resolves the project root once per anchor directory instead of on every call', async () => {
+    const hostFs = new HostFileSystem();
+    const stat = spyOn(hostFs, 'stat');
+    const h = createHarness({ hostFs });
+    const subDir = join(workDir, 'packages', 'kap-server');
+    await writeAgentsMd(subDir);
+    const gitStats = (): number =>
+      stat.mock.calls.filter((call) => String(call[0]).endsWith('.git')).length;
+
+    await fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }));
+    const afterFirst = gitStats();
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }));
+    expect(gitStats()).toBe(afterFirst);
+  });
+});
+
 describe('agentsMdReminder result shapes and edge cases', () => {
   it('leaves ContentPart[] results untouched and enqueues the reminder', async () => {
     const h = createHarness();

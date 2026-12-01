@@ -12,4 +12,4 @@ void mock.module('vscode', () => vscodeModule);
 
 // Several tests drive a full engine turn or a real child process, which outlives Bun's
 // 5s default per-test timeout.
-setDefaultTimeout(15_000);
+setDefaultTimeout(1_000);

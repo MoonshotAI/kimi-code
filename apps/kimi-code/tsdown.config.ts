@@ -34,6 +34,7 @@ export default defineConfig({
     },
   ],
   alias: {
+    canvas: resolve(appRoot, '../../node_modules/linkedom/commonjs/canvas-shim.cjs'),
     '@': resolve(appRoot, 'src'),
     '#/i18n': resolve(appRoot, 'src', 'i18n', 'index.ts'),
   },

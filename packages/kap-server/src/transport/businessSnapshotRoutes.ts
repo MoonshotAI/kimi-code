@@ -1,5 +1,6 @@
 import type { Scope } from '@moonshot-ai/agent-core-v2';
 
+import { requestLog } from '../lib/requestLog';
 import { okEnvelope } from '../protocol/envelope';
 import {
   agentEnvironmentBindingSnapshot,
@@ -72,6 +73,8 @@ async function sendSnapshot(
       okEnvelope(await withTimeout(Promise.resolve(read()), callTimeoutMs), req.id),
     );
   } catch (error) {
-    return reply.send(mapDebugError(error, req.id));
+    const log = requestLog(req);
+    log?.error({ err: error }, 'business snapshot read failed');
+    return reply.send(mapDebugError(error, req.id, log));
   }
 }

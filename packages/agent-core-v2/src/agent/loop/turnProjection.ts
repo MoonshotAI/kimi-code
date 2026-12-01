@@ -82,6 +82,14 @@ export const loopLastRequestIdKey = defineState<string | undefined>(
 );
 
 const MAX_STEP_SIGNAL_LISTENERS = 64;
+const TOOL_META_RETENTION = 1024;
+
+interface EntryMeta {
+  turnId: number | undefined;
+  failed: boolean;
+  durationMs: number | undefined;
+  note: string | undefined;
+}
 
 interface CoreStepState {
   readonly number: number;
@@ -173,8 +181,8 @@ export class AgentTurnProjection {
   private readonly promptOnlyTurnIds = new Set<number>();
   private readonly publishedPromptTurns = new Set<number>();
   private readonly turnTriggers = new Map<number, TurnTrigger>();
-  private readonly entryTurnIds = new WeakMap<Message, number>();
-  private readonly failedTurnIds = new Set<number>();
+  private readonly entryMeta = new WeakMap<Message, EntryMeta>();
+  private readonly openTurnEntries = new Map<number, Message[]>();
   private readonly toolDurations = new Map<string, number>();
   private readonly toolNotes = new Map<string, string>();
   private readonly ending = new Set<Promise<void>>();
@@ -221,15 +229,17 @@ export class AgentTurnProjection {
     if (previous?.source === source) return previous.messages;
     const answered = new Map<number, Set<string>>();
     for (const entry of source) {
-      const turnId = this.entryTurnIds.get(entry);
-      if (turnId === undefined || !this.failedTurnIds.has(turnId) || entry.role !== 'tool') continue;
+      const meta = this.entryMeta.get(entry);
+      const turnId = meta?.turnId;
+      if (turnId === undefined || meta?.failed !== true || entry.role !== 'tool') continue;
       const calls = answered.get(turnId) ?? new Set<string>();
       calls.add(entry.toolCallId);
       answered.set(turnId, calls);
     }
     const messages = source.map((entry, index) => {
-      const turnId = this.entryTurnIds.get(entry);
-      const failed = turnId !== undefined && this.failedTurnIds.has(turnId);
+      const meta = this.entryMeta.get(entry);
+      const turnId = meta?.turnId;
+      const failed = meta?.failed === true;
       if (!failed && previous?.source[index] === entry) return previous.messages[index]!;
       return this.contextForHistory(entry, failed, turnId === undefined ? undefined : answered.get(turnId));
     });
@@ -237,18 +247,39 @@ export class AgentTurnProjection {
     return messages;
   }
 
+  private metaFor(entry: Message): EntryMeta {
+    let meta = this.entryMeta.get(entry);
+    if (meta === undefined) {
+      meta = { turnId: undefined, failed: false, durationMs: undefined, note: undefined };
+      this.entryMeta.set(entry, meta);
+    }
+    return meta;
+  }
+
+  private rememberToolMeta<T>(map: Map<string, T>, id: string, value: T): void {
+    map.delete(id);
+    map.set(id, value);
+    while (map.size > TOOL_META_RETENTION) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
   private contextForHistory(entry: Message, failed = false, answered?: ReadonlySet<string>): ContextMessage {
     const message = liveContextFromHistoryEntry(entry, failed, answered);
     if (message.role !== 'tool' || message.toolCallId === undefined) return message;
+    const meta = this.entryMeta.get(entry);
     let projected = message;
-    const note = this.toolNotes.get(message.toolCallId);
+    const note = meta?.note ?? this.toolNotes.get(message.toolCallId);
     if (message.note === undefined && note !== undefined) {
       const content = [...message.content];
       const last = content.at(-1);
       if (last?.type === 'text' && last.text === note) content.pop();
       projected = { ...projected, content, note };
     }
-    const durationMs = projected.durationMs ?? this.toolDurations.get(message.toolCallId);
+    const durationMs =
+      projected.durationMs ?? meta?.durationMs ?? this.toolDurations.get(message.toolCallId);
     return durationMs === undefined ? projected : { ...projected, durationMs };
   }
 
@@ -479,9 +510,17 @@ export class AgentTurnProjection {
   project(event: LoopEmitted, loop: Loop): void {
     if (event.type === 'turn.started') this.turnTriggers.set(event.turnId, event.trigger);
     if (event.type === 'turn.started' && event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
-    if (event.type === 'message.appended') this.entryTurnIds.set(event.message, event.turnId);
+    if (event.type === 'message.appended') {
+      this.metaFor(event.message).turnId = event.turnId;
+      const bucket = this.openTurnEntries.get(event.turnId);
+      if (bucket === undefined) this.openTurnEntries.set(event.turnId, [event.message]);
+      else bucket.push(event.message);
+    }
     if (event.type === 'turn.ended' && event.outcome.type === 'failed') {
-      this.failedTurnIds.add(event.turnId);
+      for (const entry of this.openTurnEntries.get(event.turnId) ?? []) {
+        const meta = this.entryMeta.get(entry);
+        if (meta !== undefined) meta.failed = true;
+      }
       this.historyView = undefined;
     }
     const ending = this.projectNow(event, loop);
@@ -491,7 +530,10 @@ export class AgentTurnProjection {
     }
     if (event.type === 'turn.ended') {
       this.promptOnlyTurnIds.delete(event.turnId);
+      this.publishedPromptTurns.delete(event.turnId);
       this.turnTriggers.delete(event.turnId);
+      this.openTurnEntries.delete(event.turnId);
+      this.options.prompts.releaseTurn(event.turnId);
     }
   }
 
@@ -720,8 +762,19 @@ export class AgentTurnProjection {
         return;
       }
       case 'tool.ended': {
-        if (event.result?.durationMs !== undefined) this.toolDurations.set(event.toolCallId, event.result.durationMs);
-        if (event.result?.note !== undefined) this.toolNotes.set(event.toolCallId, event.result.note);
+        const durationMs = event.result?.durationMs;
+        const note = event.result?.note;
+        if (durationMs !== undefined || note !== undefined) {
+          const meta = this.metaFor(event.outcome.message);
+          if (durationMs !== undefined) {
+            meta.durationMs = durationMs;
+            this.rememberToolMeta(this.toolDurations, event.toolCallId, durationMs);
+          }
+          if (note !== undefined) {
+            meta.note = note;
+            this.rememberToolMeta(this.toolNotes, event.toolCallId, note);
+          }
+        }
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
@@ -1123,6 +1176,7 @@ export class AgentTurnProjection {
     active?.controller.abort(reason);
     active?.steerController.abort(reason);
     this.disarmTurnWatch();
+    this.openTurnEntries.clear();
   }
 }
 

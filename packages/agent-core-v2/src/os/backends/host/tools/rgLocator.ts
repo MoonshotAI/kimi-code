@@ -114,19 +114,32 @@ async function resolveRgPath(
 
 const remoteRgResolutions = new Map<string, Promise<RgResolution>>();
 
+const MAX_REMOTE_RG_RESOLUTIONS = 32;
+
 function ensureRemoteRgPath(
   probe: RgProbe,
   environment: Environment,
   options: EnsureRgPathOptions,
 ): Promise<RgResolution> {
-  const key = `${environment.identity.environmentId} ${environment.identity.generation}`;
+  const environmentId = environment.identity.environmentId;
+  const key = `${environmentId} ${environment.identity.generation}`;
   let pending = remoteRgResolutions.get(key);
   if (pending === undefined) {
+    for (const existing of [...remoteRgResolutions.keys()]) {
+      if (existing !== key && existing.startsWith(`${environmentId} `)) {
+        remoteRgResolutions.delete(existing);
+      }
+    }
     pending = resolveRemoteRgPath(probe, environment, options).catch((error: unknown) => {
       remoteRgResolutions.delete(key);
       throw error;
     });
     remoteRgResolutions.set(key, pending);
+    while (remoteRgResolutions.size > MAX_REMOTE_RG_RESOLUTIONS) {
+      const oldest = remoteRgResolutions.keys().next();
+      if (oldest.done === true) break;
+      remoteRgResolutions.delete(oldest.value);
+    }
   }
   return pending;
 }

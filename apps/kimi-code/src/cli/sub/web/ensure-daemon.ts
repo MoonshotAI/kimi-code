@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, symlink } from 'node:fs/promises';
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,6 +12,7 @@ import type { Command } from 'commander';
 
 import { t } from '#/i18n';
 import { getDataDir } from '#/utils/paths';
+import { createFileIfAbsent } from '#/utils/persistence';
 
 import { detectNativeInstall } from '../../update/source';
 import { getVersion } from '../../version';
@@ -27,6 +28,7 @@ const POLL_INTERVAL_MS = 200;
 const LOCK_MAX_ATTEMPTS = 225;
 const START_MAX_ATTEMPTS = 150;
 const SOCKET_TIMEOUT_MS = 2_000;
+const LOG_ROTATE_BYTES = 8 * 1024 * 1024;
 
 type EnsureDaemonErrorCode =
   | 'lock_timeout'
@@ -71,7 +73,7 @@ export function daemonSocketPath(homeDir: string): string {
   return join(tmpdir(), `kimi-daemon-${hash}.sock`);
 }
 
-function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -80,28 +82,28 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-async function acquireLock(
+export async function acquireLock(
   lockPath: string,
   wait: (ms: number) => Promise<void>,
 ): Promise<() => Promise<void>> {
-  await mkdir(dirname(lockPath), { recursive: true });
+  const owner = String(process.pid);
   for (let attempt = 0; attempt < LOCK_MAX_ATTEMPTS; attempt += 1) {
     try {
-      const handle = await open(lockPath, 'wx');
-      let written = false;
-      try {
-        await handle.writeFile(String(process.pid));
-        written = true;
-      } finally {
-        await handle.close();
-        if (!written) await rm(lockPath, { force: true });
-      }
-      return () => rm(lockPath, { force: true });
+      // Publish the holder pid atomically: an exclusive create that already
+      // carries its content, so a waiter never observes a lock whose pid has
+      // not been written yet.
+      await createFileIfAbsent(lockPath, owner);
+      return async () => {
+        const current = await readFile(lockPath, 'utf8').catch(() => undefined);
+        if (current === owner) await rm(lockPath, { force: true });
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const holder = Number.parseInt(await readFile(lockPath, 'utf8').catch(() => ''), 10);
-      if ((!Number.isNaN(holder) && !pidAlive(holder)) || (Number.isNaN(holder) && attempt > 0)) {
-        await rm(lockPath, { force: true });
+      const raw = await readFile(lockPath, 'utf8').catch(() => '');
+      const holder = Number.parseInt(raw, 10);
+      const stale = Number.isNaN(holder) ? attempt > 0 : !pidAlive(holder);
+      if (stale) {
+        await stealStaleLock(lockPath, raw.trim());
       } else {
         await wait(POLL_INTERVAL_MS);
       }
@@ -111,6 +113,24 @@ async function acquireLock(
     'lock_timeout',
     t('cli.ensureDaemon.lockTimeout', { path: lockPath }),
   );
+}
+
+async function stealStaleLock(lockPath: string, expected: string): Promise<void> {
+  const parked = `${lockPath}.${process.pid}.${Date.now()}.stale`;
+  try {
+    await rename(lockPath, parked);
+  } catch {
+    return;
+  }
+  const current = await readFile(parked, 'utf8').catch(() => '');
+  if (current.trim() === expected) {
+    await rm(parked, { force: true });
+    return;
+  }
+  // The lock changed hands between the read and the rename: put the live
+  // holder's content back instead of dropping it.
+  await createFileIfAbsent(lockPath, current).catch(() => {});
+  await rm(parked, { force: true });
 }
 
 function agentSocketPath(deps: EnsureDaemonDeps): string {
@@ -184,31 +204,94 @@ export async function ensureDaemon(deps: EnsureDaemonDeps): Promise<EnsureDaemon
   }
 }
 
-function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: string): void {
-  const argv = detectNativeInstall()
+export function resolveDetachedArgv(args: readonly string[]): { command: string; args: string[] } {
+  const base = detectNativeInstall()
     ? [process.execPath]
     : [process.execPath, ...process.execArgv, process.argv[1]!];
-  mkdirSync(dirname(logPath), { recursive: true });
-  const log = openSync(logPath, 'w', 0o600);
+  const [command, ...rest] = base;
+  return { command: command ?? process.execPath, args: [...rest, ...args] };
+}
+
+export function rotateDaemonLog(logPath: string): void {
+  let size: number;
   try {
-    const child = spawn(
-      argv[0]!,
-      [
-        ...argv.slice(1),
-        'server',
-        '--socket',
-        socketPath,
-        '--log-level',
-        'info',
-        '--managed-by',
-        ENSURE_DAEMON_MANAGED_BY,
-      ],
-      {
-        detached: true,
-        stdio: ['ignore', log, log],
-        env: { ...process.env, SSH_AUTH_SOCK: agentSocket },
-      },
-    );
+    size = statSync(logPath).size;
+  } catch {
+    return;
+  }
+  if (size < LOG_ROTATE_BYTES) return;
+  const previous = `${logPath}.1`;
+  try {
+    rmSync(previous, { force: true });
+    renameSync(logPath, previous);
+  } catch {}
+}
+
+export const LOG_CAP_POLL_MS = 30_000;
+
+export function enforceLogSizeCap(logPath: string, maxBytes: number): boolean {
+  let size: number;
+  try {
+    size = statSync(logPath).size;
+  } catch {
+    return false;
+  }
+  if (size <= maxBytes) return false;
+  try {
+    truncateSync(logPath, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function watchLogSize(
+  logPath: string,
+  maxBytes: number,
+  pollMs = LOG_CAP_POLL_MS,
+): () => void {
+  enforceLogSizeCap(logPath, maxBytes);
+  const timer = setInterval(() => {
+    enforceLogSizeCap(logPath, maxBytes);
+  }, pollMs);
+  return () => {
+    clearInterval(timer);
+  };
+}
+
+export function startLogSizeWatchdog(logPath: string, maxBytes: number): void {
+  const { command, args } = resolveDetachedArgv([
+    'server',
+    'log-cap',
+    '--path',
+    logPath,
+    '--max-bytes',
+    String(maxBytes),
+  ]);
+  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => {});
+  child.unref();
+}
+
+function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: string): void {
+  const { command, args } = resolveDetachedArgv([
+    'server',
+    '--socket',
+    socketPath,
+    '--log-level',
+    'info',
+    '--managed-by',
+    ENSURE_DAEMON_MANAGED_BY,
+  ]);
+  mkdirSync(dirname(logPath), { recursive: true });
+  rotateDaemonLog(logPath);
+  const log = openSync(logPath, 'a', 0o600);
+  try {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: ['ignore', log, log],
+      env: { ...process.env, SSH_AUTH_SOCK: agentSocket },
+    });
     child.on('error', () => {});
     child.unref();
     if (child.pid === undefined) {
@@ -220,6 +303,7 @@ function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: s
   } finally {
     closeSync(log);
   }
+  startLogSizeWatchdog(logPath, LOG_ROTATE_BYTES);
 }
 
 interface RpcResponseEnvelope {
@@ -359,6 +443,25 @@ function defaultDeps(): EnsureDaemonDeps {
 }
 
 export function registerEnsureDaemonCommand(web: Command): void {
+  web
+    .command('log-cap', { hidden: true })
+    .option('--path <path>')
+    .option('--max-bytes <bytes>')
+    .action((options: { path?: string; maxBytes?: string }) => {
+      const logPath = options.path;
+      const maxBytes = Number.parseInt(options.maxBytes ?? '', 10);
+      if (
+        logPath === undefined ||
+        logPath.length === 0 ||
+        !Number.isFinite(maxBytes) ||
+        maxBytes <= 0
+      ) {
+        process.exitCode = 1;
+        return;
+      }
+      watchLogSize(logPath, maxBytes);
+    });
+
   web
     .command('ensure-daemon', { hidden: true })
     .description(t('cli.ensureDaemon.commandDescription'))

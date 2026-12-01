@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -36,6 +39,7 @@ import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService
 import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
 import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/update-goal';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
+import * as sqliteKnowledge from '#/agent/knowledge/sqliteKnowledge';
 import { APIConnectionError, APIStatusError } from '#/llm-adapter/contract/errors';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -46,6 +50,8 @@ import type { WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
 import type { TokenUsage } from '#human/llm/usage';
 import { waitForAssertion } from '#test/helpers/waitFor';
+import { shortTimeoutHostTimers } from '../../helpers/hostTimers';
+import { IHostTimers } from '#/os/interface/hostTimers';
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import { stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
@@ -2868,7 +2874,25 @@ describe('AgentGoalService WaitFor regression', () => {
   });
 });
 
+const fastTimers = shortTimeoutHostTimers();
+
 describe('AgentGoalService WaitFor background scenarios', () => {
+  let knowledgeHome: string | undefined;
+  let previousKnowledgeDb: string | undefined;
+
+  beforeAll(() => {
+    previousKnowledgeDb = process.env['KIMI_KNOWLEDGE_DB'];
+    knowledgeHome = mkdtempSync(join(tmpdir(), 'kimi-goal-knowledge-'));
+    process.env['KIMI_KNOWLEDGE_DB'] = join(knowledgeHome, 'knowledge.db');
+  });
+
+  afterAll(() => {
+    if (previousKnowledgeDb === undefined) delete process.env['KIMI_KNOWLEDGE_DB'];
+    else process.env['KIMI_KNOWLEDGE_DB'] = previousKnowledgeDb;
+    sqliteKnowledge.knowledgeClose();
+    if (knowledgeHome !== undefined) rmSync(knowledgeHome, { recursive: true, force: true });
+  });
+
   function controllableSpawn(): {
     spawn: IHostProcessService['spawn'];
     pushOutput: (text: string) => void;
@@ -3040,6 +3064,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     const ctx = createTestAgent(
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
       permissionModeServices('yolo'),
+      appService(IHostTimers, fastTimers),
     );
     try {
       ctx.configure();

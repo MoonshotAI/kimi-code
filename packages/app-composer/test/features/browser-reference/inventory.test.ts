@@ -67,6 +67,23 @@ describe('browser reference editor inventory', () => {
     expect(browserReferenceInventory(state).references.get('ref-a')?.comment).toBe('Original');
   });
 
+  it('prunes the plugin state of a deleted reference node and restores it on undo', () => {
+    let state = initialState();
+    state = state.apply(closeHistory(insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id })));
+    expect(browserReferenceInventory(state).references.size).toBe(1);
+    expect(browserReferenceInventory(state).captures.size).toBe(1);
+
+    state = removeReference(state, 'ref-a');
+    expect(activeBrowserReferenceIds(state.doc).size).toBe(0);
+    expect(browserReferenceInventory(state).references.size).toBe(0);
+    expect(browserReferenceInventory(state).captures.size).toBe(0);
+
+    expect(undo(state, (tr) => { state = state.apply(tr); })).toBe(true);
+    expect(browserReferenceInventory(state).references.get('ref-a')).toBeDefined();
+    expect(browserReferenceInventory(state).captures.get(capture.id)).toBeDefined();
+    expect(attachmentInventory(state).orderedIds).toEqual(['screenshot']);
+  });
+
   it('copies source and comment as readable text and pastes an independently editable reference', () => {
     let state = initialState();
     state = state.apply(closeHistory(insertBrowserReferenceTransaction(state, capture, { id: 'ref-a', captureId: capture.id, comment: 'Original comment' })));

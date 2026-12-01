@@ -38,6 +38,7 @@ export interface ToolPolicyLayers {
   readonly profile: ToolActivationPolicy;
   readonly global?: GlobalToolsPolicy;
   readonly sessionDisabledTools?: readonly string[];
+  readonly sessionAllowedTools?: readonly string[];
 }
 
 export function isToolActiveComposed(
@@ -56,7 +57,12 @@ export function isToolActiveComposed(
       name,
       source,
     ) &&
-    isToolActive({ disallowedTools: layers.sessionDisabledTools }, name, source)
+    isToolActive({ disallowedTools: layers.sessionDisabledTools }, name, source) &&
+    isToolActive(
+      { tools: layers.sessionAllowedTools?.length ? layers.sessionAllowedTools : undefined },
+      name,
+      source,
+    )
   );
 }
 

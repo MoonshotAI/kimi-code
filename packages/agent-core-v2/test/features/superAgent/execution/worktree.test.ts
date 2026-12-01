@@ -5,7 +5,9 @@ import { join, resolve } from 'node:path';
 
 import {
   GitWorktreeService,
+  SUPERAGENT_OUTPUT_CAPTURE_CHARS,
   SuperAgentWorktreeError,
+  spawnWorktreeSetup,
   worktreeBranchName,
   worktreeName,
   worktreePathOf,
@@ -298,6 +300,63 @@ describe('GitWorktreeService setup', () => {
     });
 
     await expect(service.ensure(request(stateDir))).rejects.toThrow('bun install failed');
+  });
+});
+
+describe('spawnWorktreeSetup', () => {
+  const roots: string[] = [];
+
+  afterEach(async () => {
+    while (roots.length > 0) {
+      const dir = roots.pop();
+      if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function scriptFile(source: string): Promise<{ dir: string; script: string }> {
+    const dir = await mkdtemp(join(tmpdir(), 'superagent-setup-spawn-'));
+    roots.push(dir);
+    const script = join(dir, 'setup.js');
+    await writeFile(script, source, 'utf8');
+    return { dir, script };
+  }
+
+  it('kills a setup script that outlives its timeout and fails permanently', async () => {
+    const { dir, script } = await scriptFile('setTimeout(() => {}, 60_000);\n');
+    const request: SuperAgentWorktreeSetupRequest = {
+      repoRoot: ROOT,
+      stateDir: dir,
+      worktreePath: dir,
+      script,
+      timeoutMs: 150,
+    };
+
+    const failure = await spawnWorktreeSetup(process.execPath, request, {}).catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(SuperAgentWorktreeError);
+    expect((failure as SuperAgentWorktreeError).code).toBe('superagent.worktree_timeout');
+    expect((failure as SuperAgentWorktreeError).permanent).toBe(true);
+  });
+
+  it('caps the captured setup output', async () => {
+    const { dir, script } = await scriptFile(
+      `process.stdout.write('x'.repeat(${String(SUPERAGENT_OUTPUT_CAPTURE_CHARS * 3)}));\n`,
+    );
+    const request: SuperAgentWorktreeSetupRequest = {
+      repoRoot: ROOT,
+      stateDir: dir,
+      worktreePath: dir,
+      script,
+      timeoutMs: 10_000,
+    };
+
+    const result = await spawnWorktreeSetup(process.execPath, request, {});
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toHaveLength(SUPERAGENT_OUTPUT_CAPTURE_CHARS);
+    expect(result.stderr).toBe('');
   });
 });
 

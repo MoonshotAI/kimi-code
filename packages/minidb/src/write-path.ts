@@ -667,9 +667,12 @@ export class WritePath<V> {
   restoreGroupKey(pk: string, prev: StoreRecord | undefined): void {
     // A rollback rewinds the store OUTSIDE applyOp's op stream, so an
     // in-flight generation build can no longer prove its image equals the
-    // checkpoint replay: abort it (expected churn, never an error).
+    // checkpoint replay: abort it (expected churn, never an error). The same
+    // rewinding invalidates an in-flight compaction snapshot (its locs were
+    // captured against the pre-rollback records), so record it on the store.
     const gb = this.deps.generationBuilder.genBuild;
     if (gb) gb.aborted = true;
+    this.deps.store().rollbacks++;
     if (this.deps.indexes.size > 0) this.deps.indexes.remove(pk, undefined);
     for (const ti of this.deps.textRegistry.text.values()) ti.remove(pk);
     this.deps.dt.del(pk);
@@ -760,21 +763,30 @@ export class WritePath<V> {
       this.checkKey(key);
       await this.awaitRotation();
       const k = toKStr(key);
-      const cur = this.deps.store().getRecord(k);
-      if (cur === undefined) return false;
+      // Fast path only: a key that is already gone answers false without
+      // touching the WAL. The authoritative read happens inside the commit
+      // body below, after the recovery gate.
+      if (this.deps.store().getRecord(k) === undefined) return false;
       // Same validation as set(): the TTL is stored as an int64, so it must be
       // a finite, non-negative integer of milliseconds (fractional values are
       // floored, negatives are rejected).
       parseTtlMs(ttlMs);
-      const expireAt = Date.now() + Math.floor(ttlMs);
-      const curValue = this.deps.store().get(k);
-      if (curValue === undefined) return false;
-      const meta = cur.dt ? Buffer.from(JSON.stringify({ dt: cur.dt })) : null;
       const keyBuf = toBuf(key);
-      const frame = encodeFrame({ type: TYPE_SET, key: keyBuf, value: curValue, meta, expireAt });
+      let expired = false;
       const commit = async (): Promise<void> => {
         const recoveryGate = this.deps.walGroups.walRecoveryGate();
         if (recoveryGate) await recoveryGate;
+        // Read the record AND enqueue its frame in the SAME synchronous
+        // segment: expire() is not serialized through serializeUniqueWrites, so
+        // a concurrent set() that commits while this op waits on the recovery
+        // gate would otherwise be overwritten by the value read before the wait.
+        const cur = this.deps.store().getRecord(k);
+        if (cur === undefined) return;
+        const curValue = this.deps.store().get(k);
+        if (curValue === undefined) return;
+        const expireAt = Date.now() + Math.floor(ttlMs);
+        const meta = cur.dt ? Buffer.from(JSON.stringify({ dt: cur.dt })) : null;
+        const frame = encodeFrame({ type: TYPE_SET, key: keyBuf, value: curValue, meta, expireAt });
         const wal = this.deps.wal();
         const appended = wal.appendLoc(frame);
         const group = this.deps.walGroups.groupFor(wal, appended.batchId);
@@ -843,9 +855,10 @@ export class WritePath<V> {
           );
         }
         this.deps.maybeAutoCompact();
+        expired = true;
       };
       await this.retryOnWalSeal(commit);
-      return true;
+      return expired;
     } finally {
       this.deps.writeOps.leave();
     }

@@ -10,6 +10,8 @@ export interface ISessionToolPolicy {
 
   disabledTools(): readonly string[];
   setDisabledTools(names: readonly string[]): Promise<void>;
+  allowedTools(): readonly string[];
+  setAllowedTools(names: readonly string[]): Promise<void>;
 }
 
 export const ISessionToolPolicy: ServiceIdentifier<ISessionToolPolicy> =

@@ -10,6 +10,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
@@ -30,6 +31,15 @@ const OUTPUT_PREVIEW_BYTES = 32 * 1024;
 const PAGING_HINT_LINES = 300;
 
 const PROGRESS_INTERVAL_MS = 1_000;
+
+const SYSTEM_HOST_TIMERS: IHostTimers = {
+  _serviceBrand: undefined,
+  setClampedTimeout: (callback, timeoutMs) => globalThis.setTimeout(callback, timeoutMs),
+  setTimeout: (callback, timeoutMs) => globalThis.setTimeout(callback, timeoutMs),
+  clearTimeout: (handle) => {
+    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>);
+  },
+};
 
 type WaitForOutcome = 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
 
@@ -106,16 +116,26 @@ export function startWaitProgress(
   tasks: Pick<IAgentTaskService, 'list'>,
   onUpdate: ((update: ToolUpdate) => void) | undefined,
   startedAt: number,
+  timers: IHostTimers = SYSTEM_HOST_TIMERS,
 ): WaitForProgressHandle {
   if (onUpdate === undefined) return { stop: () => {}, tick: () => {} };
   const tick = (): void => {
     onUpdate(waitForProgressUpdate(args, tasks.list(true).length, startedAt, Date.now()));
   };
-  const interval = setInterval(tick, PROGRESS_INTERVAL_MS);
-  interval.unref?.();
+  let handle: IHostTimerHandle | undefined;
+  let stopped = false;
+  const schedule = (): void => {
+    handle = timers.setTimeout(() => {
+      if (stopped) return;
+      tick();
+      schedule();
+    }, PROGRESS_INTERVAL_MS);
+  };
+  schedule();
   return {
     stop: () => {
-      clearInterval(interval);
+      stopped = true;
+      if (handle !== undefined) timers.clearTimeout(handle);
     },
     tick,
   };
@@ -138,6 +158,7 @@ export class WaitForTool implements IWaitForTool {
     @IFlagService private readonly flags: IFlagService,
     @IAgentGoalService private readonly goals: IAgentGoalService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
+    @IHostTimers private readonly timers: IHostTimers,
   ) {
     this.isSubagent = scopeContext.agentId !== MAIN_AGENT_ID;
   }
@@ -194,7 +215,7 @@ export class WaitForTool implements IWaitForTool {
     let waited: AgentTaskInfo | undefined;
     const signal =
       ctx.steerSignal === undefined ? ctx.signal : AbortSignal.any([ctx.signal, ctx.steerSignal]);
-    const progress = startWaitProgress(args, this.tasks, ctx.onUpdate, startedAt);
+    const progress = startWaitProgress(args, this.tasks, ctx.onUpdate, startedAt, this.timers);
     try {
       waited =
         args.task_id === undefined

@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants, type Dirent, readdirSync, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { accessSync, constants as fsConstants, type Dirent } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 
@@ -21,6 +22,8 @@ import { resolveCommandPath } from '../../../utils/process/resolve-command';
 const PATH_DELIMITERS = new Set([' ', '\t', '"', "'", '=']);
 const MAX_FALLBACK_SCAN = 2000;
 const MAX_FALLBACK_SUGGESTIONS = 50;
+const GIT_CHECK_IGNORE_TIMEOUT_MS = 1000;
+const GIT_CHECK_IGNORE_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface SlashAutocompleteCommand extends SlashCommand {
   readonly aliases?: readonly string[];
@@ -578,19 +581,19 @@ async function getRemoteMentionSuggestions(
   }
 }
 
-function getFsMentionSuggestions(
+async function getFsMentionSuggestions(
   workDir: string,
   additionalDirs: readonly string[],
   atPrefix: string,
   signal: AbortSignal,
-): AutocompleteSuggestions | null {
+): Promise<AutocompleteSuggestions | null> {
   if (signal.aborted) return null;
 
   const isQuotedPrefix = atPrefix.startsWith('@"');
   const query = isQuotedPrefix ? atPrefix.slice(2) : atPrefix.slice(1);
-  const collected = collectFsMentionCandidates(workDir, additionalDirs, signal);
+  const collected = await collectFsMentionCandidates(workDir, additionalDirs, signal);
   if (collected.length === 0 || signal.aborted) return null;
-  const candidates = markGitignoredCandidates(collected, signal);
+  const candidates = await markGitignoredCandidates(collected, signal);
   if (signal.aborted) return null;
 
   const ranked = rankFsMentionCandidates(candidates, query).slice(0, MAX_FALLBACK_SUGGESTIONS);
@@ -602,11 +605,11 @@ function getFsMentionSuggestions(
   };
 }
 
-function collectFsMentionCandidates(
+async function collectFsMentionCandidates(
   workDir: string,
   additionalDirs: readonly string[],
   signal: AbortSignal,
-): FsMentionCandidate[] {
+): Promise<FsMentionCandidate[]> {
   const candidatesByAbsolutePath = new Map<string, FsMentionCandidate>();
   const workRoot = normalizePath(resolve(workDir));
   const rootsByPath = new Map([[workRoot, { root: workRoot, isAdditionalDir: false }]]);
@@ -649,7 +652,7 @@ function collectFsMentionCandidates(
         const absoluteDir =
           state.relativeDir.length === 0 ? state.root : join(state.root, state.relativeDir);
         try {
-          state.entries = readdirSync(absoluteDir, { withFileTypes: true });
+          state.entries = await readdir(absoluteDir, { withFileTypes: true });
         } catch {
           state.entries = [];
         }
@@ -667,7 +670,7 @@ function collectFsMentionCandidates(
       let isDirectory = entry.isDirectory();
       if (!isDirectory && isSymlink) {
         try {
-          isDirectory = statSync(absolutePath).isDirectory();
+          isDirectory = (await stat(absolutePath)).isDirectory();
         } catch {
           // Broken symlink or permission error — keep it as a file candidate.
         }
@@ -700,10 +703,10 @@ function resolveMentionDirectory(workDir: string, dir: string): string {
   return normalizePath(resolve(workDir, dir));
 }
 
-function markGitignoredCandidates(
+async function markGitignoredCandidates(
   candidates: readonly FsMentionCandidate[],
   signal: AbortSignal,
-): FsMentionCandidate[] {
+): Promise<FsMentionCandidate[]> {
   const pathsByRoot = new Map<string, string[]>();
   for (const candidate of candidates) {
     if (candidate.root === undefined) continue;
@@ -715,26 +718,79 @@ function markGitignoredCandidates(
   }
 
   const ignoredPaths = new Set<string>();
-  for (const [root, paths] of pathsByRoot) {
-    if (signal.aborted) break;
-    const git = resolveCommandPath('git', root);
-    if (git === undefined) continue;
-    const result = spawnSync(git, ['check-ignore', '--no-index', '--stdin', '-z'], {
-      cwd: root,
-      input: `${paths.join('\0')}\0`,
-      encoding: 'utf8',
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: 1000,
-    });
-    if (result.status !== 0) continue;
-    for (const path of result.stdout.split('\0')) {
-      if (path !== '') ignoredPaths.add(normalizePath(join(root, path)));
-    }
-  }
+  await Promise.all(
+    [...pathsByRoot].map(async ([root, paths]) => {
+      if (signal.aborted) return;
+      const git = resolveCommandPath('git', root);
+      if (git === undefined) return;
+      const stdout = await runGitCheckIgnore(git, root, `${paths.join('\0')}\0`, signal);
+      if (stdout === undefined) return;
+      for (const path of stdout.split('\0')) {
+        if (path !== '') ignoredPaths.add(normalizePath(join(root, path)));
+      }
+    }),
+  );
   if (ignoredPaths.size === 0) return [...candidates];
   return candidates.map((candidate) =>
     ignoredPaths.has(candidate.absolutePath) ? { ...candidate, ignored: true } : candidate,
   );
+}
+
+function runGitCheckIgnore(
+  git: string,
+  root: string,
+  input: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(undefined);
+      return;
+    }
+    let settled = false;
+    let stdout = '';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(git, ['check-ignore', '--no-index', '--stdin', '-z'], {
+        cwd: root,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    const finish = (value: string | undefined): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      child.stdout?.destroy();
+      child.kill('SIGKILL');
+      resolve(value);
+    };
+    const onAbort = (): void => {
+      finish(undefined);
+    };
+    timer = setTimeout(() => {
+      finish(undefined);
+    }, GIT_CHECK_IGNORE_TIMEOUT_MS);
+    signal.addEventListener('abort', onAbort, { once: true });
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > GIT_CHECK_IGNORE_MAX_BYTES) finish(undefined);
+    });
+    child.once('error', () => {
+      finish(undefined);
+    });
+    child.once('close', (code) => {
+      finish(code === 0 ? stdout : undefined);
+    });
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
+  });
 }
 
 function rankFsMentionCandidates(

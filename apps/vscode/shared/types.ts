@@ -21,6 +21,12 @@ export interface FileChange {
   deletions: number;
 }
 
+export interface RecoveryCopy {
+  path: string;
+  savedAt: number;
+  content: string;
+}
+
 export interface ExtensionConfig {
   yoloMode: boolean;
   autosave: boolean;
