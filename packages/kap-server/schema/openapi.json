@@ -2734,6 +2734,24 @@
                 "type": "boolean"
               },
               "thinking": {},
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "yolo": {
                 "type": "boolean"
               }
@@ -3186,6 +3204,9 @@
           },
           "long_description": {
             "type": "string"
+          },
+          "managed": {
+            "type": "boolean"
           },
           "mcp_server_count": {
             "type": "number"
@@ -12223,6 +12244,9 @@
                             },
                             "long_description": {
                               "type": "string"
+                            },
+                            "managed": {
+                              "type": "boolean"
                             },
                             "manifest_kind": {
                               "enum": [

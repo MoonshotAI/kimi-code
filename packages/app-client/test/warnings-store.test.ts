@@ -5,6 +5,7 @@ import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { traceKeyEvent } from '../src/lib/trace';
+import { configStore, setConfigHooks } from '../src/stores/config';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
@@ -20,7 +21,57 @@ beforeEach(() => {
 
 afterEach(() => {
   resetClientApi();
+  setConfigHooks(null);
   resetKimiClientDeps();
+});
+
+describe('warningsStore config warnings', () => {
+  it('dedupes repeated pushes across dismissal and re-notifies after the diagnostic clears', () => {
+    const store = warningsStore();
+    const item = { domain: 'managed', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toEqual([
+      {
+        severity: 'warning',
+        title: 'warnings.configWarningTitle (managed)',
+        message: item.message,
+        position: 'bottom-right',
+      },
+    ]);
+
+    store.dismissWarning(store.warnings[0]);
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toEqual([]);
+
+    store.pushConfigWarnings([]);
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toHaveLength(1);
+  });
+
+  it('pushes diagnostics returned by GET /config when loadConfig commits', async () => {
+    const getConfig = vi.fn<KimiWebApi['getConfig']>().mockResolvedValue({
+      providers: {},
+      defaultModel: 'org-final-model',
+      warnings: [{ message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' }],
+    });
+    initClientApi({ getConfig } as never);
+    setConfigHooks({
+      pushOperationFailure: warningsStore().pushOperationFailure,
+      pushConfigWarnings: warningsStore().pushConfigWarnings,
+    });
+
+    expect(await configStore().loadConfig()).toBe('committed');
+    expect(await configStore().loadConfig()).toBe('committed');
+    expect(warningsStore().warnings).toEqual([
+      {
+        severity: 'warning',
+        title: 'warnings.configWarningTitle',
+        message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models',
+        position: 'bottom-right',
+      },
+    ]);
+  });
 });
 
 describe('warningsStore refreshSessionWarnings', () => {

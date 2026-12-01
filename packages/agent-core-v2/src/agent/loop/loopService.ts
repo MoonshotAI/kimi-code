@@ -16,6 +16,7 @@ import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
 import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
 import { createToolSelectResolver } from './toolSelectPolicy';
+import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
@@ -23,6 +24,10 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  IManagedPolicyService,
+  withManagedInstructions,
+} from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
@@ -213,6 +218,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @ILogService private readonly logger: ILogService,
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -540,7 +546,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   previewRequestContent(): LoopRequestContent {
     return {
-      systemPrompt: this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+      systemPrompt: withManagedInstructions(
+        this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+        this.managedPolicy?.instructions ?? '',
+      ),
       tools: this.baselineTools(),
       messages: this.rawHistory(),
     };
@@ -678,6 +687,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.requestMetadata,
       (request) => this.wantsRequestMetadata(request),
     ));
+    loop.policy.addResolver(
+      createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
+    );
     this.syncRequester();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);

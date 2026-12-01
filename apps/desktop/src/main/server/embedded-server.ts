@@ -17,6 +17,7 @@ import { resolveDesktopHostIdentity } from '../app/identity';
 import { log } from '../diagnostics/log';
 import { createDesktopServerLogger } from './server-log';
 import { createDesktopAuthTokenService } from './server-auth';
+import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { HostBrowserFeature } from '../browser/browser-feature';
 import { IHostBrowser } from '../browser/browser-host-contract';
@@ -45,7 +46,8 @@ export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
   configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
-  installGlobalProxyDispatcher();
+  const envProxyInstalled = installGlobalProxyDispatcher();
+  const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
   const homeDir = resolveKimiHome();
   const host = resolveDesktopHostIdentity(homeDir);
 
@@ -71,6 +73,7 @@ export async function startDesktopServer(
       corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
       authTokenService: createDesktopAuthTokenService(homeDir),
       debugEndpoints: opts.debugEndpoints === true,
+      ...(feedbackProxy === undefined ? {} : { feedbackProxy }),
       seeds: [[IHostBrowser, browserHost]],
       features: [HostBrowserFeature],
     });
