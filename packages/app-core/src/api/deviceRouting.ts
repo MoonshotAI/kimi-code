@@ -453,7 +453,11 @@ export class DeviceRouter implements DeviceRoutingControls {
     sync();
     const forSession = (sessionId: string): KimiEventConnection | undefined =>
       connectionFor(this.sessionDevice.get(sessionId));
-    const requireForSession = (sessionId: string): KimiEventConnection => forSession(sessionId) ?? local;
+    const requireForSession = (sessionId: string): KimiEventConnection => {
+      const connection = forSession(sessionId);
+      if (connection === undefined) throw new Error(`Device "${String(this.sessionDevice.get(sessionId))}" is not connected`);
+      return connection;
+    };
     return {
       subscribeConversation: (sessionId, agentId) => {
         let agents = subscriptions.get(sessionId);
@@ -483,8 +487,8 @@ export class DeviceRouter implements DeviceRoutingControls {
         taskWatches.delete(`${sessionId}\0${agentId}\0${taskId}`);
         forSession(sessionId)?.unwatchTaskOutput(sessionId, agentId, taskId);
       },
-      stopTask: (sessionId, agentId, taskId) => requireForSession(sessionId).stopTask(sessionId, agentId, taskId),
-      backgroundTask: (sessionId, agentId, taskId) => requireForSession(sessionId).backgroundTask(sessionId, agentId, taskId),
+      stopTask: async (sessionId, agentId, taskId) => requireForSession(sessionId).stopTask(sessionId, agentId, taskId),
+      backgroundTask: async (sessionId, agentId, taskId) => requireForSession(sessionId).backgroundTask(sessionId, agentId, taskId),
       health: () => local.health(),
       reconnect: () => {
         local.reconnect();

@@ -458,6 +458,34 @@ describe('DeviceRouter', () => {
     expect(local.stream.subscribeConversation).toHaveBeenCalledWith('local-session', 'main');
   });
 
+  it('refuses task controls for a session whose device is disconnected instead of sending them to this machine', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const session = await api.createSession({ workspaceId: 'remote-ws' });
+    let localHandlers: KimiEventHandlers | undefined;
+    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
+      localHandlers = next;
+      return local.stream;
+    });
+    const events = api.connectEvents({ onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers);
+    localHandlers!.onEvent(
+      { type: 'devicesChanged', devices: [{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'connecting' }] },
+      { sessionId: '' },
+    );
+
+    await expect(events.stopTask(session.id, 'main', 'task-1')).rejects.toThrow('Device "dev" is not connected');
+    await expect(events.backgroundTask(session.id, 'main', 'task-1')).rejects.toThrow('Device "dev" is not connected');
+    expect(local.stream.stopTask).not.toHaveBeenCalled();
+    expect(local.stream.backgroundTask).not.toHaveBeenCalled();
+
+    localHandlers!.onEvent(
+      { type: 'devicesChanged', devices: [{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'ready' }] },
+      { sessionId: '' },
+    );
+    await events.stopTask(session.id, 'main', 'task-1');
+    expect(remote.stream.stopTask).toHaveBeenCalledWith(session.id, 'main', 'task-1');
+  });
+
   it('closes the stream of a disconnected device without surfacing WebSocket errors and resubscribes once ready', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();
