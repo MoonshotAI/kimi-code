@@ -19,7 +19,6 @@
     "apps/desktop/src/renderer/lib/keymap.ts": 1,
     "packages/app-client/src/client/useKimiWebClient.ts": 1,
     "packages/app-client/src/composables/usePanelTabs.ts": 1,
-    "packages/app-client/src/stores/files.ts": 4,
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
     "packages/app-components/src/AppToasts.vue": 1,
     "packages/app-components/src/FilePreview.vue": 1,
@@ -249,10 +248,6 @@
   "import/namespace": {
     "packages/app-markdown/src/lib/markdownWorkers.ts": 1
   },
-  "import/no-cycle": {
-    "packages/app-client/src/stores/files.ts": 1,
-    "packages/app-client/src/stores/workspaces.ts": 1
-  },
   "import/no-duplicates": {
     "apps/desktop/src/main/app/ui-state.ts": 1,
     "apps/desktop/src/main/browser/browser-annotations.ts": 1,
@@ -278,7 +273,7 @@
     "apps/desktop/tests/renderer/turn-files-summary.test.ts": 1,
     "apps/desktop/tests/web/lib-logic.test.ts": 3,
     "packages/app-client/src/client/boot.ts": 1,
-    "packages/app-client/src/client/useKimiWebClient.ts": 6,
+    "packages/app-client/src/client/useKimiWebClient.ts": 5,
     "packages/app-client/src/client/useModelProviderState.ts": 1,
     "packages/app-client/src/client/useSideChat.ts": 2,
     "packages/app-client/src/composables/useComposerDraft.ts": 1,
