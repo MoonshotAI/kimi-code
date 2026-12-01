@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { ProgressBar, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, ProgressBar, Tooltip } from '@moonshot-ai/app-ui';
 import { useDeviceStats, type DeviceStatsTarget } from '@moonshot-ai/app-client/composables';
 import { devicesStore } from '@moonshot-ai/app-client/stores';
 import { formatByteSize } from '@moonshot-ai/app-core/lib';
@@ -21,6 +21,7 @@ interface Meter {
 
 const { t } = useI18n();
 const { stats, stale } = useDeviceStats(() => props.target);
+const expanded = ref(true);
 
 function percent(ratio: number | undefined): string {
   return ratio === undefined ? '—' : `${String(Math.round(ratio * 100))}%`;
@@ -37,6 +38,15 @@ function withLimit(detail: string, limited: boolean): string {
 const name = computed(() => {
   const deviceId = props.target?.deviceId;
   return deviceId === undefined ? '' : (devicesStore().displayName(deviceId) ?? deviceId);
+});
+
+const title = computed(() => t('header.sessionInfoDeviceTitle', { name: name.value }));
+
+const stateLabel = computed(() => {
+  const deviceId = props.target?.deviceId;
+  if (deviceId === undefined) return '';
+  const state = devicesStore().displayState(deviceId);
+  return state === 'ready' ? '' : t(`workspace.deviceState.${state}`);
 });
 
 const meters = computed<Meter[]>(() => {
@@ -104,9 +114,16 @@ function high(ratio: number | undefined): boolean {
 </script>
 
 <template>
-  <section v-if="stats !== null" class="si-device" :class="{ 'is-stale': stale }">
-    <h3 class="sid-title">{{ t('header.sessionInfoDeviceTitle', { name }) }}</h3>
-    <div class="sid-body">
+  <section v-if="target" class="si-device" :class="{ 'is-collapsed': stats === null || !expanded, 'is-stale': stale }">
+    <button v-if="stats !== null" class="sid-heading si-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+      <span class="sid-title si-heading-title">{{ title }}</span>
+      <Icon class="si-heading-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
+    </button>
+    <div v-else class="sid-heading sid-heading--static si-heading">
+      <span class="sid-title si-heading-title">{{ title }}</span>
+      <span v-if="stateLabel" class="sid-state si-heading-summary">{{ stateLabel }}</span>
+    </div>
+    <div v-if="stats !== null && expanded" class="sid-body">
       <Tooltip v-for="meter in meters" :key="meter.key" :text="meter.detail">
         <div class="sid-row" :class="{ 'is-high': high(meter.ratio) }">
           <span class="sid-label">{{ meter.label }}</span>
@@ -133,22 +150,16 @@ function high(ratio: number | undefined): boolean {
   </section>
 </template>
 
+<style scoped src="./session-info-heading.css"></style>
 <style scoped>
 .si-device {
   position: relative;
   min-width: 0;
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
-.sid-title {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 32px;
-  color: var(--color-text);
-}
+.si-device.is-collapsed { padding-bottom: var(--space-3); }
+.sid-heading { width: 100%; }
+.sid-heading--static { cursor: default; }
 .sid-body {
   display: flex;
   flex-direction: column;

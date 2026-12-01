@@ -48,9 +48,9 @@ const usageLabel = computed(() => {
 <template>
   <section class="si-context" :class="{ 'is-collapsed': !expanded }">
     <button class="sic-heading si-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
-      <span class="sic-title">{{ t('inspector.title') }}</span>
-      <span v-if="usageLabel && !expanded" class="sic-usage">{{ usageLabel }}</span>
-      <Icon class="sic-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
+      <span class="sic-title si-heading-title">{{ t('inspector.title') }}</span>
+      <span v-if="usageLabel && !expanded" class="sic-usage si-heading-summary">{{ usageLabel }}</span>
+      <Icon class="sic-chevron si-heading-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
     </button>
 
     <ContextSummaryBody
@@ -81,26 +81,5 @@ const usageLabel = computed(() => {
   padding-bottom: var(--space-3);
 }
 .sic-heading { width: 100%; }
-.sic-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-.sic-usage {
-  flex: none;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.sic-chevron {
-  flex: none;
-  color: var(--color-text-faint);
-  transition: transform var(--duration-fast) var(--ease-out);
-}
-.sic-chevron.collapsed { transform: rotate(-90deg); }
 .sic-body { margin-top: var(--space-1-5); }
 </style>

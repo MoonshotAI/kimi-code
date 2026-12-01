@@ -14,6 +14,7 @@ const deviceStats = vi.hoisted(() => ({
   stats: undefined as unknown as { value: AppSystemStats | null },
   stale: undefined as unknown as { value: boolean },
   targets: [] as unknown[],
+  state: 'ready',
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', () => ({
@@ -24,7 +25,10 @@ vi.mock('@moonshot-ai/app-client/composables', () => ({
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
-  devicesStore: () => ({ displayName: (id: string) => (id === 'gpu-box' ? 'GPU Box' : undefined) }),
+  devicesStore: () => ({
+    displayName: (id: string) => (id === 'gpu-box' ? 'GPU Box' : undefined),
+    displayState: () => deviceStats.state,
+  }),
 }));
 
 let app: App | undefined;
@@ -65,6 +69,7 @@ beforeEach(() => {
   deviceStats.stats = ref<AppSystemStats | null>(reading());
   deviceStats.stale = ref(false);
   deviceStats.targets = [];
+  deviceStats.state = 'ready';
 });
 
 afterEach(() => {
@@ -105,16 +110,40 @@ describe('SessionInfoDevice', () => {
     expect(rows(root)).toHaveLength(4);
   });
 
-  it('leaves out the disk and GPU rows the device does not report, and stays hidden without a reading', async () => {
+  it('leaves out the disk and GPU rows the device does not report', () => {
     deviceStats.stats.value = reading({ disk: undefined, gpus: [], cpu: { cores: 8, limited: false } });
     const root = mount({ deviceId: 'gpu-box' });
     expect(rows(root)).toEqual([
       ['CPU', '—', ''],
       ['内存', '50%', ''],
     ]);
+  });
 
-    deviceStats.stats.value = null;
+  it('collapses the usage under its heading like the other sections', async () => {
+    const root = mount({ deviceId: 'gpu-box' });
+    const heading = root.querySelector<HTMLButtonElement>('button.sid-heading')!;
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+
+    heading.click();
     await nextTick();
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(rows(root)).toEqual([]);
+    expect(root.querySelector('.si-device')?.classList.contains('is-collapsed')).toBe(true);
+  });
+
+  it('keeps naming the device and shows its state when there is no reading', async () => {
+    deviceStats.stats.value = null;
+    deviceStats.state = 'offline';
+    const root = mount({ deviceId: 'gpu-box' });
+
+    expect(root.querySelector('.sid-title')?.textContent).toBe('运行在 GPU Box');
+    expect(root.querySelector('.sid-state')?.textContent).toBe('离线');
+    expect(root.querySelector('button.sid-heading')).toBeNull();
+    expect(rows(root)).toEqual([]);
+  });
+
+  it('shows nothing for a session on this computer', () => {
+    const root = mount(undefined);
     expect(root.querySelector('.si-device')).toBeNull();
   });
 });
