@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+
+import { runPatternProbe, runTestProbe } from './lib/upstream-ledger-probes.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const LEDGER = join(ROOT, '.upstream', 'ledger.tsv');
@@ -151,73 +153,6 @@ function refresh() {
   );
 }
 
-function resolveProbeTarget(target) {
-  const absolute = resolve(ROOT, target);
-  if (!absolute.startsWith(ROOT)) fail(`probe target escapes the repository: ${target}`);
-  return absolute;
-}
-
-function packageDirOf(target) {
-  let dir = dirname(target);
-  while (dir.startsWith(ROOT)) {
-    if (existsSync(join(dir, 'package.json'))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return ROOT;
-}
-
-function runTestProbe(probe) {
-  const body = probe.slice('test:'.length);
-  const separator = body.indexOf('#');
-  if (separator === -1) fail(`test probe needs <path>#<name>: ${probe}`);
-  const path = body.slice(0, separator).trim();
-  const name = body.slice(separator + 1).trim();
-  const absolute = resolveProbeTarget(path);
-  if (!existsSync(absolute)) return { ok: false, detail: `missing file ${path}` };
-  const cwd = packageDirOf(absolute);
-  const target = relative(cwd, absolute).split('\\').join('/');
-  const result = Bun.spawnSync(['bun', 'test', '--isolate', '--test-name-pattern', name, target], {
-    cwd,
-  });
-  const output = `${result.stdout.toString()}${result.stderr.toString()}`;
-  if (result.exitCode !== 0) return { ok: false, detail: `test exited ${result.exitCode}` };
-  if (!output.includes(name)) return { ok: false, detail: `test name never ran: ${name}` };
-  const passed = /(\d+)\s+pass/.exec(output);
-  if (passed && Number(passed[1]) === 0) return { ok: false, detail: 'zero tests passed' };
-  return { ok: true, detail: passed ? `${passed[1]} pass` : 'pass' };
-}
-
-function runRipgrep(pattern, target) {
-  const result = Bun.spawnSync(
-    ['rg', '--no-config', '-n', '--no-messages', '-e', pattern, target],
-    {
-      cwd: ROOT,
-    },
-  );
-  if (result.exitCode === 0)
-    return { found: true, detail: result.stdout.toString().trim().split('\n')[0] };
-  if (result.exitCode === 1) return { found: false, detail: '' };
-  return { found: false, detail: `rg exited ${result.exitCode}` };
-}
-
-function runPatternProbe(probe, shouldExist) {
-  const kind = shouldExist ? 'grep:' : 'absent:';
-  const body = probe.slice(kind.length);
-  const separator = body.lastIndexOf('@');
-  if (separator === -1) fail(`${kind} probe needs <pattern>@<path>: ${probe}`);
-  const pattern = body.slice(0, separator).trim();
-  const target = resolveProbeTarget(body.slice(separator + 1).trim());
-  const hit = runRipgrep(pattern, target);
-  if (!shouldExist) {
-    return hit.found
-      ? { ok: false, detail: `pattern still present at ${hit.detail}` }
-      : { ok: true, detail: 'absent' };
-  }
-  return hit.found ? { ok: true, detail: hit.detail } : { ok: false, detail: 'pattern not found' };
-}
-
 function verify(rows, onlyBatch) {
   const selected = rows.filter((row) => {
     if (onlyBatch && row.cluster !== onlyBatch) return false;
@@ -230,9 +165,13 @@ function verify(rows, onlyBatch) {
   const failures = [];
   for (const row of selected) {
     let outcome;
-    if (row.probe.startsWith('test:')) outcome = runTestProbe(row.probe);
-    else if (row.probe.startsWith('grep:')) outcome = runPatternProbe(row.probe, true);
-    else outcome = runPatternProbe(row.probe, false);
+    try {
+      if (row.probe.startsWith('test:')) outcome = runTestProbe(ROOT, row.probe);
+      else if (row.probe.startsWith('grep:')) outcome = runPatternProbe(ROOT, row.probe, true);
+      else outcome = runPatternProbe(ROOT, row.probe, false);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
     const label = `#${row.pr} ${row.cluster}`;
     const held = row.verdict === 'partial' || row.verdict === 'blocked';
     if (outcome.ok) {

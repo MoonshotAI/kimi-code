@@ -46,14 +46,15 @@ export function decideUpdate(
   currentVersion: string,
   pointer: UpdatePointer,
 ): UpdatePlan {
-  if (pointer.latest === null || valid(currentVersion) === null || valid(pointer.latest) === null) {
+  const latest = pointer.latest === null ? null : valid(pointer.latest);
+  if (latest === null || valid(currentVersion) === null) {
     return { kind: 'none' };
   }
-  const target = { channel: pointer.channel, version: pointer.latest };
+  const target = { channel: pointer.channel, version: latest };
   const sourceChannel = updateChannelForVersion(currentVersion);
   if (sourceChannel !== pointer.channel) {
     return { kind: 'switch-channel', sourceChannel, target };
   }
-  if (!gt(pointer.latest, currentVersion)) return { kind: 'none' };
+  if (!gt(latest, currentVersion)) return { kind: 'none' };
   return { kind: 'upgrade', target };
 }

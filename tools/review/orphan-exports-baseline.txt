@@ -235,7 +235,6 @@ toggleCodeNums  packages/app-markdown/src/lib/codeWrap.ts
 matchInlineMath  packages/app-markdown/src/lib/inlineMath.ts
 fileOutputStore  packages/core/src/tool/output-store.ts
 setClock  packages/core/src/utils/clock.ts
-setLog  packages/core/src/utils/log.ts
 setNow  packages/core/src/utils/now.ts
 registerHostProxyRoutes  packages/kap-server/src/services/hosts/hostProxy.ts
 proxyHostWebSocket  packages/kap-server/src/services/hosts/hostProxy.ts
