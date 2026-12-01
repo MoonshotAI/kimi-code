@@ -51,8 +51,8 @@ const rule = ref('');
 const explicitCustomRule = ref(false);
 const selectedEntries = ref<Record<string, EntryDraft>>({});
 const poolDefaultModel = ref('');
+const poolDefaultEffort = ref('');
 const allDefaultModel = ref('');
-const allDefaultEffort = ref('');
 const ruleTextareaRef = ref<InstanceType<typeof Textarea> | null>(null);
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -173,7 +173,6 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   explicitCustomRule.value = false;
   if (next.allModels === true) {
     allDefaultModel.value = next.defaultModel ?? '';
-    allDefaultEffort.value = next.defaultEffort ?? '';
   }
   if (next.models !== undefined) {
     const entries: Record<string, EntryDraft> = {};
@@ -183,6 +182,7 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
     }
     selectedEntries.value = entries;
     poolDefaultModel.value = next.defaultModel ?? Object.keys(entries)[0] ?? '';
+    poolDefaultEffort.value = next.allModels === true ? '' : (next.defaultEffort ?? '');
   }
 }
 
@@ -198,14 +198,15 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 
 function buildCurrentAutoPayload(): AppConfig['secondaryModel'] | undefined {
   if (autoScope.value === 'all') {
-    return buildAllModelsSecondaryConfig(
-      rule.value,
-      allDefaultModel.value || undefined,
-      allDefaultEffort.value || undefined,
-    );
+    return buildAllModelsSecondaryConfig({
+      defaultModel: allDefaultModel.value || undefined,
+      entries: selectedEntries.value,
+      rule: rule.value,
+    });
   }
   const built = buildSelectedModelsSecondaryConfig({
     defaultModel: poolDefaultModel.value || undefined,
+    defaultEffort: poolDefaultEffort.value || undefined,
     entries: selectedEntries.value,
     rule: rule.value,
   });
@@ -337,7 +338,6 @@ function onScopeChange(next: string): void {
 function onAllDefaultModelChange(value: string): void {
   if (allDefaultModel.value === value) return;
   allDefaultModel.value = value;
-  allDefaultEffort.value = '';
   emitCurrentAutoNow();
 }
 
@@ -479,7 +479,10 @@ function onEntryDescriptionInput(alias: string, description: string): void {
             />
           </div>
 
-          <div v-if="autoScope === 'selected' && groups.length > 0" class="sm-pool">
+          <div v-if="groups.length > 0" class="sm-pool">
+            <div v-if="autoScope === 'all'" class="sm-tip">
+              {{ t('settings.secondaryModelAllEntriesHint') }}
+            </div>
             <div v-for="group in groups" :key="group.provider" class="sm-pool-group">
               <div class="sm-pool-provider">{{ providerDisplayName(group.provider, t) }}</div>
               <div

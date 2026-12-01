@@ -132,6 +132,27 @@ describe('SecondaryModelSettings', () => {
     });
   });
 
+  it('keeps a hand-written default_effort when editing the selected models pool', async () => {
+    mount({
+      defaultModel: 'kimi/highspeed',
+      defaultEffort: 'high',
+      models: { 'kimi/highspeed': '快速检索', 'kimi/k3': '复杂推理' },
+    });
+    await nextTick();
+
+    const descInput = host.querySelector<HTMLInputElement>('input[aria-label="Kimi K3"]')!;
+    descInput.value = '深度调试';
+    descInput.dispatchEvent(new Event('input', { bubbles: true }));
+    descInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      defaultModel: 'kimi/highspeed',
+      defaultEffort: 'high',
+      models: { 'kimi/highspeed': '快速检索', 'kimi/k3': '深度调试' },
+    });
+  });
+
   it('preserves pool draft in memory when switching temporarily to follow and back', async () => {
     mount({
       defaultModel: 'kimi/highspeed',
@@ -154,6 +175,18 @@ describe('SecondaryModelSettings', () => {
       models: {
         'kimi/highspeed': { description: '检索', effort: 'low' },
       },
+    });
+  });
+
+  it('does not carry default_effort into all-models mode', async () => {
+    mount({ allModels: true, defaultEffort: 'high', rule: '自定义规则' });
+    await nextTick();
+
+    buttonWithText('速度优先').click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      allModels: true,
+      rule: expect.stringContaining('高速模型'),
     });
   });
 
@@ -209,6 +242,30 @@ describe('SecondaryModelSettings', () => {
       defaultModel: 'kimi/highspeed',
       rule: '自定义规则',
     });
+  });
+
+  it('keeps pool hints and efforts as annotations when widening to all models', async () => {
+    mount({
+      defaultModel: 'kimi/highspeed',
+      rule: '我的规则',
+      models: {
+        'kimi/highspeed': { description: '检索', effort: 'low' },
+      },
+    });
+    await nextTick();
+
+    buttonWithText('全部模型').click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      allModels: true,
+      rule: '我的规则',
+      models: {
+        'kimi/highspeed': { description: '检索', effort: 'low' },
+      },
+    });
+    expect(host.textContent).toContain('所有模型都可被选用');
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes.map((el) => el.checked)).toEqual([true, false]);
   });
 
   it('treats a lone default_model with rule as fixed mode without empty-pool warning', async () => {

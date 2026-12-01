@@ -10,7 +10,7 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import { MODELS_SECTION, THINKING_SECTION } from '#/app/kosongConfig/configSection';
+import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import type { Model } from '#/provider-catalog/model/catalog';
 import {
   declaredDefaultEffortForModel,
@@ -22,9 +22,11 @@ import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 import {
+  mergeSecondaryModelPatch,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
+  serializeSecondaryModelEntry,
   type SecondaryModelConfig,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
@@ -106,14 +108,6 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
   }));
 }
 
-function serializeSecondaryModelEntry(entry: SecondaryModelEntry): SecondaryModelEntry {
-  if (typeof entry === 'string') return entry;
-  const description = entry.description ?? '';
-  const effort = entry.effort !== undefined && entry.effort.length > 0 ? entry.effort : undefined;
-  if (effort === undefined) return description;
-  return description.length > 0 ? { description, effort } : { effort };
-}
-
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'default_model',
   'model',
@@ -146,6 +140,7 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
 }
 
 registerConfigSection(SECONDARY_MODEL_SECTION, SecondaryModelConfigSchema, {
+  merge: mergeSecondaryModelPatch,
   collectDiagnostics: collectRemovedSecondaryModelKeys,
   toToml: secondaryModelToToml,
 });
@@ -162,7 +157,9 @@ export interface NormalizedSubagentModelEntry {
   readonly effort?: string;
 }
 
-export function normalizeSecondaryModelEntry(
+const UNANNOTATED_ENTRY: NormalizedSubagentModelEntry = { description: '' };
+
+function normalizeSecondaryModelEntry(
   entry: SecondaryModelEntry,
 ): NormalizedSubagentModelEntry {
   if (typeof entry === 'string') return { description: entry };
@@ -173,6 +170,16 @@ export function normalizeSecondaryModelEntry(
   };
 }
 
+function normalizeSecondaryModelEntries(
+  models: SecondaryModelConfig['models'],
+): Record<string, NormalizedSubagentModelEntry> {
+  const out: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const [alias, entry] of Object.entries(models ?? {})) {
+    out[alias] = normalizeSecondaryModelEntry(entry);
+  }
+  return out;
+}
+
 export interface SubagentModelPool {
   readonly defaultModel?: string;
   readonly models: Record<string, NormalizedSubagentModelEntry>;
@@ -180,109 +187,102 @@ export interface SubagentModelPool {
   readonly rule?: string;
 }
 
-export const SECONDARY_MODEL_ALL_MODELS_CONFLICT_MESSAGE =
-  '[secondary_model].all_models cannot be combined with [secondary_model.models]';
-
 function normalizedRule(rule: string | undefined): string | undefined {
   if (rule === undefined) return undefined;
   const trimmed = rule.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function listCatalogAliases(
-  modelCatalog: IProviderCatalogService | undefined,
-  config: IConfigService,
-): readonly string[] {
-  if (typeof modelCatalog?.aliases === 'function') {
-    return modelCatalog.aliases();
-  }
-  const configured = config.get<Record<string, unknown> | undefined>(MODELS_SECTION);
-  return configured === undefined ? [] : Object.keys(configured);
+function sectionDefaultModel(section: SecondaryModelConfig): string | undefined {
+  if (section.defaultModel !== undefined) return section.defaultModel;
+  if (section.models !== undefined || section.allModels === true) return undefined;
+  return section.model;
 }
 
 export function resolveSubagentModelPool(
   config: IConfigService,
-  modelCatalog?: IProviderCatalogService,
+  modelCatalog: IProviderCatalogService,
 ): SubagentModelPool | undefined {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  const rule = normalizedRule(section?.rule);
-  if (section?.allModels === true) {
-    const models: Record<string, NormalizedSubagentModelEntry> = {};
-    for (const alias of listCatalogAliases(modelCatalog, config)) {
-      models[alias] = { description: '' };
+  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
+  if (!section) return undefined;
+  const defaultModel = sectionDefaultModel(section);
+  const annotations = normalizeSecondaryModelEntries(section.models);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  if (section.allModels === true) {
+    for (const alias of modelCatalog.aliases()) {
+      models[alias] = annotations[alias] ?? UNANNOTATED_ENTRY;
     }
-    return {
-      defaultModel: section.defaultModel,
-      models,
-      allModels: true,
-      ...(rule !== undefined ? { rule } : {}),
-    };
   }
-  if (section?.models !== undefined) {
-    const models: Record<string, NormalizedSubagentModelEntry> = {};
-    for (const [alias, entry] of Object.entries(section.models)) {
-      models[alias] = normalizeSecondaryModelEntry(entry);
-    }
-    return {
-      defaultModel: section.defaultModel,
-      models,
-      ...(rule !== undefined ? { rule } : {}),
-    };
+  Object.assign(models, annotations);
+  if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {
+    models[defaultModel] = UNANNOTATED_ENTRY;
   }
-  if (section?.defaultModel !== undefined) {
-    return {
-      defaultModel: section.defaultModel,
-      models: { [section.defaultModel]: { description: '' } },
-      ...(rule !== undefined ? { rule } : {}),
-    };
-  }
-  if (section?.model !== undefined) {
-    return {
-      defaultModel: section.model,
-      models: { [section.model]: { description: '' } },
-      ...(rule !== undefined ? { rule } : {}),
-    };
-  }
-  return undefined;
+  if (Object.keys(models).length === 0) return undefined;
+  const rule = normalizedRule(section.rule);
+  return {
+    defaultModel,
+    models,
+    ...(section.allModels === true ? { allModels: true } : {}),
+    ...(rule !== undefined ? { rule } : {}),
+  };
 }
 
-export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
-  '[secondary_model].default_model is required when [secondary_model.models] is configured';
+export const SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE =
+  '[secondary_model].model only applies when neither [secondary_model.models] nor all_models is set; set default_model instead';
 
-export function assertValidSubagentModelPool(
-  pool: SubagentModelPool,
-  modelCatalog: IProviderCatalogService,
-): void {
-  const aliases = Object.keys(pool.models);
-  if (pool.allModels === true) {
-    if (pool.defaultModel !== undefined) {
-      try {
-        modelCatalog.get(pool.defaultModel);
-      } catch (error) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `[secondary_model].default_model "${pool.defaultModel}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
-          { cause: error, details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel', model: pool.defaultModel } },
-        );
-      }
-    }
-    return;
-  }
-  if (pool.defaultModel === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
+export const SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE =
+  '[secondary_model].default_effort cannot be combined with all_models, because not every catalog model supports the same effort; set effort on [secondary_model.models] entries instead';
+
+function assertCoherentSection(section: SecondaryModelConfig | null | undefined): void {
+  if (section?.model !== undefined && sectionDefaultModel(section) === undefined) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, field: 'model' },
     });
   }
-  if (!Object.hasOwn(pool.models, pool.defaultModel)) {
-    throw new Error2(
-      ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].default_model "${pool.defaultModel}" is not a [secondary_model.models] key. Available models: ${aliases.join(', ')}.`,
-      { details: { model: pool.defaultModel, availableModels: aliases } },
-    );
+  if (section?.allModels === true && section.defaultEffort !== undefined) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort' },
+    });
   }
-  for (const alias of aliases) {
+}
+
+interface ConfiguredEffortSetting {
+  readonly section: string;
+  readonly field: string;
+  readonly key: string;
+}
+
+const DEFAULT_EFFORT_SETTING: ConfiguredEffortSetting = {
+  section: SECONDARY_MODEL_SECTION,
+  field: 'defaultEffort',
+  key: '[secondary_model].default_effort',
+};
+
+function entryEffortSetting(alias: string): ConfiguredEffortSetting {
+  return {
+    section: SECONDARY_MODEL_SECTION,
+    field: 'models',
+    key: `[secondary_model.models]."${alias}".effort`,
+  };
+}
+
+export function assertValidSubagentModelConfig(
+  config: IConfigService,
+  modelCatalog: IProviderCatalogService,
+): void {
+  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
+  if (!section) return;
+  assertCoherentSection(section);
+  const annotations = normalizeSecondaryModelEntries(section.models);
+  const defaultModel = sectionDefaultModel(section);
+  const named = Object.keys(annotations);
+  if (defaultModel !== undefined && !Object.hasOwn(annotations, defaultModel)) {
+    named.push(defaultModel);
+  }
+  const resolved = new Map<string, Model>();
+  for (const alias of named) {
     try {
-      modelCatalog.get(alias);
+      resolved.set(alias, modelCatalog.get(alias));
     } catch (error) {
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
@@ -291,75 +291,17 @@ export function assertValidSubagentModelPool(
       );
     }
   }
-}
-
-function assertNoAllModelsConflict(section: SecondaryModelConfig | undefined): void {
-  if (section?.allModels === true && section.models !== undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_ALL_MODELS_CONFLICT_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'allModels' },
-    });
-  }
-}
-
-export function assertValidSubagentModelConfig(
-  config: IConfigService,
-  modelCatalog: IProviderCatalogService,
-): void {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  assertNoAllModelsConflict(section);
-  const pool = resolveSubagentModelPool(config, modelCatalog);
-  if (pool !== undefined) assertValidSubagentModelPool(pool, modelCatalog);
-  assertValidSubagentEfforts(section, pool, modelCatalog);
-}
-
-function assertValidSubagentEfforts(
-  section: SecondaryModelConfig | undefined,
-  pool: SubagentModelPool | undefined,
-  modelCatalog: IProviderCatalogService,
-): void {
-  if (pool === undefined) return;
-  if (pool.allModels === true) {
-    if (section?.defaultEffort === undefined || pool.defaultModel === undefined) return;
-    assertModelSupportsConfiguredEffort(
-      { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
-      section.defaultEffort,
-      pool.defaultModel,
-      modelCatalog.get(pool.defaultModel),
-    );
-    return;
-  }
-  for (const [alias, entry] of Object.entries(pool.models)) {
-    if (entry.effort !== undefined) {
-      assertModelSupportsConfiguredEffort(
-        {
-          section: SECONDARY_MODEL_SECTION,
-          field: 'models',
-          key: `[secondary_model.models]."${alias}".effort`,
-        },
-        entry.effort,
-        alias,
-        modelCatalog.get(alias),
-      );
-      continue;
-    }
-    if (section?.defaultEffort !== undefined) {
-      assertModelSupportsConfiguredEffort(
-        { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
-        section.defaultEffort,
-        alias,
-        modelCatalog.get(alias),
-      );
+  for (const [alias, model] of resolved) {
+    const entryEffort = annotations[alias]?.effort;
+    if (entryEffort !== undefined) {
+      assertModelSupportsConfiguredEffort(entryEffortSetting(alias), entryEffort, alias, model);
+    } else if (section.defaultEffort !== undefined) {
+      assertModelSupportsConfiguredEffort(DEFAULT_EFFORT_SETTING, section.defaultEffort, alias, model);
     }
   }
 }
 
-export interface ConfiguredEffortSetting {
-  readonly section: string;
-  readonly field: string;
-  readonly key: string;
-}
-
-export function assertModelSupportsConfiguredEffort(
+function assertModelSupportsConfiguredEffort(
   setting: ConfiguredEffortSetting,
   configured: string,
   alias: string,
@@ -396,21 +338,12 @@ type SubagentBinding = { model: string; thinking?: string; modelSource: Subagent
 
 export function resolveSubagentBinding(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   own: { modelAlias: string; thinkingLevel: string },
   requested?: string,
-  modelCatalog?: IProviderCatalogService,
 ): SubagentBinding {
-  return bindSubagentModel(config, own, requested, modelCatalog);
-}
-
-function bindSubagentModel(
-  config: IConfigService,
-  own: { modelAlias: string; thinkingLevel: string },
-  requested: string | undefined,
-  modelCatalog: IProviderCatalogService | undefined,
-): SubagentBinding {
-  const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
-  assertNoAllModelsConflict(section);
+  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
+  assertCoherentSection(section);
   const pool = resolveSubagentModelPool(config, modelCatalog);
   if (pool === undefined) {
     if (requested !== undefined) {
@@ -422,57 +355,35 @@ function bindSubagentModel(
     }
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  if (pool.allModels === true) {
-    if (requested !== undefined && !Object.hasOwn(pool.models, requested)) {
-      const available = Object.keys(pool.models);
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `Invalid model "${requested}". Available models: ${available.join(', ')}.`,
-        { details: { model: requested, availableModels: available } },
-      );
-    }
-    const model = requested ?? pool.defaultModel ?? own.modelAlias;
-    if (section?.defaultEffort !== undefined && modelCatalog !== undefined) {
-      assertModelSupportsConfiguredEffort(
-        { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
-        section.defaultEffort,
-        model,
-        modelCatalog.get(model),
-      );
-    }
-    if (requested === undefined && pool.defaultModel === undefined) {
-      return {
-        model,
-        thinking: section?.defaultEffort ?? own.thinkingLevel,
-        modelSource: 'inherited',
-      };
-    }
-    return {
-      model,
-      thinking: section?.defaultEffort,
-      modelSource: 'secondary_pool',
-    };
-  }
-  const choice = requested ?? pool.defaultModel;
-  if (choice === undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultModel' },
-    });
-  }
-  if (!Object.hasOwn(pool.models, choice)) {
+  if (requested !== undefined && !Object.hasOwn(pool.models, requested)) {
     const available = Object.keys(pool.models);
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `Invalid model "${choice}". Available models: ${available.join(', ')}.`,
-      { details: { model: choice, availableModels: available } },
+      `Invalid model "${requested}". Available models: ${available.join(', ')}.`,
+      { details: { model: requested, availableModels: available } },
     );
   }
-  const entry = pool.models[choice];
-  return {
-    model: choice,
-    thinking: entry?.effort ?? section?.defaultEffort,
-    modelSource: 'secondary_pool',
-  };
+  const choice = requested ?? pool.defaultModel;
+  if (choice === undefined) {
+    return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
+  }
+  const entryEffort = pool.models[choice]?.effort;
+  const thinking = entryEffort ?? section?.defaultEffort;
+  if (thinking !== undefined) {
+    let model: Model;
+    try {
+      model = modelCatalog.get(choice);
+    } catch (error) {
+      throw wrapSubagentModelError(error, choice, own.modelAlias);
+    }
+    assertModelSupportsConfiguredEffort(
+      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(choice),
+      thinking,
+      choice,
+      model,
+    );
+  }
+  return { model: choice, thinking, modelSource: 'secondary_pool' };
 }
 
 export function resolveSubagentThinking(

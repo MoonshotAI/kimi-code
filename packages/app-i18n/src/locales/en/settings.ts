@@ -340,6 +340,7 @@ export default {
   secondaryModelScopeSelected: 'Selected only',
   secondaryModelAllDefaultLabel: 'Fallback model',
   secondaryModelAllDefaultHint: 'Used when the main agent omits a model choice',
+  secondaryModelAllEntriesHint: 'Every model stays available. Check a model to add a usage hint or pin its thinking effort',
   secondaryModelEntryHintPlaceholder: 'When to use (optional), e.g. fast, good for search and small edits',
   secondaryModelEmptyHintsTip: 'Adding usage hints helps the main agent pick more accurately',
   secondaryModelEffort: 'Thinking effort',

@@ -56,7 +56,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
       },
-      description: 'Update the global Kimi configuration (merge semantics; secondary_model replaces the whole section)',
+      description: 'Update the global Kimi configuration (merge semantics; null deletes a secondary_model key or pool entry)',
       tags: ['config'],
     },
     async (req, reply) => {
@@ -69,12 +69,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
         }
         delete camelPatch['yolo'];
         for (const domain of Object.keys(camelPatch)) {
-          const patch = camelPatch[domain];
-          if (domain === 'secondaryModel') {
-            await config.replace(domain, patch);
-          } else {
-            await config.set(domain, patch);
-          }
+          await config.set(domain, camelPatch[domain]);
         }
         const response = toConfigResponse(config.getAll(), registry);
         const changedFields = Object.keys(req.body as Record<string, unknown>);

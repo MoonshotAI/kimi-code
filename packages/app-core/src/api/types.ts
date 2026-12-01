@@ -815,6 +815,15 @@ export interface SecondaryModelEntryObject {
 
 export type SecondaryModelEntry = string | SecondaryModelEntryObject;
 
+export interface SecondaryModelConfigPatch {
+  model?: string | null;
+  defaultModel?: string | null;
+  models?: Record<string, SecondaryModelEntry | null> | null;
+  defaultEffort?: string | null;
+  allModels?: boolean | null;
+  rule?: string | null;
+}
+
 export type ExperimentalProfile = 'cli' | 'desktop';
 
 export interface AppExperimentalConfig {
@@ -854,6 +863,10 @@ export interface AppConfig {
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
 }
+
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+  secondaryModel?: SecondaryModelConfigPatch | null;
+};
 
 export interface EditableTextFile {
   path: string;
@@ -1268,7 +1281,7 @@ export interface KimiWebApi {
   downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
-  setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setConfig(patch: AppConfigPatch): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 

@@ -211,25 +211,25 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `default_model` | `string` | — | The default model for subagents; with `all_models = true`, the fallback used when a spawn does not name a model |
-| `models` | `table<string, string \| table>` | — | Subagent candidate pool; each key is the alias of a configured [`[models]`](#models) entry, each value a selection hint string or a `{ description, effort }` inline table |
-| `default_effort` | `string` | — | Section-wide default thinking effort; outranks the bound model entry's own `default_effort` and is overridden by a per-entry `effort` |
-| `all_models` | `boolean` | — | When `true`, lets the main agent pick from all configured models; mutually exclusive with `models` |
+| `default_model` | `string` | — | The model a spawn uses when it does not name one; it is always a candidate. When omitted, such spawns follow the caller's model and thinking effort |
+| `models` | `table<string, string \| table>` | — | Per-model selection hints and efforts; each key is the alias of a configured [`[models]`](#models) entry, each value a hint string or a `{ description, effort }` inline table. Without `all_models`, its keys are the candidate list |
+| `default_effort` | `string` | — | Thinking effort for candidates without an entry `effort`; outranks the bound model entry's own `default_effort`. Cannot be combined with `all_models` |
+| `all_models` | `boolean` | — | When `true`, every configured model is a candidate; `models` entries still add hints and efforts |
 | `rule` | `string` | — | Overall selection rule injected into the main agent's context alongside the available model list |
 
 Constraints between the fields:
 
-- `default_model`: required when a `models` table is configured, and must be one of its keys. Optional under `all_models = true`; when omitted, spawns without an explicit `model` follow the caller's model.
+- `default_model`: optional. When set, it is always a candidate, even if it is not a `models` key; when omitted, a spawn without an explicit `model` follows the caller's model and thinking effort.
 - `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }`.
-- `all_models`: cannot be combined with `models`; combine it only with `default_model`, `default_effort`, and `rule`.
-- `rule`: injected only when a model list exists (`models` or `all_models = true`); writing `rule` alone without a pool has no effect.
-- `default_effort` vs. per-entry `effort`: a per-entry `effort` wins over the section's `default_effort`. Under `all_models = true`, startup validates only a configured `default_model`; every other model is checked against `default_effort` when a spawn binds to it.
+- `all_models`: widens the candidates to every configured model; `models` entries still apply as hints and efforts for the models they name. It cannot be combined with `default_effort`, because not every model supports the same effort; set `effort` on entries instead.
+- `rule`: injected only when a model list exists (`default_model`, `models`, or `all_models = true`); writing `rule` alone without a pool has no effect.
+- `default_effort` vs. per-entry `effort`: a per-entry `effort` wins over the section's `default_effort`. Every model named in `models` or as `default_model` must support its effective effort.
 
 Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, session startup fails with a configuration error naming the broken alias. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
 
-In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) manages this section: run it with no argument or a model alias to open the model selector and write `default_model` (when a `models` table exists and the picked alias is not in it, an entry with an empty description is added). Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model, or `/secondary-model all` to enable `all_models = true`. Changing the default model keeps the existing `rule` and a compatible `default_effort`; if the new model does not support the configured `default_effort`, it is cleared automatically. In the Desktop or Web settings under "Subagents", you can likewise switch between "Follow primary", "Fixed", and "Auto", and edit the selection rule, candidate scope, fallback model in all-models mode, and per-model thinking effort. Changes take effect immediately, with no session restart needed.
+In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) manages this section: run it with no argument or a model alias to open the model selector and write `default_model` (when a `models` table exists and the picked alias is not in it, an entry with an empty description is added). Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model, or `/secondary-model all` to enable `all_models = true` (this also removes `default_effort`, with a warning). Changing the default model keeps the existing `rule` and a compatible `default_effort`; if the new model does not support the configured `default_effort`, it is cleared automatically. In the Desktop or Web settings under "Subagents", you can likewise switch between "Follow primary", "Fixed", and "Auto", and edit the selection rule, candidate scope, fallback model in all-models mode, and per-model hints and thinking effort. Changes take effect immediately, with no session restart needed.
 
-When `default_model` or `models` is configured, subagents only run on models listed in the pool; with `all_models = true`, they can run on any configured model. A lone `default_model` or a `models` table with a single entry pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. A pool with two or more entries, or `all_models = true`, lets the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and `TowerSpawn`. The available models are injected into context via a system reminder, with the default marked `[default]`, per-entry efforts marked `[effort: ...]`, and `rule` appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
+When `default_model` or `models` is configured, subagents only run on the candidates: the `models` keys plus `default_model`; with `all_models = true`, they can run on any configured model. A lone `default_model` pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. Two or more candidates, or `all_models = true`, let the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and `TowerSpawn`. The available models are injected into context via a system reminder, with the default marked `[default]`, per-entry efforts marked `[effort: ...]`, and `rule` appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
 
 ```toml
 [secondary_model]
@@ -254,11 +254,11 @@ A spawn resolves the subagent's model in this order:
 
 1. An explicit `model` passed in the tool call
 2. `default_model`
-3. When `all_models = true` without `default_model`, the caller's model and thinking effort
+3. When `default_model` is not set, the caller's model and thinking effort
 
 Rules for the `model` parameter:
 
-- With `default_model` or `models`, it accepts pool aliases only; with `all_models = true`, it accepts any configured [`[models]`](#models) alias. Outside `all_models` mode, the main agent's own model is not an implicit choice: to let it run hard subtasks on the main model, list that model's alias in the pool explicitly.
+- With `default_model` or `models`, it accepts the candidates only (the `models` keys and `default_model`); with `all_models = true`, it accepts any configured [`[models]`](#models) alias. Outside `all_models` mode, the main agent's own model is not an implicit choice: to let it run hard subtasks on the main model, list that model's alias in the pool explicitly.
 - When none of `default_model`, `models`, or `all_models` is configured, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
 - Binding a pool alias does not inherit the caller's thinking effort, even when the alias is the caller's own model. Effort resolves in this order: the entry's `effort`, then the section's `default_effort`. When neither is set, `[thinking].enabled = false` keeps Thinking off; when Thinking is enabled, resolution continues with the bound model entry's `default_effort`, the global `[thinking].effort`, then the middle of the bound model's `support_efforts`.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
@@ -279,7 +279,7 @@ default_effort = "low"
 "kimi-code/k3" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
 ```
 
-An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. Configuring an unsupported `effort` fails session startup with an error naming the alias.
+An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. Configuring an unsupported `effort` fails session startup with an error naming the alias; a spawn that binds such a model fails the same way if the configuration changes mid-session.
 
 If you want to package an effort level as a standalone alias shared by both the main agent and subagents, you can still register a "variant" entry for the same underlying model, so the main agent picks the thinking level together with the alias:
 
@@ -316,11 +316,11 @@ Note the asymmetry between the main agent and pool-bound subagents: for the main
 ::: warning Note
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
-- With `models` configured, `default_model` is missing or is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
-- `all_models = true` is combined with `models`.
-- A pool entry declares an unsupported `effort`, or a pool model without an entry `effort` (including `default_model` under `all_models`) does not support `default_effort`.
+- `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry.
+- `all_models = true` is combined with `default_effort`.
+- A model named in `models` or as `default_model` does not support its effective effort (the entry's `effort`, otherwise `default_effort`).
 
-With `all_models = true` and no `default_model`, other catalog models that do not support `default_effort` do not block startup; an error is raised only if a spawn actually binds to an incompatible model.
+The same checks run when a spawn binds a model, so a configuration changed mid-session fails that spawn instead of passing an unsupported effort through.
 :::
 
 ## `thinking`

@@ -257,20 +257,25 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     return;
   }
   if (normalized === 'all' && models[alias] === undefined) {
+    let removedEffort: string | undefined;
     try {
-      const config = await host.harness.getConfig({ reload: true });
-      const rule = config.secondaryModel?.rule;
-      await host.harness.setConfig({
-        secondaryModel: rule ? { allModels: true, rule } : { allModels: true },
-      });
+      removedEffort = (await host.harness.getConfig({ reload: true })).secondaryModel?.defaultEffort;
+      await host.harness.setConfig({ secondaryModel: { allModels: true, defaultEffort: null } });
     } catch (error) {
       host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
       return;
     }
-    host.showStatus(
-      'Subagents can now choose from all configured models. Run /secondary-model follow to reset.',
-      'success',
-    );
+    if (removedEffort === undefined) {
+      host.showStatus(
+        'Subagents can now choose from all configured models. Run /secondary-model follow to reset.',
+        'success',
+      );
+    } else {
+      host.showStatus(
+        `Subagents can now choose from all configured models. Removed default_effort "${removedEffort}", which all-models mode does not support; set effort per model under [secondary_model.models].`,
+        'warning',
+      );
+    }
     return;
   }
   if (alias.length > 0 && models[alias] === undefined) {
@@ -777,26 +782,18 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     const patch: {
       defaultModel: string;
       models?: Record<string, string | { description?: string; effort?: string }>;
-      allModels?: boolean;
-      rule?: string;
-      defaultEffort?: string;
+      defaultEffort?: null;
     } = {
       defaultModel: alias,
     };
-    if (secondary?.allModels === true) {
-      patch.allModels = true;
-    } else if (existing !== undefined) {
+    if (existing !== undefined) {
       patch.models = { ...existing, [alias]: existing[alias] ?? '' };
     }
-    if (secondary?.rule) patch.rule = secondary.rule;
     const effort = secondary?.defaultEffort;
-    if (effort !== undefined) {
-      const previousModel = secondary?.defaultModel ?? secondary?.model;
-      if (alias === previousModel || secondaryEffortSupported(effective, effort)) {
-        patch.defaultEffort = effort;
-      } else {
-        clearedEffort = effort;
-      }
+    const previousModel = secondary?.defaultModel ?? secondary?.model;
+    if (effort !== undefined && alias !== previousModel && !secondaryEffortSupported(effective, effort)) {
+      patch.defaultEffort = null;
+      clearedEffort = effort;
     }
     await host.harness.setConfig({ secondaryModel: patch });
   } catch (error) {

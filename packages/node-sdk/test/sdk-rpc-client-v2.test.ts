@@ -2504,10 +2504,7 @@ key = "${titleOAuthRef.key}"
       });
 
       await harness.setConfig({
-        secondaryModel: {
-          defaultModel: 'a/m1',
-          models: { 'a/m1': 'fast', 'b/m1': 'smart' },
-        },
+        secondaryModel: { defaultModel: 'a/m1' },
       });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
@@ -2524,33 +2521,31 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('replaces the secondaryModel section wholesale on setConfig', async () => {
+  it('merges secondaryModel patches on setConfig and deletes keys and entries set to null', async () => {
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
-        secondaryModel: { allModels: true, rule: 'Cost first.' },
-      });
-      const pooled = await harness.setConfig({
         secondaryModel: {
           defaultModel: 'a/m1',
-          models: { 'a/m1': { description: 'fast', effort: 'low' } },
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
         },
       });
-      expect(pooled.secondaryModel).toEqual({
+      const widened = await harness.setConfig({ secondaryModel: { allModels: true } });
+      expect(widened.secondaryModel).toEqual({
         defaultModel: 'a/m1',
-        models: { 'a/m1': { description: 'fast', effort: 'low' } },
+        rule: 'Cost first.',
+        allModels: true,
+        models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
       });
 
       const narrowed = await harness.setConfig({
-        secondaryModel: {
-          defaultModel: 'a/m1',
-          models: { 'a/m1': 'fast' },
-        },
+        secondaryModel: { allModels: null, rule: null, models: { 'b/m1': null } },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
         defaultModel: 'a/m1',
-        models: { 'a/m1': 'fast' },
+        models: { 'a/m1': { description: 'fast', effort: 'low' } },
       });
       expect(narrowed.secondaryModel).toEqual(reread.secondaryModel);
 

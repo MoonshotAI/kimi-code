@@ -236,7 +236,7 @@ describe('handleSecondaryModelCommand', () => {
     );
   });
 
-  it('enables all_models mode via /secondary-model all while preserving rule', async () => {
+  it('enables all_models via /secondary-model all as a patch that keeps the pool, rule, and default', async () => {
     const { host } = makeHost({
       secondaryModel: {
         defaultModel: 'cheap',
@@ -248,10 +248,29 @@ describe('handleSecondaryModelCommand', () => {
     await handleSecondaryModelCommand(host, 'all');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { allModels: true, rule: 'Cost first.' },
+      secondaryModel: { allModels: true, defaultEffort: null },
     });
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
-    expect(host.showStatus).toHaveBeenCalled();
+    expect(host.showStatus).toHaveBeenCalledWith(
+      'Subagents can now choose from all configured models. Run /secondary-model follow to reset.',
+      'success',
+    );
+  });
+
+  it('removes default_effort with a warning when switching to all_models', async () => {
+    const { host } = makeHost({
+      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'low' },
+    });
+
+    await handleSecondaryModelCommand(host, 'all');
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { allModels: true, defaultEffort: null },
+    });
+    expect(host.showStatus).toHaveBeenCalledWith(
+      expect.stringContaining('Removed default_effort "low"'),
+      'warning',
+    );
   });
 
   it('preserves object pool entries with effort when changing the default model', async () => {
@@ -282,7 +301,7 @@ describe('handleSecondaryModelCommand', () => {
     });
   });
 
-  it('preserves rule and defaultEffort when changing the pool default model', async () => {
+  it('patches only the default model and pool entries, leaving rule and defaultEffort in place', async () => {
     const { host } = makeHost({
       secondaryModel: {
         defaultModel: 'cheap',
@@ -301,14 +320,12 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
         defaultModel: 'k2',
-        defaultEffort: 'high',
-        rule: 'Cost first.',
         models: { cheap: 'fast', k2: 'strong' },
       },
     });
   });
 
-  it('preserves defaultEffort when changing a lone default model', async () => {
+  it('patches only the default model when changing a lone default model', async () => {
     const { host } = makeHost({
       secondaryModel: { defaultModel: 'cheap', defaultEffort: 'low' },
     });
@@ -320,11 +337,11 @@ describe('handleSecondaryModelCommand', () => {
       expect(host.showStatus).toHaveBeenCalled();
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', defaultEffort: 'low' },
+      secondaryModel: { defaultModel: 'k2' },
     });
   });
 
-  it('preserves rule and defaultEffort when picking a fallback model in all_models mode', async () => {
+  it('patches only the fallback model when picking one in all_models mode', async () => {
     const { host } = makeHost({
       secondaryModel: { allModels: true, rule: 'Cost first.', defaultEffort: 'high' },
     });
@@ -336,22 +353,17 @@ describe('handleSecondaryModelCommand', () => {
       expect(host.showStatus).toHaveBeenCalled();
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: 'k2',
-        allModels: true,
-        rule: 'Cost first.',
-        defaultEffort: 'high',
-      },
+      secondaryModel: { defaultModel: 'k2' },
     });
   });
 
-  it('clears an unsupported defaultEffort when changing the fallback model in all_models mode', async () => {
+  it('clears an unsupported defaultEffort when changing the pool default model', async () => {
     const { host } = makeHost({
       secondaryModel: {
-        allModels: true,
         defaultModel: 'k3',
         defaultEffort: 'max',
         rule: 'Cost first.',
+        models: { k3: 'strong', cheap: 'fast' },
       },
     });
 
@@ -364,8 +376,8 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
         defaultModel: 'cheap',
-        allModels: true,
-        rule: 'Cost first.',
+        models: { k3: 'strong', cheap: 'fast' },
+        defaultEffort: null,
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Cleared unsupported thinking effort "max"');
@@ -383,7 +395,7 @@ describe('handleSecondaryModelCommand', () => {
       expect(host.showStatus).toHaveBeenCalled();
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap' },
+      secondaryModel: { defaultModel: 'cheap', defaultEffort: null },
     });
   });
 
@@ -399,7 +411,7 @@ describe('handleSecondaryModelCommand', () => {
       expect(host.showStatus).toHaveBeenCalled();
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k3' },
+      secondaryModel: { defaultModel: 'k3', defaultEffort: null },
     });
   });
 
@@ -413,7 +425,7 @@ describe('handleSecondaryModelCommand', () => {
       expect(supported.host.showStatus).toHaveBeenCalled();
     });
     expect(supported.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'high' },
+      secondaryModel: { defaultModel: 'cheap' },
     });
 
     const undeclared = makeHost({
@@ -425,7 +437,7 @@ describe('handleSecondaryModelCommand', () => {
       expect(undeclared.host.showStatus).toHaveBeenCalled();
     });
     expect(undeclared.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', defaultEffort: 'high' },
+      secondaryModel: { defaultModel: 'k2' },
     });
   });
 });

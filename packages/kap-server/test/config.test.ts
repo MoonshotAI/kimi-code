@@ -195,7 +195,7 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.default_model).toBe('provider/main');
   });
 
-  it('POST { secondary_model } replaces the section cleanly across modes and preserves entry effort objects', async () => {
+  it('POST { secondary_model } merges into the section and deletes keys and entries sent as null', async () => {
     await boot();
     await patchConfig({
       secondary_model: {
@@ -208,9 +208,20 @@ describe('server-v2 /api/v1/config', () => {
       },
     });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
-    const pooled = await getConfig();
-    expect(pooled.secondary_model).toEqual({
+    expect((await getConfig()).secondary_model).toEqual({
       defaultModel: 'provider/fast_model',
+      rule: 'Prefer fast for search.',
+      models: {
+        'provider/fast_model': { description: 'fast', effort: 'low' },
+        'provider/smart_model': 'smart',
+      },
+    });
+
+    await patchConfig({ secondary_model: { all_models: true } });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      defaultModel: 'provider/fast_model',
+      allModels: true,
       rule: 'Prefer fast for search.',
       models: {
         'provider/fast_model': { description: 'fast', effort: 'low' },
@@ -220,15 +231,15 @@ describe('server-v2 /api/v1/config', () => {
 
     await patchConfig({
       secondary_model: {
-        all_models: true,
-        rule: 'Pick any model.',
+        default_model: null,
+        all_models: null,
+        models: { 'provider/smart_model': null },
       },
     });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
-    const allModels = await getConfig();
-    expect(allModels.secondary_model).toEqual({
-      allModels: true,
-      rule: 'Pick any model.',
+    expect((await getConfig()).secondary_model).toEqual({
+      rule: 'Prefer fast for search.',
+      models: { 'provider/fast_model': { description: 'fast', effort: 'low' } },
     });
   });
 

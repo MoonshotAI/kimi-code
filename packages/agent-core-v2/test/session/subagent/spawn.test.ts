@@ -31,6 +31,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
+  SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE,
   SECONDARY_MODEL_SECTION,
 } from '#/session/subagent/configSection';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
@@ -213,6 +214,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     } as unknown as ISessionAgentProfileCatalog);
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
+      aliases: () => [...modelIds],
       get: (alias: string) => {
         if (!modelIds.has(alias)) {
           throw new Error2(
@@ -337,6 +339,14 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
   it('passes [secondary_model].default_effort as the explicit subagent thinking', async () => {
     modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'] },
+      },
+    });
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {
@@ -383,17 +393,8 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(plan.thinking).toBe('max');
   });
 
-  it('validates all_models default_effort against the concrete bound model at plan time', async () => {
+  it('rejects a pool effort the bound model cannot honor at plan time', async () => {
     modelIds.add('provider/fast');
-    modelIds.add('provider/plain');
-    modelMeta.set('main-model', {
-      spec: {
-        provider: 'test',
-        name: 'main-model',
-        capability: { thinking: true },
-        thinking: { supportEfforts: ['low', 'high', 'max'] },
-      },
-    });
     modelMeta.set('provider/fast', {
       spec: {
         provider: 'test',
@@ -402,18 +403,63 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         thinking: { supportEfforts: ['low', 'high'] },
       },
     });
-    modelMeta.set('provider/plain', {
-      spec: {
-        provider: 'test',
-        name: 'provider/plain',
-        capability: { thinking: false },
+    const entryEffort = service({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultModel: 'provider/fast',
+        models: { 'provider/fast': { description: 'fast', effort: 'max' } },
       },
     });
+    const entryError = await planSpawnError(entryEffort, { callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(entryError.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(entryError.message).toBe(
+      '[secondary_model.models]."provider/fast".effort "max" is not supported by model "provider/fast". Supported efforts: low, high.',
+    );
+
+    const defaultEffort = service({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultModel: 'provider/fast',
+        defaultEffort: 'max',
+      },
+    });
+    const defaultError = await planSpawnError(defaultEffort, { callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(defaultError.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(defaultError.message).toBe(
+      '[secondary_model].default_effort "max" is not supported by model "provider/fast". Supported efforts: low, high.',
+    );
+  });
+
+  it('rejects all_models combined with default_effort at plan time', async () => {
+    modelIds.add('provider/fast');
     const svc = service({
-      models: { 'main-model': {}, 'provider/fast': {}, 'provider/plain': {} },
       [SECONDARY_MODEL_SECTION]: {
         allModels: true,
         defaultEffort: 'max',
+      },
+    });
+
+    const error = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+      model: 'provider/fast',
+    });
+    expect(error.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(error.message).toBe(SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE);
+  });
+
+  it('inherits the caller model and thinking when the pool has no default_model', async () => {
+    modelIds.add('provider/deep');
+    modelMeta.set('provider/deep', {
+      spec: {
+        provider: 'test',
+        name: 'provider/deep',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['max'] },
+      },
+    });
+    const svc = service({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultEffort: 'max',
+        models: { 'provider/deep': 'deep reasoning' },
       },
     });
 
@@ -422,28 +468,15 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       profileName: 'coder',
       model: 'main-model',
       modelSource: 'inherited',
-      thinking: 'max',
+      thinking: 'high',
     });
 
-    const unsupportedEffort = await planSpawnError(svc, {
+    const deep = await svc.planSpawn({
       callerAgentId: CALLER_ID,
       profileName: 'coder',
-      model: 'provider/fast',
+      model: 'provider/deep',
     });
-    expect(unsupportedEffort.code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect(unsupportedEffort.message).toContain(
-      '[secondary_model].default_effort "max" is not supported by model "provider/fast"',
-    );
-
-    const nonThinking = await planSpawnError(svc, {
-      callerAgentId: CALLER_ID,
-      profileName: 'coder',
-      model: 'provider/plain',
-    });
-    expect(nonThinking.code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect(nonThinking.message).toContain(
-      '[secondary_model].default_effort "max" is set but model "provider/plain" does not support thinking.',
-    );
+    expect(deep).toMatchObject({ model: 'provider/deep', modelSource: 'secondary_pool', thinking: 'max' });
   });
 
   it('falls back to the bound model default_effort when the section declares none', async () => {
@@ -521,6 +554,14 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
   it('passes [secondary_model].default_effort with a lone default_model', async () => {
     modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'] },
+      },
+    });
     const svc = service(
       {
         [SECONDARY_MODEL_SECTION]: {

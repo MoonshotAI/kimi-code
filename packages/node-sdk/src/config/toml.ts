@@ -6,6 +6,10 @@ import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
+import {
+  serializeSecondaryModelEntry,
+  type SecondaryModelEntry,
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -674,21 +678,10 @@ function secondaryModelToToml(
 ): Record<string, unknown> {
   const out = cloneRecord(rawSecondaryModel);
   for (const [key, value] of Object.entries(secondaryModel)) {
-    if (key === 'models' && isPlainObject(value)) {
-      const serialized: Record<string, unknown> = {};
-      for (const [alias, entry] of Object.entries(value)) {
-        if (typeof entry === 'string') {
-          serialized[alias] = entry;
-        } else if (isPlainObject(entry)) {
-          const description = typeof entry['description'] === 'string' ? entry['description'] : '';
-          const effort = typeof entry['effort'] === 'string' && entry['effort'].length > 0 ? entry['effort'] : undefined;
-          serialized[alias] =
-            effort === undefined
-              ? description
-              : description.length > 0
-                ? { description, effort }
-                : { effort };
-        }
+    if (key === 'models' && secondaryModel.models !== undefined) {
+      const serialized: Record<string, SecondaryModelEntry> = {};
+      for (const [alias, entry] of Object.entries(secondaryModel.models)) {
+        serialized[alias] = serializeSecondaryModelEntry(entry);
       }
       out['models'] = serialized;
       continue;

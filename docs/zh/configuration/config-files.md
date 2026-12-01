@@ -211,25 +211,25 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `default_model` | `string` | — | subagent 的默认模型；`all_models = true` 时作为未指定模型时的兜底 |
-| `models` | `table<string, string \| table>` | — | subagent 候选模型池；key 为 [`[models]`](#models) 条目别名，value 为挑选提示字符串或 `{ description, effort }` 内联表 |
-| `default_effort` | `string` | — | 节级默认 Thinking 档位，优先于所绑定模型自带的 `default_effort`，低于条目级 `effort` |
-| `all_models` | `boolean` | — | 设为 `true` 时放开全部已配置模型供 main agent 挑选，与 `models` 互斥 |
+| `default_model` | `string` | — | 派生未指定模型时使用的模型，它始终是候选之一；未设置时，这类派生跟随调用方的模型与 Thinking 档位 |
+| `models` | `table<string, string \| table>` | — | 单模型的挑选提示与档位；key 为 [`[models]`](#models) 条目别名，value 为提示字符串或 `{ description, effort }` 内联表。未开启 `all_models` 时，它的 key 就是候选名单 |
+| `default_effort` | `string` | — | 未写条目 `effort` 的候选使用的 Thinking 档位，优先于所绑定模型自带的 `default_effort`；不能与 `all_models` 同时配置 |
+| `all_models` | `boolean` | — | 设为 `true` 时全部已配置模型都是候选；`models` 条目继续作为提示与档位生效 |
 | `rule` | `string` | — | 总体挑选规则，随可选模型列表一起注入 main agent 上下文 |
 
 字段之间的约束：
 
-- `default_model`：配置 `models` 表时必填，且必须是其中的 key；在 `all_models = true` 下可选，未设置时未指定 `model` 的派生跟随调用方模型。
+- `default_model`：可选。设置后它始终是候选之一，即使不是 `models` 的 key；未设置时，未指定 `model` 的派生跟随调用方的模型与 Thinking 档位。
 - `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }`。
-- `all_models`：不能与 `models` 同时配置，只能搭配 `default_model`、`default_effort` 和 `rule`。
-- `rule`：只在存在可选模型列表（`models` 或 `all_models = true`）时随列表注入；未配置模型池时单独写 `rule` 不生效。
-- `default_effort` 与条目 `effort`：条目 `effort` 优先于节级 `default_effort`。在 `all_models = true` 下，启动时只校验已设置的 `default_model`，其他模型在每次派生绑定时再校验是否支持 `default_effort`。
+- `all_models`：把候选扩大到全部已配置模型；`models` 条目继续为其点名的模型提供提示与档位。不能与 `default_effort` 同时配置，因为并非所有模型都支持同一档位；请改为在条目上写 `effort`。
+- `rule`：只在存在可选模型列表（`default_model`、`models` 或 `all_models = true`）时随列表注入；未配置模型池时单独写 `rule` 不生效。
+- `default_effort` 与条目 `effort`：条目 `effort` 优先于节级 `default_effort`。`models` 中点名的模型和 `default_model` 都必须支持各自生效的档位。
 
 池别名引用的是 `[models]` 表的当前内容：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含某个别名，会话启动时会报出指明失效别名的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。
 
-在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）管理这一节：不带参数或传入模型别名时打开模型选择器，选择后写入 `default_model`（已有 `models` 表而所选别名不在其中时，会补一条空描述条目）；`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型；`/secondary-model all` 开启 `all_models = true`。切换默认模型时会保留已有的 `rule` 和兼容的 `default_effort`；如果新模型不支持原有的 `default_effort`，会自动清除该档位。在桌面端或 Web 设置页的「子智能体」下，也可以直接切换「跟随主模型 / 固定模型 / 自动选择」，编辑选择规则、候选范围、全部模型下的兜底模型与单模型 Thinking 档位。修改立即生效，无需重启会话。
+在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）管理这一节：不带参数或传入模型别名时打开模型选择器，选择后写入 `default_model`（已有 `models` 表而所选别名不在其中时，会补一条空描述条目）；`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型；`/secondary-model all` 开启 `all_models = true`（同时移除 `default_effort` 并给出提示）。切换默认模型时会保留已有的 `rule` 和兼容的 `default_effort`；如果新模型不支持原有的 `default_effort`，会自动清除该档位。在桌面端或 Web 设置页的「子智能体」下，也可以直接切换「跟随主模型 / 固定模型 / 自动选择」，编辑选择规则、候选范围、全部模型下的兜底模型，以及单模型的提示与 Thinking 档位。修改立即生效，无需重启会话。
 
-配置 `default_model` 或 `models` 后，subagent 只会运行在模型池列出的模型上；设置 `all_models = true` 时则可从全部已配置模型中挑选。单独一行 `default_model` 或只有一个条目的 `models` 表会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目或开启 `all_models` 时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置 `default_model` 或 `models` 后，subagent 只会运行在候选模型上，即 `models` 的 key 加上 `default_model`；设置 `all_models = true` 时则可从全部已配置模型中挑选。单独一行 `default_model` 会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。候选有两个及以上或开启 `all_models` 时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -254,11 +254,11 @@ rule = "简单任务优先使用高速模型，复杂修改与关键决策使用
 
 1. 工具调用显式传入的 `model`
 2. `default_model`
-3. `all_models = true` 且未设置 `default_model` 时，跟随调用方的模型与 Thinking 档位
+3. 未设置 `default_model` 时，跟随调用方的模型与 Thinking 档位
 
 `model` 参数的取值规则：
 
-- 配置 `default_model` 或 `models` 时只接受池中别名；设置 `all_models = true` 时接受所有已配置的 [`[models]`](#models) 别名。非 `all_models` 模式下，main agent 自己的模型不是隐含选项：如果希望难的子任务能用主模型，需要把主模型的别名显式写进模型池。
+- 配置 `default_model` 或 `models` 时只接受候选模型（`models` 的 key 与 `default_model`）；设置 `all_models = true` 时接受所有已配置的 [`[models]`](#models) 别名。非 `all_models` 模式下，main agent 自己的模型不是隐含选项：如果希望难的子任务能用主模型，需要把主模型的别名显式写进模型池。
 - `default_model`、`models` 与 `all_models` 都未配置时，subagent 继承调用方的模型与 Thinking 设置，不注入可选模型列表，传入任何 `model` 都会被拒绝。
 - 绑定池中别名时不继承调用方的 Thinking 档位，即使该别名就是调用方自己的模型。档位按以下顺序解析：条目 `effort`、本节 `default_effort`；两者都未设置时，`[thinking].enabled = false` 会保持关闭 Thinking；开启 Thinking 时，再依次使用所绑定模型条目的 `default_effort`、全局 `[thinking].effort`、所绑定模型 `support_efforts` 的中间项。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
@@ -279,7 +279,7 @@ default_effort = "low"
 "kimi-code/k3" = { description = "最难的子任务，固定使用 max 档位。", effort = "max" }
 ```
 
-条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。配置了模型不支持的 `effort` 会在会话启动时报错并指明对应别名。
+条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。配置了模型不支持的 `effort` 会在会话启动时报错并指明对应别名；会话运行中修改配置导致不兼容时，派生绑定到该模型同样会报错。
 
 如果希望把某个档位封装成独立别名、供 main agent 和 subagent 共用，也可以为同一底层模型注册一个「变体」条目，让 main agent 选别名时同时选定档位：
 
@@ -315,11 +315,11 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 ::: warning 注意
 配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
 
-- 配置 `models` 时 `default_model` 缺失或不是池中 key，或池中 key 无法解析到已配置的 [`[models]`](#models) 条目。
-- `all_models = true` 与 `models` 同时配置。
-- 池内条目声明了模型不支持的 `effort`，或未覆盖条目 `effort` 的池内模型（含 `all_models` 下的 `default_model`）不支持 `default_effort`。
+- `default_model` 或 `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目。
+- `all_models = true` 与 `default_effort` 同时配置。
+- `models` 中点名的模型或 `default_model` 不支持其生效档位（条目 `effort`，未写则为 `default_effort`）。
 
-在 `all_models = true` 且未设置 `default_model` 时，目录中其他模型与 `default_effort` 不兼容不会影响启动，只在某次派生实际绑定到不支持的模型时报错。
+派生绑定模型时也会做同样的检查，因此会话运行中改出的不兼容配置会让该次派生报错，而不会把不支持的档位继续传下去。
 :::
 
 ## `thinking`

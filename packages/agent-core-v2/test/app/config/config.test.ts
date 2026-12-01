@@ -64,6 +64,7 @@ import { IOAuthService } from '#/app/auth/auth';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
 import { type ThinkingConfig } from '#/provider-catalog/model/thinking';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
   KEEP_ALIVE_ON_EXIT_ENV,
@@ -81,6 +82,7 @@ import {
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
   SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
+  SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   secondaryModelRemovedKeysMessage,
   SUBAGENT_SECTION,
@@ -2093,6 +2095,18 @@ describe('subagent config section', () => {
     return { config, disposables, storage };
   }
 
+  function catalogOf(...aliases: string[]): IProviderCatalogService {
+    return {
+      aliases: () => aliases,
+      get: (alias: string) => ({
+        id: alias,
+        spec: { provider: 'test', name: alias, capability: { thinking: true } },
+      }),
+    } as unknown as IProviderCatalogService;
+  }
+
+  const EMPTY_CATALOG = catalogOf();
+
   it('defaults to two hours and honours the env override', async () => {
     const env: Record<string, string> = {};
     const { config, disposables } = await createConfig(env);
@@ -2168,12 +2182,12 @@ describe('subagent config section', () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
 
     const noPool = await createConfig({});
-    expect(resolveSubagentBinding(noPool.config, own)).toEqual({
+    expect(resolveSubagentBinding(noPool.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/main',
       thinking: 'medium',
       modelSource: 'inherited',
     });
-    expect(() => resolveSubagentBinding(noPool.config, own, 'primary')).toThrow(
+    expect(() => resolveSubagentBinding(noPool.config, EMPTY_CATALOG, own, 'primary')).toThrow(
       /Invalid model "primary": no \[secondary_model\] pool is configured/,
     );
     noPool.disposables.dispose();
@@ -2182,17 +2196,17 @@ describe('subagent config section', () => {
       {},
       '[secondary_model]\ndefault_model = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
     );
-    expect(resolveSubagentBinding(pool.config, own)).toEqual({
+    expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: undefined,
       modelSource: 'secondary_pool',
     });
-    expect(resolveSubagentBinding(pool.config, own, 'provider/smart')).toEqual({
+    expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: undefined,
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(pool.config, own, 'primary')).toThrow(
+    expect(() => resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'primary')).toThrow(
       'Invalid model "primary". Available models: provider/fast, provider/smart.',
     );
     pool.disposables.dispose();
@@ -2205,15 +2219,15 @@ describe('subagent config section', () => {
       '[secondary_model]\ndefault_model = "provider/fast"\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: undefined,
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(config, own, 'primary')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'primary')).toThrow(
       'Invalid model "primary". Available models: provider/fast.',
     );
-    expect(() => resolveSubagentBinding(config, own, 'provider/smart')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toThrow(
       'Invalid model "provider/smart". Available models: provider/fast.',
     );
 
@@ -2231,16 +2245,16 @@ describe('subagent config section', () => {
       model: 'provider/fast',
       defaultEffort: 'low',
     });
-    expect(resolveSubagentModelPool(config)).toEqual({
+    expect(resolveSubagentModelPool(config, EMPTY_CATALOG)).toEqual({
       defaultModel: 'provider/fast',
       models: { 'provider/fast': { description: '' } },
     });
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: 'low',
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(config, own, 'provider/smart')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toThrow(
       'Invalid model "provider/smart". Available models: provider/fast.',
     );
 
@@ -2254,7 +2268,7 @@ describe('subagent config section', () => {
       '[secondary_model]\nmodel = "provider/slow"\ndefault_model = "provider/fast"\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: undefined,
       modelSource: 'secondary_pool',
@@ -2270,8 +2284,8 @@ describe('subagent config section', () => {
       '[secondary_model]\nmodel = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
     );
 
-    expect(() => resolveSubagentBinding(config, own)).toThrow(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own)).toThrow(
+      SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
     );
 
     disposables.dispose();
@@ -2308,7 +2322,7 @@ describe('subagent config section', () => {
       '[secondary_model]\ndefault_model = "provider/fast"\ndefault_effort = "max"\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: 'max',
       modelSource: 'secondary_pool',
@@ -2329,7 +2343,7 @@ describe('subagent config section', () => {
       severity: 'warning',
       message: SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
     });
-    expect(resolveSubagentBinding(lone.config, own)).toEqual({
+    expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
       thinking: undefined,
       modelSource: 'secondary_pool',
@@ -2340,7 +2354,7 @@ describe('subagent config section', () => {
       {},
       '[secondary_model]\ndefault_model = "provider/fast"\nforce = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = ""\n',
     );
-    expect(resolveSubagentBinding(table.config, own, 'provider/smart')).toEqual({
+    expect(resolveSubagentBinding(table.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: undefined,
       modelSource: 'secondary_pool',
@@ -2357,7 +2371,7 @@ describe('subagent config section', () => {
 
     let caught: unknown;
     try {
-      resolveSubagentBinding(config, own, 'provider/typo');
+      resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/typo');
     } catch (error) {
       caught = error;
     }
@@ -2387,12 +2401,12 @@ describe('subagent config section', () => {
       ].join('\n'),
     );
 
-    expect(resolveSubagentBinding(config, own, 'provider/fast')).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'low',
       modelSource: 'secondary_pool',
     });
-    expect(resolveSubagentBinding(config, own, 'provider/smart')).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: 'high',
       modelSource: 'secondary_pool',
@@ -2415,39 +2429,158 @@ describe('subagent config section', () => {
 
   it('binds any catalog model when all_models is enabled and rejects unknown models', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const catalog = catalogOf('provider/main', 'provider/fast');
     const { config, disposables } = await createConfig(
       {},
-      [
-        '[models."provider/main"]',
-        'provider = "p"',
-        'model = "main"',
-        'max_context_size = 100000',
-        '',
-        '[models."provider/fast"]',
-        'provider = "p"',
-        'model = "fast"',
-        'max_context_size = 100000',
-        '',
-        '[secondary_model]',
-        'all_models = true',
-        'rule = "Pick by complexity."',
-        '',
-      ].join('\n'),
+      '[secondary_model]\nall_models = true\nrule = "Pick by complexity."\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, catalog, own)).toEqual({
       model: 'provider/main',
       thinking: 'medium',
       modelSource: 'inherited',
     });
-    expect(resolveSubagentBinding(config, own, 'provider/fast')).toEqual({
+    expect(resolveSubagentBinding(config, catalog, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: undefined,
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(config, own, 'provider/missing')).toThrow(
+    expect(() => resolveSubagentBinding(config, catalog, own, 'provider/missing')).toThrow(
       'Invalid model "provider/missing". Available models: provider/main, provider/fast.',
     );
+
+    disposables.dispose();
+  });
+
+  it('keeps [secondary_model.models] entries as annotations when all_models is enabled', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const catalog = catalogOf('provider/main', 'provider/fast', 'provider/smart');
+    const { config, disposables } = await createConfig(
+      {},
+      [
+        '[secondary_model]',
+        'all_models = true',
+        '',
+        '[secondary_model.models]',
+        '"provider/smart" = { description = "hard tasks", effort = "high" }',
+        '',
+      ].join('\n'),
+    );
+
+    expect(resolveSubagentModelPool(config, catalog)).toEqual({
+      allModels: true,
+      models: {
+        'provider/main': { description: '' },
+        'provider/fast': { description: '' },
+        'provider/smart': { description: 'hard tasks', effort: 'high' },
+      },
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'provider/smart')).toEqual({
+      model: 'provider/smart',
+      thinking: 'high',
+      modelSource: 'secondary_pool',
+    });
+    expect(resolveSubagentBinding(config, catalog, own)).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+
+    disposables.dispose();
+  });
+
+  it('falls back to the caller model when a models table has no default_model', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const { config, disposables } = await createConfig(
+      {},
+      '[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
+    );
+
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
+      model: 'provider/fast',
+      thinking: undefined,
+      modelSource: 'secondary_pool',
+    });
+
+    disposables.dispose();
+  });
+
+  it('offers a default_model that is missing from the models table', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const { config, disposables } = await createConfig(
+      {},
+      '[secondary_model]\ndefault_model = "provider/smart"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
+    );
+
+    expect(resolveSubagentModelPool(config, EMPTY_CATALOG)).toEqual({
+      defaultModel: 'provider/smart',
+      models: {
+        'provider/fast': { description: 'fast and cheap' },
+        'provider/smart': { description: '' },
+      },
+    });
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+      model: 'provider/smart',
+      thinking: undefined,
+      modelSource: 'secondary_pool',
+    });
+
+    disposables.dispose();
+  });
+
+  it('merges secondary_model patches and deletes keys, entries, or the section set to null', async () => {
+    const { config, storage, disposables } = await createConfig(
+      {},
+      [
+        '[secondary_model]',
+        'default_model = "provider/fast"',
+        'rule = "Cost first."',
+        '',
+        '[secondary_model.models]',
+        '"provider/fast" = "fast and cheap"',
+        '"provider/smart" = { description = "hard tasks", effort = "high" }',
+        '',
+      ].join('\n'),
+    );
+    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
+
+    await config.set(SECONDARY_MODEL_SECTION, { allModels: true });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      defaultModel: 'provider/fast',
+      rule: 'Cost first.',
+      allModels: true,
+      models: {
+        'provider/fast': 'fast and cheap',
+        'provider/smart': { description: 'hard tasks', effort: 'high' },
+      },
+    });
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      rule: null,
+      models: { 'provider/smart': null, 'provider/fast': { effort: 'low' } },
+    });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      defaultModel: 'provider/fast',
+      allModels: true,
+      models: { 'provider/fast': { effort: 'low' } },
+    });
+
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': null } });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      defaultModel: 'provider/fast',
+      allModels: true,
+    });
+    expect(await readToml()).not.toContain('secondary_model.models');
+    expect(await readToml()).not.toContain('rule');
+
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toBeUndefined();
+    expect(await readToml()).not.toContain('secondary_model');
 
     disposables.dispose();
   });
@@ -2456,7 +2589,7 @@ describe('subagent config section', () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig({});
 
-    expect(() => resolveSubagentBinding(config, own, 'provider/fast')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toThrow(
       /Invalid model "provider\/fast": no \[secondary_model\] pool is configured/,
     );
 

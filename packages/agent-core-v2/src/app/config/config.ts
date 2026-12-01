@@ -7,7 +7,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -136,7 +136,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T;
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 

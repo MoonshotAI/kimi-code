@@ -5,10 +5,12 @@ import {
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import {
+  SecondaryModelConfigPatchSchema,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
 } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
@@ -117,10 +119,12 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
 export {
+  SecondaryModelConfigPatchSchema,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
   type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
 };
@@ -357,7 +361,6 @@ const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
-const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();

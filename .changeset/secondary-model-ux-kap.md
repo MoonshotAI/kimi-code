@@ -2,4 +2,4 @@
 "@moonshot-ai/kap-server": patch
 ---
 
-Replace the `secondary_model` configuration section wholesale on `POST /api/v1/config` and state the replacement behavior in the endpoint description.
+`POST /api/v1/config` deletes `secondary_model` keys and pool entries sent as `null` and merges the rest, instead of only accepting `null` for the whole section, and states this in the endpoint description.

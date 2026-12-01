@@ -27,6 +27,7 @@ import {
   segmentsFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
+  toSecondaryModelConfigPatch,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -43,7 +44,14 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type {
+  AppConfig,
+  AppConfigPatch,
+  AppModel,
+  ManagedQuotaResult,
+  ManagedUserInfo,
+  ThinkingLevel,
+} from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelSettings } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
@@ -335,7 +343,7 @@ const emit = defineEmits<{
   setNotifySound: [on: boolean];
   login: [];
   logout: [];
-  updateConfig: [patch: Partial<AppConfig>];
+  updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
   close: [];
@@ -659,7 +667,9 @@ const modelInfoById = computed(() =>
 );
 
 function updateSecondaryModel(value: AppConfig['secondaryModel']): void {
-  emit('updateConfig', { secondaryModel: value });
+  emit('updateConfig', {
+    secondaryModel: toSecondaryModelConfigPatch(props.config?.secondaryModel, value),
+  });
 }
 
 const defaultModelInfo = computed(() =>

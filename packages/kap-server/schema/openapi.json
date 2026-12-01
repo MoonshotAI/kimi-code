@@ -6715,7 +6715,7 @@
         ]
       },
       "post": {
-        "description": "Update the global Kimi configuration (merge semantics; secondary_model replaces the whole section)",
+        "description": "Update the global Kimi configuration (merge semantics; null deletes a secondary_model key or pool entry)",
         "requestBody": {
           "content": {
             "application/json": {

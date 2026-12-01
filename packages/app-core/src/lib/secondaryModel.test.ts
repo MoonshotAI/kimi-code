@@ -8,6 +8,7 @@ import {
   resolveSecondaryModelAutoScope,
   resolveSecondaryModelMode,
   serializeSecondaryModelEntry,
+  toSecondaryModelConfigPatch,
 } from './secondaryModel';
 
 describe('secondaryModel helpers', () => {
@@ -45,14 +46,22 @@ describe('secondaryModel helpers', () => {
       defaultModel: 'kimi/k2',
       defaultEffort: 'low',
     });
-    expect(buildAllModelsSecondaryConfig('  Prefer cheap models  ')).toEqual({
+    expect(buildAllModelsSecondaryConfig({ rule: '  Prefer cheap models  ' })).toEqual({
       allModels: true,
       rule: 'Prefer cheap models',
     });
-    expect(buildAllModelsSecondaryConfig('Cost first', 'kimi/k3')).toEqual({
+    expect(buildAllModelsSecondaryConfig({ rule: 'Cost first', defaultModel: 'kimi/k3' })).toEqual({
       allModels: true,
       rule: 'Cost first',
       defaultModel: 'kimi/k3',
+    });
+    expect(
+      buildAllModelsSecondaryConfig({
+        entries: { a: { description: 'fast', effort: '' }, b: { description: '', effort: 'high' } },
+      }),
+    ).toEqual({
+      allModels: true,
+      models: { a: 'fast', b: { effort: 'high' } },
     });
     expect(
       buildSelectedModelsSecondaryConfig({
@@ -122,5 +131,34 @@ describe('buildSecondaryModelPatch', () => {
       { model: 'b', effort: 'low' },
     );
     expect(patch).toEqual({ defaultModel: 'b', defaultEffort: 'low' });
+  });
+});
+
+describe('toSecondaryModelConfigPatch', () => {
+  it('returns null to clear the section when the next config follows the main model', () => {
+    expect(toSecondaryModelConfigPatch({ defaultModel: 'a' }, null)).toBeNull();
+  });
+
+  it('sends null for keys and pool entries that the next config drops', () => {
+    expect(
+      toSecondaryModelConfigPatch(
+        { defaultModel: 'a', rule: 'Cost first', allModels: true, models: { a: 'fast', b: 'smart' } },
+        { defaultModel: 'b', models: { b: { description: 'smart', effort: 'high' } } },
+      ),
+    ).toEqual({
+      defaultModel: 'b',
+      rule: null,
+      allModels: null,
+      models: { a: null, b: { description: 'smart', effort: 'high' } },
+    });
+  });
+
+  it('deletes the whole pool when switching to a fixed model', () => {
+    expect(
+      toSecondaryModelConfigPatch(
+        { defaultModel: 'a', models: { a: 'fast' } },
+        { defaultModel: 'b', defaultEffort: 'low' },
+      ),
+    ).toEqual({ defaultModel: 'b', defaultEffort: 'low', models: null });
   });
 });

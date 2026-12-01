@@ -897,6 +897,37 @@ describe('Agent tool description', () => {
     expect(description).toContain('ReadMediaFile');
   });
 
+  it('lists ReadMediaFile when a pool without default_model falls back to a vision-capable caller model', async () => {
+    ctx = createTestAgent({
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/plain': 'text-only model' },
+        },
+        models: {
+          'provider/plain': {
+            provider: 'test-provider',
+            model: 'plain-model',
+            maxContextSize: 262_144,
+            capabilities: [],
+          },
+        },
+      },
+    });
+    ctx.configure({
+      modelCapabilities: {
+        image_in: true,
+        video_in: false,
+        audio_in: false,
+        thinking: false,
+        tool_use: true,
+        maxContextSize: 0,
+      },
+    });
+    await ctx.get(IEventDispatcher).flush();
+
+    expect(agentDescription()).toContain('ReadMediaFile');
+  });
+
   it('omits ReadMediaFile when the tool policy disables it even with a vision-capable pool model', () => {
     ctx = createTestAgent({
       initialConfig: {

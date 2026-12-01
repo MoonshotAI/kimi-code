@@ -7,6 +7,8 @@ import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
 import { type Model } from '#/provider-catalog/model/catalog';
 import {
+  SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE,
+  SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
 } from '#/session/subagent/configSection';
@@ -129,9 +131,7 @@ describe('SessionSubagentModelsValidationService', () => {
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
+    expect((error as Error2).message).toContain(SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE);
   });
 
   it('fails session creation when a pool-less default_model does not resolve', () => {
@@ -155,18 +155,24 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when the pool has no default_model', () => {
+  it('constructs fine when a models table has no default_model', () => {
     modelIds.add('provider/fast');
     setup({ [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast and cheap' } } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
+    expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_model is not a pool key, listing the pool', () => {
+  it('constructs fine when default_model resolves outside the models table', () => {
+    modelIds.add('provider/fast').add('provider/smart');
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultModel: 'provider/smart',
+        models: { 'provider/fast': 'fast and cheap' },
+      },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('fails session creation when a default_model outside the models table does not resolve', () => {
     modelIds.add('provider/fast').add('provider/smart');
     setup({
       [SECONDARY_MODEL_SECTION]: {
@@ -177,9 +183,8 @@ describe('SessionSubagentModelsValidationService', () => {
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('"provider/typo"');
     expect((error as Error2).message).toContain(
-      'Available models: provider/fast, provider/smart.',
+      '[secondary_model.models] entry "provider/typo" could not be resolved',
     );
   });
 
@@ -415,7 +420,7 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort');
   });
 
-  it('accepts all_models without default_model and rejects combining all_models with models', () => {
+  it('accepts all_models with or without default_model and alongside models annotations', () => {
     modelIds.add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
@@ -435,38 +440,30 @@ describe('SessionSubagentModelsValidationService', () => {
         models: { 'provider/fast': 'fast' },
       },
     });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('all_models cannot be combined');
-  });
-
-  it('accepts all_models with default_effort when other catalog models do not support it', () => {
-    modelIds.add('provider/fast');
-    modelIds.add('provider/plain');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high'],
-    });
-    modelMeta.set('provider/plain', { capabilities: { thinking: false } });
-    setup({
-      models: { 'provider/fast': {}, 'provider/plain': {} },
-      [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
-        defaultEffort: 'max',
-      },
-    });
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when all_models default_model does not support default_effort', () => {
+  it('fails session creation when an all_models annotation does not resolve', () => {
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        allModels: true,
+        models: { 'provider/typo': 'typo' },
+      },
+    });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).message).toContain(
+      '[secondary_model.models] entry "provider/typo" could not be resolved',
+    );
+  });
+
+  it('fails session creation when all_models is combined with default_effort', () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'high'],
+      supportEfforts: ['low', 'high', 'max'],
     });
     setup({
-      models: { 'provider/fast': {} },
       [SECONDARY_MODEL_SECTION]: {
         allModels: true,
         defaultModel: 'provider/fast',
@@ -476,8 +473,23 @@ describe('SessionSubagentModelsValidationService', () => {
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_effort "max" is not supported by model "provider/fast"',
-    );
+    expect((error as Error2).message).toBe(SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE);
+  });
+
+  it('validates per-entry effort on all_models annotations', () => {
+    modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        allModels: true,
+        models: { 'provider/fast': { effort: 'max' } },
+      },
+    });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort');
   });
 });

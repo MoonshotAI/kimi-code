@@ -562,6 +562,14 @@ describe('TowerSpawnTool', () => {
         defaultEffort: 'low',
         models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
       };
+      modelMeta['smart/slow'] = {
+        spec: {
+          provider: 'test',
+          name: 'smart/slow',
+          capability: { thinking: true },
+          thinking: { supportEfforts: ['low', 'high'] },
+        },
+      };
 
       const result = await execute(argsFor(kind, 'smart/slow'));
 
@@ -623,6 +631,14 @@ describe('TowerSpawnTool', () => {
 
   it('passes [secondary_model].default_effort to the spawned worker', async () => {
     secondaryModel = { model: 'cheap/fast', defaultEffort: 'low' };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
 
     const result = await execute(WORKER_ARGS);
 

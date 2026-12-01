@@ -1064,8 +1064,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * A v1 patch is one deep-merge over the whole document; v2 deep-merges
    * per domain with the same plain-object-recursive / array-replace
    * semantics, so the patch fans out one `config.set` per top-level field.
-   * `secondaryModel` replaces the whole section so switching modes cannot
-   * leave mutually exclusive keys behind.
    * Unknown-to-v2 fields (`yolo`, `planMode`, `telemetry`, ...) persist as
    * unregistered pass-through domains, like v1's schema keeping them.
    */
@@ -1073,10 +1071,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await this.configReady;
     for (const [domain, domainPatch] of Object.entries(patch)) {
       if (domainPatch === undefined) continue;
-      if (domain === 'secondaryModel') {
-        await this.klient.global.config.replace({ domain, value: domainPatch });
-        continue;
-      }
       await this.klient.global.config.set({ domain, patch: domainPatch });
     }
     return this.getConfig();
