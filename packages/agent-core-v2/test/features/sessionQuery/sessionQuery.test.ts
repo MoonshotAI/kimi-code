@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   PARENT_SESSION_ID_KEY,
@@ -150,6 +151,8 @@ describe('traceLineage', () => {
 });
 
 describe('SessionQueryService', () => {
+  const warnings: { message: string; payload?: unknown }[] = [];
+
   function makeService(
     sessions: SessionSummary[],
     liveIds: string[],
@@ -188,9 +191,22 @@ describe('SessionQueryService', () => {
           for (const record of options.records?.(sessionId) ?? []) yield record;
         })(),
     } as unknown as IAppendLogStore;
+    const loggerStub = {
+      _serviceBrand: undefined,
+      level: 'off',
+      error: () => undefined,
+      warn: (message: string, payload?: unknown) => {
+        warnings.push({ message, payload });
+      },
+      info: () => undefined,
+      debug: () => undefined,
+      setLevel: () => undefined,
+      flush: () => Promise.resolve(),
+      child: () => loggerStub,
+    } as unknown as ILogService;
     return new SessionQueryService(indexStub, lifecycleStub, bootstrapStub, logStub, {
       size: () => 0,
-    } as never);
+    } as never, loggerStub);
   }
 
   it('lists the corpus newest-first with live/persisted availability', async () => {
@@ -245,24 +261,34 @@ describe('SessionQueryService', () => {
     await expect(service.getSession('ghost')).rejects.toThrowError(/not found/);
   });
 
-  it('rejects when a deadline-bounded prepare is still preparing', async () => {
-    const service = makeService([summary('a')], [], {
+  it('warns and keeps serving authoritative reads when a deadline-bounded prepare is still preparing', async () => {
+    warnings.length = 0;
+    const service = makeService([summary('a', { createdAt: 100 })], [], {
       status: { state: 'preparing', degradedCount: 0 },
       prepare: () => Promise.resolve({ state: 'preparing', degradedCount: 0 }),
     });
 
-    const failure = await service.listSessions().catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toMatch(/deadline/);
+    const records = await service.listSessions();
+
+    expect(records.map((r) => r.id)).toEqual(['a']);
+    expect(records[0]?.indexPending).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toMatch(/prepare deadline expired/);
+    expect(warnings[0]?.payload).toMatchObject({ deadlineMs: 10_000 });
   });
 
   it('keeps serving when prepare finishes degraded', async () => {
+    warnings.length = 0;
     const service = makeService([summary('a', { createdAt: 100 })], [], {
       status: { state: 'preparing', degradedCount: 1 },
       prepare: () => Promise.resolve({ state: 'degraded', degradedCount: 1 }),
     });
 
-    expect((await service.listSessions()).map((r) => r.id)).toEqual(['a']);
+    const records = await service.listSessions();
+
+    expect(records.map((r) => r.id)).toEqual(['a']);
+    expect(records[0]?.indexPending).toBeUndefined();
+    expect(warnings).toEqual([]);
   });
 
   it('scans the session corpus once and keeps only the requested page window', async () => {

@@ -10,6 +10,7 @@ const realRm = nodeFs.rm;
 const realWriteFile = nodeFs.writeFile;
 const realUtimes = nodeFs.utimes;
 const realMkdtemp = nodeFs.mkdtemp;
+const realMkdir = nodeFs.mkdir;
 const realExports = { ...nodeFs };
 
 interface Interleave {
@@ -18,6 +19,8 @@ interface Interleave {
   armed: boolean;
   removed: string[];
   writeAttempts: number;
+  maxWriteAttempts: number;
+  stopError: unknown;
 }
 
 const interleave: Interleave = {
@@ -26,15 +29,17 @@ const interleave: Interleave = {
   armed: false,
   removed: [],
   writeAttempts: 0,
+  maxWriteAttempts: 1,
+  stopError: Object.assign(new Error('stop retrying'), { code: 'EACCES' }),
 };
 
-const sentinel = Object.assign(new Error('stop retrying'), { code: 'EACCES' });
+const spinError = new Error('reclaim loop never reached its deadline');
 
 void mock.module('node:fs/promises', () => ({
   ...realExports,
   writeFile: (path: unknown, data: unknown, options?: unknown) => {
     interleave.writeAttempts += 1;
-    if (interleave.writeAttempts > 1) throw sentinel;
+    if (interleave.writeAttempts > interleave.maxWriteAttempts) throw interleave.stopError;
     return realWriteFile(path as string, data as string, options as never);
   },
   stat: async (path: unknown, options?: unknown) => {
@@ -55,8 +60,35 @@ void mock.module('node:fs/promises', () => ({
 }));
 
 const { RepositoryViewService } = await import('#/features/operationLog/repositoryViewService');
+const { OperationLogError } = await import('#/features/operationLog/operationLog');
 
 const STALE_TOKEN = 'stale-token';
+
+function makeService(root: string): (run: () => Promise<void>) => Promise<void> {
+  const Ctor = RepositoryViewService as unknown as new (
+    repoRoot: string,
+    gitDir: string,
+    storageRoot: string,
+    actualObjectDir: string,
+    shadowIndexPath: string,
+    shadowObjectDir: string,
+    recoveryPath: string,
+    refsFromFiles: boolean,
+  ) => RepositoryViewServiceInstance;
+  const service = new Ctor(
+    root,
+    join(root, '.git'),
+    root,
+    join(root, '.git', 'objects'),
+    join(root, 'index'),
+    join(root, 'objects'),
+    join(root, 'recovery'),
+    false,
+  );
+  return (
+    service as unknown as { withCaptureFileLock(run: () => Promise<void>): Promise<void> }
+  ).withCaptureFileLock.bind(service);
+}
 
 describe('RepositoryViewService capture lock reclaim', () => {
   let root: string;
@@ -68,6 +100,8 @@ describe('RepositoryViewService capture lock reclaim', () => {
     interleave.armed = false;
     interleave.removed = [];
     interleave.writeAttempts = 0;
+    interleave.maxWriteAttempts = 1;
+    interleave.stopError = Object.assign(new Error('stop retrying'), { code: 'EACCES' });
     const stale = new Date(Date.now() - 120_000);
     await realWriteFile(interleave.lockPath, STALE_TOKEN, { encoding: 'utf8' });
     await realUtimes(interleave.lockPath, stale, stale);
@@ -78,38 +112,45 @@ describe('RepositoryViewService capture lock reclaim', () => {
   });
 
   it('does not delete a lock another process recreated after it was judged stale', async () => {
-    const Ctor = RepositoryViewService as unknown as new (
-      repoRoot: string,
-      gitDir: string,
-      storageRoot: string,
-      actualObjectDir: string,
-      shadowIndexPath: string,
-      shadowObjectDir: string,
-      recoveryPath: string,
-      refsFromFiles: boolean,
-    ) => RepositoryViewServiceInstance;
-    const service = new Ctor(
-      root,
-      join(root, '.git'),
-      root,
-      join(root, '.git', 'objects'),
-      join(root, 'index'),
-      join(root, 'objects'),
-      join(root, 'recovery'),
-      false,
-    );
-    const withCaptureFileLock = (
-      service as unknown as { withCaptureFileLock(run: () => Promise<void>): Promise<void> }
-    ).withCaptureFileLock.bind(service);
+    const withCaptureFileLock = makeService(root);
 
     interleave.armed = true;
     const failure = await withCaptureFileLock(() => Promise.resolve()).catch(
       (error: unknown) => error,
     );
 
-    expect(failure).toBe(sentinel);
+    expect(failure).toBe(interleave.stopError);
     expect(interleave.removed).toEqual([]);
     expect(interleave.replacedPath).not.toBe('');
     expect(await Bun.file(interleave.replacedPath).text()).toBe('fresh-token');
+  });
+
+  it('gives up on its deadline when a stale lock cannot be read', async () => {
+    await realRm(interleave.lockPath, { force: true });
+    await realMkdir(interleave.lockPath);
+    const stale = new Date(Date.now() - 120_000);
+    await realUtimes(interleave.lockPath, stale, stale);
+    interleave.maxWriteAttempts = 40;
+    interleave.stopError = spinError;
+    const withCaptureFileLock = makeService(root);
+
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    Date.now = () => {
+      fakeNow += 20_000;
+      return fakeNow;
+    };
+    try {
+      const failure = await withCaptureFileLock(() => Promise.resolve()).catch(
+        (error: unknown) => error,
+      );
+
+      expect(failure).toBeInstanceOf(OperationLogError);
+      expect((failure as Error).message).toMatch(/locked by another process/);
+      expect(interleave.writeAttempts).toBeLessThan(10);
+      expect(interleave.removed).toEqual([]);
+    } finally {
+      Date.now = realNow;
+    }
   });
 });

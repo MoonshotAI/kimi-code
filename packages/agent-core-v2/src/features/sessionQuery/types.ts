@@ -12,6 +12,8 @@ export interface SessionRecord {
   readonly live: boolean;
 
   readonly persisted: boolean;
+
+  readonly indexPending?: true;
 }
 
 export type SessionAvailability = 'live' | 'persisted';

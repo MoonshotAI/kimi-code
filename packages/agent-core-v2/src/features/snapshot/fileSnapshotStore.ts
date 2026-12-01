@@ -501,8 +501,10 @@ export class FileSnapshotStore implements ISnapshotStore {
           .catch(() => 0);
         if (age > LOCK_STALE_MS) {
           const current = await readLockToken(path);
-          if (observed !== undefined && current === observed) await rm(path, { force: true });
-          continue;
+          if (observed !== undefined && current === observed) {
+            await rm(path, { force: true });
+            continue;
+          }
         }
         if (Date.now() > deadline)
           throw new Error(`Timed out waiting for the snapshot lock: ${path}`);

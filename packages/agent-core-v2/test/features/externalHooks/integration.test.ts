@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { IInstantiationService } from '#/_base/di/instantiation';
+import type { IInstantiationService } from '#/_base/di/instantiation';
 import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
@@ -33,7 +33,7 @@ import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
+import type { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentTaskService } from '#/agent/task/task';
 import { type AgentTaskInfo } from '#/agent/task/task';
 import { TaskStarted } from '#/agent/task/taskOps';

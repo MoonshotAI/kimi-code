@@ -7,13 +7,13 @@ import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IEventService } from '#/app/event/event';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { IEventService } from '#/app/event/event';
+import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { summarizeSkill } from '#/features/skill/catalog/types';
-import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { AgentSkillService, IAgentSkillService } from '#/features/skill/skillService';
 import {
   ISkillTool,
@@ -24,8 +24,8 @@ import {
 import { SkillTool } from '#/features/skill/tools/skillTool';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { DEFAULT_TOOL_RESULT_MAX_CHARS } from '#/tool/toolContract';
 import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';

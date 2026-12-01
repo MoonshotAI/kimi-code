@@ -513,8 +513,10 @@ export class RepositoryViewService {
           .catch(() => 0);
         if (age > CAPTURE_LOCK_STALE_MS) {
           const current = await readLockToken(path);
-          if (observed !== undefined && current === observed) await rm(path, { force: true });
-          continue;
+          if (observed !== undefined && current === observed) {
+            await rm(path, { force: true });
+            continue;
+          }
         }
         if (Date.now() > deadline) {
           throw new OperationLogError('busy', 'Repository view capture is locked by another process');
