@@ -115,12 +115,34 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
       restoreDraft();
-      deps.setActiveSessionId(undefined);
-      rawState.sessionLoading = false;
-      filesStore().clearFileDiff();
+      showDraft();
     } else if (id !== rawState.activeSessionId) {
       void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
     }
+  }
+
+  function showDraft(): void {
+    deps.setActiveSessionId(undefined);
+    rawState.sessionLoading = false;
+    filesStore().clearFileDiff();
+  }
+
+  function openDraft(entry?: DraftEntry): void {
+    if (entry !== undefined) promptStore().setDraftEntry(entry);
+    rawState.mainView = 'chat';
+    showDraft();
+    writeSessionUrl(undefined, 'push');
+  }
+
+  function leaveToDraft(): void {
+    showDraft();
+    writeSessionUrl(undefined, 'replace');
+  }
+
+  async function leaveSession(): Promise<void> {
+    const next = rawState.sessions[0];
+    if (next) await deps.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
+    else leaveToDraft();
   }
 
   function restoreDraft(): void {
@@ -180,6 +202,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   return {
     writeSessionUrl,
+    openDraft,
+    leaveToDraft,
+    leaveSession,
     openSessionAdmin,
     closeSessionAdmin,
     bindSessionRoute,

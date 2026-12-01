@@ -516,6 +516,35 @@ describe('back and forward between sessions', () => {
   });
 });
 
+describe('leaving the current session', () => {
+  it.each([
+    ['its project is deleted elsewhere', () => workspacesStore().applyWorkspaceEvent({ type: 'workspaceDeleted', workspaceId: 'ws1', root: '/repo/ws1' }), 0],
+    ['it is gone and no other session is left', async (ws: ReturnType<typeof createState>['ws']) => {
+      sessionsStore().setSessions([]);
+      await ws.leaveSession();
+    }, 0],
+    ['a project without sessions is opened', () => workspacesStore().openWorkspace('ws2'), 1],
+    ['a new chat is opened', () => workspacesStore().openNewSessionDraft(), 1],
+  ])('when %s, it ends the session load, closes its file diff and shows the draft', async (_name, leave, added) => {
+    useWorkspaces('ws1', 'ws2');
+    const { rawState, url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1', 'ws1')],
+      activeSessionId: 's1',
+    });
+    rawState.sessionLoading = true;
+    filesStore().selectedDiffPath = 'src/a.ts';
+
+    await leave(ws);
+
+    expect(rawState.activeSessionId).toBeUndefined();
+    expect(rawState.sessionLoading).toBe(false);
+    expect(filesStore().selectedDiffPath).toBeNull();
+    expect(url.path()).toBe('/');
+    expect(url.added()).toBe(added);
+  });
+});
+
 describe('load() deep links', () => {
 
   it('load() deep link /admin/sessions: opens the admin page, auto-selects in the background, keeps the URL', async () => {

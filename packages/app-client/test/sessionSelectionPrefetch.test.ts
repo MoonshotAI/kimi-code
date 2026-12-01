@@ -107,10 +107,13 @@ describe('session selection transcript prefetch', () => {
     });
     setWorkspacesHooks({
       selectSession: selection.selectSession,
-      setActiveSessionId,
-      setSessionLoading: setLoading,
-      setMainView: vi.fn(),
-      writeSessionUrl: vi.fn(),
+      openDraft: () => {
+        setActiveSessionId(undefined);
+        setLoading(false);
+      },
+      leaveToDraft: vi.fn(),
+      closeSessionAdmin: vi.fn(),
+      refreshWorkspaceSkills: vi.fn(),
     });
 
     await selection.selectSession('a', { urlMode: 'none' });

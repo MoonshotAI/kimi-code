@@ -92,9 +92,8 @@ export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
   bindSessionRoute: () => Promise<void>;
-  writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
+  leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
-  setActiveSessionId: (id: string | undefined) => void;
   sessionSelection: UseSessionSelection;
   resumeObservationReads?: () => void;
 }
@@ -234,8 +233,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         const outcome = await trace(bootStage.value, 'fetch', () => deps.sessionSelection.fetchSessionIntoList(missingActiveId, options));
         options.signal.throwIfAborted();
         if (outcome === 'not-found' && sessionsStore().activeSessionId === missingActiveId) {
-          deps.setActiveSessionId(undefined);
-          deps.writeSessionUrl(undefined, 'replace');
+          deps.leaveToDraft();
         }
       }
       const statusActiveId = sessionsStore().activeSessionId;

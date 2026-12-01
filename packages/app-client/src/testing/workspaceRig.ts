@@ -26,7 +26,7 @@ import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { workspacesStore } from '../stores/workspaces';
+import { setWorkspacesHooks, workspacesStore } from '../stores/workspaces';
 
 export interface WorkspaceRigDeps {
   sideChat: UseSideChat;
@@ -113,10 +113,16 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,
-    writeSessionUrl: sessionRoute.writeSessionUrl,
+    leaveToDraft: sessionRoute.leaveToDraft,
     unpinSessions: deps.unpinSessions,
-    setActiveSessionId: deps.setActiveSessionId,
     sessionSelection,
+  });
+  setWorkspacesHooks({
+    selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
+    openDraft: sessionRoute.openDraft,
+    leaveToDraft: sessionRoute.leaveToDraft,
+    closeSessionAdmin: () => sessionRoute.closeSessionAdmin(),
+    refreshWorkspaceSkills: () => {},
   });
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
@@ -157,6 +163,9 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
     writeSessionUrl: sessionRoute.writeSessionUrl,
+    openDraft: sessionRoute.openDraft,
+    leaveToDraft: sessionRoute.leaveToDraft,
+    leaveSession: sessionRoute.leaveSession,
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
