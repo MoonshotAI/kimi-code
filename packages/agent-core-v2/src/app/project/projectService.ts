@@ -356,16 +356,20 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[]): Promise<Project | undefined> {
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[] | undefined): Promise<Project | undefined> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
       let updated: Project | undefined;
       await this.store.update((catalog) => {
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined || existing.visibility === undefined) return catalog;
-        const merged = [...new Set([...existing.visibility, ...clientKinds])];
-        if (merged.length === existing.visibility.length) return catalog;
-        updated = { ...existing, visibility: merged };
+        if (clientKinds === undefined) {
+          updated = { ...existing, visibility: undefined };
+        } else {
+          const merged = [...new Set([...existing.visibility, ...clientKinds])];
+          if (merged.length === existing.visibility.length) return catalog;
+          updated = { ...existing, visibility: merged };
+        }
         return {
           workspaces: catalog.workspaces.map((ws) => (ws.id === id ? updated! : ws)),
           deletedIds: catalog.deletedIds,
@@ -513,21 +517,28 @@ export class ProjectService implements IProjectService {
   > {
     const roots = new Map<
       string,
-      { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly VisibilityClientKind[] }
+      { root: string; clientKind?: ClientKind; visibility?: readonly VisibilityClientKind[]; unrestricted?: boolean }
     >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
-      if (roots.get(bucket)?.clientKind !== undefined) continue;
       const root = [entry.projectRoot, entry.workDir].find(
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
       if (root === undefined) continue;
-      if (!roots.has(bucket) || entry.clientKind !== undefined) {
-        roots.set(bucket, { root, clientKind: entry.clientKind, visibility: entry.visibility });
+      const existing = roots.get(bucket) ?? { root };
+      existing.clientKind ??= entry.clientKind;
+      if (entry.visibility === undefined) {
+        existing.unrestricted = true;
+        existing.visibility = undefined;
+      } else if (existing.unrestricted !== true) {
+        existing.visibility = [...new Set([...(existing.visibility ?? []), ...entry.visibility])];
       }
+      roots.set(bucket, existing);
     }
-    return roots;
+    return new Map(
+      [...roots].map(([bucket, { root, clientKind, visibility }]) => [bucket, { root, clientKind, visibility }]),
+    );
   }
 
   private decide(
