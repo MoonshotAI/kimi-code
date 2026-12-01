@@ -18,7 +18,7 @@
     "prebuild": "bun run build:renderer",
     "start": "electron .",
     "dev": "bun scripts/dev.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && bun run typecheck:renderer",
     "typecheck:renderer": "vue-tsc --noEmit -p tsconfig.renderer.json",
     "test": "bun scripts/test.mjs",
     "e2e": "bun e2e/run.mjs",
