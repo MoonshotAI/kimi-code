@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
 import { compileScript, compileTemplate, parse, registerTS } from '@vue/compiler-sfc';
 
+import { createRawIconLoader, kimiIconsDir } from './icon-raw-svg';
 import { collectIconSpecifiers, iconScanRoots } from './icon-scan-roots';
 
 type UnknownRecord = Record<string, unknown>;
@@ -83,35 +84,10 @@ registerTS(() => createRequire(import.meta.url)('typescript') as never);
 
 const repoRoot = join(import.meta.dirname, '../..');
 const iconSpecifiers = collectIconSpecifiers(iconScanRoots(process.cwd(), repoRoot));
-function rawIconSvg(specifier: string): string {
-  const match = /^~icons\/([^/]+)\/([^?]+)\?raw$/.exec(specifier);
-  if (match === null) return '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
-  const [, set, name] = match;
-  if (set === 'kimi') {
-    try {
-      return readFileSync(join(repoRoot, 'packages/app-client/src/icons/kimi', `${name}.svg`), 'utf8');
-    } catch {}
-  }
-  try {
-    const iconSet = JSON.parse(
-      readFileSync(join(repoRoot, 'node_modules/@iconify-json', set!, 'icons.json'), 'utf8'),
-    ) as {
-      readonly viewBox?: string;
-      readonly icons?: Record<string, { readonly body?: string }>;
-      readonly aliases?: Record<string, { readonly parent?: string }>;
-    };
-    const alias = iconSet.aliases?.[name!];
-    const resolved = alias?.parent ?? name!;
-    const body = iconSet.icons?.[resolved]?.body;
-    if (body !== undefined) {
-      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${iconSet.viewBox ?? '0 0 24 24'}">${body}</svg>`;
-    }
-  } catch {}
-  return '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
-}
+const rawIconSvg = createRawIconLoader({ repoRoot, iconsDir: kimiIconsDir(repoRoot) });
 for (const specifier of iconSpecifiers) {
   if (specifier.includes('?raw')) {
-    await mock.module(specifier, () => ({ default: rawIconSvg(specifier) }));
+    await mock.module(specifier, async () => ({ default: await rawIconSvg(specifier) }));
   } else {
     await mock.module(specifier, async () => {
       const { defineComponent } = await import('vue');

@@ -2087,7 +2087,6 @@
     "packages/app-client/test/app-dialogs.test.ts": 1,
     "packages/app-client/test/conversation-events.test.ts": 1,
     "packages/app-client/test/goal-store.test.ts": 8,
-    "packages/app-client/test/icons.test.ts": 1,
     "packages/app-client/test/modelThinking.test.ts": 1,
     "packages/app-client/test/panel-registry.test.ts": 1,
     "packages/app-client/test/send-failure.test.ts": 5,
@@ -6181,7 +6180,6 @@
     "scripts/prompt-optimizer/test/pruner.test.ts": 4,
     "scripts/prompt-optimizer/test/rendered-benchmark.test.ts": 5,
     "scripts/prompt-optimizer/test/rendered-prompt.test.ts": 3,
-    "scripts/test/bun-vitest-compat.ts": 3,
     "scripts/test/canary-release.test.ts": 1
   },
   "typescript/no-unnecessary-type-conversion": {
