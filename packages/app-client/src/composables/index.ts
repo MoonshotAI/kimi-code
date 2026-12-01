@@ -42,4 +42,5 @@ export * from './usePanelSlide';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
+export * from './useGoalActions';
 export * from './useTaskActions';

@@ -17,7 +17,7 @@ import type {
   UseModelProviderState,
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useGoalActions } from '../composables/useGoalActions';
 import { authStore } from '../stores/auth';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
@@ -112,17 +112,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     setActiveSessionId: deps.setActiveSessionId,
     sessionSelection,
   });
-  const { confirm } = useConfirmDialog();
-  configureWorkspaceHooks({
-    persistSessionProfile: deps.persistSessionProfile,
-    confirmGoalStart: (objective) =>
-      confirm({
-        title: t('workspace.goalStartTitle'),
-        message: t('workspace.goalStartConfirm', { objective }),
-        variant: 'primary',
-      }),
-    promptPipeline,
-  });
+  configureWorkspaceHooks(deps.persistSessionProfile);
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
@@ -181,6 +172,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     refreshSessionWarnings: warningsStore().refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
     ...workspaceModeActions(sendTowerPrompt),
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     setPermission: permissionsStore().setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,

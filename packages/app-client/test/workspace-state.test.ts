@@ -24,7 +24,7 @@ import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { modeStore, setModeHooks } from '../src/stores/mode';
-import { goalStore, setGoalHooks } from '../src/stores/goal';
+import { goalStore } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
 import { filesStore } from '../src/stores/files';
@@ -215,7 +215,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setModeHooks(null);
-  setGoalHooks(null);
   setPermissionsHooks(null);
 });
 
@@ -1508,9 +1507,6 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     );
     apiMock.submitPrompt.mockReset();
     const deps = goalDeps();
-    setGoalHooks({
-      pushOperationFailure: (...args) => pushFailureSpy(...args),
-    });
     const ws = createWorkspaceRig(state, deps);
 
     await ws.createGoal('improve test coverage');
@@ -1532,9 +1528,6 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
     apiMock.updateSession.mockRejectedValue(new TypeError('fetch failed'));
     apiMock.submitPrompt.mockReset();
     const deps = goalDeps();
-    setGoalHooks({
-      pushOperationFailure: (...args) => pushFailureSpy(...args),
-    });
     const ws = createWorkspaceRig(state, deps);
 
     await ws.createGoal('improve test coverage');
