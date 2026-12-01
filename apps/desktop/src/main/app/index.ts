@@ -22,9 +22,10 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
     .catch(() => app.exit(1));
 } else {
-  applyRuntimeEnvironmentOverrides();
+  const runtimeEnvironmentWarning = applyRuntimeEnvironmentOverrides();
   initMainLogging();
   logLaunchBanner();
+  if (runtimeEnvironmentWarning !== null) log.warn(`[kimi-desktop] ${runtimeEnvironmentWarning}`);
   startCrashReporter();
   if (isCanaryVersion(app.getVersion())) {
     try {

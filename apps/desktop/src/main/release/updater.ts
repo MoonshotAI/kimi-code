@@ -92,6 +92,7 @@ const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const CANARY_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const MANUAL_CHECK_TIMEOUT_MS = 30_000;
 const CHECK_CHAIN_TIMEOUT_MS = 60_000;
+const RELEASE_NOTES_TIMEOUT_MS = 15_000;
 
 export function updateChannelFromVersion(version: string): string {
   const tag = version.split('-')[1]?.split('.')[0];
@@ -270,18 +271,19 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   let checkChain: Promise<unknown> = Promise.resolve();
   let pendingAttempt: Promise<unknown> | null = null;
   let automaticDownloadInFlight = false;
+  const withChainTimeout = <T>(work: Promise<T>, fallback: T): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      work,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), CHECK_CHAIN_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  };
   const runCheckSerialized = (bypass = false, onStart?: () => boolean): Promise<unknown> => {
     const result = checkChain.then(async () => {
       if (pendingAttempt !== null) {
-        const settled = await Promise.race([
-          pendingAttempt.then(
-            () => true,
-            () => true,
-          ),
-          new Promise<false>((resolve) => {
-            setTimeout(() => resolve(false), CHECK_CHAIN_TIMEOUT_MS);
-          }),
-        ]);
+        const settled = await withChainTimeout(pendingAttempt.then(() => true, () => true), false);
         if (!settled) {
           log.warn('[kimi-desktop] previous update check still hung — skipping this round');
           return undefined;
@@ -305,12 +307,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
         }
       };
       void attempt.then(release, release);
-      return Promise.race([
-        attempt,
-        new Promise<undefined>((resolve) => {
-          setTimeout(() => resolve(undefined), CHECK_CHAIN_TIMEOUT_MS);
-        }),
-      ]);
+      return withChainTimeout(attempt, undefined);
     });
     checkChain = result.catch(() => {});
     return result;
@@ -443,7 +440,9 @@ export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> 
   await Promise.all(
     (['zh', 'en'] as const).map(async (lang) => {
       try {
-        const response = await net.fetch(`${releaseNotesBase()}binaries/${version}/changelog.${lang}.md`);
+        const response = await net.fetch(`${releaseNotesBase()}binaries/${version}/changelog.${lang}.md`, {
+          signal: AbortSignal.timeout(RELEASE_NOTES_TIMEOUT_MS),
+        });
         if (response.ok) {
           notes[lang] = await response.text();
         }

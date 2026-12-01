@@ -182,6 +182,37 @@ describe('screenshot capture stream manager', () => {
     expect(await grabStreamFrames(['1'])).toBeNull();
   });
 
+  it('clears the grab timer once a frame arrives', async () => {
+    const { warmCaptureStreams, grabStreamFrames } = await importModule();
+    getSources.mockResolvedValue(SOURCES);
+    await warmCaptureStreams(['1']);
+    stubHostPage(windows[0]!);
+    vi.useFakeTimers();
+    try {
+      expect(await grabStreamFrames(['1'])).not.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports why a grab was given up on instead of falling back silently', async () => {
+    const { warmCaptureStreams, grabStreamFrames } = await importModule();
+    const { log } = await import('../../../src/main/diagnostics/log');
+    getSources.mockResolvedValue(SOURCES);
+    await warmCaptureStreams(['1']);
+    windows[0]!.webContents.executeJavaScript.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const pending = grabStreamFrames(['1']);
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(await pending).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(vi.mocked(log.warn).mock.calls.flat().join('\n')).toContain('grab-timeout');
+  });
+
   it('destroys the host on display change and shutdown', async () => {
     const { warmCaptureStreams, resetCaptureStreamsForDisplayChange, shutdownCaptureStreams } = await importModule();
     getSources.mockResolvedValue(SOURCES);

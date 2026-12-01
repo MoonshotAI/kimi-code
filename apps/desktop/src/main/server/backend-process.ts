@@ -230,13 +230,7 @@ export async function startDesktopBackendProcess(
     closed = true;
     if (!exited) {
       child.kill('SIGTERM');
-      await Promise.race([
-        exitPromise,
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, EXIT_TIMEOUT_MS);
-          timer.unref?.();
-        }),
-      ]);
+      await waitOrTimeout(EXIT_TIMEOUT_MS);
       if (!exited) {
         child.kill('SIGKILL');
         await exitPromise;

@@ -27,17 +27,24 @@ function localTarget(target: string): { path: string; suffix: string } {
 }
 
 async function statIsFile(path: string): Promise<boolean> {
-  const settled = await Promise.race([
-    stat(path).then(
-      (result) => ({ timedOut: false as const, isFile: result.isFile() }),
-      () => ({ timedOut: false as const, isFile: null }),
-    ),
-    new Promise<{ timedOut: true }>((resolve) => setTimeout(() => resolve({ timedOut: true }), STAT_TIMEOUT_MS)),
-  ]);
-  if (settled.timedOut) throw new BrowserLocalFileError('file validation timed out');
-  if (settled.isFile === null) throw new BrowserLocalFileError('file not found');
-  if (!settled.isFile) throw new BrowserLocalFileError('not a file');
-  return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const settled = await Promise.race([
+      stat(path).then(
+        (result) => ({ timedOut: false as const, isFile: result.isFile() }),
+        () => ({ timedOut: false as const, isFile: null }),
+      ),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), STAT_TIMEOUT_MS);
+      }),
+    ]);
+    if (settled.timedOut) throw new BrowserLocalFileError('file validation timed out');
+    if (settled.isFile === null) throw new BrowserLocalFileError('file not found');
+    if (!settled.isFile) throw new BrowserLocalFileError('not a file');
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function resolveLocalHtmlFileUrl(target: string, urlSuffix = ''): Promise<string> {
