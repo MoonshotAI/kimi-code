@@ -118,6 +118,7 @@ function fakeHandle(origin = 'http://127.0.0.1:54321'): DesktopServerHandle {
   return {
     origin,
     port: Number(origin.split(':').at(-1)),
+    recoverHosts: vi.fn(),
     shutdownTelemetry: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   };
@@ -699,5 +700,22 @@ describe('startup_connect_result', () => {
       'startup_failure_screen_shown',
       expect.anything(),
     );
+  });
+
+  it('forwards recoverServerHosts only while an embedded server handle is active', async () => {
+    const { connect, closeServerHandle, recoverServerHosts } = await importConnect();
+    const recoverHosts = vi.fn();
+    mocks.startDesktopServer.mockResolvedValue({ ...fakeHandle(), recoverHosts });
+
+    recoverServerHosts();
+    expect(recoverHosts).not.toHaveBeenCalled();
+
+    await connect(fakeWindow() as unknown as MainWindow);
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
+
+    await closeServerHandle();
+    recoverServerHosts();
+    expect(recoverHosts).toHaveBeenCalledOnce();
   });
 });

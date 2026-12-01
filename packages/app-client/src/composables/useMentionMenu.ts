@@ -1,7 +1,7 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { skillIdentity } from '@moonshot-ai/app-core/lib';
+import { hasMultipleSkillWorkspaces, skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { sessionMentionPath } from '@moonshot-ai/app-composer/model';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
@@ -33,6 +33,8 @@ export type MentionItem =
       kind: 'skill';
       skill: AppSkill;
       matchPositions?: number[];
+      sourceKind?: SkillSourceKind;
+      workspaceLabel?: string;
     }
   | { kind: 'session-group' }
   | {
@@ -274,8 +276,15 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     const prefixSkills: MentionItem[] = [];
     const substringSkills: MentionItem[] = [];
     const subsequenceSkills: MentionItem[] = [];
+    const multiWorkspace = hasMultipleSkillWorkspaces(skills?.() ?? []);
     for (const { skill, tier, positions } of skillItems.value) {
-      const item: MentionItem = { kind: 'skill', skill, matchPositions: positions };
+      const item: MentionItem = {
+        kind: 'skill',
+        skill,
+        matchPositions: positions,
+        sourceKind: skillSourceKind(skill.source),
+        workspaceLabel: multiWorkspace ? skillDirectoryName(skill.workspaceDir) : undefined,
+      };
       if (tier === 4) exactSkills.push(item);
       else if (tier === 3) prefixSkills.push(item);
       else if (tier === 2) substringSkills.push(item);

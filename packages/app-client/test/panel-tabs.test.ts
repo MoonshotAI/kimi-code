@@ -1,4 +1,4 @@
-import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/deps';
+import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/sessionLifecycle';
 import { effectScope, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 

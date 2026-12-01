@@ -126,6 +126,7 @@ describe('WorkspaceMcpConfigService', () => {
             Object.fromEntries(
               Object.entries(pluginServers).filter(([, config]) => config.enabled !== false),
             ),
+          enabledManagedMcpServers: async () => ({}),
           mcpServerEntries: async () =>
             Object.entries(pluginServers).map(([name, config]) => ({
               name,

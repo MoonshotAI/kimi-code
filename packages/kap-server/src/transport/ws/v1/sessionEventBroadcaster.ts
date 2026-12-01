@@ -46,6 +46,7 @@ import type {
   ModelCatalogRetiredDefault,
   SessionCreatedEvent,
   SessionMetaUpdatedEvent,
+  UiPreferencesGlobalEvent,
   Event,
   PushEvent,
 } from './events';
@@ -67,6 +68,7 @@ import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
 import { resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import type { ConversationEvent, ConversationFeed } from '../../../services/conversation/conversationFeed';
 import type {
@@ -163,6 +165,7 @@ export class SessionEventBroadcaster {
       readonly core: Scope;
       readonly logger?: BroadcastLogger;
       readonly conversations: ConversationService;
+      readonly worktrees?: Pick<SessionWorktreeService, 'refreshFacts'>;
     },
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
@@ -211,6 +214,10 @@ export class SessionEventBroadcaster {
       type: 'event.host.changed',
       hosts,
     }));
+  }
+
+  publishUiPreferencesChanged(event: Omit<UiPreferencesGlobalEvent, 'type'>): void {
+    this.enqueueGlobal('ui_preferences', () => ({ type: 'ui_preferences', ...event }));
   }
 
   addGlobalTarget(target: BroadcastTarget): void {
@@ -648,6 +655,7 @@ export class SessionEventBroadcaster {
       if (summary === undefined) return undefined;
       const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
       if (cwd === undefined) return undefined;
+      await this.opts.worktrees?.refreshFacts([summary]);
       const workspaceRoot = await workspaceRootOf(this.opts.core, summary.workspaceId);
       session = toWireSession(
         { ...summary, workspaceRoot },

@@ -3,6 +3,7 @@ export default {
   errorLabel: '错误',
   noteLabel: '提示',
   agentWarningFallback: 'agent 警告',
+  configWarningTitle: '配置告警',
   unhandledEvent: '未处理的事件:{type}',
   agentError: {
     title: '模型请求失败',

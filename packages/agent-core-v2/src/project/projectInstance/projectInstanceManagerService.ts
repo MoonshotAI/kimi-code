@@ -11,6 +11,7 @@ import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
@@ -86,6 +87,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IProjectPersistence private readonly projectStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -270,6 +272,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         workspaces: this.projects,
         workspaceStore: this.projectStore,
         trustStore: this.trustStore,
+        managedPolicy: this.managedPolicy,
         createSessionController: (input) => new SessionLifecycleService(
           this.instantiation,
           input.context,

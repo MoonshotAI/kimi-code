@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { effectScope, watch } from 'vue';
 import { initClientApi, resetClientApi } from '../src/client/api';
-import { notifySessionDestroyed, notifyWorkspaceDestroyed, resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import {
+  notifySessionDestroyed,
+  notifyWorkspaceDestroyed,
+  setSessionLifecycleHandlers,
+} from '../src/client/sessionLifecycle';
 import {
   createObservationScope,
   resetObservationScopes,
@@ -13,6 +18,7 @@ import {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
+  setSessionLifecycleHandlers(null);
   resetObservationScopes();
 });
 
