@@ -258,7 +258,6 @@ export * from '#/llm-adapter/protocol/protocol-base';
 import '#/app/kosongConfig/envOverlay';
 import '#/agent/tools/github/configSection';
 import '#/agent/tools/github/envOverlay';
-export * from '#/llm-adapter/model/completion-budget';
 export * from '#/llm-adapter/model/host-request-headers';
 export * from '#/llm-adapter/model/model';
 export * from '#/llm-adapter/model/model.types';

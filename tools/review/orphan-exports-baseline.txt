@@ -197,14 +197,3 @@ toPersistentWireRecord  packages/agent-core-v2/src/wire/wireService.ts
 # catalog's generate().
 createSystemMessage  packages/core/src/llm/message.ts
 streamLlmRequest  packages/core/src/llm/stream.ts
-
-# Upstream attaches this stream to an in-process KAP logger
-# (createDesktopServerLogger). The fork runs the KAP server as a child process
-# and logs its stdout/stderr itself, so there is no logger left to attach it to.
-createServerLogStream  apps/desktop/src/main/server/server-log.ts
-
-# Fork-authored duplicate of the provider-catalog module production actually
-# calls (loopService.ts -> #/provider-catalog/model/completion-budget). Kept
-# because src/index.ts re-exports it; deleting it would drop two names from the
-# package's published surface, which is a breaking change.
-completionBudgetParams  packages/agent-core-v2/src/llm-adapter/model/completion-budget.ts

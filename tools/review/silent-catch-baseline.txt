@@ -7,24 +7,6 @@
 #
 # Regenerate with:
 #   ./tools/review/zig-out/bin/review --check=silent-catch --json
-# A probe that throws means the call is not browser-related; answering false is the safe side.
-apps/desktop/src/backend/browser/browser-mcp-registration.ts  1
-# A token read that fails for any reason other than a missing file keeps the
-# cached token; the stat above already answers for a missing file.
-apps/desktop/src/backend/auth.ts  1
-# Telemetry must never fail a browser tool call.
-apps/desktop/src/backend/browser/browser-mcp.ts  1
-# raceTimeout swallows the shutdown rejection: exiting must not throw.
-apps/desktop/src/backend/diagnostics/telemetry.ts  1
-# Telemetry replay and send must never throw into the app.
-apps/desktop/src/backend/diagnostics/track.ts  2
-# sessionStorage throws when storage is unavailable; the injected origin is then simply not persisted.
-apps/desktop/src/renderer/api/config.ts  2
-
-
-
-
-
 
 apps/kimi-code/src/cli/main.ts  2
 apps/kimi-code/src/cli/run-shell.ts  6
@@ -33,7 +15,6 @@ apps/kimi-code/src/cli/sub/upgrade.ts  3
 apps/kimi-code/src/cli/sub/vis.ts  1
 # Log rotation is best effort: a failed rename leaves the current log in place.
 apps/kimi-code/src/cli/sub/web/ensure-daemon.ts  1
-
 apps/kimi-code/src/cli/update/forced.ts  1
 apps/kimi-code/src/cli/update/native-stage.ts  1
 apps/kimi-code/src/cli/update/native-swap.ts  4
@@ -46,7 +27,6 @@ apps/kimi-code/src/tui/components/messages/shell-run.ts  2
 apps/kimi-code/src/tui/components/messages/tool-call.ts  1
 # Lease renew and release, closing the log fd and the host-key read retry are best effort; a closed socket is the signal.
 apps/kimi-code/src/tui/controllers/superagent-daemon.ts  4
-
 apps/kimi-code/src/tui/kimi-tui.ts  18
 apps/kimi-code/src/tui/theme/detect.ts  1
 apps/kimi-code/src/tui/utils/event-payload.ts  1
@@ -63,7 +43,6 @@ apps/kimi-code/src/utils/terminal-restore.ts  2
 apps/vis/server/src/app.ts  2
 # An unreadable wire contributes no records, as the comment in the source says.
 apps/vis/server/src/lib/cron-store.ts  1
-
 apps/vis/server/src/lib/session-store.ts  3
 apps/vis/web/src/api.ts  2
 apps/vis/web/src/hooks/useTheme.ts  2
@@ -74,13 +53,9 @@ packages/acp-server/src/acp-fs/acpConnection.ts  1
 packages/acp-server/src/acp-terminal/acpTerminalRunner.ts  2
 # Streamed bash arguments are partial JSON; the command is recorded on the first delta that parses.
 packages/acp-server/src/session.ts  1
-
 packages/acp-server/src/start.ts  1
 # Best-effort upload-error logging: the text feedback already exists server-side,
 # so failing to append to the log file must not fail the submission.
-# Telemetry must never fail a video upload.
-packages/agent-core-v2/src/agent/media/registerMediaTools.ts  1
-
 packages/agent-core-v2/src/app/auth/feedbackService.ts  1
 packages/agent-core-v2/src/_base/lifecycle/keyedResource.ts  1
 packages/agent-core-v2/src/_base/log/fileLog.ts  2
@@ -92,6 +67,8 @@ packages/agent-core-v2/src/agent/knowledge/knowledgeService.ts  1
 packages/agent-core-v2/src/agent/media/image-compress.ts  2
 packages/agent-core-v2/src/agent/media/mediaReadContext.ts  1
 packages/agent-core-v2/src/agent/media/mediaResolverService.ts  1
+# Telemetry must never fail a video upload.
+packages/agent-core-v2/src/agent/media/registerMediaTools.ts  1
 packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts  1
 packages/agent-core-v2/src/agent/profile/profileService.ts  1
 packages/agent-core-v2/src/agent/task/taskService.ts  3
@@ -105,7 +82,6 @@ packages/agent-core-v2/src/app/auth/webSearch/engines/duckduckgo/parser.ts  1
 packages/agent-core-v2/src/app/mcpConfig/oauthStore.ts  2
 # The realpath retry is best effort; the not-a-directory error below it is the answer.
 packages/agent-core-v2/src/app/project/projectService.ts  1
-
 packages/agent-core-v2/src/app/sessionExport/sessionExportService.ts  1
 packages/agent-core-v2/src/app/sessionManager/sessionManagerService.ts  1
 packages/agent-core-v2/src/app/telemetry/coreVersion.ts  1
@@ -120,8 +96,6 @@ packages/agent-core-v2/src/app/workspace/workspaceService.ts  1
 packages/agent-core-v2/src/app/worktree/worktreeService.ts  1
 # The tick-failure debug log and its telemetry must never break the tick.
 packages/agent-core-v2/src/features/cron/cronService.ts  2
-
-
 packages/agent-core-v2/src/features/cron/internal/clock.ts  1
 packages/agent-core-v2/src/features/cron/tools/cron-list/cronListTool.ts  1
 packages/agent-core-v2/src/features/externalHooks/agent/agentExternalHooksService.ts  1
@@ -147,7 +121,6 @@ packages/agent-core-v2/src/os/backends/host/hostProcessService.ts  2
 packages/agent-core-v2/src/os/backends/host/tools/runRg.ts  4
 # One unreadable candidate root is skipped, and a throwing dispose must not mask the run result.
 packages/agent-core-v2/src/project/projectFs/fsService.ts  2
-
 packages/agent-core-v2/src/remote/client/connection.ts  2
 packages/agent-core-v2/src/remote/client/execBridge.ts  3
 packages/agent-core-v2/src/remote/server/processManager.ts  1
@@ -156,12 +129,8 @@ packages/agent-core-v2/src/session/agentLifecycle/profile/gitContext.ts  3
 packages/agent-core-v2/src/session/subagent/backend/acpBackend.ts  1
 packages/agent-core-v2/src/session/subagent/backend/codexBackend.ts  1
 packages/agent-core-v2/src/workspace/workspaceFs/fsService.ts  2
-# Persisting the pending side-chat closes is best effort when storage is unavailable.
-packages/app-client/src/client/useSideChat.ts  1
 # The three atomic-write helpers unlink their temp file best effort when the rename did not happen.
 packages/core/src/utils/fs.ts  3
-
-
 packages/i18n-shared/src/detect.ts  1
 packages/i18n-shared/src/web.ts  1
 packages/kap-server/src/instanceRegistry.ts  1
@@ -233,6 +202,16 @@ packages/telemetry/src/index.ts  1
 packages/telemetry/src/sink.ts  1
 packages/telemetry/src/transport.ts  4
 
+# A token read that fails for any reason other than a missing file keeps the cached token; the stat above already answers for a missing file.
+apps/desktop/src/backend/auth.ts  1
+# A probe that throws means the call is not browser-related; answering false is the safe side.
+apps/desktop/src/backend/browser/browser-mcp-registration.ts  1
+# Telemetry must never fail a browser tool call.
+apps/desktop/src/backend/browser/browser-mcp.ts  1
+# raceTimeout swallows the shutdown rejection: exiting must not throw.
+apps/desktop/src/backend/diagnostics/telemetry.ts  1
+# Telemetry replay and send must never throw into the app.
+apps/desktop/src/backend/diagnostics/track.ts  2
 # 2.7.0 upstream desktop/web port: accepted catches in files added by the merge.
 apps/desktop/src/main/app/ui-state.ts  1
 apps/desktop/src/main/browser/browser-agent-downloads.ts  1
@@ -251,6 +230,8 @@ apps/desktop/src/main/shell/jump-list.ts  1
 apps/desktop/src/main/system/shell-env.ts  1
 apps/desktop/src/main/terminal/manager.ts  6
 apps/desktop/src/main/window/main-window.ts  2
+# sessionStorage throws when storage is unavailable; the injected origin is then simply not persisted.
+apps/desktop/src/renderer/api/config.ts  2
 apps/desktop/src/renderer/components/browser/BrowserDeviceToolbar.vue  1
 apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue  2
 apps/desktop/src/renderer/components/chat/ChatHeader.vue  1
@@ -265,6 +246,8 @@ packages/app-client/src/client/sessionActions.ts  1
 packages/app-client/src/client/sessionRoute.ts  1
 packages/app-client/src/client/useKimiWebClient.ts  3
 packages/app-client/src/client/useModelProviderState.ts  1
+# Persisting the pending side-chat closes is best effort when storage is unavailable.
+packages/app-client/src/client/useSideChat.ts  1
 packages/app-client/src/composables/useActivityRunFolding.ts  1
 packages/app-client/src/composables/useResizable.ts  3
 packages/app-client/src/composables/useSidebarLayout.ts  1

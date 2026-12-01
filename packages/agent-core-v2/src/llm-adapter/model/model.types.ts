@@ -8,12 +8,6 @@ export interface ModelOverrides {
   maxCompletionTokens?: number;
 }
 
-export interface CompletionBudgetParams {
-  readonly maxCompletionTokens: number;
-  readonly usedContextTokens?: number;
-  readonly maxContextTokens?: number;
-}
-
 export interface ResolvedModelAuthMaterial {
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;
