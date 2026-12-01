@@ -9,6 +9,10 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost } from '#/_base/di/test';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
 import {
   IBootstrapOptions,
@@ -443,7 +447,11 @@ describe('bootstrap() — core log seam', () => {
     }
   });
 
-  it('keeps core diagnostics working when the logger throws', () => {
+  it('reports a throwing logger through onUnexpectedError instead of swallowing it', () => {
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
     const throwing: ILogService = {
       _serviceBrand: undefined,
       level: 'debug',
@@ -475,6 +483,11 @@ describe('bootstrap() — core log seam', () => {
       }).not.toThrow();
     } finally {
       app.dispose();
+      resetUnexpectedErrorHandler();
     }
+
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toBeInstanceOf(Error);
+    expect((reported[0] as Error).message).toBe('logger unavailable');
   });
 });
