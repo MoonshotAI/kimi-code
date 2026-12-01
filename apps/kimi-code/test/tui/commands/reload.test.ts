@@ -273,13 +273,14 @@ auto_install = false
     );
   });
 
-  it('switches back to regular when tui_mode is removed from tui.toml while fullscreen is active', async () => {
+  it('switches to the default fullscreen mode when tui_mode is removed from tui.toml while regular is active', async () => {
     await writeTuiConfig('theme = "dark"\n');
-    const host = makeHost({ runningMode: 'fullscreen' });
+    const host = makeHost();
 
     await handleReloadTuiCommand(host);
 
-    expect(host.switchTuiMode).toHaveBeenCalledWith('regular');
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.state.ui.mode).toBe('fullscreen');
     expect(host.showNotice).not.toHaveBeenCalled();
   });
 

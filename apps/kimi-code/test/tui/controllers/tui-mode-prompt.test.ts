@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { parseTuiConfig, type TuiMode } from '#/tui/config';
 import { decideTuiModePrompt, TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
+import type { TuiModeSwitchResult } from '#/tui/tui-renderer';
 
 const NORMAL_TERMINAL: Readonly<Record<string, string>> = { TERM: 'xterm-256color' };
 const TMUX_SESSION = {
@@ -90,6 +91,15 @@ function makeHost(tuiMode: TuiMode | undefined, runningMode: TuiMode = 'regular'
       mounted = undefined;
       state.editorReplacementMounted = false;
       previous?.onDisplaced?.();
+    }),
+    switchTuiMode: vi.fn((mode: TuiMode): TuiModeSwitchResult => {
+      if (state.editorReplacementMounted || state.activeDialog !== null) {
+        return { status: 'blocked', reason: 'editor-replacement' };
+      }
+      if (mode === state.ui.mode) return { status: 'unchanged', mode };
+      const from = state.ui.mode;
+      state.ui.mode = mode;
+      return { status: 'switched', from, to: mode };
     }),
   };
   return {
@@ -260,17 +270,18 @@ describe('TuiModePromptController', () => {
     expect(fake.host.track.mock.calls).toEqual([['tui_mode_prompt_shown', {}]]);
   });
 
-  it('saves fullscreen to tui.toml when the user accepts with Enter', async () => {
+  it('switches to fullscreen right away and saves it to tui.toml when the user accepts with Enter', async () => {
     const fake = makeHost('regular');
     await launch(fake);
 
     shownPrompt(fake).handleInput('\r');
 
     await vi.waitFor(() => {
-      expect(fake.host.showNotice).toHaveBeenCalledWith(
-        'TUI mode takes effect after restarting Kimi Code.',
-      );
+      expect(fake.host.showStatus).toHaveBeenCalledWith('TUI mode set to fullscreen.', 'success');
     });
+    expect(fake.host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(fake.host.state.ui.mode).toBe('fullscreen');
+    expect(fake.host.showNotice).not.toHaveBeenCalled();
     expect(fake.mountedPanel()).toBeUndefined();
     expect(fake.host.state.appState.tuiMode).toBe('fullscreen');
     expect(parseTuiConfig(readFileSync(join(home, 'tui.toml'), 'utf-8')).tuiMode).toBe('fullscreen');
