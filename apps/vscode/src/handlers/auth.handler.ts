@@ -1,8 +1,8 @@
 import * as vscode from "vscode";
 
 import {
+  BusinessMembershipRevokedError,
   describeManagedOAuthFailure,
-  isBusinessMembershipRevokedCode,
   KIMI_CODE_OAUTH_KEY,
   KIMI_REGION_PROFILES,
   kimiRegionProfile,
@@ -15,7 +15,7 @@ import { resolveKimiHome } from "@moonshot-ai/kimi-code-sdk";
 import { track } from "@moonshot-ai/kimi-telemetry";
 
 import { Events, Methods } from "../../shared/bridge";
-import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from "../../shared/errors";
+import { isBusinessMembershipRevoked } from "../../shared/errors";
 import type { LoginResult } from "../../shared/legacy-sdk";
 import type {
   AccountProfileResponse,
@@ -110,7 +110,7 @@ async function toAccountProfileSnapshot(
 
 async function mapManagedAuthFailure(
   error: unknown,
-  onRevoked: () => Promise<boolean>,
+  onRevoked: () => Promise<string | undefined>,
 ): Promise<{
   readonly kind: "error";
   readonly message: string;
@@ -118,16 +118,13 @@ async function mapManagedAuthFailure(
   readonly revoked?: boolean;
 }> {
   const failure = describeManagedOAuthFailure(error);
-  if (
-    isBusinessMembershipRevokedCode(failure.errorCode) ||
-    failure.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-  ) {
-    const revoked = await onRevoked();
+  if (isBusinessMembershipRevoked(failure.errorCode, failure.message)) {
+    const revokedMessage = await onRevoked();
     return {
       kind: "error",
-      message: revoked ? BUSINESS_MEMBERSHIP_REVOKED_MESSAGE : failure.message,
+      message: revokedMessage ?? failure.message,
       ...(failure.errorCode !== undefined ? { errorCode: failure.errorCode } : {}),
-      ...(revoked ? { revoked: true } : {}),
+      ...(revokedMessage !== undefined ? { revoked: true } : {}),
     };
   }
   return {
@@ -156,8 +153,12 @@ function regionForLogin(): KimiRegion | undefined {
 export const authHandlers: Record<string, Handler<any, any>> = {
   [Methods.CheckLoginStatus]: async (_, ctx): Promise<LoginStatus> => {
     const region = regionForLogin() ?? "mainland-cn";
+    const loggedIn = await updateLoginContext(ctx.harness);
+    if (loggedIn) {
+      ctx.runtime.onExternalLoginObserved();
+    }
     return {
-      loggedIn: await updateLoginContext(ctx.harness),
+      loggedIn,
       siteBase: kimiRegionProfile(region).siteBase,
     };
   },
@@ -174,6 +175,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           },
         });
         ctx.runtime.bumpAuthGeneration();
+        ctx.runtime.clearKnownWorkspaces();
         await updateLoginContext(ctx.harness);
         try {
           resolveExtensionRegion({ homeDir: ctx.harness.homeDir ?? resolveKimiHome(), refresh: true });
@@ -201,6 +203,7 @@ export const authHandlers: Record<string, Handler<any, any>> = {
     return ctx.runtime.enqueueAuthMutation(async () => {
       try {
         ctx.runtime.bumpAuthGeneration();
+        ctx.runtime.clearKnownWorkspaces();
         avatarDataUriCache.clear();
         await ctx.harness.auth.logout();
         await updateLoginContext(ctx.harness);
@@ -230,19 +233,21 @@ export const authHandlers: Record<string, Handler<any, any>> = {
     try {
       const result = await ctx.harness.auth.getAccountProfile();
       if (result.kind === "error") {
-        if (isBusinessMembershipRevokedCode(result.errorCode)) {
-          if (generation !== ctx.runtime.authGeneration) {
+        if (isBusinessMembershipRevoked(result.errorCode, result.message)) {
+          const message = await ctx.runtime.handleBusinessMembershipRevoked({
+            expectedGeneration: generation,
+          });
+          if (message === undefined) {
             return {
               kind: "error",
               message: result.message,
-              errorCode: result.errorCode,
+              ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
             };
           }
-          await ctx.runtime.handleBusinessMembershipRevoked();
           return {
             kind: "error",
-            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
-            errorCode: result.errorCode,
+            message,
+            ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
             revoked: true,
           };
         }
@@ -252,17 +257,18 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
         };
       }
+      if (generation === ctx.runtime.authGeneration) {
+        ctx.runtime.recordAccountProfile(result.profile);
+      }
       return {
         kind: "ok",
         profile: await toAccountProfileSnapshot(result.profile),
       };
     } catch (error) {
       ctx.logError("Failed to fetch account profile", error);
-      return mapManagedAuthFailure(error, async () => {
-        if (generation !== ctx.runtime.authGeneration) return false;
-        await ctx.runtime.handleBusinessMembershipRevoked();
-        return true;
-      });
+      return mapManagedAuthFailure(error, () =>
+        ctx.runtime.handleBusinessMembershipRevoked({ expectedGeneration: generation }),
+      );
     }
   },
 
@@ -282,10 +288,16 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         ctx.runtime.bumpAuthGeneration();
         const loggedIn = await updateLoginContext(ctx.harness);
         if (!loggedIn) {
+          ctx.runtime.clearKnownWorkspaces();
           return {
             kind: "error",
             message: "Not logged in to Kimi Code.",
           };
+        }
+        if (switched.profile !== undefined) {
+          ctx.runtime.recordAccountProfile(switched.profile);
+        } else {
+          ctx.runtime.setActiveWorkspaceAfterSwitch(params.target);
         }
         track("identity_switch", {
           from_type: params.fromType ?? "personal",
@@ -312,9 +324,20 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           ctx.runtime.bumpAuthGeneration();
         }
         ctx.logError("Kimi workspace switch failed", error);
-        return mapManagedAuthFailure(error, async () => {
-          await ctx.runtime.performBusinessMembershipRevocation();
-          return true;
+        return mapManagedAuthFailure(error, () => {
+          const currentBusiness = ctx.runtime.getActiveBusinessWorkspaceName();
+          if (
+            params.target.kind === "personal" ||
+            (error instanceof BusinessMembershipRevokedError && currentBusiness !== undefined)
+          ) {
+            return ctx.runtime.performBusinessMembershipRevocation();
+          }
+          if (currentBusiness === undefined) {
+            return ctx.runtime.performBusinessMembershipRevocation({
+              workspaceNameHint: ctx.runtime.getKnownBusinessWorkspaceName(params.target.businessId),
+            });
+          }
+          return ctx.runtime.performBusinessMembershipRevocation({ useHintOnly: true });
         });
       }
     });

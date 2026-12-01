@@ -3,7 +3,10 @@ import { isKimiError } from "@moonshot-ai/kimi-code-sdk";
 
 import { Events, Methods } from "../../shared/bridge";
 import type { ApprovalResponse, ContentPart } from "../../shared/legacy-sdk";
-import { describeCaughtRuntimeError } from "../../shared/errors";
+import {
+  describeCaughtRuntimeError,
+  formatBusinessMembershipRevokedMessage,
+} from "../../shared/errors";
 import type { ErrorPhase } from "../../shared/types";
 import { VSCodeSettings } from "../config/vscode-settings";
 import { normalizeEffort } from "../runtime/kimi-runtime";
@@ -201,13 +204,16 @@ function emitCaughtError(
   const described = describeCaughtRuntimeError(error, (err) =>
     isKimiError(err) ? { code: err.code, details: err.details } : undefined,
   );
+  let message = described.message;
   if (described.membershipRevoked) {
+    const workspaceName = ctx.runtime?.getActiveBusinessWorkspaceName?.();
+    message = formatBusinessMembershipRevokedMessage(workspaceName);
     if (requestedModel !== undefined) {
-      void ctx.runtime.handleModelBusinessMembershipRevoked(requestedModel);
+      void ctx.runtime?.handleModelBusinessMembershipRevoked?.(requestedModel);
     } else {
       const runtime = ctx.getSession();
       if (runtime !== undefined) {
-        void ctx.runtime.handleSessionBusinessMembershipRevoked(runtime.session);
+        void ctx.runtime?.handleSessionBusinessMembershipRevoked?.(runtime.session);
       }
     }
   }
@@ -217,7 +223,7 @@ function emitCaughtError(
     {
       type: "error",
       code: described.code,
-      message: described.message,
+      message,
       detail: described.detail,
       ...(described.providerErrorCode === undefined
         ? {}

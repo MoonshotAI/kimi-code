@@ -88,10 +88,22 @@ export const ERROR_MESSAGES: Record<string, string> = {
 export const BUSINESS_MEMBERSHIP_REVOKED_MESSAGE =
   "You have been removed from Business Membership. Your access to the workspace will no longer be available. Please log in again. If you have any questions, please contact your business administrator.";
 
+export const FALLBACK_BUSINESS_WORKSPACE_NAME = "your business workspace";
+
+export function formatBusinessMembershipRevokedMessage(workspaceName?: string): string {
+  const trimmed = workspaceName?.trim();
+  const target = trimmed ? trimmed : FALLBACK_BUSINESS_WORKSPACE_NAME;
+  return `You have been removed from ${target}. Sign in to another workspace, or contact your workspace administrator.`;
+}
+
 export function isBusinessMembershipRevokedReason(code: unknown): boolean {
   return (
     code === "REASON_BUSINESS_MEMBER_REMOVED" || code === "REASON_BUSINESS_MEMBER_DISABLED"
   );
+}
+
+export function isBusinessMembershipRevoked(code: unknown, message?: string): boolean {
+  return isBusinessMembershipRevokedReason(code) || message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE;
 }
 
 export interface DescribedRuntimeError {
@@ -113,9 +125,7 @@ export function describeCaughtRuntimeError(
     typeof kimiErr?.details?.["providerErrorCode"] === "string"
       ? kimiErr.details["providerErrorCode"]
       : undefined;
-  const membershipRevoked =
-    detail === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE ||
-    isBusinessMembershipRevokedReason(providerErrorCode);
+  const membershipRevoked = isBusinessMembershipRevoked(providerErrorCode, detail);
   return {
     code,
     detail,
@@ -131,7 +141,7 @@ export function classifyError(code: string): ErrorPhase {
 
 export function getUserMessage(code: string, fallback?: string): string {
   if (fallback === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE) {
-    return BUSINESS_MEMBERSHIP_REVOKED_MESSAGE;
+    return formatBusinessMembershipRevokedMessage();
   }
   return ERROR_MESSAGES[code] || fallback || "An unknown error occurred.";
 }

@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from "shared/errors";
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  formatBusinessMembershipRevokedMessage,
+} from "shared/errors";
 import type { AccountProfileResponse, AccountProfileSnapshot, SwitchWorkspaceResponse } from "shared/types";
 
 const bridgeMock = vi.hoisted(() => ({
@@ -97,7 +100,7 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
       recentWorkspaceKeys: [],
       switchingWorkspaceKey: null,
       membershipRevokedOpen: false,
-      membershipRevokedMessage: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      membershipRevokedMessage: formatBusinessMembershipRevokedMessage(),
     });
   });
 
@@ -240,14 +243,18 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
     expect(await screen.findByText("View all workspaces")).toBeTruthy();
   });
 
-  it("blocks Escape dismissal on BusinessMembershipRevokedDialog and confirms relogin", async () => {
+  it("blocks Escape dismissal on BusinessMembershipRevokedDialog, renders fallback copy without a profile, and confirms relogin", async () => {
     const onConfirm = vi.fn();
     useSettingsStore.getState().triggerMembershipRevoked();
 
     render(<BusinessMembershipRevokedDialog onConfirm={onConfirm} />);
 
     expect(await screen.findByText("Removed from Business Workspace")).toBeTruthy();
-    expect(screen.getByText(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "You have been removed from your business workspace. Sign in to another workspace, or contact your workspace administrator.",
+      ),
+    ).toBeTruthy();
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useSettingsStore.getState().membershipRevokedOpen).toBe(true);
@@ -255,5 +262,58 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(useSettingsStore.getState().membershipRevokedOpen).toBe(false);
     expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("renders workspace-specific copy when triggered while active in a business workspace or with a host-formatted message", async () => {
+    const activeBusinessProfile: AccountProfileSnapshot = {
+      ...BUSINESS_PROFILE,
+      activeWorkspaceName: "Acme AI",
+      workspaces: BUSINESS_PROFILE.workspaces.map((ws) => ({
+        ...ws,
+        current: ws.key === "business:biz_acme",
+      })),
+    };
+    const expectedAcmeCopy =
+      "You have been removed from Acme AI. Sign in to another workspace, or contact your workspace administrator.";
+
+    useSettingsStore.setState({ accountProfile: activeBusinessProfile });
+    useSettingsStore.getState().triggerMembershipRevoked();
+
+    const { rerender } = render(<BusinessMembershipRevokedDialog onConfirm={vi.fn()} />);
+    expect(await screen.findByText(expectedAcmeCopy)).toBeTruthy();
+
+    act(() => {
+      useSettingsStore.setState({
+        accountProfile: activeBusinessProfile,
+        membershipRevokedOpen: false,
+      });
+      useSettingsStore.getState().triggerMembershipRevoked(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE);
+    });
+    rerender(<BusinessMembershipRevokedDialog onConfirm={vi.fn()} />);
+    expect(await screen.findByText(expectedAcmeCopy)).toBeTruthy();
+
+    const hostFormattedMessage =
+      "You have been removed from Beta Labs. Sign in to another workspace, or contact your workspace administrator.";
+    act(() => {
+      useSettingsStore.setState({
+        accountProfile: null,
+        membershipRevokedOpen: false,
+      });
+      useSettingsStore.getState().triggerMembershipRevoked(hostFormattedMessage);
+    });
+    rerender(<BusinessMembershipRevokedDialog onConfirm={vi.fn()} />);
+    expect(await screen.findByText(hostFormattedMessage)).toBeTruthy();
+  });
+
+  it("falls back to generic business wording when triggered while Personal workspace is active", async () => {
+    useSettingsStore.setState({ accountProfile: BUSINESS_PROFILE });
+    useSettingsStore.getState().triggerMembershipRevoked();
+
+    render(<BusinessMembershipRevokedDialog onConfirm={vi.fn()} />);
+
+    const expectedFallback =
+      "You have been removed from your business workspace. Sign in to another workspace, or contact your workspace administrator.";
+    expect(await screen.findByText(expectedFallback)).toBeTruthy();
+    expect(screen.queryByText(/Personal workspace/)).toBeNull();
   });
 });

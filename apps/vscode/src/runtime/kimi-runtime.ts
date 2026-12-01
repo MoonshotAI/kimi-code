@@ -1,4 +1,8 @@
 import {
+  activeBusinessWorkspaceName,
+  type ManagedAccountProfile,
+} from "@moonshot-ai/kimi-code-oauth";
+import {
   createKimiHarness,
   type KimiHarness,
   type Session,
@@ -8,7 +12,8 @@ import {
 import { setTelemetryContext, track, withTelemetryContext } from "@moonshot-ai/kimi-telemetry";
 
 import { Events } from "../../shared/bridge";
-import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from "../../shared/errors";
+import { formatBusinessMembershipRevokedMessage } from "../../shared/errors";
+import type { WorkspaceTarget } from "../../shared/types";
 import { startModelCatalogRefresh } from "./model-catalog-refresh";
 import type { RuntimeBroadcast } from "./session-runtime";
 import {
@@ -45,6 +50,12 @@ export interface OpenSessionOptions {
   readonly yoloMode: boolean;
 }
 
+export interface BusinessMembershipRevocationOptions {
+  readonly workspaceNameHint?: string;
+  readonly useHintOnly?: boolean;
+  readonly expectedGeneration?: number;
+}
+
 export class KimiRuntime {
   readonly harness: KimiHarness;
 
@@ -58,7 +69,12 @@ export class KimiRuntime {
   private readonly viewChains = new Map<string, Promise<void>>();
   private readonly deferredModelSyncSessions = new Set<string>();
   private authMutationChain: Promise<void> = Promise.resolve();
-  private revokingFlight: Promise<void> | undefined;
+  private revokingFlight:
+    | { readonly generation: number; readonly promise: Promise<string | undefined> }
+    | undefined;
+  private activeBusinessWorkspaceName: string | undefined;
+  private readonly knownBusinessWorkspaceNames = new Map<string, string>();
+  private lastRevokedWorkspaceName: string | undefined;
   private _authGeneration = 0;
   private closed = false;
 
@@ -373,7 +389,69 @@ export class KimiRuntime {
     }
   }
 
-  async performBusinessMembershipRevocation(): Promise<void> {
+  recordAccountProfile(profile: ManagedAccountProfile): void {
+    this.knownBusinessWorkspaceNames.clear();
+    for (const workspace of profile.workspaces) {
+      if (workspace.kind === "business") {
+        const name = firstNonEmpty(workspace.name);
+        if (name !== undefined) {
+          this.knownBusinessWorkspaceNames.set(workspace.businessId, name);
+        }
+      }
+    }
+    this.activeBusinessWorkspaceName = activeBusinessWorkspaceName(profile);
+    this.lastRevokedWorkspaceName = undefined;
+  }
+
+  setActiveWorkspaceAfterSwitch(target: WorkspaceTarget): void {
+    this.activeBusinessWorkspaceName =
+      target.kind === "personal"
+        ? undefined
+        : this.knownBusinessWorkspaceNames.get(target.businessId);
+    this.lastRevokedWorkspaceName = undefined;
+  }
+
+  clearKnownWorkspaces(): void {
+    this.activeBusinessWorkspaceName = undefined;
+    this.lastRevokedWorkspaceName = undefined;
+    this.knownBusinessWorkspaceNames.clear();
+  }
+
+  onExternalLoginObserved(): void {
+    if (this.activeBusinessWorkspaceName === undefined) {
+      this.lastRevokedWorkspaceName = undefined;
+    }
+  }
+
+  getActiveBusinessWorkspaceName(): string | undefined {
+    return this.activeBusinessWorkspaceName ?? this.lastRevokedWorkspaceName;
+  }
+
+  getKnownBusinessWorkspaceName(businessId: string): string | undefined {
+    return this.knownBusinessWorkspaceNames.get(businessId);
+  }
+
+  async performBusinessMembershipRevocation(
+    options?: BusinessMembershipRevocationOptions,
+  ): Promise<string | undefined> {
+    if (
+      options?.expectedGeneration !== undefined &&
+      options.expectedGeneration !== this._authGeneration
+    ) {
+      return undefined;
+    }
+    const workspaceName =
+      options?.useHintOnly === true
+        ? firstNonEmpty(options.workspaceNameHint)
+        : firstNonEmpty(
+            this.activeBusinessWorkspaceName,
+            this.lastRevokedWorkspaceName,
+            options?.workspaceNameHint,
+          );
+    if (options?.useHintOnly === true && workspaceName === undefined) {
+      this.lastRevokedWorkspaceName = undefined;
+    }
+    const message = formatBusinessMembershipRevokedMessage(workspaceName);
     let shouldRevoke = false;
     try {
       const [status, config] = await Promise.all([
@@ -387,9 +465,15 @@ export class KimiRuntime {
       const hasManagedProviderConfig = Boolean(config?.providers?.["managed:kimi-code"]);
       shouldRevoke = hasManagedToken || hasManagedProviderConfig;
       if (!shouldRevoke) {
-        return;
+        if (workspaceName !== undefined) {
+          this.lastRevokedWorkspaceName = workspaceName;
+        }
+        return message;
       }
       this._authGeneration += 1;
+      this.activeBusinessWorkspaceName = undefined;
+      this.knownBusinessWorkspaceNames.clear();
+      this.lastRevokedWorkspaceName = workspaceName;
       await this.harness.auth?.logout?.();
     } catch (error) {
       this.log("Failed to clear credentials after business membership revocation", error);
@@ -401,23 +485,40 @@ export class KimiRuntime {
     }
     await this.syncActiveSessionsModel();
     this.broadcast(Events.ModelCatalogChanged, {});
-    this.broadcast(Events.BusinessMembershipRevoked, {
-      message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    this.broadcast(Events.BusinessMembershipRevoked, { message });
+    return message;
+  }
+
+  handleBusinessMembershipRevoked(
+    options?: BusinessMembershipRevocationOptions,
+  ): Promise<string | undefined> {
+    if (
+      options?.expectedGeneration !== undefined &&
+      options.expectedGeneration !== this._authGeneration
+    ) {
+      return Promise.resolve(undefined);
+    }
+    if (
+      this.revokingFlight !== undefined &&
+      (options?.expectedGeneration === undefined ||
+        this.revokingFlight.generation === options.expectedGeneration)
+    ) {
+      return this.revokingFlight.promise;
+    }
+    const generation = options?.expectedGeneration ?? this._authGeneration;
+    const promise = this.enqueueAuthMutation(() =>
+      this.performBusinessMembershipRevocation(options),
+    ).finally(() => {
+      if (this.revokingFlight?.promise === promise) this.revokingFlight = undefined;
     });
+    this.revokingFlight = { generation, promise };
+    return promise;
   }
 
-  handleBusinessMembershipRevoked(): Promise<void> {
-    if (this.revokingFlight !== undefined) return this.revokingFlight;
-    const flight = this.enqueueAuthMutation(() => this.performBusinessMembershipRevocation()).finally(
-      () => {
-        if (this.revokingFlight === flight) this.revokingFlight = undefined;
-      },
-    );
-    this.revokingFlight = flight;
-    return flight;
-  }
-
-  async handleModelBusinessMembershipRevoked(modelId?: string): Promise<void> {
+  async handleModelBusinessMembershipRevoked(
+    modelId?: string,
+    expectedGeneration = this._authGeneration,
+  ): Promise<void> {
     try {
       const config = await this.harness.getConfig();
       const resolvedId = modelId || config.defaultModel;
@@ -429,13 +530,14 @@ export class KimiRuntime {
       this.log("Unable to inspect model provider during membership revocation check", error);
       return;
     }
-    await this.handleBusinessMembershipRevoked();
+    await this.handleBusinessMembershipRevoked({ expectedGeneration });
   }
 
   async handleSessionBusinessMembershipRevoked(session: Session): Promise<void> {
+    const expectedGeneration = this._authGeneration;
     try {
       const status = await session.getStatus();
-      await this.handleModelBusinessMembershipRevoked(status.model);
+      await this.handleModelBusinessMembershipRevoked(status.model, expectedGeneration);
     } catch (error) {
       this.log("Unable to inspect session model during membership revocation check", error);
     }
@@ -461,6 +563,7 @@ export class KimiRuntime {
       onBusinessMembershipRevoked: (targetSession) => {
         void this.handleSessionBusinessMembershipRevoked(targetSession);
       },
+      getBusinessWorkspaceName: () => this.getActiveBusinessWorkspaceName(),
     });
     this.sessions.set(session.id, runtime);
     return runtime;
@@ -501,6 +604,14 @@ export function normalizeEffort(effort: string): ThinkingEffort {
 
 function flagsDiffer(a: LegacyApprovalFlags, b: LegacyApprovalFlags): boolean {
   return a.yolo !== b.yolo || a.afk !== b.afk;
+}
+
+function firstNonEmpty(...values: readonly (string | undefined)[]): string | undefined {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
 }
 
 function assertSessionWorkDir(session: Pick<Session, "workDir">, expectedWorkDir: string): void {

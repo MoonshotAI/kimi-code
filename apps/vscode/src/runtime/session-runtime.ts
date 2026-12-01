@@ -10,9 +10,9 @@ import {
 import type { ContentPart as LegacyContentPart, ApprovalResponse } from "../../shared/legacy-sdk";
 import { Events } from "../../shared/bridge";
 import {
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   describeCaughtRuntimeError,
-  isBusinessMembershipRevokedReason,
+  formatBusinessMembershipRevokedMessage,
+  isBusinessMembershipRevoked,
 } from "../../shared/errors";
 import type { ErrorPhase, UIStreamEvent } from "../../shared/types";
 import {
@@ -42,6 +42,7 @@ export interface SessionRuntimeOptions {
   ) => void;
   readonly log: (message: string, error?: unknown) => void;
   readonly onBusinessMembershipRevoked?: (session: Session) => void;
+  readonly getBusinessWorkspaceName?: () => string | undefined;
 }
 
 interface ActivePrompt {
@@ -75,6 +76,7 @@ export class SessionRuntime {
   private readonly captureBaseline: SessionRuntimeOptions["captureBaseline"];
   private readonly log: SessionRuntimeOptions["log"];
   private readonly onBusinessMembershipRevoked: SessionRuntimeOptions["onBusinessMembershipRevoked"];
+  private readonly getBusinessWorkspaceName: SessionRuntimeOptions["getBusinessWorkspaceName"];
   private readonly webviewIds = new Set<string>();
   private readonly reverseRpc: ReverseRpcController;
   private readonly unsubscribe: () => void;
@@ -99,6 +101,7 @@ export class SessionRuntime {
     this.captureBaseline = options.captureBaseline;
     this.log = options.log;
     this.onBusinessMembershipRevoked = options.onBusinessMembershipRevoked;
+    this.getBusinessWorkspaceName = options.getBusinessWorkspaceName;
     this.legacyApproval = options.legacyApproval;
     this.reverseRpc = new ReverseRpcController((event) => this.emitStreamEvent(event));
 
@@ -444,13 +447,11 @@ export class SessionRuntime {
       );
     }
 
+    let revokedMessage: string | undefined;
     if (event.type === "error") {
       const providerCode = event.details?.["providerErrorCode"];
-      if (
-        isBusinessMembershipRevokedReason(providerCode) ||
-        event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-      ) {
-        this.onBusinessMembershipRevoked?.(this.session);
+      if (isBusinessMembershipRevoked(providerCode, event.message)) {
+        revokedMessage = this.notifyBusinessMembershipRevoked();
       }
       if (this.consumeSuppressedError(event.code, event.message)) {
         return;
@@ -470,12 +471,16 @@ export class SessionRuntime {
     }
 
     if (adapted.event !== undefined) {
-      const wireEvent =
-        adapted.event.type === "error" && this.activePrompt?.started === true
-          ? { ...adapted.event, terminal: false as const }
+      const adaptedEvent =
+        adapted.event.type === "error" && revokedMessage !== undefined
+          ? { ...adapted.event, message: revokedMessage }
           : adapted.event;
+      const wireEvent =
+        adaptedEvent.type === "error" && this.activePrompt?.started === true
+          ? { ...adaptedEvent, terminal: false as const }
+          : adaptedEvent;
       this.emitStreamEvent(wireEvent);
-      if (adapted.event.type === "error" && this.activePrompt !== undefined && !this.activePrompt.started) {
+      if (adaptedEvent.type === "error" && this.activePrompt !== undefined && !this.activePrompt.started) {
         this.settlePrompt({ status: "failed" });
       }
     }
@@ -512,11 +517,13 @@ export class SessionRuntime {
     }
 
     this.reverseRpc.cancelAll("Turn ended");
-    if (outcome.detail === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE) {
-      this.onBusinessMembershipRevoked?.(this.session);
+    const terminalProviderCode = terminal.error?.details?.["providerErrorCode"];
+    let emittedOutcome = outcome;
+    if (isBusinessMembershipRevoked(terminalProviderCode, outcome.detail)) {
+      emittedOutcome = { ...outcome, message: this.notifyBusinessMembershipRevoked() };
     }
     this.log("Session turn failed", new Error(`${outcome.code}: ${outcome.detail}`));
-    this.emitStreamEvent(outcome);
+    this.emitStreamEvent(emittedOutcome);
     if (terminal.error !== undefined) {
       this.suppressedError = { code: terminal.error.code, message: terminal.error.message };
     }
@@ -530,18 +537,25 @@ export class SessionRuntime {
     return suppressed.code === code && suppressed.message === message;
   }
 
+  private notifyBusinessMembershipRevoked(): string {
+    const message = formatBusinessMembershipRevokedMessage(this.getBusinessWorkspaceName?.());
+    this.onBusinessMembershipRevoked?.(this.session);
+    return message;
+  }
+
   private emitError(error: unknown, phase: ErrorPhase, options?: { readonly terminal?: boolean }): void {
     const described = describeCaughtRuntimeError(error, (err) =>
       isKimiError(err) ? { code: err.code, details: err.details } : undefined,
     );
+    let message = described.message;
     if (described.membershipRevoked) {
-      this.onBusinessMembershipRevoked?.(this.session);
+      message = this.notifyBusinessMembershipRevoked();
     }
     this.log(`Session ${phase} error`, error);
     this.emitStreamEvent({
       type: "error",
       code: described.code,
-      message: described.message,
+      message,
       detail: described.detail,
       ...(described.providerErrorCode === undefined
         ? {}

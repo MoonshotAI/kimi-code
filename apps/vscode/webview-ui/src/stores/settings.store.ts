@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import { bridge } from "@/services";
 import { toast } from "@/components/ui/sonner";
-import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from "shared/errors";
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  formatBusinessMembershipRevokedMessage,
+} from "shared/errors";
 import type {
   AccountProfileSnapshot,
   ExtensionConfig,
@@ -241,7 +244,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   recentWorkspaceKeys: [],
   switchingWorkspaceKey: null,
   membershipRevokedOpen: false,
-  membershipRevokedMessage: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  membershipRevokedMessage: formatBusinessMembershipRevokedMessage(),
 
   setCurrentModel: (currentModel) => set({ currentModel }),
 
@@ -569,6 +572,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   triggerMembershipRevoked: (message) => {
+    const activeBusiness = get().accountProfile?.workspaces.find(
+      (item) => item.current && item.kind === "business",
+    );
+    const resolvedMessage =
+      message !== undefined &&
+      message.trim().length > 0 &&
+      message !== BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+        ? message
+        : formatBusinessMembershipRevokedMessage(activeBusiness?.name);
     authSessionEpoch += 1;
     accountProfileRevision += 1;
     switchWorkspaceFlight = null;
@@ -580,7 +592,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       recentWorkspaceKeys: [],
       switchingWorkspaceKey: null,
       membershipRevokedOpen: true,
-      membershipRevokedMessage: message ?? BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      membershipRevokedMessage: resolvedMessage,
     });
   },
 
