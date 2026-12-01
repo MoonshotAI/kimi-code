@@ -229,19 +229,22 @@ export class DaemonEventSocket {
     agentId: string,
     taskId: string,
   ): Promise<TaskCommandResult> {
-    if (!this.connected || !this.ws) {
+    if (!this.connected || this.ws?.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error('WebSocket is not connected'));
     }
     const requestId = this.nextId();
     return new Promise((resolve, reject) => {
       this.pendingTaskCommands.set(requestId, { sessionId, agentId, resolve, reject });
-      this.send({
+      const delivered = this.send({
         type,
         request_id: requestId,
         session_id: sessionId,
         agent_id: agentId,
         task_id: taskId,
       });
+      if (delivered) return;
+      this.pendingTaskCommands.delete(requestId);
+      reject(new Error('WebSocket is not connected'));
     });
   }
 
@@ -554,12 +557,15 @@ export class DaemonEventSocket {
     });
   }
 
-  private send(msg: unknown): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+  private send(msg: unknown): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     try {
       this.ws.send(JSON.stringify(msg));
       this.tracer.wsEvent?.({ kind: 'out', frame: msg });
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private nextId(): string {

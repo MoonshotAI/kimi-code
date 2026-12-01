@@ -153,6 +153,7 @@ async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Pro
     activeFlows.delete(flow.flowId);
     for (const [runtimeName, target] of flow.targets) {
       controllers.delete(runtimeName);
+      clearOpenedFlow(runtimeName, flow.flowId);
       states[runtimeName] = {
         ...states[runtimeName],
         status: 'oauth-authorized',

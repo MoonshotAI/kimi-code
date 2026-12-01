@@ -234,7 +234,7 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
       failStart(error instanceof Error ? error.message : String(error));
       return;
     }
-    if (disposed) {
+    if (disposed || flowCancelled) {
       if (result !== null && !('error' in result) && result.status !== 'authenticated') {
         cancelOnDaemon();
       }
@@ -289,17 +289,17 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
     stopTimers();
     dropAuthWake();
     options.autoOpen?.settle(false);
-    if (step.value === 'device-code' && !flowCancelled) {
-      flowCancelled = true;
-      track('oauth_login_step', {
-        stage: 'expired',
-        ok: false,
-        method: 'oauth',
-        duration_ms: Date.now() - flowStartedAt,
-        error_class: 'cancelled',
-      });
-      cancelOnDaemon();
-    }
+    if (flowCancelled) return;
+    flowCancelled = true;
+    if (step.value !== 'device-code') return;
+    track('oauth_login_step', {
+      stage: 'expired',
+      ok: false,
+      method: 'oauth',
+      duration_ms: Date.now() - flowStartedAt,
+      error_class: 'cancelled',
+    });
+    cancelOnDaemon();
   }
 
   if (getCurrentScope()) {
