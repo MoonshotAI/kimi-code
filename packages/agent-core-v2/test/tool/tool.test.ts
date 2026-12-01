@@ -1564,6 +1564,37 @@ describe('subagent models reminder', () => {
       ].join('\n'),
     );
   });
+
+  it('announces the caller model as available and default when a pool omits default_model', async () => {
+    ctx = createTestAgent(
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            rule: 'Use fast for simple edits and your current model for complex reasoning.',
+            models: { 'provider/fast': 'fast and cheap' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass via model):',
+        '- provider/fast: fast and cheap',
+        '',
+        'Your current model is also available and is the default: omit model (or pass your current model alias) to inherit your model and thinking effort.',
+        '',
+        'Selection rule:',
+        'Use fast for simple edits and your current model for complex reasoning.',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+  });
 });
 
 describe('tool parameter schemas', () => {

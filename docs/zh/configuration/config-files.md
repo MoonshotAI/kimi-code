@@ -227,7 +227,9 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 池别名引用的是 `[models]` 表的当前内容：如果之后删除供应商、登出账号，或其刷新后的模型列表不再包含某个别名，会话启动时会报出指明失效别名的配置错误，修正或移除对应条目即可恢复。系统不会自动改写 `[secondary_model]` 节。
 
-在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）管理这一节：不带参数或传入模型别名时打开模型选择器，选择后写入 `default_model`（已有 `models` 表而所选别名不在其中时，会补一条空描述条目）；`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型；`/secondary-model all` 开启 `all_models = true`（同时移除 `default_effort` 并给出提示）。切换默认模型时会保留已有的 `rule` 和兼容的 `default_effort`；如果新模型不支持原有的 `default_effort`，会自动清除该档位。在桌面端或 Web 设置页的「子智能体」下，也可以直接切换「跟随主模型 / 固定模型 / 自动选择」，编辑选择规则、候选范围、全部模型下的兜底模型，以及单模型的提示与 Thinking 档位。修改立即生效，无需重启会话。
+在交互式 TUI 中，可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）设置单个子智能体默认模型：不带参数或传入模型别名时打开模型选择器，选择后写入 `default_model`（已有 `models` 表而所选别名不在其中时，会补一条空描述条目；若之前开启了 `all_models`，会一并退出该模式）；`/secondary-model follow`（同义词 `reset`、`clear`、`off`）清空本节并恢复跟随主模型。切换默认模型时会保留已有的 `rule` 和兼容的 `default_effort`；如果新模型不支持原有的 `default_effort`，会自动清除该档位。
+
+在桌面端或 Web 设置页的「智能体与会话 → 子智能体」下，「可选模型」多选框支持同时勾选「跟随主模型」和多个具体模型，已选模型按勾选顺序逐行展示，可为每个具体模型编辑描述并选择实际生效的 Thinking 档位（不支持 Thinking 的模型会标注「不支持思考」）。移除最后一个具体模型时若已有描述或规则，会先弹出「切回仅跟随主模型？」确认框。当实际候选模型不少于 2 个（含「跟随主模型 + 1 个具体模型」）时，可在平级的「模型选择规则」卡片中添加、编辑或清空规则；只有 1 个候选时已有规则会保留但不可编辑。所有修改实时生效，当前会话下一次派生即按新配置执行，无需重启会话。
 
 配置 `default_model` 或 `models` 后，subagent 只会运行在候选模型上，即 `models` 的 key 加上 `default_model`；设置 `all_models = true` 时则可从全部已配置模型中挑选。单独一行 `default_model` 会把所有 subagent 固定到该模型。Tower 的 reviewer 默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。候选有两个及以上或开启 `all_models` 时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型。可选模型列表通过系统提醒注入上下文，默认模型标注 `[default]`，条目档位标注 `[effort: ...]`，`rule` 附在 `Selection rule:` 之后，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
@@ -258,7 +260,7 @@ rule = "简单任务优先使用高速模型，复杂修改与关键决策使用
 
 `model` 参数的取值规则：
 
-- 配置 `default_model` 或 `models` 时只接受候选模型（`models` 的 key 与 `default_model`）；设置 `all_models = true` 时接受所有已配置的 [`[models]`](#models) 别名。非 `all_models` 模式下，main agent 自己的模型不是隐含选项：如果希望难的子任务能用主模型，需要把主模型的别名显式写进模型池。
+- 配置 `default_model` 或 `models` 时只接受候选模型（`models` 的 key 与 `default_model`）；设置 `all_models = true` 时接受所有已配置的 [`[models]`](#models) 别名。未设置 `default_model` 时（对应设置页勾选「跟随主模型」），调用方当前模型也是候选且为默认：省略 `model` 或直接传入当前主模型别名都会继承主会话的模型与 Thinking 档位。设置了 `default_model` 且未开启 `all_models` 时，main agent 自己的模型不是隐含选项：如果希望难的子任务能用主模型，需要把主模型的别名显式写进模型池。
 - `default_model`、`models` 与 `all_models` 都未配置时，subagent 继承调用方的模型与 Thinking 设置，不注入可选模型列表，传入任何 `model` 都会被拒绝。
 - 绑定池中别名时不继承调用方的 Thinking 档位，即使该别名就是调用方自己的模型。档位按以下顺序解析：条目 `effort`、本节 `default_effort`；两者都未设置时，`[thinking].enabled = false` 会保持关闭 Thinking；开启 Thinking 时，再依次使用所绑定模型条目的 `default_effort`、全局 `[thinking].effort`、所绑定模型 `support_efforts` 的中间项。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
