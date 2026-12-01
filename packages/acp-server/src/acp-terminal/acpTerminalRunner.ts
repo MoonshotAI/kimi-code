@@ -106,6 +106,7 @@ class AcpTerminalProcess implements IHostProcess {
   private _exitCode: number | null = null;
   private emitted = 0;
   private windowTail = '';
+  private lastWindow: string | undefined;
   private truncatedNotified = false;
   private lastPumpError: unknown;
   private pumpChain: Promise<void> = Promise.resolve();
@@ -193,21 +194,21 @@ class AcpTerminalProcess implements IHostProcess {
   private async pumpOnce(): Promise<boolean> {
     try {
       const { output, truncated } = await this.handle.currentOutput();
+      const previous = this.lastWindow;
       if (truncated === true || output.length < this.emitted) {
         // The client dropped earlier bytes to stay inside `outputByteLimit`, so
-        // `output` is now a sliding window: its length stops growing and a
-        // plain `emitted` offset would compare equal forever and silently drop
-        // every later byte. Re-find the seam through the tail that was already
-        // forwarded and emit only what follows it. A seam that is gone from the
-        // window means nothing of what was forwarded survives, so the whole
-        // window is new. The first occurrence wins, so an ambiguous seam can
-        // repeat bytes but never skip unseen ones.
+        // `output` is now a sliding window whose length stops growing. A window
+        // that is byte-identical to the previous one is the idle case: nothing
+        // is new, and searching for a seam would only re-forward what was
+        // already sent.
+        if (output === previous) return true;
+        this.lastWindow = output;
         this.notifyTruncated();
-        const seam = this.windowTail.length === 0 ? -1 : output.indexOf(this.windowTail);
-        this.forward(seam < 0 ? output : output.slice(seam + this.windowTail.length));
+        this.forward(output.slice(this.resumeOffset(output, previous)));
         this.emitted = output.length;
         return true;
       }
+      this.lastWindow = output;
       if (output.length > this.emitted) {
         this.forward(output.slice(this.emitted));
         this.emitted = output.length;
@@ -217,6 +218,30 @@ class AcpTerminalProcess implements IHostProcess {
       this.lastPumpError = error;
       return false;
     }
+  }
+
+  /**
+   * Where a slid window starts being new. The forwarded bytes end with
+   * `windowTail`, and in the previous window that tail sat at
+   * `previous.length - tail.length`, so the seam cannot start later than that
+   * offset in the new window. A candidate is only trusted when the bytes in
+   * front of it are the very bytes that stood in front of the tail in the
+   * previous window: anything else is a coincidental repeat of the tail, and
+   * anchoring there would drop output that was never forwarded. When the
+   * candidate cannot be proven the whole window is forwarded instead —
+   * duplicated bytes are recoverable, dropped bytes are not. Content alone can
+   * never prove the seam (a repeating stream repeats its own tail), so this
+   * keeps the worst case at "some bytes are forwarded twice".
+   */
+  private resumeOffset(output: string, previous: string | undefined): number {
+    const tail = this.windowTail;
+    if (previous === undefined || tail.length === 0) return 0;
+    const maxStart = previous.length - tail.length;
+    if (maxStart < 0) return 0;
+    const at = output.lastIndexOf(tail, maxStart);
+    if (at < 0) return 0;
+    const context = previous.slice(maxStart - at, maxStart);
+    return output.startsWith(context) ? at + tail.length : 0;
   }
 
   private forward(chunk: string): void {

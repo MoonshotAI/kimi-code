@@ -207,9 +207,10 @@ describe('AcpTerminalProcess truncated output', () => {
     const tail = 'TAIL-after-truncation-31-bytes!';
     const handle = makeSequenceHandle([
       { output: head, truncated: false },
+      // Both later frames slid past everything forwarded so far, so every byte
+      // of both windows is unseen and none of them may be dropped.
       { output: 'a'.repeat(FOUR_MIB), truncated: true },
-      { output: 'b'.repeat(FOUR_MIB), truncated: false },
-      { output: `${'b'.repeat(FOUR_MIB)}${tail}`, truncated: false },
+      { output: `${'b'.repeat(FOUR_MIB)}${tail}`, truncated: true },
     ]);
     const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
     const local = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
@@ -226,7 +227,69 @@ describe('AcpTerminalProcess truncated output', () => {
 
     const stdout = Buffer.concat(chunks).toString('utf8');
     expect(stdout.split(NOTICE)).toHaveLength(2);
-    expect(stdout).toBe(`${head}${NOTICE}${'a'.repeat(FOUR_MIB)}${tail}`);
+    expect(stdout).toBe(`${head}${NOTICE}${'a'.repeat(FOUR_MIB)}${'b'.repeat(FOUR_MIB)}${tail}`);
+  });
+
+  it('forwards nothing more while a truncated window is unchanged', async () => {
+    const limit = 4096;
+    const { timers, advance } = createFakeTimers();
+    const line = 'progress 12%'.padEnd(35, '.');
+    const full = line.repeat(Math.ceil((limit + 500) / line.length));
+    const window = full.slice(full.length - limit);
+    const handle: IAcpTerminalHandle = {
+      id: 'term-idle',
+      // An idle terminal whose output repeats: every poll reports the same
+      // window, so nothing may be forwarded again.
+      currentOutput: () => Promise.resolve({ output: window, truncated: true }),
+      waitForExit: () => new Promise<never>(() => {}),
+      kill: () => Promise.resolve({}),
+      release: () => Promise.resolve({}),
+    };
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: () => Promise.resolve({} as IHostProcess) };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    for (let tick = 0; tick < 6; tick += 1) await advance(250);
+
+    const stdout = Buffer.concat(chunks).toString('utf8');
+    expect(stdout).toBe(`${NOTICE}${window}`);
+  });
+
+  it('never skips output that was not forwarded when the tail repeats later', async () => {
+    const limit = 4096;
+    const { timers, advance } = createFakeTimers();
+    const line = 'x'.repeat(63) + '\n';
+    const tail = `TAIL-${'z'.repeat(1019)}`;
+    const unique = `UNIQUE-${'q'.repeat(2993)}`;
+    const base = line.repeat(70) + tail;
+    const handle = makeSequenceHandle([
+      retained(base, limit),
+      retained(`${base}${unique}${tail}`, limit),
+    ]);
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: () => Promise.resolve({} as IHostProcess) };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    for (let tick = 0; tick < 4; tick += 1) await advance(250);
+
+    // The second window slid past the forwarded tail and meets the same tail
+    // again at its end; anchoring on that repeat would drop the unique block in
+    // between, which was never forwarded.
+    expect(Buffer.concat(chunks).toString('utf8')).toContain(unique);
   });
 
   it('keeps forwarding output while the client window stays pinned at the byte limit', async () => {
