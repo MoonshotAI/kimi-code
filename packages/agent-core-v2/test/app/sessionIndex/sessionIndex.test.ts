@@ -1073,6 +1073,62 @@ describe('FileSessionIndex (read model)', () => {
     expect(warnings.some((message) => message.includes('prepare deadline expired'))).toBe(true);
   }, 20_000);
 
+  it('bounds a caller deadline that joins an in-flight prepare', async () => {
+    await seedSession('a', { createdAt: 1, updatedAt: 2 });
+    const warnings: string[] = [];
+    const log = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let gated = false;
+    class GatedQueryStore extends MiniDbQueryStore {
+      override async batch(ops: readonly WriteOp[]): Promise<void> {
+        if (gated) await gate;
+        return super.batch(ops);
+      }
+    }
+    overrideScopedService(
+      LifecycleScope.App,
+      IQueryStore,
+      GatedQueryStore,
+      ScopeActivation.OnDemand,
+      'storage',
+    );
+    const fileStorage = new FileStorageService(homeDir);
+    const host = createScopedTestHost([
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, log),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, noopTelemetryService),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    gated = true;
+    const first = store.prepare();
+    const joined = await Promise.race([
+      store.prepare({ deadlineMs: 50 }),
+      Bun.sleep(3_000).then(() => 'still-blocked' as const),
+    ]);
+    gated = false;
+    release();
+
+    expect(joined).not.toBe('still-blocked');
+    expect((joined as { state: string }).state).toBe('preparing');
+    expect(warnings.some((message) => message.includes('prepare deadline expired'))).toBe(true);
+    expect((await first).state).toBe('ready');
+  }, 20_000);
+
   it('count folds the mirror queue in before the flush lands', async () => {
     await seedSession('a', { createdAt: 1, updatedAt: 2 });
     await seedSession('b', { createdAt: 2, updatedAt: 3 });

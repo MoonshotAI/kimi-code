@@ -150,10 +150,17 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
     if (!this.readModelEnabled()) return this.status();
-    this.prepareFlight ??= this.doPrepare(options?.deadlineMs).finally(() => {
+    const deadlineMs = options?.deadlineMs;
+    const inflight = this.prepareFlight;
+    if (inflight !== undefined) {
+      await this.withPrepareDeadline(inflight, deadlineMs);
+      return this.status();
+    }
+    const flight = this.doPrepare(deadlineMs).finally(() => {
       this.prepareFlight = undefined;
     });
-    return this.prepareFlight;
+    this.prepareFlight = flight;
+    return flight;
   }
 
   status(): SessionIndexStatus {
