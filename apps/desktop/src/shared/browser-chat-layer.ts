@@ -42,7 +42,7 @@ const Frame = Type.Object(
 
 const ViewModel = Type.Object(
   {
-    mode: Type.Enum(['card', 'button']),
+    mode: Type.Enum(['card', 'minimizing', 'button']),
     state: State,
     title: Title,
     sessionId: Type.String({ maxLength: 256 }),

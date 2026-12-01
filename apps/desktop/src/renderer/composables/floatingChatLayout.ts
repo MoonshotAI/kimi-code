@@ -32,6 +32,8 @@ export interface FloatingChatLayout {
 }
 
 export const FLOATING_CHAT_MARGIN = 16;
+export const FLOATING_CHAT_MINIMIZE_MS = 180;
+export const FLOATING_CHAT_MINIMIZED_SCALE = 0.6;
 export const FLOATING_CHAT_MIN: FloatingChatSize = { width: 320, height: 280 };
 export const FLOATING_CHAT_DEFAULT: FloatingChatLayout = {
   state: 'open',
@@ -165,4 +167,9 @@ export function parseFloatingChatLayout(raw: unknown): FloatingChatLayout {
       height: finitePositive(size.height) ?? FLOATING_CHAT_DEFAULT.size.height,
     },
   };
+}
+
+export function floatingChatRectOrigin(rect: FloatingChatRect, areaHeight: number, horizontal: FloatingChatHorizontal): string {
+  const vertical: FloatingChatVertical = rect.top + rect.height / 2 > areaHeight / 2 ? 'bottom' : 'top';
+  return `${vertical} ${horizontal}`;
 }

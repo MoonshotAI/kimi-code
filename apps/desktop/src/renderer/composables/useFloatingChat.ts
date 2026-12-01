@@ -1,6 +1,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties, type Ref } from 'vue';
 import {
   FLOATING_CHAT_MARGIN,
+  FLOATING_CHAT_MINIMIZE_MS,
+  FLOATING_CHAT_MINIMIZED_SCALE,
   clampFloatingChatRect,
   floatingChatAnchorLeft,
   floatingChatAnchorRect,
@@ -22,7 +24,6 @@ export const FLOATING_CHAT_BUTTON_SIZE = 40;
 const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 const SNAP_MS = 260;
 const RESIZE_MS = 220;
-const MINIMIZE_MS = 180;
 
 function readStoredLayout(): FloatingChatLayout {
   try {
@@ -230,8 +231,8 @@ export function useFloatingChat(
       ? null
       : play(
           el,
-          [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.6)' }],
-          MINIMIZE_MS,
+          [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `scale(${FLOATING_CHAT_MINIMIZED_SCALE})` }],
+          FLOATING_CHAT_MINIMIZE_MS,
           anchorOrigin(layout.value.anchor),
           'forwards',
         );
@@ -251,8 +252,8 @@ export function useFloatingChat(
     if (el === null) return;
     play(
       el,
-      [{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'none' }],
-      MINIMIZE_MS,
+      [{ opacity: 0, transform: `scale(${FLOATING_CHAT_MINIMIZED_SCALE})` }, { opacity: 1, transform: 'none' }],
+      FLOATING_CHAT_MINIMIZE_MS,
       anchorOrigin(layout.value.anchor),
     );
   }

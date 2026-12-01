@@ -17,6 +17,7 @@ import {
   floatingChatResizeHandles,
   resizeFloatingChat,
   FLOATING_CHAT_MARGIN,
+  FLOATING_CHAT_MINIMIZE_MS,
   type FloatingChatAnchor,
   type FloatingChatLayout,
   type FloatingChatRect,
@@ -182,7 +183,8 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
   const collapsedHeight = ref(COLLAPSED_FALLBACK_HEIGHT);
   const dragRect = ref<FloatingChatRect | null>(null);
   const animated = ref<FloatingChatRect | null>(null);
-  const holdCard = ref(false);
+  const minimizing = ref(false);
+  let minimizeTimer: ReturnType<typeof setTimeout> | undefined;
   const holdOpen = ref(false);
   let drag: DragSession | null = null;
   let resize: ResizeSession | null = null;
@@ -239,7 +241,14 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
 
   const displayed = computed(() => dragRect.value ?? animated.value ?? target.value);
 
+  function endMinimizing(): void {
+    clearTimeout(minimizeTimer);
+    minimizeTimer = undefined;
+    minimizing.value = false;
+  }
+
   function cancelAnimation(): void {
+    endMinimizing();
     if (animation !== null) {
       cancelAnimationFrame(animation.frame);
       if (animation.hold) animation.hold.value = false;
@@ -387,7 +396,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
       area: area.value,
       layoutWidth: layoutWidth.value,
       view: {
-        mode: layout.value.minimized && !holdCard.value ? 'button' : 'card',
+        mode: !layout.value.minimized ? 'card' : minimizing.value ? 'minimizing' : 'button',
         state: holdOpen.value ? 'open' : layout.value.state,
         title: title.value.slice(0, 512),
         sessionId: sessionId.value.slice(0, 256),
@@ -440,11 +449,21 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
 
   function minimize(): void {
     if (layout.value.minimized) return;
-    mutateAnimated({ minimized: true }, holdCard);
+    const from = displayed.value;
+    cancelAnimation();
+    layout.value = { ...layout.value, minimized: true };
+    if (from === null || prefersReducedMotion()) return;
+    animated.value = from;
+    minimizing.value = true;
+    minimizeTimer = setTimeout(() => {
+      endMinimizing();
+      animated.value = null;
+    }, FLOATING_CHAT_MINIMIZE_MS);
   }
 
   function restore(): void {
-    mutateAnimated({ minimized: false });
+    cancelAnimation();
+    layout.value = { ...layout.value, minimized: false };
   }
 
   function setState(state: FloatingChatState): void {

@@ -163,6 +163,53 @@ describe('browser chat layer events', () => {
     expect(sent.filter((item) => item.type === 'presented')).toHaveLength(1);
   });
 
+  it('sends its collapsed height again when the host shows a frame of another height', async () => {
+    const sent = await mountLayer();
+    const heights = () => sent.filter((item) => item.type === 'content-height');
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('bcl-card') ? 150 : 0;
+    });
+    const collapsed = (height: number) => ({ ...structuredClone(VIEW), state: 'collapsed' as const, frame: { ...VIEW.frame, height } });
+    bridge.pushView(collapsed(38));
+    await nextTick();
+    await nextTick();
+    expect(heights()).toEqual([{ type: 'content-height', height: 150 }]);
+    bridge.pushView(collapsed(150));
+    await nextTick();
+    await nextTick();
+    expect(heights()).toHaveLength(1);
+    bridge.pushView(collapsed(38));
+    await nextTick();
+    await nextTick();
+    expect(heights()).toHaveLength(2);
+    vi.restoreAllMocks();
+  });
+
+  it('shrinks the card toward its dock corner while minimizing and grows it back on restore', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const animate = vi.fn((_keyframes: Keyframe[], _options: KeyframeAnimationOptions) => ({ cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    await mountLayer();
+    const card = document.querySelector<HTMLElement>('.bcl-card')!;
+    bridge.pushView({ ...structuredClone(VIEW), mode: 'minimizing' });
+    await nextTick();
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate.mock.calls[0]).toEqual([
+      [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.6)' }],
+      expect.objectContaining({ fill: 'forwards' }),
+    ]);
+    expect(card.style.transformOrigin).toBe('top center');
+    bridge.pushView({ ...structuredClone(VIEW), mode: 'button', frame: { left: 0, top: 0, width: 40, height: 40 } });
+    await nextTick();
+    expect(document.querySelector('.bcl-card')).toBeNull();
+    bridge.pushView(structuredClone(VIEW));
+    await nextTick();
+    await nextTick();
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(animate.mock.calls[1]![0]).toEqual([{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'none' }]);
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+  });
+
   it('reports the transcript position for its session after a scroll, but not while parked', async () => {
     const sent = await mountLayer();
     const frames: FrameRequestCallback[] = [];

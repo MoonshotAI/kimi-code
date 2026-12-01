@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot } from '@moonshot-ai/app-ui';
 import { initServerAuth } from '@moonshot-ai/app-core/lib';
@@ -15,7 +15,12 @@ import type {
   BrowserChatLayerSessionAction,
   BrowserChatLayerViewModel,
 } from '../../../shared/browser-chat-layer';
-import type { FloatingChatResizeHandle } from '../../composables/floatingChatLayout';
+import {
+  floatingChatRectOrigin,
+  FLOATING_CHAT_MINIMIZE_MS,
+  FLOATING_CHAT_MINIMIZED_SCALE,
+  type FloatingChatResizeHandle,
+} from '../../composables/floatingChatLayout';
 import { createOrderedArgSender, decodeBrowserChatLayerArgs } from '../../composables/browserChatLayerPane';
 import { useBrowserChatLayerPlacement } from '../../composables/browserChatLayerPlacement';
 import { provideTranscriptServices } from '../../composables/provideTranscriptServices';
@@ -91,6 +96,36 @@ if (loadFavicons !== undefined) provide(BrowserFaviconSourceKey, createBrowserFa
 provide(ComposerMenusFollowViewportKey, true);
 provideTranscriptServices(client, (path, kind) => {
   paneRef.value?.insertComposerPathMention(path, kind);
+});
+
+let cardAnimation: Animation | null = null;
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function playCard(keyframes: Keyframe[], fill: FillMode): void {
+  cardAnimation?.cancel();
+  cardAnimation = null;
+  const el = cardEl.value;
+  const current = placement.value;
+  if (el === null || current === null || view.value === null || prefersReducedMotion() || typeof el.animate !== 'function') return;
+  el.style.transformOrigin = floatingChatRectOrigin(current.frame, current.size.height, view.value.content.align);
+  cardAnimation = el.animate(keyframes, { duration: FLOATING_CHAT_MINIMIZE_MS, easing: 'ease-out', fill });
+}
+
+const hiddenCard: Keyframe = { opacity: 0, transform: `scale(${FLOATING_CHAT_MINIMIZED_SCALE})` };
+const shownCard: Keyframe = { opacity: 1, transform: 'none' };
+
+watch(() => view.value?.mode, async (mode, previous) => {
+  if (mode === 'minimizing' && previous === 'card') {
+    playCard([shownCard, hiddenCard], 'forwards');
+    return;
+  }
+  if (mode === 'card' && (previous === 'button' || previous === 'minimizing')) {
+    await nextTick();
+    playCard([hiddenCard, shownCard], 'none');
+  }
 });
 
 function capture(event: PointerEvent): void {
@@ -261,9 +296,11 @@ watch(cardEl, (el) => {
 });
 
 watch(
-  () => view.value?.state,
-  (state) => {
-    if (state === 'collapsed' && cardEl.value !== null) send({ type: 'content-height', height: cardEl.value.offsetHeight });
+  () => [view.value?.state, view.value?.frame.height, cardEl.value] as const,
+  ([state, frameHeight, el]) => {
+    if (state !== 'collapsed' || el === null) return;
+    const height = el.offsetHeight;
+    if (Math.ceil(height) !== frameHeight) send({ type: 'content-height', height });
   },
   { flush: 'post' },
 );
@@ -322,6 +359,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="view" class="bcl-stage" :class="{ parked: view.parked }">
+    <Transition name="bcl-button">
     <button
       v-if="view.mode === 'button'"
       type="button"
@@ -338,7 +376,8 @@ onBeforeUnmount(() => {
       <Icon name="message" />
       <span v-if="view.running" class="bcl-live" aria-hidden="true"><StatusDot status="running" /></span>
     </button>
-    <div v-else ref="cardEl" class="bcl-card" :class="[`align-${view.content.align}`, { collapsed: view.state === 'collapsed', clipping: cardClipping }]" :style="cardStyle">
+    </Transition>
+    <div v-if="view.mode !== 'button'" ref="cardEl" class="bcl-card" :class="[`align-${view.content.align}`, { collapsed: view.state === 'collapsed', clipping: cardClipping }]" :style="cardStyle">
       <ConversationPane
         ref="paneRef"
         class="bcl-pane"
@@ -479,6 +518,15 @@ onBeforeUnmount(() => {
 }
 .bcl-button:active {
   cursor: grabbing;
+}
+.bcl-button-enter-active,
+.bcl-button-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.bcl-button-enter-from,
+.bcl-button-leave-to {
+  opacity: 0;
+  transform: scale(0.5);
 }
 .bcl-live {
   position: absolute;
