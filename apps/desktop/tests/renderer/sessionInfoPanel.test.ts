@@ -14,6 +14,7 @@ import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry }
 import type { SessionWorktreeDisplay } from '@moonshot-ai/app-components/support';
 
 import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoContext.vue';
+import sessionInfoContextSource from '../../src/renderer/components/chat/SessionInfoContext.vue?raw';
 import SessionInfoFolder from '../../src/renderer/components/chat/SessionInfoFolder.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
 import { ActivityNotice } from '@moonshot-ai/app-components';
@@ -606,6 +607,18 @@ describe('SessionInfoPanel', () => {
     expect(labelStyle).toContain('font-size: var(--text-xs)');
     expect(labelStyle).toContain('font-weight: var(--weight-regular)');
     expect(moreStyle).toContain('color: var(--color-text-faint)');
+  });
+
+  it('keeps the context usage headline at section title size and balances expanded bottom padding', () => {
+    const titleStyle = sessionInfoContextSource.match(/^\.sic-title\s*\{([^}]*)\}/m)?.[1];
+    const headlineStyle = sessionInfoContextSource.match(/^\.si-context \.sic-body :deep\(\.ctx-usage-headline\)\s*\{([^}]*)\}/m)?.[1];
+    const sectionStyle = sessionInfoContextSource.match(/^\.si-context\s*\{([^}]*)\}/m)?.[1];
+    const collapsedStyle = sessionInfoContextSource.match(/^\.si-context\.is-collapsed\s*\{([^}]*)\}/m)?.[1];
+
+    expect(titleStyle).toContain('font-size: var(--text-xs)');
+    expect(headlineStyle).toContain('font-size: var(--text-xs)');
+    expect(sectionStyle).toContain('padding: var(--space-3) var(--space-4) var(--space-5)');
+    expect(collapsedStyle).toContain('padding-bottom: var(--space-3)');
   });
 
   it('keeps the PR status beside its number with smaller text', () => {
