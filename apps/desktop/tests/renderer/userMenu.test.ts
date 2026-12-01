@@ -413,4 +413,41 @@ describe('UserMenu enterprise workspace behavior', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders workspace switching and hides sign out in Remote Control (?rc=1) mode', async () => {
+    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+
+    window.history.replaceState({}, '', '/devices/dev-1/?rc=1');
+    try {
+      const { el } = mountUserMenu('zh');
+      const menu = await openMenu(el);
+
+      expect(menu.querySelector('.user-menu-section-title')?.textContent?.trim()).toBe('工作空间');
+      expect(menu.textContent).not.toContain('退出登录');
+      expect(menu.querySelector('[data-icon="log-out"]')).toBeNull();
+
+      const items = [...menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')];
+      const businessItem = items.find((item) => item.textContent?.includes('Acme Studio'));
+      if (!businessItem) throw new Error('Expected business workspace item in RC mode');
+
+      businessItem.click();
+      await Promise.resolve();
+      await nextTick();
+
+      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'business', businessId: 'biz_acme_991' },
+        'Acme Studio',
+      );
+      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+        variant: 'success',
+        position: 'bottom-right',
+        title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
+      });
+      expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      window.history.replaceState({}, '', previousUrl);
+    }
+  });
 });

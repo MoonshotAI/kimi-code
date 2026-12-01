@@ -10,7 +10,10 @@ import {
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
 } from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import {
+  isBusinessMembershipRevokedCode,
+  KIMI_CODE_PROVIDER_NAME,
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   inspectRemoteControlLock,
   type RemoteControlDeviceClient,
@@ -345,7 +348,16 @@ export function registerOAuthRoutes(
         core.accessor.get(IOAuthService).switchManagedWorkspace(req.body.target, req.body.provider);
       const result =
         provider === KIMI_CODE_PROVIDER_NAME
-          ? await enqueueKimiAuthMutation(runSwitch)
+          ? await enqueueKimiAuthMutation(async () => {
+              const switched = await runSwitch();
+              if (
+                switched.kind === 'ok' ||
+                isBusinessMembershipRevokedCode(switched.error_code)
+              ) {
+                remoteControlDevices.clear();
+              }
+              return switched;
+            })
           : await runSwitch();
       requestLog(req)?.info(
         {
