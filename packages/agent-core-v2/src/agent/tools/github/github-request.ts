@@ -138,8 +138,21 @@ export async function githubRequest(
   const sleep =
     deps.sleep ??
     ((delayMs: number) =>
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, delayMs);
+      new Promise<void>((resolve, reject) => {
+        if (deadline.signal.aborted) {
+          reject(deadline.signal.reason);
+          return;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const onAbort = (): void => {
+          clearTimeout(timer);
+          reject(deadline.signal.reason);
+        };
+        timer = setTimeout(() => {
+          deadline.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
+        deadline.signal.addEventListener('abort', onAbort, { once: true });
       }));
   try {
     init.signal = deadline.signal;

@@ -295,4 +295,52 @@ describe('githubRequest', () => {
     }
     expect(threw).toBe(true);
   });
+
+  it('rejects as soon as the caller aborts during the retry backoff', async () => {
+    const controller = new AbortController();
+    const fetchImpl = mock().mockResolvedValue(
+      jsonResponse({ message: 'rate limited' }, 429, { 'retry-after': '2' }),
+    );
+
+    const pending = githubRequest(
+      'GET',
+      '/user',
+      { token: TOKEN },
+      { fetchImpl, signal: controller.signal },
+    );
+    controller.abort();
+
+    let threw = false;
+    try {
+      await pending;
+    } catch {
+      threw = true;
+    }
+
+    expect(threw).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects when the caller aborts while the retry backoff timer is pending', async () => {
+    const controller = new AbortController();
+    const fetchImpl = mock().mockImplementation(() => {
+      setTimeout(() => controller.abort(), 0);
+      return Promise.resolve(
+        jsonResponse({ message: 'rate limited' }, 429, { 'retry-after': '1' }),
+      );
+    });
+
+    const startedAt = Date.now();
+    let threw = false;
+    try {
+      await githubRequest('GET', '/user', { token: TOKEN }, { fetchImpl, signal: controller.signal });
+    } catch {
+      threw = true;
+    }
+    const elapsed = Date.now() - startedAt;
+
+    expect(threw).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(elapsed).toBeLessThan(500);
+  });
 });

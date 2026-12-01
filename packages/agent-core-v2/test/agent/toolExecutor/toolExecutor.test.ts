@@ -187,6 +187,38 @@ describe('AgentToolExecutorService', () => {
     });
   });
 
+  it('waits for the prepared signal without scheduling poll timers', async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    let scheduledTimers = 0;
+    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+      scheduledTimers += 1;
+      return originalSetTimeout(...args);
+    }) as typeof setTimeout;
+    try {
+      const tool: ExecutableTool<Record<string, unknown>> = {
+        name: 'slow-prepare',
+        description: 'Prepares asynchronously.',
+        parameters: { type: 'object', additionalProperties: true },
+        resolveExecution: async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+          return {
+            approvalRule: 'slow-prepare',
+            execute: async () => ({ output: 'prepared' }),
+          };
+        },
+      };
+      registry.register(tool);
+
+      const results = await execute([toolCall('call_slow', 'slow-prepare', {})]);
+
+      expect(results).toEqual([expect.objectContaining({ output: 'prepared' })]);
+      expect(scheduledTimers).toBe(0);
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+    }
+  });
+
   it('rejects by policy before dynamic availability when a tool-call guard denies it', async () => {
     const tool = new TestTool('blocked');
     registry.register(tool, { source: 'mcp' });
@@ -907,10 +939,13 @@ describe('AgentToolExecutorService', () => {
         ['call_second', 'aborted'],
       ]),
     );
-    expect(results).toEqual([
-      expect.objectContaining({ output: 'Tool "first" was aborted', isError: true }),
-      expect.objectContaining({ output: 'Tool "second" was aborted', isError: true }),
-    ]);
+    expect(results).toHaveLength(2);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ output: 'Tool "first" was aborted', isError: true }),
+        expect.objectContaining({ output: 'Tool "second" was aborted', isError: true }),
+      ]),
+    );
   });
 
   it('runs a same-path batch while the snapshot hook is holding that path', async () => {

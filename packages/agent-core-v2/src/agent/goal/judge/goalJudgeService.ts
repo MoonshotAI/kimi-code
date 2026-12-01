@@ -1,6 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -129,12 +130,13 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       responsePreview: responseText.slice(0, 200),
     });
 
+    let retryFinish: Awaited<ReturnType<typeof runOperationRequest>>;
     try {
       const retryUserPrompt =
         `The goal objective is: ${goal.objective}\n` +
         (goal.completionCriterion ? `Completion criterion: ${goal.completionCriterion}\n` : '') +
         'Based on the conversation transcript above, is this goal complete? Return ONLY {"ok": true/false, "reason": "..."}';
-      const retryFinish = await runOperationRequest(
+      retryFinish = await runOperationRequest(
         this.loopService.requester,
         {
           messages: [...history, createUserMessage(retryUserPrompt)],
@@ -144,10 +146,22 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
         },
         { signal },
       );
-      const retryText = extractText(retryFinish.message).trim();
-      const retryVerdict = parseVerdict(retryText);
-      if (retryVerdict !== undefined) return retryVerdict;
-    } catch {}
+    } catch (error) {
+      this.log.warn('goal.judge.transcript.retryFailed', {
+        goalId: goal.goalId,
+        error: toErrorMessage(error),
+      });
+      return {
+        ok: false,
+        reason:
+          'The judge could not evaluate the goal because its retry request failed; ' +
+          'continue working toward the condition.',
+      };
+    }
+
+    const retryText = extractText(retryFinish.message).trim();
+    const retryVerdict = parseVerdict(retryText);
+    if (retryVerdict !== undefined) return retryVerdict;
 
     this.log.warn('goal.judge.transcript.retryFailed', { goalId: goal.goalId });
     return {

@@ -295,6 +295,71 @@ describe('ToolScheduler', () => {
 
     await expect(scheduler.collectResults()).rejects.toThrow('planned fail');
   });
+
+  it('keeps draining the queue when a queued task throws synchronously from start', async () => {
+    const started: string[] = [];
+    const scheduler = new ToolScheduler<string>();
+    const first = makeControlledTask('first-writer', writePath('/repo/a.ts'), started);
+    const firstResult = scheduler.add(first.task);
+    let rejection: unknown;
+    const thrown = scheduler
+      .add({
+        accesses: writePath('/repo/a.ts'),
+        start: () => {
+          started.push('throwing');
+          throw new Error('sync start failure');
+        },
+      })
+      .catch((error: unknown) => {
+        rejection = error;
+        return 'rejected';
+      });
+    const third = makeControlledTask('third-writer', writePath('/repo/a.ts'), started);
+    const thirdResult = scheduler.add(third.task);
+
+    first.resolve();
+    await waitOneMacrotask();
+
+    expect(started).toEqual(['first-writer', 'throwing', 'third-writer']);
+    expect(await thrown).toBe('rejected');
+    expect(rejection).toBeInstanceOf(Error);
+    expect((rejection as Error).message).toBe('sync start failure');
+
+    third.resolve();
+    expect(await thirdResult).toBe('third-writer');
+    expect(await firstResult).toBe('first-writer');
+  });
+
+  it('does not start a queued task whose signal aborted before the queue drained', async () => {
+    const started: string[] = [];
+    const scheduler = new ToolScheduler<string>();
+    const first = makeControlledTask('first-writer', writePath('/repo/a.ts'), started);
+    const firstResult = scheduler.add(first.task);
+    const controller = new AbortController();
+    let aborted: unknown;
+    const queued = scheduler
+      .add({
+        accesses: writePath('/repo/a.ts'),
+        signal: controller.signal,
+        start: async () => {
+          started.push('aborted-writer');
+          return { result: Promise.resolve('never') };
+        },
+      })
+      .catch((error: unknown) => {
+        aborted = error;
+        return 'rejected';
+      });
+
+    controller.abort(new Error('cancelled'));
+    first.resolve();
+    await waitOneMacrotask();
+
+    expect(started).toEqual(['first-writer']);
+    expect(await queued).toBe('rejected');
+    expect((aborted as Error).message).toBe('cancelled');
+    expect(await firstResult).toBe('first-writer');
+  });
 });
 
 interface ControlledTask {

@@ -119,18 +119,20 @@ export class ToolScheduler<Result = unknown> {
   }
 
   private startQueuedTasks(): void {
-    const stillQueued: Array<ScheduledToolCallTask<Result>> = [];
-    for (const task of this.queuedTasks) {
+    const queue = this.queuedTasks;
+    this.queuedTasks = [];
+    for (const task of queue) {
       if (task.signal?.aborted === true) {
         task.result.reject(task.signal.reason);
         this.removeAbortListener(task);
-      } else if (this.isBlocked(task, stillQueued)) {
-        stillQueued.push(task);
-      } else {
-        this.start(task);
+        continue;
       }
+      if (this.isBlocked(task, this.queuedTasks)) {
+        this.queuedTasks.push(task);
+        continue;
+      }
+      this.start(task);
     }
-    this.queuedTasks = stillQueued;
   }
 }
 
