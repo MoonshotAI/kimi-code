@@ -9,6 +9,10 @@
  * Import adaptations: `#/errors` and `#/utils/fs` are the SDK's own copies
  * (`pathe` → `node:path`).
  */
+import {
+  experimentalFromToml,
+  experimentalToToml as coreExperimentalToToml,
+} from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
