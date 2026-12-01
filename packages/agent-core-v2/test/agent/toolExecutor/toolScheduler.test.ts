@@ -330,7 +330,7 @@ describe('ToolScheduler', () => {
     expect(await firstResult).toBe('first-writer');
   });
 
-  it('does not start a queued task that was aborted while the queue drained', async () => {
+  it('does not start a queued task whose signal aborted before the queue drained', async () => {
     const started: string[] = [];
     const scheduler = new ToolScheduler<string>();
     const first = makeControlledTask('first-writer', writePath('/repo/a.ts'), started);

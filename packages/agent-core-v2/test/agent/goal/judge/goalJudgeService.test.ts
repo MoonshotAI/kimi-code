@@ -74,9 +74,12 @@ describe('AgentGoalJudgeService', () => {
     const verdict = await service.evaluate(goal);
 
     expect(verdict.ok).toBe(false);
-    expect(verdict.reason).toContain('retry request failed');
-    expect(verdict.reason).toContain('provider connection reset');
+    expect(verdict.reason).toBe(
+      'The judge could not evaluate the goal because its retry request failed; ' +
+        'continue working toward the condition.',
+    );
     expect(verdict.reason).not.toContain('could not be parsed');
+    expect(verdict.reason).not.toContain('provider connection reset');
     expect(retryFailures).toEqual([{ goalId: 'goal-1', error: 'provider connection reset' }]);
   });
 
@@ -90,7 +93,7 @@ describe('AgentGoalJudgeService', () => {
 
     expect(verdict.ok).toBe(false);
     expect(verdict.reason).toContain('could not be parsed after retry');
-    expect(retryFailures).toEqual([{ goalId: 'goal-1', error: undefined }]);
+    expect(retryFailures).toEqual([{ goalId: 'goal-1' }]);
   });
 
   it('returns the retry verdict when the retry answers with valid JSON', async () => {

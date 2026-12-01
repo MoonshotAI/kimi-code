@@ -30,7 +30,6 @@ export class ToolScheduler<Result = unknown> {
     if (signal !== undefined) {
       const onAbort = (): void => {
         if (!scheduledTask.queued) return;
-        scheduledTask.queued = false;
         const index = this.queuedTasks.indexOf(scheduledTask);
         if (index >= 0) this.queuedTasks.splice(index, 1);
         scheduledTask.result.reject(signal.reason);
@@ -123,9 +122,7 @@ export class ToolScheduler<Result = unknown> {
     const queue = this.queuedTasks;
     this.queuedTasks = [];
     for (const task of queue) {
-      if (!task.queued) continue;
       if (task.signal?.aborted === true) {
-        task.queued = false;
         task.result.reject(task.signal.reason);
         this.removeAbortListener(task);
         continue;

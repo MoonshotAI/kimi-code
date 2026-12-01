@@ -130,13 +130,13 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       responsePreview: responseText.slice(0, 200),
     });
 
-    let retryError: unknown;
+    let retryFinish: Awaited<ReturnType<typeof runOperationRequest>>;
     try {
       const retryUserPrompt =
         `The goal objective is: ${goal.objective}\n` +
         (goal.completionCriterion ? `Completion criterion: ${goal.completionCriterion}\n` : '') +
         'Based on the conversation transcript above, is this goal complete? Return ONLY {"ok": true/false, "reason": "..."}';
-      const retryFinish = await runOperationRequest(
+      retryFinish = await runOperationRequest(
         this.loopService.requester,
         {
           messages: [...history, createUserMessage(retryUserPrompt)],
@@ -146,25 +146,24 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
         },
         { signal },
       );
-      const retryText = extractText(retryFinish.message).trim();
-      const retryVerdict = parseVerdict(retryText);
-      if (retryVerdict !== undefined) return retryVerdict;
     } catch (error) {
-      retryError = error;
-    }
-
-    this.log.warn('goal.judge.transcript.retryFailed', {
-      goalId: goal.goalId,
-      error: retryError === undefined ? undefined : toErrorMessage(retryError),
-    });
-    if (retryError !== undefined) {
+      this.log.warn('goal.judge.transcript.retryFailed', {
+        goalId: goal.goalId,
+        error: toErrorMessage(error),
+      });
       return {
         ok: false,
         reason:
-          `The judge retry request failed (${toErrorMessage(retryError)}); ` +
+          'The judge could not evaluate the goal because its retry request failed; ' +
           'continue working toward the condition.',
       };
     }
+
+    const retryText = extractText(retryFinish.message).trim();
+    const retryVerdict = parseVerdict(retryText);
+    if (retryVerdict !== undefined) return retryVerdict;
+
+    this.log.warn('goal.judge.transcript.retryFailed', { goalId: goal.goalId });
     return {
       ok: false,
       reason: `The judge response could not be parsed after retry; continue working toward the condition. Response: ${responseText.slice(0, 200)}`,

@@ -223,13 +223,12 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     };
     try {
       manager.persistOutput(taskId);
-      await new Promise((resolve) => setTimeout(resolve, 20));
       stdout.write('late\n');
-      await new Promise((resolve) => setTimeout(resolve, 60));
-
-      const snapshot = await manager.getOutputSnapshot(taskId, 4_000);
-      expect(snapshot.outputPath).toBeDefined();
-      expect(snapshot.fullOutputAvailable).toBe(false);
+      await waitForAssertion(async () => {
+        const snapshot = await manager.getOutputSnapshot(taskId, 4_000);
+        expect(snapshot.outputPath).toBeDefined();
+        expect(snapshot.fullOutputAvailable).toBe(false);
+      });
 
       stdout.end();
       await manager.wait(taskId);
