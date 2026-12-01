@@ -11,9 +11,11 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  Error2,
   ErrorCodes,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
+  ManagedPolicyErrors,
   IAgentLifecycleService,
   IAgentConversationUndoParticipantRegistry,
   IAgentGoalService,
@@ -735,6 +737,28 @@ describe('SessionEventBroadcaster', () => {
   it('subscribe rejects an unknown session as not found', async () => {
     const { target } = collectingTarget();
     await expect(bc.subscribe('nope', target, ['main'])).rejects.toMatchObject({ code: ErrorCodes.SESSION_NOT_FOUND });
+  });
+
+  it('subscribe does not reject or emit an unhandled error when the session model is blocked by managed policy', async () => {
+    const lc = openSession('s1');
+    const main = lc.addAgent('main');
+    Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+      getModel: () => 'blocked-model',
+      resolveModelContext: () => {
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+          'Blocked by managed policy: model is pinned to "k2"',
+        );
+      },
+    });
+    conversations.serve('s1', 'main', new FakeFeed());
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, ['main']);
+    await settle();
+
+    expect(view.envelopes.filter((frame) => frame.type === 'notice')).toHaveLength(0);
+    expect(view.envelopes.some((frame) => frame.type === 'turns.failed')).toBe(false);
   });
 
   it('broadcasts a full session on session.meta.updated and fans out to every connection', async () => {

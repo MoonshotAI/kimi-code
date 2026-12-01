@@ -960,17 +960,8 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
   if (event.type === 'configChanged') {
     configStore().noteConfigWrite();
     modelsStore().setDefaultModel(event.config.defaultModel ?? null);
-    if (event.warnings !== undefined) {
-      warningsStore().syncConfigWarnings(
-        event.warnings.map((warning) => ({
-          severity: 'warning',
-          title: warning.domain ?? 'config',
-          message: warning.message,
-          persistent: true,
-          position: 'top-right',
-        })),
-      );
-    }
+    const configWarnings = event.warnings ?? event.config.warnings;
+    if (configWarnings !== undefined) warningsStore().pushConfigWarnings(configWarnings);
     if (event.changedFields.length === 0 || event.changedFields.includes('experimental')) {
       void configStore().refreshServerMeta();
     }
@@ -3008,7 +2999,10 @@ configureWorkspaceHooks({
   promptPipeline,
 });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setConfigHooks({
+  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushConfigWarnings: warningsStore().pushConfigWarnings,
+});
 setApprovalsHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setTasksHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });

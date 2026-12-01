@@ -23,6 +23,8 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 1. **命令行选项**（`-m`、`--plan`、`--yolo` 等）：仅对本次启动生效
 2. **用户配置文件**（`~/.kimi-code/config.toml`）：保存长期偏好
 
+当企业 IT 管理员部署了[组织受管策略](./config-files.md#组织受管策略)时，受管 `config.toml` 中的配置值和 `policy.toml` 中的约束优先于命令行选项和用户配置文件。
+
 少数环境变量明确覆盖特定配置字段，例如 `KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT` 的优先级高于 `[background].keep_alive_on_exit`。这类例外在[环境变量](./env-vars.md)和[配置文件](./config-files.md)对应字段里都有标注。
 
 ::: warning
@@ -58,7 +60,7 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 ## 命令行选项
 
-启动时传入的选项优先级最高，只对本次启动生效：
+启动时传入的选项覆盖本次会话的用户配置文件（受[组织受管策略](./config-files.md#组织受管策略)限制时除外）：
 
 | 选项 | 作用 |
 | --- | --- |

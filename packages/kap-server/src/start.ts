@@ -9,6 +9,7 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFeatureManager,
   IFlagService,
   IMcpOAuthService,
   IProviderDiscoveryService,
@@ -37,6 +38,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-oauth';
+import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -84,6 +86,7 @@ import {
 } from './services/telemetry';
 import { createServerSessionRating } from './services/sessionRating';
 import { ConversationService } from './services/conversation/conversationService';
+import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
@@ -133,6 +136,7 @@ export interface ServerStartOptions {
   readonly webTitle?: string;
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
+  readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -141,6 +145,7 @@ export interface ServerStartOptions {
   readonly socketPath?: string;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export interface RunningServer {
@@ -246,6 +251,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  const featureManager = core.accessor.get(IFeatureManager);
+  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
   const legacyAcpBindingSubscription = core.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
     const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -669,6 +676,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
+      feedbackProxy: opts.feedbackProxy,
     });
 
     registerHostProxyRoutes(app, hostBridges);

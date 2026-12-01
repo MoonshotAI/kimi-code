@@ -128,6 +128,28 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   const shownSessionWarningKeys = new Map<string, Set<string>>();
   let configWarningKeys = new Set<string>();
 
+  function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
+    const label = t('warnings.configWarningTitle');
+    const notices = list.map((item) =>
+      normalizeWarning({
+        severity: 'warning',
+        title: item.domain ? `${label} (${item.domain})` : label,
+        message: item.message,
+        persistent: true,
+        position: 'top-right',
+      }),
+    );
+    const nextKeys = new Set(notices.map(warningKey));
+    const previousKeys = configWarningKeys;
+    configWarningKeys = nextKeys;
+    const kept = warnings.value.filter((shown) => {
+      const key = warningKey(shown);
+      return !previousKeys.has(key) || nextKeys.has(key);
+    });
+    const appeared = notices.filter((notice) => !previousKeys.has(warningKey(notice)));
+    warnings.value = [...kept, ...appeared];
+  }
+
   function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
     if (options?.signal?.aborted) return;
     const api = getClientApi();
@@ -166,19 +188,6 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
 
   function pushWarning(warning: AppWarning): void {
     warnings.value = [...warnings.value, normalizeWarning(warning)];
-  }
-
-  function syncConfigWarnings(next: readonly AppWarning[]): void {
-    const notices = next.map(normalizeWarning);
-    const nextKeys = new Set(notices.map(warningKey));
-    const previousKeys = configWarningKeys;
-    configWarningKeys = nextKeys;
-    const kept = warnings.value.filter((shown) => {
-      const key = warningKey(shown);
-      return !previousKeys.has(key) || nextKeys.has(key);
-    });
-    const appeared = notices.filter((notice) => !previousKeys.has(warningKey(notice)));
-    warnings.value = [...kept, ...appeared];
   }
 
   function dismissWarning(target: AppNotice): void {
@@ -233,12 +242,12 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
 
   return {
     warnings,
+    pushConfigWarnings,
     refreshSessionWarnings,
     markSessionWarningShown,
     forgetSessionWarnings,
     setWarnings,
     pushWarning,
-    syncConfigWarnings,
     forgetConfigWarnings,
     dismissWarning,
     dismissWsError,

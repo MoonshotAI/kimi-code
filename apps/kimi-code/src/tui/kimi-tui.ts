@@ -1353,9 +1353,17 @@ export class KimiTUI {
         }
       }
       if (session !== undefined && shouldReplayHistory) {
-        await this.applyStartupModesToResumedSession(session);
+        try {
+          await this.applyStartupModesToResumedSession(session);
+        } catch (error) {
+          this.showError(formatErrorMessage(error));
+        }
         if (startup.model !== undefined) {
-          await session.setModel(startup.model);
+          try {
+            await session.setModel(startup.model);
+          } catch (error) {
+            this.showError(formatErrorMessage(error));
+          }
         }
       }
     } catch (error) {

@@ -243,6 +243,9 @@ it('shows config warnings from the list the server sends, and forgets them when 
   expect(shownConfigWarnings()).toEqual([permission.message]);
   expect(h.warningsStore().warnings.find((notice) => notice.persistent === true)?.position).toBe('top-right');
 
+  h.event('', { type: 'configChanged', changedFields: ['defaultModel'], config: { providers: {} } });
+  expect(shownConfigWarnings()).toEqual([permission.message]);
+
   h.connection(true);
   expect(shownConfigWarnings()).toEqual([permission.message]);
 
