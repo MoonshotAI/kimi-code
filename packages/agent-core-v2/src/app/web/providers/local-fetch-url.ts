@@ -1,9 +1,12 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML as rawParseHTML } from 'linkedom';
+import type { Dispatcher } from 'undici';
 
+import { isProxyConfigured } from '#/_base/utils/proxy';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { HttpFetchError, type UrlFetcher, type UrlFetchResult } from '../tools/fetch-url-types';
+import { createFetchUrlDispatcher } from './fetch-url-dispatcher';
 
 type ReadabilityDocument = ConstructorParameters<typeof Readability>[0];
 
@@ -36,11 +39,15 @@ export class LocalFetchURLProvider implements UrlFetcher {
   private readonly userAgent: string;
   private readonly fetchImpl: typeof fetch;
   private readonly maxBytes: number;
+  private readonly dispatcher?: Dispatcher;
 
   constructor(options: LocalFetchURLProviderOptions = {}) {
     this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    if (options.fetchImpl === undefined && !isProxyConfigured(process.env)) {
+      this.dispatcher = createFetchUrlDispatcher();
+    }
   }
 
   async fetch(
@@ -102,12 +109,14 @@ export class LocalFetchURLProvider implements UrlFetcher {
     let redirects = 0;
     for (;;) {
       validateFetchUrl(currentUrl);
-      const response = await this.fetchImpl(currentUrl, {
+      const init = {
         method: 'GET',
         headers: { 'User-Agent': this.userAgent },
         signal,
         redirect: 'manual',
-      });
+        ...(this.dispatcher ? { dispatcher: this.dispatcher } : {}),
+      };
+      const response = await this.fetchImpl(currentUrl, init as unknown as RequestInit);
       if (!REDIRECT_STATUSES.has(response.status)) return response;
       const location = response.headers.get('location');
       if (location === null) return response;
