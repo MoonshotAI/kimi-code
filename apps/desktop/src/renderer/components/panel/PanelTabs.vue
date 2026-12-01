@@ -8,6 +8,7 @@ import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { usePanelExpandTransition } from '../../composables/usePanelExpandTransition';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
@@ -69,6 +70,13 @@ const { sliding: sidebarSliding } = usePanelSlide({
   visible: computed(() => !props.sidebarCollapsed),
   enabled: slideEnabled,
   element: rootEl,
+  onGeometryChange: syncActiveBrowserBounds,
+});
+usePanelExpandTransition({
+  expanded: props.panel.panelExpanded,
+  enabled: () => !isMobile.value && props.panel.panelVisible.value && !props.panel.panelDragging.value,
+  element: rootEl,
+  shell: shellEl,
   onGeometryChange: syncActiveBrowserBounds,
 });
 const terminalStore = useNativeTerminal();
