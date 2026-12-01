@@ -361,7 +361,10 @@ export function browserToolPresentation(
     if (Array.isArray(tabs)) detail = t('tools.browser.tabsCount', { count: tabs.length });
   }
   const label = phase === undefined && status === 'ok' && operation === 'page.visual.click_if_interactive' && record(result?.click)?.outcome === 'no_target'
-    ? t('tools.browser.noClickTarget') : t(`tools.browser.actions.${action}.${phase ?? status}`);
+    ? t('tools.browser.noClickTarget')
+    : phase === undefined && status === 'cancelled'
+      ? t('tools.browser.cancelled')
+      : t(`tools.browser.actions.${action}.${phase ?? status}`);
   return { label, detail, status };
 }
 

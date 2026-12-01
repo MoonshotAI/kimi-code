@@ -181,6 +181,7 @@ function formatSize(bytes: number): string {
 }
 
 const copiedPath = ref(false);
+let copiedPathTimer: ReturnType<typeof setTimeout> | null = null;
 
 function copyPath(): void {
   const path = openTargetPath.value;
@@ -188,7 +189,11 @@ function copyPath(): void {
   void copyTextToClipboard(path).then((ok) => {
     if (!ok) return;
     copiedPath.value = true;
-    setTimeout(() => { copiedPath.value = false; }, 1400);
+    if (copiedPathTimer !== null) clearTimeout(copiedPathTimer);
+    copiedPathTimer = setTimeout(() => {
+      copiedPathTimer = null;
+      copiedPath.value = false;
+    }, 1400);
   });
 }
 
@@ -371,6 +376,8 @@ function closeMenu(): void {
 }
 
 onUnmounted(() => {
+  if (copiedPathTimer !== null) clearTimeout(copiedPathTimer);
+  copiedPathTimer = null;
   document.removeEventListener('mousedown', onMenuDocClick);
   window.removeEventListener('keydown', onMenuDocKeydown, true);
   window.removeEventListener('resize', onMenuScrollResize);

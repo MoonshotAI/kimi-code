@@ -43,6 +43,7 @@
       "test/composerMenuViewportClamp.test.ts",
       "test/composerRunningSendMode.test.ts",
       "test/composerUndoDraft.test.ts",
+      "test/copyFeedbackTimers.test.ts",
       "test/selectionActionBubble.test.ts",
       "test/hostsPanel.test.ts",
       "test/browserReceipts.test.ts",

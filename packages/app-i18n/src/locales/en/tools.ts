@@ -454,7 +454,8 @@ export default {
         "ok": "Browser action completed",
         "error": "Browser action failed"
       }
-    }
+    },
+    "cancelled": "Browser action cancelled"
   },
   label: {
     computerUse: {

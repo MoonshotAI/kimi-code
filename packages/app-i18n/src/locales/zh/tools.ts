@@ -454,7 +454,8 @@ export default {
         "ok": "浏览器操作已完成",
         "error": "浏览器操作失败"
       }
-    }
+    },
+    "cancelled": "浏览器操作已取消"
   },
   label: {
     computerUse: {
