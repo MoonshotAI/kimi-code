@@ -6,6 +6,19 @@ import { attachmentNode, composerSchema, linkNode, mentionNode, quoteNode } from
 import { posToTextOffset, textOffsetToPos } from './positionMapping';
 import type { AttachmentAttrs, MentionAttrs, QuoteAttrs } from './wireCodec';
 import { createLinkAttrs, type LinkAttrs } from '../features/link/url';
+
+function insertSpacedPill(state: EditorState, pill: PMNode, from: number, to: number): Transaction {
+  const beforeChar = state.doc.textBetween(Math.max(0, from - 1), from, '');
+  const afterChar = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 1), '');
+  const nodes: PMNode[] = [];
+  if (beforeChar !== '' && !/\s/.test(beforeChar)) nodes.push(composerSchema.text(' '));
+  nodes.push(pill);
+  if (afterChar === '' || !/\s/.test(afterChar)) nodes.push(composerSchema.text(' '));
+  const tr = state.tr.replaceWith(from, to, nodes);
+  tr.setSelection(TextSelection.create(tr.doc, from + nodes.reduce((size, node) => size + node.nodeSize, 0)));
+  return tr.scrollIntoView();
+}
+
 export function buildMentionInsertion(
   state: EditorState,
   attrs: MentionAttrs,
@@ -36,15 +49,7 @@ export function buildLinkInsertion(
   const label = options?.label ?? (selected !== '' ? selected : undefined);
   const attrs = createLinkAttrs(href, label);
   if (attrs === null) return null;
-  const beforeChar = state.doc.textBetween(Math.max(0, from - 1), from, '');
-  const afterChar = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 1), '');
-  const nodes: PMNode[] = [];
-  if (beforeChar !== '' && !/\s/.test(beforeChar)) nodes.push(composerSchema.text(' '));
-  nodes.push(linkNode(attrs));
-  if (afterChar === '' || !/\s/.test(afterChar)) nodes.push(composerSchema.text(' '));
-  const tr = state.tr.replaceWith(from, to, nodes);
-  tr.setSelection(TextSelection.create(tr.doc, from + nodes.reduce((size, node) => size + node.nodeSize, 0)));
-  return { tr: tr.scrollIntoView(), attrs };
+  return { tr: insertSpacedPill(state, linkNode(attrs), from, to), attrs };
 }
 
 export function buildTextRangeReplacement(state: EditorState, text: string, range: { start: number; end: number }): Transaction {
@@ -87,16 +92,6 @@ export function buildAttachmentWithTextInsertion(
 }
 
 export function buildQuoteInsertion(state: EditorState, attrs: QuoteAttrs, comment?: string): Transaction {
-  const pos = state.selection.to;
-  const text = docToText(state.doc);
-  const textOffset = posToTextOffset(state.doc, pos);
-  const beforeChar = textOffset > 0 ? text.charAt(textOffset - 1) : '';
-  const afterChar = text.charAt(textOffset);
-  const nodes: PMNode[] = [];
-  if (beforeChar !== '' && !/\s/.test(beforeChar)) nodes.push(composerSchema.text(' '));
-  nodes.push(quoteNode(comment !== undefined && comment.length > 0 ? { ...attrs, comment } : attrs));
-  if (afterChar === '' || !/\s/.test(afterChar)) nodes.push(composerSchema.text(' '));
-  const tr = state.tr.replaceWith(pos, pos, nodes);
-  tr.setSelection(TextSelection.create(tr.doc, pos + nodes.reduce((size, node) => size + node.nodeSize, 0)));
-  return tr.scrollIntoView();
+  const pill = quoteNode(comment !== undefined && comment.length > 0 ? { ...attrs, comment } : attrs);
+  return insertSpacedPill(state, pill, state.selection.to, state.selection.to);
 }

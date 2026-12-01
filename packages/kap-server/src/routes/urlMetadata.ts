@@ -3,16 +3,16 @@ import { fetchUrlMetadata } from '@moonshot-ai/agent-core-v2';
 import { errEnvelope, okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
-import { urlMetadataQuerySchema, urlMetadataResponseSchema, type UrlMetadataResponse } from '../protocol/rest-url-metadata';
+import { urlMetadataQuerySchema, urlMetadataResponseSchema, type UrlMetadataQuery, type UrlMetadataResponse } from '../protocol/rest-url-metadata';
 
 interface UrlMetadataRouteHost {
   get(
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; query: unknown },
+      req: { id: string; query: UrlMetadataQuery },
       reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
+    ) => Promise<void>,
   ): unknown;
 }
 
