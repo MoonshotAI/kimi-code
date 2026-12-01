@@ -30,7 +30,6 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { ShellCompleted } from '#/agent/shellCommand/shellCommandService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { registerLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
@@ -1206,9 +1205,9 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
     turnStarted: (event: TurnStarted) => { handleTurnLaunched(context, event.turnId, event.origin); },
-    shellCompleted: () => {
+    foregroundCommandFinished: () => {
       if (context.effects.resumeAfterShell === undefined) return;
-      queueMicrotask(() => { void continueAfterShell(context); });
+      void continueAfterShell(context);
     },
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
@@ -1302,7 +1301,7 @@ const goalEffects = fromCallback(({
       input.runtime.get(IAgentLoopService),
     ));
     disposables.push(input.runtime.get(IEventBus).subscribe(TurnStarted, handlers.turnStarted));
-    disposables.push(input.runtime.get(IEventBus).subscribe(ShellCompleted, handlers.shellCompleted));
+    disposables.push(input.runtime.get(IAgentShellCommandService).onDidFinishForegroundCommand(handlers.foregroundCommandFinished));
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     disposables.push(loop.hooks.onWillBeginStep.register('goal-count-turn', async (context, next) => {

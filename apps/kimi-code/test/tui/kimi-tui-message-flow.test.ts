@@ -8834,6 +8834,8 @@ capabilities = ["image_in", "video_in"]
       call('UpdateGoal', { status: 'blocked' }),
       say('Blocked for a shell check.'),
       call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for SDK shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
       say('Blocked for final review.'),
       held('final-user-turn', say('Reviewing the final diff.')),
       call('UpdateGoal', { status: 'complete' }),
@@ -9029,12 +9031,34 @@ max_context_size = 262144
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
         expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 6 });
-        expect(transcriptText()).toContain('Blocked for final review.');
+        expect(transcriptText()).toContain('Blocked for SDK shell check.');
         expect(model.requests('main')).toHaveLength(12);
       });
       expect(continuationTurns()).toHaveLength(4);
       expect(model.requests('main')[10]?.metadata?.turnTrigger).toBe('goal_continuation');
       expect(model.requests('main')[10]?.texts('user').join('\n')).toContain('<bash-stdout>');
+
+      const sdkShell = session.runShellCommand('sleep 0.21');
+      await vi.waitFor(async () => {
+        const context = await session.getContext();
+        expect(JSON.stringify(context.history)).toContain('sleep 0.21');
+      });
+      expect(shellStarts).toBe(1);
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      await sdkShell;
+
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 7 });
+        expect(transcriptText()).toContain('Blocked for final review.');
+        expect(model.requests('main')).toHaveLength(14);
+      });
+      expect(continuationTurns()).toHaveLength(5);
+      expect(model.requests('main')[12]?.metadata?.turnTrigger).toBe('goal_continuation');
 
       driver.handleUserInput('Review the final diff.');
       await model.hold('final-user-turn').reached();
@@ -9061,10 +9085,10 @@ max_context_size = 262144
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
         expect((await session.getGoal()).goal).toBeNull();
-        expect(model.requests('main')).toHaveLength(15);
+        expect(model.requests('main')).toHaveLength(17);
       });
-      expect(model.requests('main')[12]?.state).toBe('aborted');
-      expect(continuationTurns()).toHaveLength(5);
+      expect(model.requests('main')[14]?.state).toBe('aborted');
+      expect(continuationTurns()).toHaveLength(6);
       expect(userTurns()).toHaveLength(5);
       expect(transcriptText()).toContain('Feature shipped, goal complete.');
       expect(
