@@ -52,7 +52,7 @@ const {
   loadMoreMessagesError,
 } = client;
 const view = ref<BrowserChatLayerViewModel | null>(null);
-const placement = useBrowserChatLayerPlacement(view);
+const placement = useBrowserChatLayerPlacement(view, () => send({ type: 'layout-stale' }));
 const setVisibleViewport = confineViewport();
 watch(placement, (next) => setVisibleViewport(next?.size ?? null), { immediate: true });
 const cardEl = ref<HTMLElement | null>(null);

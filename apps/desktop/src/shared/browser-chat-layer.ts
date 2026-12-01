@@ -179,6 +179,7 @@ const Event = Type.Union([
     { additionalProperties: false },
   ),
   Type.Object({ type: Type.Literal('presented') }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('layout-stale') }, { additionalProperties: false }),
   Type.Object(
     { type: Type.Literal('pane-state'), composerEmpty: Type.Boolean(), insertable: Type.Boolean(), popupOpen: Type.Boolean() },
     { additionalProperties: false },

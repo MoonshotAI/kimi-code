@@ -371,6 +371,7 @@ export function useBrowserChatLayer(options: BrowserChatLayerOptions) {
         if (active.value) onSessionRename(event.title);
         return;
       case 'pointer-hit':
+      case 'layout-stale':
         return;
       case 'menu-open':
         if (event.open) openForPopup();

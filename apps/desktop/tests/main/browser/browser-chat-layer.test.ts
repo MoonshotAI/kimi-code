@@ -346,4 +346,18 @@ describe('browser chat layer view', () => {
     layer.markBrowserChatLayerReady(created.webContents as never);
     expect(created.webContents.enableDeviceEmulation).toHaveBeenCalledTimes(calls + 2);
   });
+
+  it('lays the layer page out at the host width again when the page reports its layout went stale', async () => {
+    const { layer, host } = await setup();
+    layer.setBrowserChatLayer({ visible: true, bounds: { x: 100, y: 80, width: 400, height: 500 }, view: { ...view, viewport: { width: 1200, height: 500 } } });
+    const created = mocks.FakeLayerWindow.instances[0]!;
+    layer.markBrowserChatLayerReady(created.webContents as never);
+    const calls = created.webContents.enableDeviceEmulation.mock.calls.length;
+
+    layer.forwardBrowserChatLayerEvent(created.webContents as never, { type: 'layout-stale' });
+
+    expect(created.webContents.enableDeviceEmulation).toHaveBeenCalledTimes(calls + 1);
+    expect(created.webContents.enableDeviceEmulation).toHaveBeenLastCalledWith(expect.objectContaining({ viewSize: { width: 1200, height: 500 } }));
+    expect(host.webContents.send).not.toHaveBeenCalledWith('kimi:browser-chat-layer-event', { type: 'layout-stale' });
+  });
 });

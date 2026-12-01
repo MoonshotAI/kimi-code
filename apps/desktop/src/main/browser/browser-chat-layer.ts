@@ -301,6 +301,11 @@ export function forwardBrowserChatLayerEvent(contents: WebContents, event: Brows
   const current = liveEntry();
   if (current === null || current.window.webContents !== contents || current.host.webContents.isDestroyed()) return;
   if (event.type === 'covered') return;
+  if (event.type === 'layout-stale') {
+    current.layout = null;
+    apply();
+    return;
+  }
   if (event.type === 'pointer-hit') {
     setHit(current, event.hit || cursorOverCard(current));
     return;
