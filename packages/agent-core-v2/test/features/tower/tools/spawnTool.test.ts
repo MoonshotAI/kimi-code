@@ -208,7 +208,8 @@ describe('TowerSpawnTool', () => {
               : undefined) as IConfigService['get'],
     });
     ix.stub(IProviderCatalogService, {
-      get: (alias: string) => ({ id: alias, ...modelMeta[alias] }) as Model,
+      get: (alias: string) =>
+        ({ id: alias, spec: { provider: 'test', name: alias }, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);
     ix.set(ITowerSpawnTool, new SyncDescriptor(TowerSpawnTool));
     executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
@@ -607,7 +608,7 @@ describe('TowerSpawnTool', () => {
   it('carries the configured secondary model into the registered task info', async () => {
     secondaryModel = { model: 'cheap/fast' };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     const task = lastHandler?.snapshot().fields.task;
@@ -617,12 +618,12 @@ describe('TowerSpawnTool', () => {
   it('binds the configured secondary model and reports it in the output and activity log', async () => {
     secondaryModel = { model: 'cheap/fast' };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
     const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
@@ -640,7 +641,7 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -660,7 +661,7 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -669,7 +670,7 @@ describe('TowerSpawnTool', () => {
     });
   });
 
-  it('leaves thinking unset for global resolution when thinking is disabled', async () => {
+  it('turns thinking off for a pool worker when thinking is disabled globally', async () => {
     secondaryModel = { model: 'cheap/fast' };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
@@ -681,11 +682,11 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -751,9 +752,24 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
+  });
+
+  it('requires a worker to pass model when a pool is configured, before any spawn side effect', async () => {
+    secondaryModel = {
+      defaultModel: 'cheap/fast',
+      models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      'The model parameter is required because subagent models are configured. Available models: cheap/fast, smart/slow.',
+    );
+    await expectNoWorkerSpawnSideEffects();
   });
 
   it('rejects a catalog-resolvable alias outside the secondary pool before any spawn side effect', async () => {

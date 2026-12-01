@@ -13,7 +13,7 @@ import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import type { Model } from '#/provider-catalog/model/catalog';
 import {
-  declaredDefaultEffortForModel,
+  defaultThinkingEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
@@ -112,7 +112,7 @@ const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'default_model',
   'model',
   'default_effort',
-  'all_models',
+  'follow_main',
   'rule',
   'models',
 ] as const;
@@ -127,7 +127,7 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
   setDefined(out, 'default_model', section.defaultModel);
   setDefined(out, 'model', section.model);
   setDefined(out, 'default_effort', section.defaultEffort);
-  if (section.allModels === true) out['all_models'] = true;
+  if (section.followMain === true) out['follow_main'] = true;
   if (section.rule !== undefined && section.rule.trim().length > 0) out['rule'] = section.rule;
   if (section.models !== undefined) {
     const models: Record<string, SecondaryModelEntry> = {};
@@ -181,9 +181,8 @@ function normalizeSecondaryModelEntries(
 }
 
 export interface SubagentModelPool {
-  readonly defaultModel?: string;
   readonly models: Record<string, NormalizedSubagentModelEntry>;
-  readonly allModels?: boolean;
+  readonly followMain?: boolean;
   readonly rule?: string;
 }
 
@@ -195,53 +194,44 @@ function normalizedRule(rule: string | undefined): string | undefined {
 
 function sectionDefaultModel(section: SecondaryModelConfig): string | undefined {
   if (section.defaultModel !== undefined) return section.defaultModel;
-  if (section.models !== undefined || section.allModels === true) return undefined;
+  if (section.models !== undefined) return undefined;
   return section.model;
 }
 
-export function resolveSubagentModelPool(
-  config: IConfigService,
-  modelCatalog: IProviderCatalogService,
-): SubagentModelPool | undefined {
+export function resolveSubagentModelPool(config: IConfigService): SubagentModelPool | undefined {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   if (!section) return undefined;
   const defaultModel = sectionDefaultModel(section);
-  const annotations = normalizeSecondaryModelEntries(section.models);
-  const models: Record<string, NormalizedSubagentModelEntry> = {};
-  if (section.allModels === true) {
-    for (const alias of modelCatalog.aliases()) {
-      models[alias] = annotations[alias] ?? UNANNOTATED_ENTRY;
-    }
-  }
-  Object.assign(models, annotations);
+  const models = normalizeSecondaryModelEntries(section.models);
   if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {
     models[defaultModel] = UNANNOTATED_ENTRY;
   }
   if (Object.keys(models).length === 0) return undefined;
   const rule = normalizedRule(section.rule);
   return {
-    defaultModel,
     models,
-    ...(section.allModels === true ? { allModels: true } : {}),
+    ...(section.followMain === true ? { followMain: true } : {}),
     ...(rule !== undefined ? { rule } : {}),
   };
 }
 
-export const SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE =
-  '[secondary_model].model only applies when neither [secondary_model.models] nor all_models is set; set default_model instead';
+export function subagentModelCandidates(
+  pool: SubagentModelPool,
+  callerModel: string | undefined,
+): string[] {
+  const aliases = Object.keys(pool.models);
+  if (pool.followMain !== true || callerModel === undefined) return aliases;
+  if (Object.hasOwn(pool.models, callerModel)) return aliases;
+  return [callerModel, ...aliases];
+}
 
-export const SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE =
-  '[secondary_model].default_effort cannot be combined with all_models, because not every catalog model supports the same effort; set effort on [secondary_model.models] entries instead';
+export const SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE =
+  '[secondary_model].model only applies when [secondary_model.models] is not set; set default_model instead';
 
 function assertCoherentSection(section: SecondaryModelConfig | null | undefined): void {
   if (section?.model !== undefined && sectionDefaultModel(section) === undefined) {
     throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE, {
       details: { section: SECONDARY_MODEL_SECTION, field: 'model' },
-    });
-  }
-  if (section?.allModels === true && section.defaultEffort !== undefined) {
-    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE, {
-      details: { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort' },
     });
   }
 }
@@ -344,7 +334,12 @@ export function resolveSubagentBinding(
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   assertCoherentSection(section);
-  const pool = resolveSubagentModelPool(config, modelCatalog);
+  const pool = resolveSubagentModelPool(config);
+  const inherited: SubagentBinding = {
+    model: own.modelAlias,
+    thinking: own.thinkingLevel,
+    modelSource: 'inherited',
+  };
   if (pool === undefined) {
     if (requested !== undefined) {
       throw new Error2(
@@ -353,42 +348,42 @@ export function resolveSubagentBinding(
         { details: { model: requested } },
       );
     }
-    return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
+    return inherited;
   }
-  const followsCaller =
-    pool.defaultModel === undefined &&
-    requested !== undefined &&
-    requested === own.modelAlias &&
-    !Object.hasOwn(pool.models, requested);
-  if (requested !== undefined && !Object.hasOwn(pool.models, requested) && !followsCaller) {
-    const available = Object.keys(pool.models);
+  if (requested === undefined) {
+    const available = subagentModelCandidates(pool, own.modelAlias);
+    throw new Error2(
+      ErrorCodes.VALIDATION_FAILED,
+      `The model parameter is required because subagent models are configured. Available models: ${available.join(', ')}.`,
+      { details: { availableModels: available } },
+    );
+  }
+  if (!Object.hasOwn(pool.models, requested)) {
+    if (pool.followMain === true && requested === own.modelAlias) return inherited;
+    const available = subagentModelCandidates(pool, own.modelAlias);
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
       `Invalid model "${requested}". Available models: ${available.join(', ')}.`,
       { details: { model: requested, availableModels: available } },
     );
   }
-  const choice = requested ?? pool.defaultModel;
-  if (choice === undefined || followsCaller) {
-    return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
-  }
-  const entryEffort = pool.models[choice]?.effort;
+  const entryEffort = pool.models[requested]?.effort;
   const thinking = entryEffort ?? section?.defaultEffort;
   if (thinking !== undefined) {
     let model: Model;
     try {
-      model = modelCatalog.get(choice);
+      model = modelCatalog.get(requested);
     } catch (error) {
-      throw wrapSubagentModelError(error, choice, own.modelAlias);
+      throw wrapSubagentModelError(error, requested, own.modelAlias);
     }
     assertModelSupportsConfiguredEffort(
-      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(choice),
+      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(requested),
       thinking,
-      choice,
+      requested,
       model,
     );
   }
-  return { model: choice, thinking, modelSource: 'secondary_pool' };
+  return { model: requested, thinking, modelSource: 'secondary_pool' };
 }
 
 export function resolveSubagentThinking(
@@ -397,8 +392,14 @@ export function resolveSubagentThinking(
   explicit: string | undefined,
 ): string | undefined {
   if (explicit !== undefined) return explicit;
-  if (config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false) return undefined;
-  return declaredDefaultEffortForModel(model?.spec);
+  if (model === undefined) return undefined;
+  if (
+    config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false &&
+    model.spec.thinking?.alwaysThinking !== true
+  ) {
+    return 'off';
+  }
+  return defaultThinkingEffortForModel(model.spec);
 }
 
 export function wrapSubagentModelError(

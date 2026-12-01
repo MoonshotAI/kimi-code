@@ -117,14 +117,14 @@ kimi-code 重启后，如果改由另一个会话接管当前项目，原会话�
 
 Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 swarm，并暂停正在运行的 goal；启用 goal、Plan 或 swarm 也会退出 Tower。Tower 的状态会保留在磁盘上，之后可以用 `/tower on` 返回。
 
-未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；配置后，新派生的 worker 使用 `default_model`（未设置 `default_model` 时仍继承 Tower 当前模型）。reviewer 则始终默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定可选别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
+未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；配置后，Tower 派生 worker 时必须从可选模型中指定一个，按选择规则挑选，开启 `follow_main` 时也可以选 Tower 当前模型。reviewer 则默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定可选别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
 
 你也可以通过普通消息为某次新派生明确指定模型。例如，假设 `smart/slow` 已在池内配置：
 
 - "让 worker agent-docs 使用 smart/slow。"
 - "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
 
-配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`default_model`、未设置 `default_model` 时的当前主模型，或 `all_models = true` 时的全部已配置模型。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
+配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`default_model`，以及开启 `follow_main` 时的当前主模型。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 
 如果希望控制 token 开支，可以把池默认值设为成本较低的模型：worker 默认使用它；worker 和 reviewer 都可以在单次派生时显式指定池中别名，覆盖各自的默认选择。
 

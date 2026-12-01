@@ -2,8 +2,8 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import type { NormalizedSubagentModelEntry } from '#/session/subagent/configSection';
 
 export interface SubagentModelsDisclosure {
-  readonly defaultModel?: string;
-  readonly allModels?: boolean;
+  readonly callerModel?: string;
+  readonly followMain?: boolean;
   readonly rule?: string;
   readonly models: Readonly<Record<string, NormalizedSubagentModelEntry>>;
 }

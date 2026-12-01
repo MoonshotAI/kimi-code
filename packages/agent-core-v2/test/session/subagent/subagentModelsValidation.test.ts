@@ -7,7 +7,6 @@ import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
 import { type Model } from '#/provider-catalog/model/catalog';
 import {
-  SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE,
   SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
@@ -420,76 +419,15 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort');
   });
 
-  it('accepts all_models with or without default_model and alongside models annotations', () => {
+  it('constructs fine when follow_main joins the caller model to a pool', () => {
     modelIds.add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
+        followMain: true,
+        models: { 'provider/fast': 'fast' },
         rule: 'Prefer fast models for small tasks.',
       },
     });
     expect(resolve()).toBeUndefined();
-
-    disposables.dispose();
-    disposables = new DisposableStore();
-    ix = disposables.add(new TestInstantiationService());
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
-        defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast' },
-      },
-    });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('fails session creation when an all_models annotation does not resolve', () => {
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
-        models: { 'provider/typo': 'typo' },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] entry "provider/typo" could not be resolved',
-    );
-  });
-
-  it('fails session creation when all_models is combined with default_effort', () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
-        defaultModel: 'provider/fast',
-        defaultEffort: 'max',
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toBe(SECONDARY_MODEL_ALL_MODELS_DEFAULT_EFFORT_MESSAGE);
-  });
-
-  it('validates per-entry effort on all_models annotations', () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        allModels: true,
-        models: { 'provider/fast': { effort: 'max' } },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort');
   });
 });

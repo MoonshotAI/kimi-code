@@ -222,11 +222,11 @@ describe('server-v2 /api/v1/config', () => {
       },
     });
 
-    await patchConfig({ secondary_model: { all_models: true } });
+    await patchConfig({ secondary_model: { follow_main: true } });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     expect((await getConfig()).secondary_model).toEqual({
       defaultModel: 'provider/fast_model',
-      allModels: true,
+      followMain: true,
       rule: 'Prefer fast for search.',
       models: {
         'provider/fast_model': { description: 'fast', effort: 'low' },
@@ -237,7 +237,7 @@ describe('server-v2 /api/v1/config', () => {
     await patchConfig({
       secondary_model: {
         default_model: null,
-        all_models: null,
+        follow_main: null,
         models: { 'provider/smart_model': null },
       },
     });

@@ -21,7 +21,7 @@ export const SecondaryModelConfigSchema = z.object({
   models: z.record(z.string(), SecondaryModelEntrySchema).optional(),
   model: z.string().min(1).optional(),
   defaultEffort: z.string().optional(),
-  allModels: z.boolean().optional(),
+  followMain: z.boolean().optional(),
   rule: z.string().optional(),
 });
 
@@ -32,7 +32,7 @@ export const SecondaryModelConfigPatchSchema = z.object({
   models: z.record(z.string(), SecondaryModelEntrySchema.nullable()).nullable().optional(),
   model: z.string().min(1).nullable().optional(),
   defaultEffort: z.string().nullable().optional(),
-  allModels: z.boolean().nullable().optional(),
+  followMain: z.boolean().nullable().optional(),
   rule: z.string().nullable().optional(),
 });
 

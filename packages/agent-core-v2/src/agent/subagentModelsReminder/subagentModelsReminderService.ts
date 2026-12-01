@@ -6,9 +6,9 @@ import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   resolveSubagentModelPool,
+  subagentModelCandidates,
   type NormalizedSubagentModelEntry,
 } from '#/session/subagent/configSection';
 
@@ -30,7 +30,6 @@ export class AgentSubagentModelsReminderService
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
-    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
   ) {
     super();
     this._register(
@@ -48,7 +47,7 @@ export class AgentSubagentModelsReminderService
     | undefined {
     if (this.profile.data().profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
-    const current = currentDisclosure(this.config, this.modelCatalog);
+    const current = currentDisclosure(this.config, this.profile.data().modelAlias);
     const unchanged =
       lastDisclosure === undefined
         ? !offersModels(current)
@@ -73,14 +72,18 @@ const NO_SUBAGENT_MODELS: SubagentModelsDisclosure = { models: {} };
 
 function currentDisclosure(
   config: IConfigService,
-  modelCatalog: IProviderCatalogService,
+  callerModel: string | undefined,
 ): SubagentModelsDisclosure {
-  const pool = resolveSubagentModelPool(config, modelCatalog);
-  if (pool === undefined || Object.keys(pool.models).length === 0) return NO_SUBAGENT_MODELS;
+  const pool = resolveSubagentModelPool(config);
+  if (pool === undefined) return NO_SUBAGENT_MODELS;
+  const callerListed =
+    callerModel !== undefined &&
+    (pool.followMain === true || Object.hasOwn(pool.models, callerModel));
+  const offersChoice = subagentModelCandidates(pool, callerModel).length > 1;
   return {
-    defaultModel: pool.defaultModel,
-    allModels: pool.allModels,
-    rule: pool.rule,
+    ...(callerListed ? { callerModel } : {}),
+    ...(pool.followMain === true ? { followMain: true } : {}),
+    ...(offersChoice && pool.rule !== undefined ? { rule: pool.rule } : {}),
     models: { ...pool.models },
   };
 }
@@ -101,8 +104,8 @@ function sameDisclosure(
   right: SubagentModelsDisclosure,
 ): boolean {
   if (
-    left.defaultModel !== right.defaultModel ||
-    left.allModels !== right.allModels ||
+    left.callerModel !== right.callerModel ||
+    left.followMain !== right.followMain ||
     left.rule !== right.rule
   ) {
     return false;
@@ -113,15 +116,6 @@ function sameDisclosure(
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key, index) => rightKeys[index] === key && sameEntry(left.models[key], right.models[key]))
   );
-}
-
-function orderedAliases(disclosure: SubagentModelsDisclosure): string[] {
-  const aliases = Object.keys(disclosure.models);
-  const { defaultModel } = disclosure;
-  if (defaultModel === undefined || !Object.hasOwn(disclosure.models, defaultModel)) {
-    return aliases;
-  }
-  return [defaultModel, ...aliases.filter((alias) => alias !== defaultModel)];
 }
 
 function formatModelLine(label: string, description: string): string {
@@ -135,21 +129,19 @@ function renderSubagentModelsReminder(
   if (!offersModels(disclosure)) {
     return 'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.';
   }
-  const header = disclosure.allModels === true
-    ? 'Available subagent models (all configured models; pass via model):'
-    : 'Available subagent models (pass via model):';
-  const lines = [header];
-  for (const alias of orderedAliases(disclosure)) {
-    const entry = disclosure.models[alias] ?? { description: '' };
-    const defaultMarker = alias === disclosure.defaultModel ? ' [default]' : '';
-    const effortMarker = entry.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
-    lines.push(formatModelLine(`${alias}${defaultMarker}${effortMarker}`, entry.description));
+  const { callerModel } = disclosure;
+  const lines = ['Available subagent models (pass one via model for every new subagent):'];
+  if (
+    disclosure.followMain === true &&
+    callerModel !== undefined &&
+    !Object.hasOwn(disclosure.models, callerModel)
+  ) {
+    lines.push(`- ${callerModel} (your current model): inherits your model and thinking effort`);
   }
-  if (disclosure.allModels !== true && disclosure.defaultModel === undefined) {
-    lines.push(
-      '',
-      'Your current model is also available and is the default: omit model (or pass your current model alias) to inherit your model and thinking effort.',
-    );
+  for (const [alias, entry] of Object.entries(disclosure.models)) {
+    const callerMarker = alias === callerModel ? ' (your current model)' : '';
+    const effortMarker = entry.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
+    lines.push(formatModelLine(`${alias}${callerMarker}${effortMarker}`, entry.description));
   }
   const body =
     disclosure.rule !== undefined

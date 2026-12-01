@@ -196,13 +196,13 @@ You can also switch models temporarily without touching the config file: setting
 
 ## `secondary_model`
 
-Subagents inherit the model the main agent is running by default. The `[secondary_model]` section makes this configurable: it offers subagents a pool of candidate models plus a default binding. Typically that is a cheaper model for subtasks that do not need the main model's capability.
+Subagents inherit the model the main agent is running by default. The `[secondary_model]` section makes this configurable: it offers subagents a pool of candidate models, and the main agent picks one for each spawn. Typically that is a cheaper model for subtasks that do not need the main model's capability.
 
 ### Subagent model pool
 
 The pool is always available and needs no opt-in; with no `[secondary_model]` keys configured, subagents simply inherit the caller's model.
 
-The minimal configuration is one line. A lone `default_model` is a pool with a single entry:
+The minimal configuration is one line. A lone `default_model` is a pool with a single entry, and every subagent runs on that model:
 
 ```toml
 [secondary_model]
@@ -211,73 +211,53 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `default_model` | `string` | — | The model a spawn uses when it does not name one; it is always a candidate. When omitted, such spawns follow the caller's model and thinking effort |
-| `models` | `table<string, string \| table>` | — | Per-model selection hints and efforts; each key is the alias of a configured [`[models]`](#models) entry, each value a hint string or a `{ description, effort }` inline table. Without `all_models`, its keys are the candidate list |
-| `default_effort` | `string` | — | Thinking effort for candidates without an entry `effort`; outranks the bound model entry's own `default_effort`. Cannot be combined with `all_models` |
-| `all_models` | `boolean` | — | When `true`, every configured model is a candidate; `models` entries still add hints and efforts |
-| `rule` | `string` | — | Overall selection rule injected into the main agent's context alongside the available model list |
+| `models` | `table<string, string \| table>` | — | Candidate models with their selection hints and efforts; each key is the alias of a configured [`[models]`](#models) entry, each value a hint string or a `{ description, effort }` inline table |
+| `follow_main` | `boolean` | — | When `true`, the caller's current model is also a candidate; a subagent that picks it inherits the caller's model and thinking effort |
+| `default_model` | `string` | — | One model added to the candidates; on its own, it pins every subagent to that model |
+| `rule` | `string` | — | Overall selection rule, injected into the main agent's context alongside the available model list when there are at least two candidates |
+| `default_effort` | `string` | — | Discouraged and kept only for compatibility: the thinking effort for candidates without an entry `effort`. Set `effort` on entries instead |
 
 Constraints between the fields:
 
-- `default_model`: optional. When set, it is always a candidate, even if it is not a `models` key; when omitted, a spawn without an explicit `model` follows the caller's model and thinking effort.
+- The candidates are the `models` keys plus `default_model`; with `follow_main`, the caller's current model joins them.
 - `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }`.
-- `all_models`: widens the candidates to every configured model; `models` entries still apply as hints and efforts for the models they name. It cannot be combined with `default_effort`, because not every model supports the same effort; set `effort` on entries instead.
-- `rule`: injected only when a model list exists (`default_model`, `models`, or `all_models = true`); writing `rule` alone without a pool has no effect.
+- `follow_main`: takes effect only alongside `models` or `default_model`; `follow_main = true` on its own is the same as leaving the section unset.
+- `rule`: not injected while there is only one candidate, because the main agent has nothing to choose between; the rule stays in the configuration and applies again once there are two or more candidates.
 - `default_effort` vs. per-entry `effort`: a per-entry `effort` wins over the section's `default_effort`. Every model named in `models` or as `default_model` must support its effective effort.
 
 Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, session startup fails with a configuration error naming the broken alias. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
 
-In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) sets a single default subagent model: run it with no argument or a model alias to open the model selector and write `default_model` (when a `models` table exists and the picked alias is not in it, an entry with an empty description is added; if `all_models` was enabled, picking a model exits that mode). Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model. Changing the default model keeps the existing `rule` and a compatible `default_effort`; if the new model does not support the configured `default_effort`, it is cleared automatically.
+In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) makes subagents use a single model: run it with no argument or a model alias to open the model selector; picking a model writes `default_model` and removes the other candidates (with their descriptions) and `follow_main`. The picked model's own description and effort, the `rule`, and a compatible `default_effort` are kept; if the new model does not support the configured `default_effort`, it is cleared automatically. When several candidates are configured, the selector title says how many it will replace, and Esc cancels. Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model.
 
-In Desktop or Web settings under "Agent & Sessions → Subagents", the "Available models" multi-select lets you check "Follow main model" together with concrete models. Selected models appear in check order, and each concrete model row lets you edit its description and pick the effective thinking effort (models without Thinking support show "Thinking not supported"). Removing the last concrete model asks for confirmation ("Switch to following the main model only?") before clearing existing descriptions or rules. When at least two candidates are selected (including "Follow main model" plus one concrete model), the peer "Model selection rule" card lets you add, edit, or clear the rule; with only one candidate, an existing rule is kept but not editable. Changes take effect immediately for the next spawn in the current session, with no restart needed.
+In Desktop or Web settings under "Agent & Sessions → Subagents", the "Available models" multi-select lets you check "Follow main model" (which maps to `follow_main`) together with concrete models. Selected models appear in check order, and each concrete model row lets you edit its description and pick the effective thinking effort (models without Thinking support show "Thinking not supported"; with `[thinking].enabled = false` the effort shows as Off). Removing the last concrete model asks for confirmation ("Switch to following the main model only?") before clearing existing descriptions or rules. When at least two candidates are selected (including "Follow main model" plus one concrete model), the peer "Model selection rule" card lets you add, edit, or clear the rule; with only one candidate, an existing rule is kept but not editable. Changes take effect immediately for the next spawn in the current session, with no restart needed.
 
-When `default_model` or `models` is configured, subagents only run on the candidates: the `models` keys plus `default_model`; with `all_models = true`, they can run on any configured model. A lone `default_model` pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. Two or more candidates, or `all_models = true`, let the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and `TowerSpawn`. The available models are injected into context via a system reminder, with the default marked `[default]`, per-entry efforts marked `[effort: ...]`, and `rule` appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
+Once a pool is configured, subagents only run on the candidates, and the main agent must name one through the `model` parameter of `Agent`, `AgentSwarm` (with `items`), and `TowerSpawn` (workers) for every new subagent; Tower reviewers may omit `model` and then inherit Tower's current model. The available models are injected into context via a system reminder, with the caller's current model marked `(your current model)`, per-entry efforts marked `[effort: ...]`, and `rule` appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. With `follow_main`, the list is announced again after the main model switches. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
 
 ```toml
 [secondary_model]
-default_model = "kimi-code/kimi-for-coding-highspeed"
-rule = "Prefer lightweight models for search, reading, summaries, and small edits; reserve stronger models for complex reasoning, architecture, and deep debugging."
+follow_main = true
+rule = "Prefer lightweight models for search, reading, summaries, and small edits; keep the main model for complex reasoning, architecture, and deep debugging."
 [secondary_model.models]
-"kimi-code/k3" = "Pick this for hard problems. Strong at complex reasoning, algorithm design, deep debugging, math, and systematic challenges."
 "kimi-code/kimi-for-coding-highspeed" = "Fast but priced higher. Good for latency-sensitive tasks: daily refactoring, code explanation, small edits, and summaries."
 "kimi-code/kimi-for-coding" = "A balanced coding workhorse. Good for most feature development and code-change tasks."
 ```
 
-If you do not want to maintain a fixed allowlist, open up all configured models instead, optionally with a fallback model:
-
-```toml
-[secondary_model]
-all_models = true
-default_model = "kimi-code/kimi-for-coding-highspeed"
-rule = "Prefer fast models for simple tasks; use stronger models for complex edits and key decisions."
-```
-
-A spawn resolves the subagent's model in this order:
-
-1. An explicit `model` passed in the tool call
-2. `default_model`
-3. When `default_model` is not set, the caller's model and thinking effort
-
 Rules for the `model` parameter:
 
-- With `default_model` or `models`, it accepts the candidates only (the `models` keys and `default_model`); with `all_models = true`, it accepts any configured [`[models]`](#models) alias. When `default_model` is omitted ("Follow main model" in settings), the caller's current model is also a candidate and the default: omitting `model` or passing the caller's current model alias inherits the main session's model and thinking effort. When `default_model` is set without `all_models`, the main agent's own model is not an implicit choice: to let it run hard subtasks on the main model, list that model's alias in the pool explicitly.
-- When none of `default_model`, `models`, or `all_models` is configured, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
-- Binding a pool alias does not inherit the caller's thinking effort, even when the alias is the caller's own model. Effort resolves in this order: the entry's `effort`, then the section's `default_effort`. When neither is set, `[thinking].enabled = false` keeps Thinking off; when Thinking is enabled, resolution continues with the bound model entry's `default_effort`, the global `[thinking].effort`, then the middle of the bound model's `support_efforts`.
+- Without a pool, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
+- With a pool, only the candidates are accepted, and omitting `model` fails the spawn with an error listing them. With `follow_main`, passing the caller's current model alias inherits the main session's model and thinking effort; if that alias is also listed in `models`, its `models` entry is bound instead. Without `follow_main`, the main agent's own model is not a candidate: to let hard subtasks run on the main model, enable `follow_main` or list that model's alias in the pool.
+- Binding a pool alias resolves the thinking effort in this order: the entry's `effort`, then the section's `default_effort`. When neither is set, `[thinking].enabled = false` turns Thinking off (except for models that always reason); otherwise the bound model's own default applies (its declared `default_effort` when listed in `support_efforts`, else the middle of `support_efforts`). The global `[thinking].effort` belongs to the main agent and does not apply to pool models.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
 
 The former `force` key has been removed: a lone `default_model` already pins Agent and AgentSwarm subagents and tower workers to one model. A configuration that still sets `force` loads with a warning and the key is ignored.
 
 ### Different thinking efforts per pool entry
 
-Write a pool entry as a `{ description, effort }` inline table to pin a thinking effort on a single model. Entries without `effort` use the section's `default_effort`, and if that is also unset, the bound model's own default effort:
+Write a pool entry as a `{ description, effort }` inline table to pin a thinking effort on a single model. Entries without `effort` use the bound model's own default effort (or the section's `default_effort` first, if one is still configured):
 
 ```toml
-[secondary_model]
-default_model = "kimi-code/kimi-for-coding-highspeed"
-default_effort = "low"
-
 [secondary_model.models]
-"kimi-code/kimi-for-coding-highspeed" = "Everyday search and small edits, using the section's low effort."
+"kimi-code/kimi-for-coding-highspeed" = "Everyday search and small edits."
 "kimi-code/k3" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
 ```
 
@@ -301,8 +281,6 @@ support_efforts = [ "low", "high", "max" ]
 [models.k3-max.overrides]
 default_effort = "max"
 
-[secondary_model]
-default_model = "kimi-code/k3"
 [secondary_model.models]
 "kimi-code/k3" = "Default high effort. Good for most implementation, analysis, and multi-turn interaction tasks."
 k3-max = "The same model at max thinking effort. Good for the hardest subtasks."
@@ -313,13 +291,12 @@ Two prerequisites for variants:
 - The underlying model must declare `support_efforts`.
 - The variant is a standalone entry and does not inherit fields from the entry it points at: copy `capabilities`, `support_efforts`, and the other metadata over in full, otherwise `default_effort` has no effect (it must be a member of `support_efforts`).
 
-Note the asymmetry between the main agent and pool-bound subagents: for the main agent, a configured global `[thinking].effort` overrides the variant's `default_effort`; for subagents, both a per-entry `effort` and `[secondary_model].default_effort` outrank the variant's `default_effort`, which in turn wins over the global value. Value and fallback rules follow the [`[models]` entry's `default_effort`](#models).
+Note the asymmetry between the main agent and pool-bound subagents: for the main agent, a configured global `[thinking].effort` overrides the variant's `default_effort`; for subagents, the global `[thinking].effort` does not apply, and the effort comes only from the entry's `effort`, the section's `default_effort`, or the variant's own `default_effort`. Value and fallback rules follow the [`[models]` entry's `default_effort`](#models).
 
 ::: warning Note
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
 - `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry.
-- `all_models = true` is combined with `default_effort`.
 - A model named in `models` or as `default_model` does not support its effective effort (the entry's `effort`, otherwise `default_effort`).
 
 The same checks run when a spawn binds a model, so a configuration changed mid-session fails that spawn instead of passing an unsupported effort through.

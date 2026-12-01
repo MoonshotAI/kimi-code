@@ -412,7 +412,7 @@ merge_all_available_skills = true
 # models: record<string, string | object>
 # model: string
 # default_effort: string
-# all_models: boolean
+# follow_main: boolean
 # rule: string
 
 # ##########################################################################

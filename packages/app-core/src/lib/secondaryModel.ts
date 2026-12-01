@@ -13,46 +13,32 @@ export interface SecondaryModelSelection {
   items: SecondaryModelSelectionItem[];
   rule: string;
   defaultEffort: string;
-  allModels: boolean;
 }
 
 export function readSecondaryModelSelection(
   config: AppConfig['secondaryModel'],
 ): SecondaryModelSelection {
-  if (!config) {
-    return { followMain: true, items: [], rule: '', defaultEffort: '', allModels: false };
-  }
-  const defaultEffort = config.defaultEffort ?? '';
-  const allModels = config.allModels === true;
-  const rule = config.rule ?? '';
-  if (config.models !== undefined) {
-    const items = Object.entries(config.models).map(([alias, raw]) => ({
-      alias,
-      ...readSecondaryModelEntry(raw),
-    }));
-    const defaultModel = config.defaultModel;
-    if (defaultModel !== undefined) {
-      const index = items.findIndex((item) => item.alias === defaultModel);
-      if (index > 0) {
-        const [item] = items.splice(index, 1);
-        items.unshift(item!);
-      } else if (index === -1) {
-        items.unshift({ alias: defaultModel, description: '', effort: '' });
-      }
+  if (!config) return { followMain: true, items: [], rule: '', defaultEffort: '' };
+  const items = Object.entries(config.models ?? {}).map(([alias, raw]) => ({
+    alias,
+    ...readSecondaryModelEntry(raw),
+  }));
+  const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
+  if (lone !== undefined) {
+    const index = items.findIndex((item) => item.alias === lone);
+    if (index > 0) {
+      const [item] = items.splice(index, 1);
+      items.unshift(item!);
+    } else if (index === -1) {
+      items.unshift({ alias: lone, description: '', effort: '' });
     }
-    return { followMain: defaultModel === undefined, items, rule, defaultEffort, allModels };
   }
-  const loneModel = config.defaultModel ?? config.model;
-  if (loneModel !== undefined) {
-    return {
-      followMain: false,
-      items: [{ alias: loneModel, description: '', effort: '' }],
-      rule,
-      defaultEffort,
-      allModels,
-    };
-  }
-  return { followMain: true, items: [], rule, defaultEffort, allModels };
+  return {
+    followMain: items.length === 0 || config.followMain === true,
+    items,
+    rule: config.rule ?? '',
+    defaultEffort: config.defaultEffort ?? '',
+  };
 }
 
 export function buildSecondaryModelConfig(selection: {
@@ -60,28 +46,23 @@ export function buildSecondaryModelConfig(selection: {
   items: ReadonlyArray<{ alias: string; description?: string; effort?: string }>;
   rule?: string;
   defaultEffort?: string;
-  allModels?: boolean;
 }): SecondaryModelConfig | null {
-  if (selection.items.length === 0 && selection.allModels !== true) return null;
+  if (selection.items.length === 0) return null;
   const config: SecondaryModelConfig = {};
-  if (!selection.followMain && selection.items.length > 0) {
+  if (selection.followMain) {
+    config.followMain = true;
+  } else {
     config.defaultModel = selection.items[0]!.alias;
   }
-  if (selection.allModels === true) {
-    config.allModels = true;
-  } else if (selection.defaultEffort) {
-    config.defaultEffort = selection.defaultEffort;
+  if (selection.defaultEffort) config.defaultEffort = selection.defaultEffort;
+  const models: Record<string, SecondaryModelEntry> = {};
+  for (const item of selection.items) {
+    models[item.alias] = serializeSecondaryModelEntry(item);
   }
-  if (selection.items.length > 0) {
-    const models: Record<string, SecondaryModelEntry> = {};
-    for (const item of selection.items) {
-      models[item.alias] = serializeSecondaryModelEntry(item);
-    }
-    config.models = models;
-  }
+  config.models = models;
   const rule = selection.rule?.trim();
   if (rule) config.rule = rule;
-  return Object.keys(config).length > 0 ? config : null;
+  return config;
 }
 
 export function readSecondaryModelEntry(
@@ -121,7 +102,7 @@ export function toSecondaryModelConfigPatch(
     model: scalarPatch(next.model, current?.model),
     defaultModel: scalarPatch(next.defaultModel, current?.defaultModel),
     defaultEffort: scalarPatch(next.defaultEffort, current?.defaultEffort),
-    allModels: scalarPatch(next.allModels, current?.allModels),
+    followMain: scalarPatch(next.followMain, current?.followMain),
     rule: scalarPatch(next.rule, current?.rule),
   };
   if (next.models !== undefined) {

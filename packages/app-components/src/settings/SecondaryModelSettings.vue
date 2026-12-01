@@ -23,6 +23,7 @@ const props = defineProps<{
   defaultModel?: string;
   groups: SecondaryModelGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
+  thinkingDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -37,7 +38,6 @@ const followMain = ref(true);
 const items = ref<SecondaryModelSelectionItem[]>([]);
 const rule = ref('');
 const defaultEffort = ref('');
-const allModels = ref(false);
 
 const editingDescAlias = ref<string | null>(null);
 const descDraft = ref('');
@@ -74,7 +74,6 @@ const mainModelLabel = computed(() =>
 );
 
 const candidateCount = computed(() => {
-  if (allModels.value) return props.groups.flatMap((group) => group.options).length;
   if (!followMain.value) return items.value.length;
   if (props.defaultModel && selectedAliases.value.includes(props.defaultModel)) {
     return items.value.length;
@@ -116,7 +115,11 @@ function supportsThinking(alias: string): boolean {
 
 function effectiveEffort(alias: string): string {
   const item = items.value.find((entry) => entry.alias === alias);
-  return item?.effort || defaultEffort.value || defaultThinkingLevelFor(props.modelInfoById[alias]);
+  if (item?.effort) return item.effort;
+  if (defaultEffort.value) return defaultEffort.value;
+  const info = props.modelInfoById[alias];
+  if (props.thinkingDisabled && modelThinkingAvailability(info) !== 'always-on') return 'off';
+  return defaultThinkingLevelFor(info);
 }
 
 function effortOptionsFor(alias: string): Array<{ value: string; label: string }> {
@@ -144,7 +147,6 @@ function emitSelection(): void {
       items: items.value,
       rule: rule.value,
       defaultEffort: defaultEffort.value,
-      allModels: allModels.value,
     }),
   );
 }
@@ -162,7 +164,6 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   items.value = selection.items;
   rule.value = selection.rule;
   defaultEffort.value = selection.defaultEffort;
-  allModels.value = selection.allModels;
 
   if (editingDescAlias.value !== null) {
     const current = items.value.find((item) => item.alias === editingDescAlias.value);
@@ -197,7 +198,6 @@ function onToggleModel(alias: string): void {
     ...items.value,
     { alias, description: '', effort: needsExplicitDefault ? defaultThinkingLevelFor(info) : '' },
   ];
-  allModels.value = false;
   emitSelection();
 }
 
@@ -228,13 +228,11 @@ async function removeModel(alias: string): Promise<void> {
     items.value = [];
     rule.value = '';
     defaultEffort.value = '';
-    allModels.value = false;
     emitConfig(null);
     return;
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
-  allModels.value = false;
   if (items.value.length === 0) followMain.value = true;
   if (!ruleApplicable.value) {
     ruleEditing.value = false;

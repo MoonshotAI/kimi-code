@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": minor
 ---
 
-Support selection rules and per-model thinking effort in `[secondary_model]`, plus `/secondary-model follow` to reset subagents to the primary model from the TUI. Changing the secondary default model clears a configured `default_effort` that the new model does not support.
+Add `follow_main`, selection rules, and per-model thinking effort to `[secondary_model]`. With a subagent model pool configured, the agent must now name a model for every new subagent instead of falling back to `default_model`, and pool models ignore the global `[thinking].effort`. `/secondary-model <alias>` now replaces the pool with that single model.

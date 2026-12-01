@@ -14,14 +14,12 @@ describe('readSecondaryModelSelection', () => {
       items: [],
       rule: '',
       defaultEffort: '',
-      allModels: false,
     });
     expect(readSecondaryModelSelection(null)).toEqual({
       followMain: true,
       items: [],
       rule: '',
       defaultEffort: '',
-      allModels: false,
     });
   });
 
@@ -31,16 +29,16 @@ describe('readSecondaryModelSelection', () => {
       items: [{ alias: 'kimi/k2', description: '', effort: '' }],
       rule: '',
       defaultEffort: 'low',
-      allModels: false,
     });
     expect(readSecondaryModelSelection({ model: 'kimi/k2' }).items).toEqual([
       { alias: 'kimi/k2', description: '', effort: '' },
     ]);
   });
 
-  it('maps a pool without default_model to follow-main plus concrete models', () => {
+  it('maps follow_main with a pool to follow-main plus concrete models', () => {
     expect(
       readSecondaryModelSelection({
+        followMain: true,
         rule: 'Cost first',
         models: { a: 'fast', b: { description: 'smart', effort: 'high' } },
       }),
@@ -52,7 +50,16 @@ describe('readSecondaryModelSelection', () => {
       ],
       rule: 'Cost first',
       defaultEffort: '',
-      allModels: false,
+    });
+  });
+
+  it('maps a pool without follow_main to concrete models only', () => {
+    expect(readSecondaryModelSelection({ models: { a: 'fast', b: 'smart' } })).toMatchObject({
+      followMain: false,
+      items: [
+        { alias: 'a', description: 'fast', effort: '' },
+        { alias: 'b', description: 'smart', effort: '' },
+      ],
     });
   });
 
@@ -77,7 +84,7 @@ describe('buildSecondaryModelConfig', () => {
     expect(buildSecondaryModelConfig({ followMain: true, items: [], rule: '' })).toBeNull();
   });
 
-  it('omits defaultModel when following the main model alongside concrete models', () => {
+  it('writes follow_main instead of defaultModel when following the main model alongside concrete models', () => {
     expect(
       buildSecondaryModelConfig({
         followMain: true,
@@ -85,6 +92,7 @@ describe('buildSecondaryModelConfig', () => {
         rule: '  Use a for simple tasks  ',
       }),
     ).toEqual({
+      followMain: true,
       rule: 'Use a for simple tasks',
       models: { a: { description: 'fast', effort: 'low' } },
     });
@@ -105,18 +113,6 @@ describe('buildSecondaryModelConfig', () => {
       defaultEffort: 'low',
       models: { b: 'smart', a: { effort: 'high' } },
     });
-  });
-
-  it('keeps allModels without carrying defaultEffort', () => {
-    expect(
-      buildSecondaryModelConfig({
-        followMain: true,
-        items: [],
-        allModels: true,
-        defaultEffort: 'high',
-        rule: 'Cost first',
-      }),
-    ).toEqual({ allModels: true, rule: 'Cost first' });
   });
 });
 
@@ -146,13 +142,13 @@ describe('toSecondaryModelConfigPatch', () => {
   it('sends null for keys and pool entries that the next config drops', () => {
     expect(
       toSecondaryModelConfigPatch(
-        { defaultModel: 'a', rule: 'Cost first', allModels: true, models: { a: 'fast', b: 'smart' } },
+        { defaultModel: 'a', rule: 'Cost first', followMain: true, models: { a: 'fast', b: 'smart' } },
         { defaultModel: 'b', models: { b: { description: 'smart', effort: 'high' } } },
       ),
     ).toEqual({
       defaultModel: 'b',
       rule: null,
-      allModels: null,
+      followMain: null,
       models: { a: null, b: { description: 'smart', effort: 'high' } },
     });
   });
@@ -161,8 +157,8 @@ describe('toSecondaryModelConfigPatch', () => {
     expect(
       toSecondaryModelConfigPatch(
         { defaultModel: 'a', models: { a: 'fast' } },
-        { models: { a: 'fast', b: '' } },
+        { followMain: true, models: { a: 'fast', b: '' } },
       ),
-    ).toEqual({ defaultModel: null, models: { a: 'fast', b: '' } });
+    ).toEqual({ defaultModel: null, followMain: true, models: { a: 'fast', b: '' } });
   });
 });

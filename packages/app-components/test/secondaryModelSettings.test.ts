@@ -32,13 +32,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(initialConfig?: AppConfig['secondaryModel'], defaultModel = 'kimi/k2') {
+function mount(
+  initialConfig?: AppConfig['secondaryModel'],
+  defaultModel = 'kimi/k2',
+  thinkingDisabled = false,
+) {
   const config = ref<AppConfig['secondaryModel']>(initialConfig);
   app = createApp({
     render: () =>
       h(SecondaryModelSettings, {
         config: config.value,
         defaultModel,
+        thinkingDisabled,
         groups: [
           {
             provider: 'managed:kimi-code',
@@ -137,7 +142,7 @@ describe('SecondaryModelSettings PRD states', () => {
     menuOption('Kimi Highspeed').click();
     await nextTick();
 
-    expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
+    expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/highspeed': '' } });
     expect(trigger().textContent).toContain('跟随主模型 +1');
     expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
 
@@ -194,6 +199,23 @@ describe('SecondaryModelSettings PRD states', () => {
     const plainRow = modelRow('Plain Model');
     expect(plainRow.textContent).toContain('不支持思考');
     expect(plainRow.querySelector('button[aria-label="Plain Model 思考强度"]')).toBeNull();
+  });
+
+  it('shows Off as the effective effort while thinking is disabled globally, except for always-thinking models', () => {
+    mount(
+      { defaultModel: 'kimi/highspeed', models: { 'kimi/highspeed': '', 'kimi/k2': '' } },
+      'kimi/k2',
+      true,
+    );
+
+    const highspeedEffort = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>(
+      'button[aria-label="Kimi Highspeed 思考强度"]',
+    )!;
+    expect(highspeedEffort.textContent).toContain('Off');
+    const k2Effort = modelRow('Kimi K2').querySelector<HTMLButtonElement>(
+      'button[aria-label="Kimi K2 思考强度"]',
+    )!;
+    expect(k2Effort.textContent).toContain('High');
   });
 
   it('saves effort changes immediately per model', async () => {
@@ -411,6 +433,7 @@ describe('SecondaryModelSettings selection rule card', () => {
 
   it('allows setting a rule with follow-main + 1 concrete model and retains the rule when dropping to 1 candidate', async () => {
     mount({
+      followMain: true,
       rule: '常规编码用 Highspeed，复杂推理用主模型',
       models: { 'kimi/highspeed': '' },
     });

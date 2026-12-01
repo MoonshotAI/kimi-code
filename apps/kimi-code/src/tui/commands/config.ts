@@ -267,14 +267,13 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     return;
   }
   const secondary = (await host.harness.getConfig()).secondaryModel;
-  const current = secondary?.defaultModel ?? secondary?.model ?? '';
-  const poolSize = secondary?.models ? Object.keys(secondary.models).length : 0;
+  const candidates = configuredSecondaryCandidates(secondary);
+  const candidateCount = candidates.length + (secondary?.followMain === true ? 1 : 0);
+  const current = candidateCount === 1 ? (candidates[0] ?? '') : '';
   const title =
-    secondary?.allModels === true
-      ? ' Select a secondary model (subagents · all models)'
-      : poolSize > 1
-        ? ` Select a secondary model (subagents · pool of ${poolSize})`
-        : ' Select a secondary model (subagents)';
+    candidateCount > 1
+      ? ` Use one model for subagents (replaces ${candidateCount} candidates and their descriptions)`
+      : ' Select a secondary model (subagents)';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
@@ -754,44 +753,61 @@ function secondaryEffortSupported(model: ModelAlias | undefined, effort: string)
   return efforts.length === 0 || normalized === 'on' || efforts.includes(normalized);
 }
 
+type SecondaryModelSetting = Awaited<ReturnType<SlashCommandHost['harness']['getConfig']>>['secondaryModel'];
+
+function configuredSecondaryCandidates(secondary: SecondaryModelSetting): string[] {
+  const aliases = Object.keys(secondary?.models ?? {});
+  const lone = secondary?.defaultModel ?? (secondary?.models === undefined ? secondary?.model : undefined);
+  return lone === undefined || aliases.includes(lone) ? aliases : [lone, ...aliases];
+}
+
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const target = host.state.appState.availableModels[alias];
   const effective = target === undefined ? undefined : effectiveModelForHost(host, target);
   const displayName = modelDisplayName(alias, target);
   let clearedEffort: string | undefined;
+  let replacedCount = 0;
   try {
     const config = await host.harness.getConfig({ reload: true });
     const secondary = config.secondaryModel;
-    const existing = secondary?.models;
+    const removedEntries: Record<string, null> = {};
+    for (const key of Object.keys(secondary?.models ?? {})) {
+      if (key !== alias) removedEntries[key] = null;
+    }
     const patch: {
       defaultModel: string;
-      models?: Record<string, string | { description?: string; effort?: string }>;
-      allModels?: null;
+      model: null;
+      followMain: null;
+      models?: Record<string, null>;
       defaultEffort?: null;
     } = {
       defaultModel: alias,
+      model: null,
+      followMain: null,
     };
-    if (secondary?.allModels === true) {
-      patch.allModels = null;
-    }
-    if (existing !== undefined) {
-      patch.models = { ...existing, [alias]: existing[alias] ?? '' };
-    }
+    if (Object.keys(removedEntries).length > 0) patch.models = removedEntries;
     const effort = secondary?.defaultEffort;
     const previousModel = secondary?.defaultModel ?? secondary?.model;
     if (effort !== undefined && alias !== previousModel && !secondaryEffortSupported(effective, effort)) {
       patch.defaultEffort = null;
       clearedEffort = effort;
     }
+    replacedCount =
+      configuredSecondaryCandidates(secondary).filter((candidate) => candidate !== alias).length +
+      (secondary?.followMain === true ? 1 : 0);
     await host.harness.setConfig({ secondaryModel: patch });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
+  const replacedNote =
+    replacedCount === 0
+      ? ''
+      : ` Replaced ${replacedCount} other candidate${replacedCount === 1 ? '' : 's'}.`;
   const effortNote =
     clearedEffort === undefined ? '' : ` Cleared unsupported thinking effort "${clearedEffort}".`;
   host.showStatus(
-    `Secondary model set to ${displayName}. Newly spawned subagents will use it by default.${effortNote} Run /secondary-model follow to reset.`,
+    `Subagents now run only on ${displayName}.${replacedNote}${effortNote} Run /secondary-model follow to reset.`,
     'success',
   );
 }
