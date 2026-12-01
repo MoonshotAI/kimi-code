@@ -34,7 +34,7 @@ import RawWeibo from '~icons/ri/weibo-line?raw';
 import RawGoogle from '~icons/ri/google-line?raw';
 import RawSlack from '~icons/ri/slack-line?raw';
 import RawDiscord from '~icons/ri/discord-line?raw';
-import RawKimi from '@lobehub/icons-static-svg/icons/kimi.svg?raw';
+import RawKimi from '~icons/kimi/kimi?raw';
 import RawHuggingface from '@lobehub/icons-static-svg/icons/huggingface.svg?raw';
 import RawLink from '~icons/ri/link?raw';
 
