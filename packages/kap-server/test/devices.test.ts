@@ -29,7 +29,7 @@ import {
   devicesSectionSchema,
   type DeviceEntry,
 } from '@moonshot-ai/agent-core-v2';
-import { RemoteControlLoginRequiredError, type RemoteControlDevice } from '@moonshot-ai/remote-control';
+import { RemoteControlDeviceClientError, RemoteControlLoginRequiredError, type RemoteControlDevice } from '@moonshot-ai/remote-control';
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type RawData, type WebSocket as NodeWebSocket } from 'ws';
 
@@ -1884,8 +1884,10 @@ describe('relay device session', () => {
     });
     const renewals = () => relayAccess.mock.calls.filter(([refresh]) => refresh === true).length;
     const failures: string[] = [];
-    const session = new RelayDeviceSession('dev', { relayAccess }, (error) => {
-      failures.push(error.message);
+    const session = new RelayDeviceSession('dev', { relayAccess }, {
+      onTransportFailure: (error) => {
+        failures.push(error.message);
+      },
     });
     const get = (path = '/api/v1/meta', extra: Partial<DeviceHttpRequest> = {}) => session.request({ method: 'GET', path, headers: {}, ...extra });
     try {
@@ -1919,6 +1921,47 @@ describe('relay device session', () => {
       session.close();
       await expect(get()).rejects.toMatchObject({ failure: 'unavailable', message: 'device session is closed' });
       expect(failures).toHaveLength(4);
+    } finally {
+      session.close();
+      await closeServer(server);
+    }
+  });
+
+  it('passes a 403 from the device path through and asks its owner to check the relay access', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' });
+      res.end('{"code":40301}');
+    });
+    server.on('upgrade', (_req, socket) => {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    });
+    const origin = await listenOn(server);
+    const failures: string[] = [];
+    let denials = 0;
+    const relayAccess = vi.fn(async () => ({ relayOrigin: origin, cookie: 'rc_session=one' }));
+    const session = new RelayDeviceSession('dev', { relayAccess }, {
+      onTransportFailure: (error) => {
+        failures.push(error.message);
+      },
+      onAccessDenied: () => {
+        denials += 1;
+      },
+    });
+    try {
+      const response = await session.request({ method: 'GET', path: '/api/v1/fs', headers: {} });
+      expect(response.status).toBe(403);
+      expect(response.body.toString()).toBe('{"code":40301}');
+      expect(denials).toBe(1);
+
+      const closes: Array<number | undefined> = [];
+      session.openWebSocket('/api/v1/ws', {
+        onMessage: () => {},
+        onClose: (code) => closes.push(code),
+        onBackpressure: () => {},
+      });
+      await vi.waitFor(() => expect(closes).toEqual([1014]));
+      expect(denials).toBe(2);
+      expect(failures).toEqual([]);
     } finally {
       session.close();
       await closeServer(server);
@@ -2040,6 +2083,37 @@ describe('account device bridge', () => {
       bridge.dispose();
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+
+  it('keeps the session while the relay still lists the device after a 403, and reconnects once relay access is gone', async () => {
+    const devices = [registration('dev-id', 'online')];
+    const relay = {
+      relayAccess: vi.fn(async () => RELAY_ACCESS),
+      listDevices: vi.fn(async () => ({ devices })),
+    };
+    const meta = { server_version: '2.0.0', product: 'kimi-code-cli', device_id: 'dev-id', device_api_level: DEVICE_API_LEVEL };
+    let forbidden = false;
+    vi.stubGlobal('fetch', vi.fn(async () => (
+      forbidden ? new Response(null, { status: 403 }) : Response.json({ code: 0, msg: 'success', data: meta })
+    )));
+    const bridge = new AccountDeviceBridge('dev-id', relay);
+    const write = (session: DeviceSession) => session.request({ method: 'POST', path: '/api/v1/fs/write', headers: {} });
+    try {
+      const session = await bridge.connect();
+      forbidden = true;
+      expect((await write(session)).status).toBe(403);
+      await vi.waitFor(() => expect(relay.listDevices).toHaveBeenCalledTimes(2));
+      expect(bridge.status).toBe('ready');
+      expect(bridge.session).toBe(session);
+
+      relay.listDevices.mockRejectedValue(new RemoteControlDeviceClientError('Remote Control device request failed: HTTP 403', 403));
+      await write(session);
+      await vi.waitFor(() => expect(bridge.session).toBeUndefined());
+      await vi.waitFor(() => expect(bridge.failure).toBe('signed_out'), { timeout: 5_000 });
+    } finally {
+      bridge.dispose();
+      vi.unstubAllGlobals();
     }
   });
 });

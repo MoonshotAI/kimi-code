@@ -79,6 +79,7 @@ export class AccountDeviceBridge extends DeviceBridgeState implements DeviceBrid
   private connecting: Promise<DeviceSession> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retryDelay = 0;
+  private verifyingAccess = false;
   private readonly upgradeTimeoutMs: number;
 
   constructor(
@@ -262,8 +263,13 @@ export class AccountDeviceBridge extends DeviceBridgeState implements DeviceBrid
     if (registration.status !== 'online') {
       throw new DeviceConnectError('offline', `"${registration.alias}" is offline`);
     }
-    const session: RelayDeviceSession = new RelayDeviceSession(this.deviceId, this.relay, () => {
-      this.onTransportFailure(session);
+    const session: RelayDeviceSession = new RelayDeviceSession(this.deviceId, this.relay, {
+      onTransportFailure: () => {
+        this.onTransportFailure(session);
+      },
+      onAccessDenied: () => {
+        void this.verifyAccess(session);
+      },
     });
     try {
       const meta = await this.refresh(session);
@@ -298,6 +304,15 @@ export class AccountDeviceBridge extends DeviceBridgeState implements DeviceBrid
     } catch (error) {
       throw relayError(error);
     }
+  }
+
+  private async verifyAccess(session: RelayDeviceSession): Promise<void> {
+    if (this.verifyingAccess) return;
+    this.verifyingAccess = true;
+    const devices = await this.reachRelay().catch(() => []);
+    this.verifyingAccess = false;
+    const online = devices.some((device) => device.device_id === this.deviceId && device.status === 'online');
+    if (!online) this.onTransportFailure(session);
   }
 
   private onTransportFailure(session: RelayDeviceSession): void {

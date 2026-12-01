@@ -18,6 +18,11 @@ import { rawDataToString } from './rawData';
 
 export type RelayAccessSource = Pick<RemoteControlDeviceClient, 'relayAccess'>;
 
+export interface RelaySessionEvents {
+  readonly onTransportFailure?: (error: Error) => void;
+  readonly onAccessDenied?: () => void;
+}
+
 const DROPPED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   ...HOP_BY_HOP_HEADERS,
   ...STRIPPED_REQUEST_HEADERS,
@@ -67,6 +72,7 @@ interface RelayWebSocketHost {
   renew(stale: RemoteControlRelayAccess): Promise<RemoteControlRelayAccess>;
   connect(access: RemoteControlRelayAccess): WebSocket;
   fail(error: Error): void;
+  denied(): void;
   release(): void;
 }
 
@@ -78,7 +84,7 @@ export class RelayDeviceSession implements DeviceSession {
   constructor(
     private readonly deviceId: string,
     private readonly relay: RelayAccessSource,
-    private readonly onTransportFailure: (error: Error) => void = () => {},
+    private readonly events: RelaySessionEvents = {},
   ) {}
 
   async request(req: DeviceHttpRequest): Promise<DeviceHttpResponse> {
@@ -104,6 +110,7 @@ export class RelayDeviceSession implements DeviceSession {
           new DeviceRequestError('unavailable', `Remote Control relay responded with HTTP ${String(response.status)}`),
         );
       }
+      if (response.status === 403) this.accessDenied();
       return {
         status: response.status,
         headers: relayResponseHeaders(response.headers),
@@ -131,6 +138,9 @@ export class RelayDeviceSession implements DeviceSession {
         }),
       fail: (error) => {
         this.transportFailure(error);
+      },
+      denied: () => {
+        this.accessDenied();
       },
       release: () => {
         this.channels.delete(channel);
@@ -179,8 +189,12 @@ export class RelayDeviceSession implements DeviceSession {
   }
 
   private transportFailure<T extends Error>(error: T): T {
-    if (!this.closed) this.onTransportFailure(error);
+    if (!this.closed) this.events.onTransportFailure?.(error);
     return error;
+  }
+
+  private accessDenied(): void {
+    if (!this.closed) this.events.onAccessDenied?.();
   }
 }
 
@@ -320,6 +334,7 @@ class RelayWebSocketChannel implements DeviceWsSession {
     const reason = `Remote Control relay WebSocket responded with HTTP ${String(status)}`;
     this.finish(WS_RELAY_FAILURE_CODE, reason);
     if (status === 401 || RELAY_GATEWAY_STATUSES.has(status)) this.host.fail(new Error(reason));
+    else if (status === 403) this.host.denied();
   }
 
   private finish(code: number, reason: string): void {
