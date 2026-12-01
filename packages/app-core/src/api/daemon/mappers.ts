@@ -451,6 +451,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
     origin: wire.origin,
@@ -744,6 +745,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
     raw: wire.raw,
+    warnings: wire.warnings,
   };
 }
 

@@ -966,13 +966,7 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
   if (event.type === 'configChanged') {
     configStore().noteConfigWrite();
     modelsStore().setDefaultModel(event.config.defaultModel ?? null);
-    for (const warning of event.warnings ?? []) {
-      warningsStore().pushWarning({
-        severity: 'warning',
-        title: warning.domain ?? 'config',
-        message: warning.message,
-      });
-    }
+    warningsStore().pushConfigWarnings(event.warnings ?? event.config.warnings ?? []);
     if (event.changedFields.length === 0 || event.changedFields.includes('experimental')) {
       void configStore().refreshServerMeta();
     }
@@ -3001,7 +2995,10 @@ const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
 const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setConfigHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setConfigHooks({
+  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushConfigWarnings: warningsStore().pushConfigWarnings,
+});
 setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load() });
 setHostsHooks({

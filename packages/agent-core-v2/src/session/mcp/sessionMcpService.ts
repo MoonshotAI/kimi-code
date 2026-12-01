@@ -5,6 +5,13 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  isMcpServerAllowedByPolicy,
+  MANAGED_MCP_SOURCE_ID,
+  MANAGED_PLUGIN_MCP_SOURCE_ID,
+} from '#/app/managedPolicy/managedPolicy';
 import { mergeMcpServerEntries } from '#/app/mcpConfig/configLoader';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import {
@@ -12,11 +19,13 @@ import {
   mcpTunablesFromSection,
   type McpSection,
 } from '#/app/mcpConfig/configSection';
+import { ErrorCodes, Error2 } from '#/errors';
 import {
   McpConnectionManager,
   type McpConnectionView,
 } from '#/mcpCore/connection-manager';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
@@ -79,17 +88,34 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
     this.connectionManager = this.view;
     this._register(this.view);
-    this.disabledSources = new Set(disabledSources);
+    this.disabledSources = new Set(disabledSources.filter((id) => !isManagedMcpSourceId(id)));
     this.stdioCwd =
       initialSources.find((source) => source.stdioCwd !== undefined)?.stdioCwd ??
       (() => this.context.cwd ?? process.cwd());
     for (const source of initialSources) {
       this.initialSourceIds.add(source.id);
       this.attachSource(source);
+    }
+    if (this.managedPolicy !== undefined) {
+      const managedSource = this.createSessionSource(
+        MANAGED_MCP_SOURCE_ID,
+        MCP_SOURCE_PRIORITY.managed,
+        () => this.managedPolicy?.mcpServers ?? {},
+      );
+      this.initialSourceIds.add(managedSource.id);
+      this.attachSource(managedSource);
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          for (const source of this.sources.values()) this.syncSourceLayer(source);
+          this.projectEffectiveEntries();
+          void this.scheduleAcquire();
+        }),
+      );
     }
     for (const name of Object.keys(ephemeralServers)) {
       this.extraBaselineNames.add(name);
@@ -104,6 +130,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       this.config.ready,
       this.identity.resolved(),
       ...initialSources.map((source) => source.ready),
+      ...(this.managedPolicy === undefined ? [] : [this.managedPolicy.ready]),
     ]).then(() => undefined);
     this.ready = configReady.then(async () => {
       if (this.shutdown !== undefined) return;
@@ -116,6 +143,12 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   }
 
   registerSource(source: McpSource): IDisposable {
+    if (isManagedMcpSourceId(source.id)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`the ${source.id} MCP source is reserved and cannot be replaced`),
+      );
+    }
     if (this.shutdown !== undefined) {
       void source.dispose?.();
       return toDisposable(() => {});
@@ -124,6 +157,13 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   }
 
   setSourceEnabled(sourceId: string, enabled: boolean): void {
+    if (isManagedMcpSourceId(sourceId)) {
+      if (enabled) return;
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`the ${sourceId} MCP source cannot be disabled`),
+      );
+    }
     if (enabled) {
       if (!this.disabledSources.delete(sourceId)) return;
     } else if (this.disabledSources.has(sourceId)) {
@@ -140,7 +180,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   }
 
   isSourceEnabled(sourceId: string): boolean {
-    return !this.disabledSources.has(sourceId);
+    return !this.isSourceSuppressed(sourceId);
   }
 
   listSources(): readonly SessionMcpSourceInfo[] {
@@ -149,11 +189,18 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       .map((source) => ({
         id: source.id,
         priority: source.priority,
-        enabled: !this.disabledSources.has(source.id),
+        enabled: !this.isSourceSuppressed(source.id),
       }));
   }
 
   async upsertServer(name: string, config: McpServerConfig): Promise<void> {
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined && !isMcpServerAllowedByPolicy(policy, name, false)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`MCP server "${name}" is not allowed`),
+      );
+    }
     if (this.shutdown !== undefined) return;
     this.runtimeEntries = { ...this.runtimeEntries, [name]: config };
     if (this.runtimeSource === undefined) {
@@ -174,9 +221,12 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
 
   isBaselineServer(name: string): boolean {
     if (this.baseline !== undefined) return this.baseline.has(name);
-    if (this.extraBaselineNames.has(name)) return true;
+    const policy = this.managedPolicy?.policy.mcp;
+    if (this.extraBaselineNames.has(name)) {
+      return policy === undefined || isMcpServerAllowedByPolicy(policy, name, false);
+    }
     return this.activeSourcesAscending().some(
-      (source) => this.initialSourceIds.has(source.id) && Object.hasOwn(source.entries(), name),
+      (source) => this.initialSourceIds.has(source.id) && Object.hasOwn(this.sourceEntries(source), name),
     );
   }
 
@@ -205,7 +255,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   private createSessionSource(
     id: string,
     priority: number,
-    entries: () => Readonly<Record<string, McpServerConfig>>,
+    entries: () => Readonly<Record<string, McpServerConfigEntry>>,
     onDidChangeEntries?: Event<void>,
   ): McpSource {
     const manager = new McpConnectionManager({
@@ -273,8 +323,27 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     void this.scheduleAcquire();
   }
 
+  private isSourceSuppressed(sourceId: string): boolean {
+    if (isManagedMcpSourceId(sourceId)) return false;
+    if (this.disabledSources.has(sourceId)) return true;
+    return this.managedPolicy?.policy.mcp?.allowManagedOnly === true;
+  }
+
+  private sourceEntries(source: McpSource): Readonly<Record<string, McpServerConfigEntry>> {
+    const policy = this.managedPolicy?.policy.mcp;
+    const entries = source.entries();
+    if (policy === undefined) return entries;
+    const isManaged = isManagedMcpSourceId(source.id);
+    if (Object.keys(entries).every((name) => isMcpServerAllowedByPolicy(policy, name, isManaged))) {
+      return entries;
+    }
+    return Object.fromEntries(
+      Object.entries(entries).filter(([name]) => isMcpServerAllowedByPolicy(policy, name, isManaged)),
+    );
+  }
+
   private syncSourceLayer(source: McpSource): void {
-    if (this.disabledSources.has(source.id)) {
+    if (this.isSourceSuppressed(source.id)) {
       this.layerDisposers.get(source.id)?.dispose();
       this.layerDisposers.delete(source.id);
       return;
@@ -285,16 +354,19 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
 
   private activeSourcesAscending(): McpSource[] {
     return [...this.sources.values()]
-      .filter((source) => !this.disabledSources.has(source.id))
+      .filter((source) => !this.isSourceSuppressed(source.id))
       .toSorted((a, b) => a.priority - b.priority);
   }
 
   private projectEffectiveEntries(): void {
     const activeSources = this.activeSourcesAscending();
-    const activeLayers = activeSources.map((source) => source.entries());
+    const activeLayers = activeSources.map((source) => this.sourceEntries(source));
     const activatingNames = new Set<string>();
     if (this.configSettled) {
-      for (const configs of arbitrateMcpSources(activeSources).values()) {
+      for (const configs of arbitrateMcpSources(
+        activeSources,
+        (source) => this.sourceEntries(source),
+      ).values()) {
         for (const name of Object.keys(configs)) activatingNames.add(name);
       }
     }
@@ -310,7 +382,10 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       if (this.shutdown !== undefined) return;
       if (!this.configSettled) return;
       if (generation !== this.acquireGeneration) return;
-      const winnersBySource = arbitrateMcpSources(this.activeSourcesAscending());
+      const winnersBySource = arbitrateMcpSources(
+        this.activeSourcesAscending(),
+        (source) => this.sourceEntries(source),
+      );
       await Promise.allSettled(
         [...this.sources.values()].flatMap((source) =>
           source.acquire === undefined
@@ -318,7 +393,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
             : [
                 source.acquire(
                   this.context.sessionId,
-                  this.disabledSources.has(source.id)
+                  this.isSourceSuppressed(source.id)
                     ? {}
                     : (winnersBySource.get(source.id) ?? {}),
                 ),
@@ -335,10 +410,19 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     if (this.baseline !== undefined) return;
     const sharedLayers = this.activeSourcesAscending()
       .filter((source) => this.initialSourceIds.has(source.id))
-      .map((source) => source.entries());
+      .map((source) => this.sourceEntries(source));
+    const policy = this.managedPolicy?.policy.mcp;
+    const extraBaseline =
+      policy === undefined
+        ? [...this.extraBaselineNames]
+        : [...this.extraBaselineNames].filter((name) => isMcpServerAllowedByPolicy(policy, name, false));
     this.baseline = new Set<string>([
-      ...this.extraBaselineNames,
+      ...extraBaseline,
       ...Object.keys(mergeMcpServerEntries(sharedLayers)),
     ]);
   }
+}
+
+function isManagedMcpSourceId(sourceId: string): boolean {
+  return sourceId === MANAGED_MCP_SOURCE_ID || sourceId === MANAGED_PLUGIN_MCP_SOURCE_ID;
 }

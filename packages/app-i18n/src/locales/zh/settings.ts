@@ -381,6 +381,8 @@ export default {
   runningSendQueue: '加入队列',
   pasteImageAutoMention: '粘贴图片时自动提及',
   pasteImageAutoMentionHint: "在输入框中粘贴图片时自动添加 {'@'} 提及",
+  inlineSlashTrigger: '正文中使用 / 唤起技能',
+  inlineSlashTriggerHint: '在正文中输入 / 打开技能列表，选中后插入技能标签',
   messageFolding: '消息折叠',
   turnFolding: '消息自动折叠',
   turnFoldingHint: '回合结束时自动折叠工作过程，仅展示总结',

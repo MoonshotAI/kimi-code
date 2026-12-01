@@ -188,6 +188,7 @@ export function stubAgentWire(
     readJournal: async function* () {},
     readRestorable: async function* () {},
     readRestoreChains: async () => ({ restorable: [], journal: [] }),
+    readTaskRestore: async () => ({ restorable: [], journal: [] }),
     readHumanChain: () => [],
     readLoopChain: () => [],
     readHumanJournal: () => [],
@@ -226,6 +227,13 @@ export function stubWireJournal(journal: WireRecord[]): AgentWire {
       for (const record of journal) yield record;
     },
     readRestoreChains: async () => ({ restorable: [...journal], journal: [...journal] }),
+    readTaskRestore: async () => {
+      const tasks = journal.filter((record) => record.type.startsWith('task.'));
+      return { restorable: tasks, journal: tasks };
+    },
+    readHumanJournal: () => journal
+      .filter((record) => record.type.startsWith('context.') || record.type.startsWith('turn.'))
+      .map((record, index) => ({ record, line: index + 1 })),
     read: async function* () {
       for (const record of journal) yield record;
     },

@@ -57,6 +57,8 @@ export interface UploadArchiveOptions {
   readonly onProgress?: (uploadedBytes: number, totalBytes: number) => void;
   readonly signal?: AbortSignal;
   readonly redirect?: 'error';
+  readonly resolveDispatcher?: (url: string, signal?: AbortSignal) => Promise<unknown>;
+  readonly onPartRetry?: (partNumber: number, attempt: number) => void;
 }
 
 export async function uploadArchive(
@@ -163,6 +165,7 @@ async function uploadOnePartWithRetry(
       lastError = error;
       options.signal?.throwIfAborted();
       if (attempt === maxRetries || !isRetryable(error)) break;
+      options.onPartRetry?.(layout.part.partNumber, attempt + 1);
       await delay(RETRY_BASE_DELAY_MS * 2 ** attempt, undefined, { signal: options.signal });
     }
   }
@@ -179,15 +182,20 @@ async function uploadOnePart(
   const timeout = new AbortController();
   const timer = timeoutMs === Infinity ? undefined : setTimeout(() => { timeout.abort(); }, timeoutMs);
   const signal = options.signal === undefined ? timeout.signal : AbortSignal.any([timeout.signal, options.signal]);
-  const stream = createReadStream(filePath, { start, end: start + part.size - 1 });
+  let stream: ReturnType<typeof createReadStream> | undefined;
   try {
+    const dispatcher = await options.resolveDispatcher?.(part.url, signal);
+    signal.throwIfAborted();
+    const partStream = createReadStream(filePath, { start, end: start + part.size - 1 });
+    stream = partStream;
     const res = await fetch(part.url, {
       method: part.method,
-      body: Readable.toWeb(stream),
+      body: Readable.toWeb(partStream),
       redirect: options.redirect,
       headers: { 'Content-Length': String(part.size) },
       duplex: 'half',
       signal,
+      ...(dispatcher === undefined ? {} : { dispatcher }),
     } as RequestInit);
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -196,13 +204,13 @@ async function uploadOnePart(
     const etag = res.headers.get('etag');
     await res.body?.cancel().catch(() => {});
     if (etag === null || etag.length === 0) {
-      throw new Error(`Failed to upload part ${part.partNumber}: missing ETag in response.`);
+      throw new UploadPartMissingEtagError(part.partNumber, res.status);
     }
     return { partNumber: part.partNumber, etag };
   } catch (error) {
-    stream.destroy();
+    stream?.destroy();
     if (timeout.signal.aborted) {
-      throw new Error(`Failed to upload part ${part.partNumber}: upload timed out.`, { cause: error });
+      throw new UploadPartTimeoutError(part.partNumber, { cause: error });
     }
     throw error;
   } finally {
@@ -210,7 +218,7 @@ async function uploadOnePart(
   }
 }
 
-class UploadPartHttpError extends Error {
+export class UploadPartHttpError extends Error {
   constructor(
     readonly partNumber: number,
     readonly status: number,
@@ -219,6 +227,22 @@ class UploadPartHttpError extends Error {
     super(
       `Failed to upload part ${partNumber}: HTTP ${String(status)}${responseBody.length > 0 ? ` ${responseBody}` : ''}`,
     );
+  }
+}
+
+export class UploadPartMissingEtagError extends Error {
+  readonly code = 'FEEDBACK_MISSING_ETAG';
+  constructor(
+    readonly partNumber: number,
+    readonly status: number,
+  ) {
+    super(`Failed to upload part ${partNumber}: missing ETag in response.`);
+  }
+}
+
+export class UploadPartTimeoutError extends Error {
+  constructor(readonly partNumber: number, options?: ErrorOptions) {
+    super(`Failed to upload part ${partNumber}: upload timed out.`, options);
   }
 }
 

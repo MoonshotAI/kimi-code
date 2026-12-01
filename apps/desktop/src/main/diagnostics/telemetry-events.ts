@@ -312,6 +312,11 @@ export interface DesktopEventPayloads {
   prediction_shown: RendererEventPayloads['prediction_shown'];
   prediction_accepted: RendererEventPayloads['prediction_accepted'];
   prediction_submitted: RendererEventPayloads['prediction_submitted'];
+  feedback_submit_result: RendererEventPayloads['feedback_submit_result'];
+  feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
+  global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];
+  reply_feedback_action: RendererEventPayloads['reply_feedback_action'];
+  reply_feedback_popover_closed: RendererEventPayloads['reply_feedback_popover_closed'];
   browser_operation_result: BrowserOperationResultEvent;
   browser_control_changed: BrowserControlChangedEvent;
   browser_mcp_reconnect: BrowserMcpReconnectEvent;
