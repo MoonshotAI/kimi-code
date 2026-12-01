@@ -1,6 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import { ICONS, SIZE_PX, getIcon, iconSvg } from '../src/icons/icons';
 
+// `material-icon-theme` declares geometry per icon, so the build emits a
+// different viewBox per file-type icon (and `json` even has a negative
+// origin). These are the viewBoxes unplugin-icons emits for the icons the
+// registry imports; `scripts/test/icon-raw-svg.test.ts` pins the preload to the
+// build for the same reason.
+const FILE_TYPE_VIEW_BOXES: Readonly<Record<string, readonly string[]>> = {
+  '0 0 32 32': [
+    'ft-astro', 'ft-audio', 'ft-c', 'ft-command', 'ft-cpp', 'ft-csharp', 'ft-css', 'ft-dart',
+    'ft-database', 'ft-eslint', 'ft-exe', 'ft-font', 'ft-git', 'ft-go', 'ft-graphql', 'ft-h',
+    'ft-html', 'ft-jar', 'ft-java', 'ft-jsconfig', 'ft-lua', 'ft-makefile', 'ft-markdown',
+    'ft-mdx', 'ft-npm', 'ft-pnpm', 'ft-powershell', 'ft-prisma', 'ft-proto', 'ft-rust',
+    'ft-sass', 'ft-scala', 'ft-svg', 'ft-tsconfig', 'ft-video', 'ft-vite', 'ft-vitest',
+    'ft-yarn', 'ft-zig',
+  ],
+  '0 0 24 24': [
+    'ft-cmake', 'ft-diff', 'ft-dll', 'ft-docker', 'ft-file', 'ft-kotlin', 'ft-less', 'ft-log',
+    'ft-pdf', 'ft-php', 'ft-python', 'ft-r', 'ft-ruby', 'ft-swift', 'ft-vue', 'ft-webpack',
+    'ft-xml', 'ft-yaml', 'ft-zip',
+  ],
+  '0 0 16 16': [
+    'ft-console', 'ft-image', 'ft-javascript', 'ft-license', 'ft-prettier', 'ft-readme',
+    'ft-toml', 'ft-typescript',
+  ],
+  '0 0 300 300': ['ft-svelte'],
+  '0 -960 960 960': ['ft-json'],
+  '0 0 3473 3473': ['ft-editorconfig'],
+};
+
+const FILE_TYPE_VIEW_BOX = new Map(
+  Object.entries(FILE_TYPE_VIEW_BOXES).flatMap(([viewBox, names]) =>
+    names.map((name) => [name, viewBox] as const),
+  ),
+);
+
 describe('ICONS registry', () => {
   it('is non-empty', () => {
     expect(Object.keys(ICONS).length).toBeGreaterThan(0);
@@ -17,11 +51,13 @@ describe('ICONS registry', () => {
   });
 
   it('uses the declared viewBox for icons and the dedicated browser cursor', () => {
+    const fileTypes = Object.entries(ICONS).filter(([name]) => name.startsWith('ft-'));
+    expect(fileTypes.map(([name]) => name).toSorted()).toEqual([...FILE_TYPE_VIEW_BOX.keys()].toSorted());
+    for (const [name, entry] of fileTypes) {
+      expect(entry.svg, `${name} viewBox`).toContain(`viewBox="${FILE_TYPE_VIEW_BOX.get(name)!}"`);
+    }
     for (const [name, entry] of Object.entries(ICONS)) {
-      if (name.startsWith('ft-')) {
-        expect(entry.svg, `${name} viewBox`).toMatch(/viewBox="[-\d. ]+"/);
-        continue;
-      }
+      if (name.startsWith('ft-')) continue;
       const viewBox = name === 'browser-pointer' ? '0 0 40 56' : '0 0 24 24';
       expect(entry.svg, `${name} viewBox`).toContain(`viewBox="${viewBox}"`);
     }
