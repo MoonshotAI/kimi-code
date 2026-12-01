@@ -131,6 +131,9 @@ export async function promptForForcedUpgradeChoice(
     const cleanup = (): void => {
       clearInterval(timer);
       input.off('keypress', onKeypress);
+      input.off('end', onInputClosed);
+      input.off('close', onInputClosed);
+      input.off('error', onInputClosed);
       if (canSetRawMode) {
         input.setRawMode(hadRawMode);
       }
@@ -143,6 +146,14 @@ export async function promptForForcedUpgradeChoice(
       cleanup();
       output.write('\n');
       resolve(action);
+    };
+
+    // A prompt only settles on a keypress, so a terminal that goes away under
+    // it (ssh disconnect, closed pty) leaves the command hanging forever behind
+    // a 250 ms repaint. Nobody can answer any more: exit instead of installing
+    // an unrequested upgrade or silently skipping a required one.
+    const onInputClosed = (): void => {
+      finish('exit');
     };
 
     const onKeypress = (_input: string, key: { name?: string; ctrl?: boolean }): void => {
@@ -177,6 +188,9 @@ export async function promptForForcedUpgradeChoice(
     }
     input.resume();
     input.on('keypress', onKeypress);
+    input.on('end', onInputClosed);
+    input.on('close', onInputClosed);
+    input.on('error', onInputClosed);
     output.write(HIDE_CURSOR);
     render();
   });

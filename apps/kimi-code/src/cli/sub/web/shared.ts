@@ -95,8 +95,11 @@ function parseHost(raw: string | boolean | undefined): string {
 
 export function parsePort(raw: string | undefined, label: string, fallback: number): number {
   if (raw === undefined) return fallback;
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n) || n < 0 || n > 65535) {
+  // `Number.parseInt` stops at the first non-digit, so `--port 80abc` would
+  // silently bind port 80. Only a plain decimal integer is a port.
+  const trimmed = raw.trim();
+  const n = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isInteger(n) || n < 0 || n > 65535) {
     throw new Error(t('tui.statusMessages.serverInvalidValue', { label, raw }));
   }
   return n;

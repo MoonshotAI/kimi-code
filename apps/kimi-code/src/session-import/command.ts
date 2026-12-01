@@ -15,7 +15,15 @@ export function registerImportSessionsCommand(
     .command('import-sessions')
     .description(t('tui.messages.importSessions.cliDescription'))
     .action(async () => {
-      process.exitCode = await run();
+      try {
+        process.exitCode = await run();
+      } catch (error) {
+        // The action's promise is not awaited by `program.parse`, so a rejecting
+        // run would surface as an unhandled rejection instead of a reported
+        // failure with a non-zero exit code.
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      }
     });
 }
 

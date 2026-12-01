@@ -178,4 +178,20 @@ describe('registerSessionCommand', () => {
       program.parseAsync(['node', 'kimi', 'session', 'list', '--limit', 'abc']),
     ).rejects.toThrow(/positive integer/);
   });
+
+  it('rejects a --limit that is not a plain decimal integer', async () => {
+    const { deps } = stubDeps([]);
+    const program = new Command('kimi');
+    program.exitOverride();
+    registerSessionCommand(program, deps);
+
+    let failure: unknown;
+    try {
+      await program.parseAsync(['node', 'kimi', 'session', 'list', '--limit', '10abc']);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/positive integer/);
+  });
 });

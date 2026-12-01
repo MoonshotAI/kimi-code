@@ -130,8 +130,11 @@ function formatTimestamp(epochMs: number): string {
 }
 
 function parseLimitOption(value: string): number {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
+  // `Number.parseInt` stops at the first non-digit, so `--limit 10abc` would
+  // silently list 10 rows. Only a plain decimal integer is a limit.
+  const trimmed = value.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new Error(t('tui.statusMessages.sessionListLimitInvalid', { value }));
   }
   return parsed;

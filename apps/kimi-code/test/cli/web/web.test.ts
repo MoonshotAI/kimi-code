@@ -863,6 +863,15 @@ describe('shared parsers stay strict', () => {
     expect(parsePort('8080', '--port', 58627)).toBe(8080);
   });
 
+  it('rejects a --port that is not a plain decimal integer', async () => {
+    const { parsePort } = await import('#/cli/sub/web/shared');
+    expect(() => parsePort('80abc', '--port', 58627)).toThrow(/invalid --port/);
+    expect(() => parsePort('1e3', '--port', 58627)).toThrow(/invalid --port/);
+    expect(() => parsePort('0x50', '--port', 58627)).toThrow(/invalid --port/);
+    expect(() => parsePort('', '--port', 58627)).toThrow(/invalid --port/);
+    expect(parsePort(' 8080 ', '--port', 58627)).toBe(8080);
+  });
+
   it('rejects unknown --log-level values', async () => {
     const { parseLogLevel } = await import('#/cli/sub/web/shared');
     expect(() => parseLogLevel('shout')).toThrow(/invalid --log-level/);
