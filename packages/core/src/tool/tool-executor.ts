@@ -116,18 +116,7 @@ export class ToolExecutor<TContext = unknown> {
     snapshot: ToolExecutionSnapshot<any, any>,
     reason: unknown,
   ): ToolAcknowledgement {
-    return this.policy.detached?.(call, snapshot, reason) ?? {
-      content: [
-        {
-          type: 'text',
-          text: [
-            `Tool "${call.name}" moved to the background.`,
-            `task_id: ${snapshot.taskId}`,
-            `phase: ${snapshot.phase}`,
-          ].join('\n'),
-        },
-      ],
-    };
+    return this.policy.detached?.(call, snapshot, reason) ?? defaultDetachAcknowledgement(call, snapshot);
   }
 }
 
@@ -143,6 +132,24 @@ function isPreExecutionHookError(error: ToolError): boolean {
 
 export function textToolContent(text: string): ContentPart[] {
   return [{ type: 'text', text }];
+}
+
+function defaultDetachAcknowledgement(
+  call: { readonly name: string },
+  snapshot: { readonly taskId: string; readonly phase: ToolPhase },
+): ToolAcknowledgement {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: [
+          `Tool "${call.name}" moved to the background.`,
+          `task_id: ${snapshot.taskId}`,
+          `phase: ${snapshot.phase}`,
+        ].join('\n'),
+      },
+    ],
+  };
 }
 
 const EMPTY_OUTPUT: ToolOutputSnapshot = {
@@ -802,15 +809,25 @@ class CallControl<TContext> {
     ) {
       return this.detachedAck;
     }
-    let acknowledgement: ToolAcknowledgement;
+    let acknowledgement: ToolAcknowledgement | undefined;
     try {
-      acknowledgement = provided ?? this.detachAck?.(reason) ?? this.host.detachAck(this.snapshot(), reason);
+      acknowledgement = provided ?? this.detachAck?.(reason);
     } catch (error) {
       log.warn({
         ...this.logContext('tool.detach_ack_failed'),
         reason: errorMessage(error),
       }, 'tool event');
-      acknowledgement = this.host.detachAck(this.snapshot(), reason);
+    }
+    if (acknowledgement === undefined) {
+      try {
+        acknowledgement = this.host.detachAck(this.snapshot(), reason);
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.detach_ack_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+        acknowledgement = defaultDetachAcknowledgement(this.call, this.snapshot());
+      }
     }
     const detached: ToolDetachAck = {
       detached: true,

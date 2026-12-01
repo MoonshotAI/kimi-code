@@ -456,6 +456,45 @@ describe('ToolExecutor', () => {
     expect((await handler.wait()).outcome.type).toBe('success');
   });
 
+  it('falls back to the built-in detach ack when the policy ack fails', async () => {
+    const started = deferred();
+    const release = deferred();
+    const logs = captureLogs();
+    const tool = defineTool('policy-detach-failure', {
+      execute: async () => {
+        started.resolve();
+        await release.promise;
+        return { content: textToolContent('finished') };
+      },
+    });
+    const handler = new ToolExecutor([tool], {
+      detached: () => {
+        throw new Error('policy detach failed');
+      },
+    }).execute(toolCall('policy-detach-failure-1', 'policy-detach-failure'), undefined);
+    await started.promise;
+
+    const ack = handler.detach('later');
+    expect(ack).toMatchObject({
+      detached: true,
+      taskId: handler.taskId,
+      toolCallId: 'policy-detach-failure-1',
+    });
+    expect(ack?.content).toEqual([
+      { type: 'text', text: expect.stringContaining(`task_id: ${handler.taskId}`) },
+    ]);
+    expect(logs).toContainEqual(expect.objectContaining({
+      level: 'warn',
+      context: expect.objectContaining({
+        type: 'tool.detach_ack_failed',
+        toolCallId: 'policy-detach-failure-1',
+        reason: 'policy detach failed',
+      }),
+    }));
+    release.resolve();
+    expect((await handler.wait()).outcome.type).toBe('success');
+  });
+
   it('isolates policy and handler observer failures', async () => {
     const observed: string[] = [];
     const tool = defineTool('observers', {

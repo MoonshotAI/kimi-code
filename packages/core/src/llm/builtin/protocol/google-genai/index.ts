@@ -69,19 +69,23 @@ function createAbortException(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
 }
 
-async function abortPromise(signal: AbortSignal): Promise<never> {
-  if (signal.aborted) {
-    throw createAbortException();
-  }
-  return new Promise((_, reject) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        reject(createAbortException());
-      },
-      { once: true },
-    );
+async function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    if (signal.aborted) {
+      reject(createAbortException());
+      return;
+    }
+    onAbort = () => {
+      reject(createAbortException());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
   });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort);
+  }
 }
 
 interface GenAIModels {
@@ -113,23 +117,23 @@ export const googleGenAIProtocol = defineProtocol({
   usesEndpointFetch: false,
   client: createClient,
   send: async (client: GenAIClient, request: Request, signal) => {
-    const response = await Promise.race([
+    const response = await raceAbort(
       modelsOf(client).generateContent({
         ...request.params,
         config: { ...request.params.config, abortSignal: signal },
       }),
-      abortPromise(signal),
-    ]);
+      signal,
+    );
     return { body: response as unknown };
   },
   sendStream: async (client: GenAIClient, request: Request, signal) => {
-    const stream = await Promise.race([
+    const stream = await raceAbort(
       modelsOf(client).generateContentStream({
         ...request.params,
         config: { ...request.params.config, abortSignal: signal },
       }),
-      abortPromise(signal),
-    ]);
+      signal,
+    );
     return { body: abortableStream(stream, signal) as AsyncIterable<unknown> };
   },
   decoder: (_module, sink) => createDecoder(sink),

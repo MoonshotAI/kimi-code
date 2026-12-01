@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { createLoop } from '#/loop/index';
+import type { LoopEmitted } from '#/loop/index';
 import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import { createAssistantMessage, createUserMessage, extractText } from '#/llm/message';
 import type { LlmRunControl } from '#/llm/policy/policy';
@@ -13,7 +14,7 @@ import {
   type LlmRequester,
   type LlmRequestPart,
 } from '#/llm/requester';
-import type { LlmOutcome } from '#/llm/response';
+import type { LlmNotice, LlmNoticeEvent, LlmOutcome } from '#/llm/response';
 import { ToolExecutor } from '#/tool/tool-executor';
 import type { FullLoopLlmRequester, LoopLlmRequester } from '#/loop/request';
 
@@ -34,6 +35,12 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
 
 function done(text: string): LlmOutcome {
   return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+}
+
+function noticesOf(events: readonly LoopEmitted[]): LlmNotice[] {
+  return events
+    .filter((event): event is LlmNoticeEvent => event.type === 'llm.notice')
+    .map((event) => event.notice);
 }
 
 const executor: LoopToolExecutor = {
@@ -173,6 +180,81 @@ describe('loop side requester', () => {
     expect(() => loop.requester.request({})).toThrow('loop has no full core requester');
     expect((await loop.runTurn(createUserMessage('legacy'))).type).toBe('done');
     expect(loop.state.messages.map((message) => extractText(message))).toEqual(['legacy', 'legacy response']);
+    await loop.close();
+  });
+});
+
+describe('loop request observation isolation', () => {
+  it('settles the turn with the real outcome when an observation callback throws', async () => {
+    const base = fullRequester((request, control) => {
+      control.onAttempt?.(request, { appliedRecoveries: [] });
+      control.onEvent?.({ type: 'llm.delta.request_id', requestId: 'req-1' });
+      return done('observed response');
+    });
+    const settled: LlmOutcome[] = [];
+    const loop = createLoop({
+      requester: base,
+      executor,
+      llmObserver: {
+        start: () => ({
+          attempt: () => {
+            throw new Error('attempt observation failed');
+          },
+          event: () => {
+            throw new Error('event observation failed');
+          },
+          settle: (outcome) => {
+            settled.push(outcome);
+            throw new Error('settle observation failed');
+          },
+        }),
+      },
+    });
+
+    expect((await loop.runTurn(createUserMessage('observe'))).type).toBe('done');
+    expect(settled).toHaveLength(1);
+    expect(settled[0]?.type).toBe('done');
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      'observe',
+      'observed response',
+    ]);
+    await loop.close();
+  });
+
+  it('reports a throwing observation callback as a loop notice', async () => {
+    const events: LoopEmitted[] = [];
+    const base = fullRequester((request, control) => {
+      control.onAttempt?.(request, { appliedRecoveries: [] });
+      return done('observed response');
+    });
+    const loop = createLoop({
+      requester: base,
+      executor,
+      llmObserver: {
+        start: () => ({
+          attempt: () => {
+            throw new Error('attempt observation failed');
+          },
+          settle: () => {
+            throw new Error('settle observation failed');
+          },
+        }),
+      },
+    });
+    loop.subscribe((event) => {
+      events.push(event);
+    });
+
+    expect((await loop.runTurn(createUserMessage('observe'))).type).toBe('done');
+    const notices = noticesOf(events);
+    expect(notices.map((notice) => notice.code)).toEqual([
+      'observation_failed',
+      'observation_failed',
+    ]);
+    expect(notices.map((notice) => notice.data?.['callback'])).toEqual(['attempt', 'settle']);
+    expect(notices.every((notice) => notice.source === 'loop.request')).toBe(true);
+    expect(notices[0]?.message).toContain('attempt observation failed');
+    expect(notices[1]?.message).toContain('settle observation failed');
     await loop.close();
   });
 });

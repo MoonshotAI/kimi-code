@@ -1,10 +1,11 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { LlmPolicy, LlmRunControl } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import { errorText, isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { LlmRequest, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { LlmDimension, LlmRequester, LlmRequestRest } from '@moonshot-ai/core/llm/requester';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
+import { log } from '#/utils/log';
 import type { LoopProfile } from './contract/profile';
 import { isLlmOutcome } from './guards';
 
@@ -83,6 +84,20 @@ export function outcomeForError(signal: AbortSignal, error: unknown): LlmOutcome
   return failedOutcome(error);
 }
 
+const OBSERVATION_NOTICE_SOURCE = 'loop.request';
+
+function observationFailureNotice(name: string, error: unknown): LoopRequestProgress {
+  return {
+    type: 'llm.notice',
+    notice: {
+      code: 'observation_failed',
+      message: `An llm run observation callback (${name}) failed: ${errorText(error)}`,
+      data: { callback: name },
+      source: OBSERVATION_NOTICE_SOURCE,
+    },
+  };
+}
+
 export function runLoopRequest(
   requester: LoopRequester,
   input: LoopRequestInput,
@@ -102,6 +117,21 @@ export function runLoopRequest(
     if (ended) return;
     if (event.type === 'llm.ended') end(event.outcome);
     else onProgress(event);
+  };
+  const observe = (callback: () => void, name: string): void => {
+    try {
+      callback();
+    } catch (error) {
+      log.error({ err: error, callback: name }, 'llm run observation failed');
+      try {
+        forward(observationFailureNotice(name, error));
+      } catch (reportError) {
+        log.error(
+          { err: reportError, callback: name },
+          'llm run observation failure was not reported',
+        );
+      }
+    }
   };
   void (async () => {
     if (!isFullLoopRequester(requester)) {
@@ -131,9 +161,11 @@ export function runLoopRequest(
         {},
         {
           signal: input.signal,
-          onAttempt: (attemptRequest, info) => observation?.attempt?.(attemptRequest, info),
+          onAttempt: (attemptRequest, info) => {
+            observe(() => observation?.attempt?.(attemptRequest, info), 'attempt');
+          },
           onEvent: (event) => {
-            observation?.event?.(event);
+            observe(() => observation?.event?.(event), 'event');
             if (event.type !== 'llm.ended') forward(event);
           },
         },
@@ -141,7 +173,7 @@ export function runLoopRequest(
     } catch (error) {
       outcome = outcomeForError(input.signal, error);
     }
-    observation?.settle?.(outcome, input.signal);
+    observe(() => observation?.settle?.(outcome, input.signal), 'settle');
     end(outcome);
   })();
   return promise;
