@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   decodeURIComponentOrRaw,
   encodeWireComponent,
@@ -8,6 +8,9 @@ import {
   unescapeLinkText,
   unescapeRenderedLinkText,
 } from '../../src/model/linkCodec';
+import { docToText, textToDoc } from '../../src/model/documentCodec';
+import { createLinkTitleResolver } from '../../src/features/link/metadata';
+import { createLinkAttrs, formatResolvedLinkLabel, serializeLink } from '../../src/features/link/url';
 
 describe('composerLinkCodec', () => {
   it('keeps the canonical destination alphabet and non-ASCII readability', () => {
@@ -36,5 +39,62 @@ describe('composerLinkCodec', () => {
     expect(unescapeLinkDest('a%20b', false)).toBe('a b');
     expect(unescapeLinkDest('a\\(b\\)', false)).toBe('a(b)');
     expect(decodeURIComponentOrRaw('bad%')).toBe('bad%');
+  });
+});
+
+describe('composer link pills', () => {
+  it('derives immediate fallback labels for GitHub PRs, issues, and web URLs', () => {
+    expect(createLinkAttrs('https://github.com/example-org/example-repo/pull/5501')).toEqual({
+      href: 'https://github.com/example-org/example-repo/pull/5501',
+      label: '#5501',
+      kind: 'github',
+      customLabel: undefined,
+    });
+    expect(createLinkAttrs('https://github.com/example-org/example-repo/issues/2333#issuecomment-99')?.label).toBe('#2333');
+    expect(createLinkAttrs('https://www.example.com/docs?a=1&b=2')).toMatchObject({ label: 'example.com', kind: 'web' });
+    expect(createLinkAttrs('ftp://example.com/file')).toBeNull();
+    expect(createLinkAttrs('https://user:secret@example.com/')).toBeNull();
+  });
+
+  it('cleans GitHub PR and issue page titles while keeping the number prefix', () => {
+    expect(formatResolvedLinkLabel(
+      'https://github.com/example-org/example-repo/pull/5501',
+      'Support pasted links by alice · Pull Request #5501 · example-org/example-repo · GitHub',
+    )).toBe('#5501 Support pasted links');
+    expect(formatResolvedLinkLabel(
+      'https://github.com/example-org/example-repo/issues/2333',
+      'Allow editing pasted links · Issue #2333 · example-org/example-repo',
+    )).toBe('#2333 Allow editing pasted links');
+    expect(formatResolvedLinkLabel('https://example.com/', '  Multi\n  line   title ')).toBe('Multi line title');
+    expect(formatResolvedLinkLabel('https://example.com/', '   ')).toBeNull();
+  });
+
+  it('round-trips http links with query strings and parentheses through the document model', () => {
+    const attrs = {
+      href: 'https://example.com/wiki/Go_(programming_language)?x=1&y=2',
+      label: '#5501 Fix [links] & escaping',
+      kind: 'web' as const,
+      customLabel: true,
+    };
+    const wire = serializeLink(attrs);
+    expect(wire).toBe('[#5501 Fix \\[links\\] %26 escaping](https://example.com/wiki/Go_\\(programming_language\\)?x=1&y=2)');
+    const doc = textToDoc(`see ${wire}`, { reviveMentions: true });
+    expect(doc.firstChild?.child(1).type.name).toBe('link');
+    expect(doc.firstChild?.child(1).attrs).toMatchObject(attrs);
+    expect(docToText(doc)).toBe(`see ${wire}`);
+  });
+
+  it('caches resolved titles and deduplicates concurrent lookups', async () => {
+    let resolveFetch!: (value: string) => void;
+    const fetchTitle = vi.fn(() => new Promise<string>((resolve) => { resolveFetch = resolve; }));
+    const resolver = createLinkTitleResolver(fetchTitle);
+    const url = 'https://github.com/example-org/example-repo/pull/42';
+    const first = resolver(url);
+    const second = resolver(url);
+    resolveFetch('Add link pills · Pull Request #42 · example-org/example-repo');
+    await expect(first).resolves.toBe('#42 Add link pills');
+    await expect(second).resolves.toBe('#42 Add link pills');
+    await expect(resolver(url)).resolves.toBe('#42 Add link pills');
+    expect(fetchTitle).toHaveBeenCalledTimes(1);
   });
 });

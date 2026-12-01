@@ -15,8 +15,10 @@ import RawChatQuoteLine from '~icons/ri/chat-quote-line?raw';
 import RawBrowser from '~icons/kimi/browser?raw';
 import RawFileText from '~icons/kimi/file-text?raw';
 import RawComment from '~icons/kimi/comment?raw';
+import RawGithub from '~icons/ri/github-line?raw';
+import RawLink from '~icons/ri/link?raw';
 
-type IconName = 'file' | 'folder' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text';
+type IconName = 'file' | 'folder' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'github' | 'link';
 type IconSize = 'sm' | 'md' | 'lg';
 
 const SIZE_PX: Record<IconSize, number> = { sm: 14, md: 16, lg: 20 };
@@ -39,6 +41,8 @@ const RAW: Record<IconName, string> = {
   quote: RawChatQuoteLine,
   browser: RawBrowser,
   text: RawFileText,
+  github: RawGithub,
+  link: RawLink,
 };
 
 export function iconSvg(name: IconName, size: IconSize = 'md'): string {

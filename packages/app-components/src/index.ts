@@ -111,6 +111,8 @@ export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';
 export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
 export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDialog';
+export { default as LinkEditDialog } from './dialogs/LinkEditDialog.vue';
+export { openLinkEditDialog } from './dialogs/linkEditDialog';
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
 export { default as WorkspaceEditDialog } from './dialogs/WorkspaceEditDialog.vue';

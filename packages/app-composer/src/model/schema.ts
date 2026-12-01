@@ -1,6 +1,7 @@
 import { Schema, type Node as PMNode } from 'prosemirror-model';
 import { quotePillLabel, serializeAttachment, serializeMention, serializeQuote, type AttachmentAttrs, type MentionAttrs, type QuoteAttrs } from './wireCodec';
 import { pastedTextPillLabel, serializeBrowserReference, serializePastedText, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
+import { serializeLink, type LinkAttrs } from '../features/link/url';
 export const composerSchema = new Schema({
   nodes: {
     doc: { content: 'block+' },
@@ -96,6 +97,29 @@ export const composerSchema = new Schema({
       leafText: (node: PMNode) => serializePastedText(node.attrs as PastedTextAttrs),
       toDOM: (node: PMNode) => ['span', { class: 'quote-pill pasted-text-pill' }, pastedTextPillLabel((node.attrs as PastedTextAttrs).text)],
     },
+    link: {
+      group: 'inline',
+      inline: true,
+      atom: true,
+      selectable: true,
+      attrs: {
+        href: {},
+        label: {},
+        kind: {},
+        customLabel: { default: undefined },
+      },
+      leafText: (node: PMNode) => serializeLink(node.attrs as LinkAttrs),
+      toDOM: (node: PMNode) => {
+        const attrs = node.attrs as LinkAttrs;
+        return ['a', {
+          class: 'mention-pill link-pill',
+          href: attrs.href,
+          'data-link-href': attrs.href,
+          'data-link-label': attrs.label,
+          'data-link-kind': attrs.kind,
+        }, attrs.label];
+      },
+    },
   },
 });
 
@@ -117,4 +141,8 @@ export function browserReferenceNode(attrs: BrowserReferenceAttrs): PMNode {
 
 export function pastedTextNode(attrs: PastedTextAttrs): PMNode {
   return composerSchema.nodes.pasted_text!.create(attrs);
+}
+
+export function linkNode(attrs: LinkAttrs): PMNode {
+  return composerSchema.nodes.link!.create(attrs);
 }

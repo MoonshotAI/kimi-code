@@ -2,9 +2,10 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
 import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import { docToText } from './documentCodec';
-import { attachmentNode, composerSchema, mentionNode, quoteNode } from './schema';
+import { attachmentNode, composerSchema, linkNode, mentionNode, quoteNode } from './schema';
 import { posToTextOffset, textOffsetToPos } from './positionMapping';
 import type { AttachmentAttrs, MentionAttrs, QuoteAttrs } from './wireCodec';
+import { createLinkAttrs, type LinkAttrs } from '../features/link/url';
 export function buildMentionInsertion(
   state: EditorState,
   attrs: MentionAttrs,
@@ -22,6 +23,28 @@ export function buildMentionInsertion(
   const tr = state.tr.replaceWith(from, to, nodes);
   tr.setSelection(TextSelection.create(tr.doc, from + nodes.reduce((size, node) => size + node.nodeSize, 0)));
   return tr.scrollIntoView();
+}
+
+export function buildLinkInsertion(
+  state: EditorState,
+  href: string,
+  options?: { label?: string; from?: number; to?: number },
+): { tr: Transaction; attrs: LinkAttrs } | null {
+  const from = options?.from ?? state.selection.from;
+  const to = options?.to ?? state.selection.to;
+  const selected = to > from ? state.doc.textBetween(from, to, ' ').replace(/\s+/g, ' ').trim() : '';
+  const label = options?.label ?? (selected !== '' ? selected : undefined);
+  const attrs = createLinkAttrs(href, label);
+  if (attrs === null) return null;
+  const beforeChar = state.doc.textBetween(Math.max(0, from - 1), from, '');
+  const afterChar = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 1), '');
+  const nodes: PMNode[] = [];
+  if (beforeChar !== '' && !/\s/.test(beforeChar)) nodes.push(composerSchema.text(' '));
+  nodes.push(linkNode(attrs));
+  if (afterChar === '' || !/\s/.test(afterChar)) nodes.push(composerSchema.text(' '));
+  const tr = state.tr.replaceWith(from, to, nodes);
+  tr.setSelection(TextSelection.create(tr.doc, from + nodes.reduce((size, node) => size + node.nodeSize, 0)));
+  return { tr: tr.scrollIntoView(), attrs };
 }
 
 export function buildTextRangeReplacement(state: EditorState, text: string, range: { start: number; end: number }): Transaction {

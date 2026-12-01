@@ -1280,6 +1280,7 @@ export interface KimiWebApi {
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
+  getUrlMetadata(url: string): Promise<UrlMetadataResult>;
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,
@@ -1299,6 +1300,12 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+}
+
+export interface UrlMetadataResult {
+  url: string;
+  title: string | null;
+  siteName: string | null;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';

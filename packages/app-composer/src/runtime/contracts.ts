@@ -7,6 +7,7 @@ import type { AttachmentInventoryState } from '../features/attachment/inventory'
 import type { WorkModePillSpec } from './workModePill';
 import type { TextFieldLike } from './textField';
 import type { PastedTextMeta } from '../features/pasted-text/pill';
+import type { LinkTitleResolver } from '../features/link/metadata';
 
 export interface ComposerEditorOptions {
   initialText: string;
@@ -21,6 +22,7 @@ export interface ComposerEditorOptions {
   onCompositionStart?: () => void;
   onCompositionEnd?: () => void;
   pastedTextMeta?: PastedTextMeta;
+  resolveLinkTitle?: LinkTitleResolver;
   recognizeSlashCommands?: boolean;
   slashCommands?: ReadonlyArray<SlashCommand>;
   attachments?: {

@@ -11,6 +11,7 @@
     "./features/mention": "./src/features/mention/index.ts",
     "./features/quote": "./src/features/quote/index.ts",
     "./features/pasted-text": "./src/features/pasted-text/index.ts",
+    "./features/link": "./src/features/link/index.ts",
     "./features/browser-reference": "./src/features/browser-reference/index.ts",
     "./transcript": "./src/transcript/index.ts"
   },

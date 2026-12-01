@@ -4,7 +4,9 @@ import { pastedTextCharCount, pastedTextLineCount, pastedTextPillLabel } from '.
 import { browserReferenceTooltip } from '../features/browser-reference/tooltip';
 import { attachmentIconSvg, attachmentKindIconSvg } from '../features/attachment/pill';
 import { truncateMentionName } from '../features/mention/pill';
-import { dismissComposerNodeSelection, updateComposerPastedText, watchAttachmentEntries, watchComposerSelections } from '../runtime/editorRegistry';
+import { dismissComposerNodeSelection, updateComposerLink, updateComposerPastedText, watchAttachmentEntries, watchComposerSelections } from '../runtime/editorRegistry';
+import { linkAttrsFromElement } from '../features/link/pill';
+import type { LinkAttrs } from '../features/link/url';
 import { copyTextToClipboard, ensurePointerTracking, isSyntheticPointerMove, lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { getAttachmentTooltipResolver, type AttachmentTooltipInfo } from '../features/attachment/tooltipResolver';
 import {
@@ -59,6 +61,13 @@ export interface MentionTooltipHost {
   mediaPreviewStateLabel?: (state: 'loading' | 'uploading' | 'unavailable') => string;
   mediaUploadStateLabel?: (kind: 'uploading' | 'uploaded' | 'failed') => string;
   copyQuoteLabel?: () => string;
+  openLinkEdit?: (attrs: { href: string; label: string }, save: (next: LinkAttrs | null) => void) => void;
+  linkTextLabel?: () => string;
+  linkUrlLabel?: () => string;
+  editLinkLabel?: () => string;
+  copyLinkLabel?: () => string;
+  openLinkLabel?: () => string;
+  removeLinkLabel?: () => string;
   viewPastedTextLabel?: () => string;
   openPastedText?: (text: string, save?: (text: string) => void) => void;
   pastedTextStats?: (lineCount: number, charCount: number) => string;
@@ -437,6 +446,94 @@ export function buildPastedTextTooltip(
   return card;
 }
 
+export function buildLinkTooltip(
+  attrs: LinkAttrs,
+  opts: {
+    textLabel?: string;
+    urlLabel?: string;
+    editLabel?: string;
+    copyLabel?: string;
+    openLabel?: string;
+    removeLabel?: string;
+    onEdit?: () => void;
+    onRemove?: () => void;
+  } = {},
+): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'mention-tip-link';
+  const row = (label: string | undefined, value: string, className: string): void => {
+    const line = document.createElement('div');
+    line.className = 'mention-tip-link-row';
+    if (label !== undefined && label !== '') {
+      const key = document.createElement('span');
+      key.className = 'mention-tip-link-key';
+      key.textContent = label;
+      line.append(key);
+    }
+    const val = document.createElement('span');
+    val.className = className;
+    val.textContent = value;
+    line.append(val);
+    card.append(line);
+  };
+  row(opts.textLabel, attrs.label, 'mention-tip-name');
+  row(opts.urlLabel, attrs.href, 'mention-tip-link-url');
+  const actions = document.createElement('div');
+  actions.className = 'mention-tip-media-actions';
+  if (opts.onRemove !== undefined) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'mention-tip-open';
+    remove.setAttribute('aria-label', opts.removeLabel ?? 'Remove link');
+    remove.title = opts.removeLabel ?? 'Remove link';
+    remove.innerHTML = iconSvg('close', 'sm');
+    const onRemove = opts.onRemove;
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onRemove();
+    });
+    actions.append(remove);
+  }
+  const copyLabel = opts.copyLabel ?? 'Copy link';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'mention-tip-open';
+  copy.setAttribute('aria-label', copyLabel);
+  copy.title = copyLabel;
+  copy.innerHTML = iconSvg('copy', 'sm');
+  copy.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void (async () => {
+      if (!(await copyTextToClipboard(attrs.href))) return;
+      copy.innerHTML = iconSvg('check', 'sm');
+      window.setTimeout(() => {
+        copy.innerHTML = iconSvg('copy', 'sm');
+      }, COPY_FEEDBACK_MS());
+    })();
+  });
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'mention-tip-open';
+  const openLabel = opts.openLabel ?? 'Open link';
+  open.setAttribute('aria-label', openLabel);
+  open.title = openLabel;
+  open.innerHTML = iconSvg('external-link', 'sm');
+  open.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    window.open(attrs.href, '_blank', 'noopener');
+  });
+  actions.append(copy, open);
+  if (opts.onEdit !== undefined) {
+    const onEdit = opts.onEdit;
+    actions.append(buildTipAction(opts.editLabel ?? 'Edit link', iconSvg('file-edit', 'sm'), onEdit));
+  }
+  card.append(actions);
+  return card;
+}
+
 export function buildMentionSkillTooltip(
   skill: MentionTooltipSkillInfo,
   opts: { openLabel?: string; onOpen?: (path: string) => void } = {},
@@ -689,6 +786,33 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
           errorLabel: info?.error === undefined ? undefined : (host.attachmentErrorLabel?.(info.error) ?? info.error),
         },
       );
+    }
+    if (pill.classList.contains('link-pill')) {
+      const attrs = linkAttrsFromElement(pill);
+      if (attrs !== null) {
+        const inComposer = pill.closest('.ProseMirror') !== null;
+        const openLinkEdit = host.openLinkEdit;
+        return buildLinkTooltip(attrs, {
+          textLabel: host.linkTextLabel?.(),
+          urlLabel: host.linkUrlLabel?.(),
+          editLabel: host.editLinkLabel?.(),
+          copyLabel: host.copyLinkLabel?.(),
+          openLabel: host.openLinkLabel?.(),
+          removeLabel: host.removeLinkLabel?.(),
+          ...(inComposer && openLinkEdit !== undefined ? {
+            onEdit: () => {
+              hide(true);
+              openLinkEdit({ href: attrs.href, label: attrs.label }, (next) => {
+                updateComposerLink(pill, next);
+              });
+            },
+            onRemove: () => {
+              hide(true);
+              updateComposerLink(pill, null);
+            },
+          } : {}),
+        });
+      }
     }
     const mention = pillMention(pill);
     if (mention.kind === 'session') return buildMentionSkillTooltip({ name: mention.name, description: '' });
@@ -1023,9 +1147,23 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     if (event.key === 'Enter' || event.key === ' ') {
       const pill = closestPill(event.target);
       if (pill && (activateSkillPill(pill, event) || activateAttachmentPill(pill, event))) return;
-      if (pill && pill.closest('.ProseMirror') === null && pinPastedTextPill(pill)) {
+      if (pill && pill.closest('.ProseMirror') === null && pinComposerActionPill(pill)) {
         event.preventDefault();
         return;
+      }
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && host.openLinkEdit !== undefined && event.target instanceof Element && event.target.closest('.ProseMirror') !== null) {
+        const selectedLink = event.target.closest('.ProseMirror')!.querySelector<HTMLElement>('.link-pill.ProseMirror-selectednode');
+        const attrs = selectedLink === null ? null : linkAttrsFromElement(selectedLink);
+        if (selectedLink !== null && attrs !== null) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          hide(true);
+          const openLinkEdit = host.openLinkEdit;
+          openLinkEdit({ href: attrs.href, label: attrs.label }, (next) => {
+            updateComposerLink(selectedLink, next);
+          });
+          return;
+        }
       }
     }
     if (event.key === 'Escape') {
@@ -1075,7 +1213,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
 
   function onPointerDown(event: PointerEvent): void {
     if (bubble && event.target instanceof Node && bubble.contains(event.target)) return;
-    if (anchor !== null && event.target instanceof Node && anchor.contains(event.target) && anchor.classList.contains('pasted-text-pill')) return;
+    if (anchor !== null && event.target instanceof Node && anchor.contains(event.target) && (anchor.classList.contains('pasted-text-pill') || anchor.classList.contains('link-pill'))) return;
     hide();
   }
 
@@ -1145,8 +1283,9 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     scheduleHide(false);
   }
 
-  function pinPastedTextPill(pill: HTMLElement): boolean {
-    if (!pill.classList.contains('pasted-text-pill')) return false;
+  function pinComposerActionPill(pill: HTMLElement): boolean {
+    const pinnable = pill.classList.contains('pasted-text-pill') || (pill.classList.contains('link-pill') && pill.closest('.ProseMirror') !== null);
+    if (!pinnable) return false;
     clearShowTimer();
     clearHideTimer();
     if (anchor !== pill || !bubble?.classList.contains('positioned')) show(pill);
@@ -1157,7 +1296,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   function onClickCapture(event: MouseEvent): void {
     const pill = closestPill(event.target);
     if (!pill) return;
-    if (pinPastedTextPill(pill)) return;
+    if (pinComposerActionPill(pill)) return;
     if (activateSkillPill(pill, event)) return;
     activateAttachmentPill(pill, event);
   }
