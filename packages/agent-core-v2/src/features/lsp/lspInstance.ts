@@ -1,5 +1,6 @@
 import { basename } from 'pathe';
 
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Error2, ErrorCodes } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IProcess, ISessionProcessRunner } from '#/session/process/processRunner';
@@ -143,7 +144,7 @@ export class LspInstance {
     let cancelTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
       cancelTimer = setTimeout(() => {
-        void this.dispose();
+        this.dispose().catch(onUnexpectedError);
       }, this.config.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS);
     };
     if (signal !== undefined) {
@@ -203,7 +204,10 @@ async function killProcessLadder(process: IProcess, config: LspServerConfig): Pr
     await process.kill('SIGTERM');
   } catch {}
   const exited = await Promise.race([
-    process.wait().then(() => true),
+    process.wait().then(
+      () => true,
+      () => false,
+    ),
     sleep(config.killGraceMs ?? DEFAULT_KILL_GRACE_MS).then(() => false),
   ]);
   if (!exited) {

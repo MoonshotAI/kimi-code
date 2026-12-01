@@ -799,7 +799,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     }
     this.inboxWakeScheduled = true;
     queueMicrotask(() => {
-      void this.flushInboxWake();
+      this.flushInboxWake().catch((error: unknown) => {
+        this.inboxWakePending = false;
+        onUnexpectedError(error);
+      });
     });
   }
 
