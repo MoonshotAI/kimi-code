@@ -337,6 +337,26 @@ describe('planConfigWriteback', () => {
         { experimental: { cli: { beta: true, swarm: true } } },
       ),
     ).toBe('# keep\nexperimental.cli.beta = true\nexperimental.cli.swarm = true\n');
+
+    const inlineArrayText = 'custom = { items = [{ x = 1 }], enabled = true } # keep\n';
+    const inlineArrayParsed = parseToml(inlineArrayText) as { custom: Record<string, unknown> };
+    expect(
+      edit(
+        inlineArrayText,
+        'custom',
+        inlineArrayParsed.custom,
+        { items: [{ x: 1 }], enabled: true, extra: 'yes' },
+        { custom: { items: [{ x: 1 }], enabled: true, extra: 'yes' } },
+      ),
+    ).toBe('custom = { items = [ { x = 1 } ], enabled = true, extra = "yes" } # keep\n');
+
+    const dateText = 'd = 2026-01-01\n';
+    const localDate = (parseToml(dateText) as Record<string, Date>)['d']!;
+    const offsetDate = (parseToml('d = 2026-01-01T00:00:00Z\n') as Record<string, Date>)['d']!;
+    expect(edit(dateText, 'd', localDate, offsetDate, { d: offsetDate })).toBe(
+      'd = 2026-01-01T00:00:00.000Z\n',
+    );
+    expect(edit(dateText, 'd', localDate, localDate, { d: localDate })).toBe(dateText);
   });
 
   it('declines to plan when the data and the text disagree about a domain', () => {

@@ -1,7 +1,11 @@
 import { stringify as stringifyToml } from 'smol-toml';
-import { type AST, getStaticTOMLValue, parseTOML } from 'toml-eslint-parser';
+import { type AST, getStaticTOMLValue, parseTOML, traverseNodes } from 'toml-eslint-parser';
 
-import { isPlainObject } from './configPure';
+import { isPlainObject as isPlainRecord } from './configPure';
+
+function isTableRecord(value: unknown): value is Record<string, unknown> {
+  return isPlainRecord(value) && !(value instanceof Date);
+}
 
 export interface DomainUpdate {
   readonly snakeKey: string;
@@ -49,16 +53,30 @@ function pathsEqual(a: Path, b: Path): boolean {
   return a.length === b.length && pathStartsWith(a, b);
 }
 
+function dateKindOf(value: Date): string {
+  const date = value as Date & {
+    isDate?: () => boolean;
+    isTime?: () => boolean;
+    isLocal?: () => boolean;
+  };
+  if (date.isDate?.() === true) return 'local-date';
+  if (date.isTime?.() === true) return 'local-time';
+  if (date.isLocal?.() === true) return 'local-date-time';
+  return 'offset-date-time';
+}
+
 function tomlEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) {
     return true;
   }
-  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (a instanceof Date && b instanceof Date) {
+    return dateKindOf(a) === dateKindOf(b) && a.getTime() === b.getTime();
+  }
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((entry, index) => tomlEqual(entry, b[index]));
   }
-  if (isPlainObject(a) && isPlainObject(b)) {
+  if (isTableRecord(a) && isTableRecord(b)) {
     const keys = Object.keys(a);
     return (
       keys.length === Object.keys(b).length &&
@@ -84,29 +102,73 @@ function serializeTableBlock(path: Path, value: unknown, eol: string): string {
   return eol === '\n' ? text : text.replaceAll('\n', eol);
 }
 
+function serializeInlineValueText(value: unknown, eol: string): string | undefined {
+  if (isTableRecord(value)) return serializeInlineTableText(value, eol);
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const entry of value) {
+      const rendered = serializeInlineValueText(entry, eol);
+      if (rendered === undefined) return undefined;
+      items.push(rendered);
+    }
+    return items.length === 0 ? '[]' : `[ ${items.join(', ')} ]`;
+  }
+  const rendered = serializeValueText(value, eol);
+  return rendered !== undefined && !rendered.includes('\n') ? rendered : undefined;
+}
+
 function serializeInlineTableText(value: Record<string, unknown>, eol: string): string | undefined {
   const entries: string[] = [];
   for (const [key, entry] of Object.entries(value)) {
-    if (isArrayOfTablesValue(entry)) return undefined;
-    const rendered = isPlainObject(entry)
-      ? serializeInlineTableText(entry, eol)
-      : serializeValueText(entry, eol);
-    if (rendered === undefined || rendered.includes('\n')) return undefined;
+    const rendered = serializeInlineValueText(entry, eol);
+    if (rendered === undefined) return undefined;
     entries.push(`${formatKeySegment(key)} = ${rendered}`);
   }
   return entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`;
 }
 
 function isArrayOfTablesValue(value: unknown): boolean {
-  return Array.isArray(value) && value.length > 0 && value.every((entry) => isPlainObject(entry));
+  return Array.isArray(value) && value.length > 0 && value.every((entry) => isTableRecord(entry));
+}
+
+function enclosingKeyPath(node: AST.TOMLNode): Path {
+  if (node.type === 'TOMLKeyValue') {
+    return [...enclosingKeyPath(node.parent), ...keySegments(node.key)];
+  }
+  if (node.type === 'TOMLTable') return node.resolvedKey;
+  if (node.type === 'TOMLInlineTable') return enclosingKeyPath(node.parent);
+  if (node.type === 'TOMLArray' && node.parent.type === 'TOMLArray') {
+    return [...enclosingKeyPath(node.parent), node.parent.elements.indexOf(node)];
+  }
+  if (node.type === 'TOMLArray') return enclosingKeyPath(node.parent);
+  return [];
+}
+
+function collectDateKinds(ast: AST.TOMLProgram): Map<string, string> {
+  const kinds = new Map<string, string>();
+  traverseNodes(ast, {
+    enterNode(node) {
+      if (node.type !== 'TOMLValue') return;
+      if (!node.kind.endsWith('date') && !node.kind.endsWith('time')) return;
+      kinds.set(JSON.stringify(enclosingKeyPath(node.parent)), node.kind);
+    },
+    leaveNode() {},
+  });
+  return kinds;
 }
 
 function verifyPlannedText(plannedText: string, expected: Record<string, unknown>): boolean {
   if (plannedText.trim().length === 0) return Object.keys(expected).length === 0;
   try {
-    const actual = getStaticTOMLValue(parseTOML(plannedText, { tomlVersion: '1.0' }));
+    const actualAst = parseTOML(plannedText, { tomlVersion: '1.0' });
     const expectedAst = parseTOML(stringifyToml(expected), { tomlVersion: '1.0' });
-    return tomlEqual(actual, getStaticTOMLValue(expectedAst));
+    if (!tomlEqual(getStaticTOMLValue(actualAst), getStaticTOMLValue(expectedAst))) return false;
+    const actualKinds = collectDateKinds(actualAst);
+    const expectedKinds = collectDateKinds(expectedAst);
+    return (
+      actualKinds.size === expectedKinds.size &&
+      [...actualKinds].every(([path, kind]) => expectedKinds.get(path) === kind)
+    );
   } catch {
     return false;
   }
@@ -225,7 +287,7 @@ class TomlWritebackPlanner {
         if (!this.insertPath(childPath, nextValue)) return false;
         continue;
       }
-      if (isPlainObject(prev) && isPlainObject(nextValue)) {
+      if (isTableRecord(prev) && isTableRecord(nextValue)) {
         const directKv = this.findLeafKv(childPath);
         if (directKv?.value.type === 'TOMLInlineTable') {
           const checkpoint = this.editCount;
@@ -249,7 +311,7 @@ class TomlWritebackPlanner {
         continue;
       }
       const leaf = this.findLeafKv(childPath);
-      if (leaf !== undefined && !isPlainObject(nextValue) && !isArrayOfTablesValue(nextValue)) {
+      if (leaf !== undefined && !isTableRecord(nextValue) && !isArrayOfTablesValue(nextValue)) {
         if (!this.replaceValue(leaf, nextValue)) return false;
         continue;
       }
@@ -276,7 +338,7 @@ class TomlWritebackPlanner {
       if (!Object.hasOwn(next, key)) return false;
       const nextValue = next[key];
       if (tomlEqual(previous[key], nextValue)) continue;
-      if (isPlainObject(nextValue)) return false;
+      if (isTableRecord(nextValue) || Array.isArray(nextValue)) return false;
       if (!this.replaceValue(kv, nextValue)) return false;
     }
     return true;
@@ -313,7 +375,7 @@ class TomlWritebackPlanner {
   }
 
   private insertPath(path: Path, value: unknown): boolean {
-    if (isPlainObject(value) || isArrayOfTablesValue(value)) {
+    if (isTableRecord(value) || isArrayOfTablesValue(value)) {
       const block = serializeTableBlock(path, value, this.eol);
       const offset = this.tableInsertionOffset(path);
       this.edits.push({ start: offset, end: offset, text: block });
