@@ -72,15 +72,6 @@ watch(
           @open-diff="(root) => emit('openDiff', root)"
         />
       </div>
-      <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
-        :state="contextState"
-        :ctx-used="ctxUsed"
-        :ctx-max="ctxMax"
-        :can-compact="Boolean(sessionId) && hasMessages"
-        :compact-phase="compactPhase"
-        @compact="emit('compact')"
-      />
       <SessionInfoTabs
         :tabs="tabs"
         :available="available"
