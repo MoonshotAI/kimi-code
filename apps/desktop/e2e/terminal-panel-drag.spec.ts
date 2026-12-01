@@ -25,7 +25,9 @@ async function drag(window: Page, from: Locator, to: () => Promise<{ x: number; 
   await window.mouse.down();
   const target = await to();
   await window.mouse.move(target.x, target.y, { steps: 12 });
-  await window.waitForTimeout(60);
+  const tabId = await from.evaluate((element) => element.closest<HTMLElement>('[data-panel-tab-id]')?.dataset['panelTabId'] ?? null);
+  if (tabId === null) throw new Error('the drag source is not inside a panel tab');
+  await expect(window.locator(`[data-panel-tab-id="${tabId}"].is-dragging`)).toHaveCount(1);
   if (finish === 'escape') await window.keyboard.press('Escape');
   await window.mouse.up();
 }
