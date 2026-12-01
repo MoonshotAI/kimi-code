@@ -28,7 +28,7 @@ mention      := 一个 atom 节点 { kind, name, path }   // file | folder | ski
 attachment   := 一个 atom 节点 { attId, name, kind }  // file | folder | image | video
 quote        := 一个 atom 节点 { text }
 pasted_text  := 一个 atom 节点 { text }
-link         := 一个 atom 节点 { href, label, kind, customLabel? }  // kind: github | web
+link         := 一个 atom 节点 { href, label, kind, customLabel? }  // kind: 内置站点标识 | web
 ```
 
 用户可见的「pill」类型：
@@ -238,7 +238,7 @@ quote（划词动作的引用 excerpt）是第三类 inline atom，attrs `{ text
 - 文本形态：`[label](href)`。dest 保留原始 URL（不做路径式的百分号编码，避免破坏 query），仅对 `\`、`(`、`)` 做 Markdown 反转义；含空白时用 `<...>` 包裹。
 - 两阶段显示：插入时 GitHub PR / Issue（`github.com/{owner}/{repo}/pull|issues/{n}`）先显示 `#n`，普通网页先显示去 `www.` 的域名；`resolveLinkTitle` 返回后清洗 GitHub `<title>` 的 `by … · Pull Request|Issue #n · owner/repo` 后缀并更新为 `#n 标题`，普通网页更新为页面标题（`og:title` 优先）。失败或超时保留第一阶段文案。更新使用 `addToHistory: false`，不污染撤销栈。
 - 自定义文本：粘贴时选中了文字、从 HTML `<a>` 带入文本，或在「编辑链接」对话框中修改过显示文本时置 `customLabel: true`，不再被异步标题覆盖；仅修改 URL 时重置为 fallback 并重新抓取。从 Markdown 文本还原的 http(s) 链接同样视为 `customLabel: true`。
-- 提交与展示：提交给模型的文本保持 `[label](href)`；消息气泡与 `ComposerText` 渲染同款蓝色 pill（复用 `.mention-pill` 样式与 GitHub / 链接图标），点击在外部浏览器打开；`display_text` 预览取 `label`；text/plain 复制输出 `[label](href)`。移除链接退回为纯文本 URL。
+- 提交与展示：提交给模型的文本保持 `[label](href)`；消息气泡与 `ComposerText` 渲染同款蓝色 pill（复用 `.mention-pill` 样式；`kind` 按域名后缀安全匹配内置常见站点品牌图标——Kimi、GitHub、GitLab、Jira、Notion、Figma、Stack Overflow、Hugging Face、npm、Docker、Vercel、X、YouTube、Reddit、Medium、知乎、B站、微博、Google、Slack、Discord，未命中为 `web` 通用链接图标），点击在外部浏览器打开；`display_text` 预览取 `label`；text/plain 复制输出 `[label](href)`。移除链接退回为纯文本 URL。
 
 ### 6.7 image / video inventory 与引用
 

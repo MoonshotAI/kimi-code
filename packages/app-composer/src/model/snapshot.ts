@@ -2,7 +2,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { composerSchema } from './schema';
 import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../features/attachment/entry';
 import { browserCaptureBindingId, isBrowserReferenceId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { parseHttpUrl } from '../features/link/url';
+import { LINK_SITE_KINDS, parseHttpUrl, type LinkSiteKind } from '../features/link/url';
 
 export interface ComposerNodeJson {
   type: string;
@@ -47,7 +47,7 @@ function validInlineNode(node: Record<string, unknown>): boolean {
   if (node.type === 'link') {
     return typeof attrs.href === 'string' && attrs.href.length <= 8192 && parseHttpUrl(attrs.href) !== null &&
       typeof attrs.label === 'string' && attrs.label.length > 0 && attrs.label.length <= 512 &&
-      (attrs.kind === 'github' || attrs.kind === 'web') &&
+      (attrs.kind === 'web' || LINK_SITE_KINDS.includes(attrs.kind as LinkSiteKind)) &&
       (attrs.customLabel === undefined || typeof attrs.customLabel === 'boolean');
   }
   if (node.type === 'quote') {

@@ -2,7 +2,7 @@ import { iconSvg } from '../../shared/icons';
 import type { LinkAttrs } from './url';
 
 export function linkIconSvg(kind: LinkAttrs['kind']): string {
-  return iconSvg(kind === 'github' ? 'github' : 'link', 'sm');
+  return iconSvg(kind === 'web' ? 'link' : kind, 'sm');
 }
 
 export function updateLinkPillElement(pill: HTMLElement, attrs: LinkAttrs): void {

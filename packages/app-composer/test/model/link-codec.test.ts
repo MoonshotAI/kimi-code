@@ -10,7 +10,7 @@ import {
 } from '../../src/model/linkCodec';
 import { docToText, textToDoc } from '../../src/model/documentCodec';
 import { createLinkTitleResolver } from '../../src/features/link/metadata';
-import { createLinkAttrs, formatResolvedLinkLabel, serializeLink } from '../../src/features/link/url';
+import { createLinkAttrs, formatResolvedLinkLabel, linkKindForUrl, serializeLink } from '../../src/features/link/url';
 
 describe('composerLinkCodec', () => {
   it('keeps the canonical destination alphabet and non-ASCII readability', () => {
@@ -54,6 +54,40 @@ describe('composer link pills', () => {
     expect(createLinkAttrs('https://www.example.com/docs?a=1&b=2')).toMatchObject({ label: 'example.com', kind: 'web' });
     expect(createLinkAttrs('ftp://example.com/file')).toBeNull();
     expect(createLinkAttrs('https://user:secret@example.com/')).toBeNull();
+  });
+
+  it('maps common site domains and short links to their brand icons without suffix spoofing', () => {
+    const cases: Array<[string, string]> = [
+      ['https://www.kimi.com/chat/123', 'kimi'],
+      ['https://kimi.ai/', 'kimi'],
+      ['https://platform.moonshot.cn/docs', 'kimi'],
+      ['https://gist.github.com/user/abc', 'github'],
+      ['https://gitlab.com/group/repo/-/merge_requests/1', 'gitlab'],
+      ['https://team.atlassian.net/browse/ENG-42', 'jira'],
+      ['https://www.notion.so/workspace/Page-abc', 'notion'],
+      ['https://www.figma.com/design/abc', 'figma'],
+      ['https://stackoverflow.com/questions/1', 'stackoverflow'],
+      ['https://huggingface.co/org/model', 'huggingface'],
+      ['https://www.npmjs.com/package/zod', 'npm'],
+      ['https://hub.docker.com/_/node', 'docker'],
+      ['https://my-app.vercel.app/', 'vercel'],
+      ['https://x.com/user/status/1', 'x'],
+      ['https://youtu.be/abc', 'youtube'],
+      ['https://redd.it/abc', 'reddit'],
+      ['https://medium.com/@user/post', 'medium'],
+      ['https://www.zhihu.com/question/1', 'zhihu'],
+      ['https://b23.tv/abc', 'bilibili'],
+      ['https://weibo.cn/detail/1', 'weibo'],
+      ['https://www.google.com.hk/search?q=kimi', 'google'],
+      ['https://workspace.slack.com/archives/C1', 'slack'],
+      ['https://discord.gg/invite', 'discord'],
+      ['https://notkimi.com/', 'web'],
+      ['https://github.com.evil.test/pull/1', 'web'],
+      ['https://example.com/', 'web'],
+    ];
+    for (const [href, expected] of cases) {
+      expect(linkKindForUrl(new URL(href)), href).toBe(expected);
+    }
   });
 
   it('cleans GitHub PR and issue page titles while keeping the number prefix', () => {

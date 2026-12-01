@@ -16,6 +16,7 @@
     "./transcript": "./src/transcript/index.ts"
   },
   "dependencies": {
+    "@lobehub/icons-static-svg": "^1.95.0",
     "@moonshot-ai/app-core": "workspace:^",
     "immer": "^11.1.0",
     "micromark": "^4.0.2",

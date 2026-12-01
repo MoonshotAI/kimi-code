@@ -1,6 +1,60 @@
 import { escapeLinkText } from '../../model/linkCodec';
 
-export type LinkKind = 'github' | 'web';
+export const LINK_SITE_KINDS = [
+  'kimi',
+  'github',
+  'gitlab',
+  'jira',
+  'notion',
+  'figma',
+  'stackoverflow',
+  'huggingface',
+  'npm',
+  'docker',
+  'vercel',
+  'x',
+  'youtube',
+  'reddit',
+  'medium',
+  'zhihu',
+  'bilibili',
+  'weibo',
+  'google',
+  'slack',
+  'discord',
+] as const;
+
+export type LinkSiteKind = typeof LINK_SITE_KINDS[number];
+export type LinkKind = LinkSiteKind | 'web';
+
+const SITE_HOSTS: ReadonlyArray<readonly [LinkSiteKind, readonly string[]]> = [
+  ['kimi', ['kimi.com', 'kimi.ai', 'moonshot.cn', 'moonshot.ai']],
+  ['github', ['github.com', 'githubusercontent.com', 'github.dev']],
+  ['gitlab', ['gitlab.com']],
+  ['jira', ['atlassian.net', 'jira.com']],
+  ['notion', ['notion.so', 'notion.site']],
+  ['figma', ['figma.com']],
+  ['stackoverflow', ['stackoverflow.com']],
+  ['huggingface', ['huggingface.co', 'hf.co']],
+  ['npm', ['npmjs.com']],
+  ['docker', ['docker.com', 'docker.io']],
+  ['vercel', ['vercel.com', 'vercel.app']],
+  ['x', ['x.com', 'twitter.com', 't.co']],
+  ['youtube', ['youtube.com', 'youtu.be']],
+  ['reddit', ['reddit.com', 'redd.it']],
+  ['medium', ['medium.com']],
+  ['zhihu', ['zhihu.com']],
+  ['bilibili', ['bilibili.com', 'b23.tv']],
+  ['weibo', ['weibo.com', 'weibo.cn', 't.cn']],
+  ['slack', ['slack.com']],
+  ['discord', ['discord.com', 'discord.gg']],
+];
+
+const GOOGLE_HOST_PATTERN = /(?:^|\.)google\.[a-z.]+$/;
+
+function hostMatches(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
 
 export interface LinkAttrs {
   href: string;
@@ -40,7 +94,11 @@ export function parseGitHubReference(url: URL): GitHubReference | null {
 }
 
 export function linkKindForUrl(url: URL): LinkKind {
-  return url.hostname === 'github.com' || url.hostname === 'www.github.com' ? 'github' : 'web';
+  const host = url.hostname.toLowerCase();
+  for (const [kind, domains] of SITE_HOSTS) {
+    if (domains.some((domain) => hostMatches(host, domain))) return kind;
+  }
+  return GOOGLE_HOST_PATTERN.test(host) ? 'google' : 'web';
 }
 
 export function fallbackLinkLabel(url: URL): string {
