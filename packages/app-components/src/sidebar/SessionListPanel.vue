@@ -78,11 +78,6 @@ const sessionStore = sessionsStore();
 
 const deviceScope = computed(() => workspaces.deviceScope);
 
-function inDeviceScope(workspaceId: string | undefined, fallbackDeviceId?: string): boolean {
-  const workspace = workspaceId === undefined ? undefined : workspaces.workspaceById.get(workspaceId);
-  return (workspace === undefined ? fallbackDeviceId : workspace.deviceId) === deviceScope.value;
-}
-
 const allGroups = computed(() => sessionViews.workspaceGroups);
 const scopedGroups = computed(() => allGroups.value.filter((group) => group.workspace.deviceId === deviceScope.value));
 const groups = computed(() => sessionViews.unpinnedWorkspaceGroups.filter((group) => group.workspace.deviceId === deviceScope.value));
@@ -111,11 +106,11 @@ const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = computed(() => {
+  if (client.sidebarFlatSessions) return client.sidebarFlatSessions.value;
   const pinned = new Set(workspaces.pinnedWorkspaceIds);
-  const rows = client.sidebarFlatSessions
-    ? client.sidebarFlatSessions.value
-    : client.flatSessions.value.filter((session) => !pinned.has(session.workspaceId ?? ''));
-  return rows.filter((session) => inDeviceScope(session.workspaceId, session.deviceId));
+  return client.flatSessions.value.filter(
+    (session) => !pinned.has(session.workspaceId ?? '') && workspaces.isInDeviceScope(session.workspaceId, session.deviceId),
+  );
 });
 const flatHasMore = computed(() =>
   client.sidebarFlatSessionsHasMore
@@ -127,7 +122,7 @@ function loadMoreSidebarFlat(): void {
   if (client.loadMoreSidebarFlatSessions) client.loadMoreSidebarFlatSessions();
   else void client.loadMoreFlatSessions();
 }
-const doneSessions = computed(() => client.doneSessions.value.filter((session) => inDeviceScope(session.workspaceId, session.deviceId)));
+const doneSessions = client.doneSessions;
 const doneHasMore = client.doneSessionsHasMore;
 const doneLoadingMore = client.doneSessionsLoadingMore;
 
@@ -497,6 +492,7 @@ watch(
     () => initialized.value,
     () => props.statusTab === 'open' && listMode.value === 'flat',
     () => workspaces.pinnedWorkspaceIds.join('\0'),
+    () => deviceScope.value,
   ],
   ([ready, flatActive]) => {
     if (!ready || !flatActive) return;

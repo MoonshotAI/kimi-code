@@ -24,6 +24,7 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
     workspaceById: Map<string, unknown>;
     deviceScope: string | undefined;
+    isInDeviceScope: (workspaceId: string | undefined, fallbackDeviceId?: string) => boolean;
     setDeviceScope: (deviceId: string | undefined) => void;
   },
   client: null as unknown as Record<string, unknown>,
@@ -146,6 +147,10 @@ beforeEach(() => {
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
     workspaceById: new Map(),
     deviceScope: undefined,
+    isInDeviceScope(workspaceId: string | undefined, fallbackDeviceId?: string) {
+      const workspace = workspaceId === undefined ? undefined : (this.workspaceById.get(workspaceId) as { deviceId?: string } | undefined);
+      return (workspace === undefined ? fallbackDeviceId : workspace.deviceId) === this.deviceScope;
+    },
     setDeviceScope: vi.fn(),
   });
   fakes.devices = [];

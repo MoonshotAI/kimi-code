@@ -2787,7 +2787,7 @@ const documentBaseTitle = useDocumentTitle({
 
 const sessionsForView = computed<Session[]>(() => sessionViewsStore().sessionsForView);
 const flatSessionsAll = computed<Session[]>(() => sessionViewsStore().flatSessionsAll);
-const sidebarFlatSessionsAll = computed<Session[]>(() => sessionViewsStore().unpinnedFlatSessionsAll);
+const sidebarFlatSessionsAll = computed<Session[]>(() => sessionViewsStore().sidebarFlatSessionsAll);
 const workspaceGroups = computed<WorkspaceGroup[]>(() => sessionViewsStore().workspaceGroups);
 const pendingBySession = computed<Record<string, { approvals: number; questions: number }>>(
   () => sessionViewsStore().pendingBySession,
@@ -2882,7 +2882,7 @@ function loadMoreSidebarFlatSessions(): void {
   ) {
     void sessionListStore().loadMoreFlatSessions({
       excludePinnedWorkspaces: true,
-      minUnpinnedCount: sidebarFlatVisibleCount.value,
+      minSidebarCount: sidebarFlatVisibleCount.value,
     });
   }
 }
@@ -2891,9 +2891,12 @@ const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
 
 const doneSessionsAll = computed<Session[]>(() => {
   void sessionViewsStore().sessionTimeClock;
-  const { visibleWorkspaceIds, workspaceById } = workspacesStore();
+  const { visibleWorkspaceIds, workspaceById, isInDeviceScope } = workspacesStore();
   return rawState.doneSessions
-    .filter((s) => visibleWorkspaceIds.has(workspaceIdForSession(s)))
+    .filter((s) => {
+      const workspaceId = workspaceIdForSession(s);
+      return visibleWorkspaceIds.has(workspaceId) && isInDeviceScope(workspaceId, s.deviceId);
+    })
     .map((s) => {
       const workspaceId = workspaceIdForSession(s);
       const ws = workspaceById.get(workspaceId);

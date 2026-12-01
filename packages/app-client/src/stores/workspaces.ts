@@ -507,10 +507,15 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return device !== undefined && device.enabled !== false ? id : undefined;
   });
 
+  function isInDeviceScope(workspaceId: string | undefined, fallbackDeviceId?: string): boolean {
+    const workspace = workspaceId === undefined ? undefined : workspaceById.value.get(workspaceId);
+    return (workspace === undefined ? fallbackDeviceId : workspace.deviceId) === deviceScope.value;
+  }
+
   function setDeviceScope(deviceId: string | undefined): void {
     storedDeviceScope.value = deviceId;
     saveSidebarDeviceScope(deviceId);
-    if (visibleWorkspace.value?.deviceId === deviceId) return;
+    if (sessionsStore().activeSessionId !== undefined || visibleWorkspace.value?.deviceId === deviceId) return;
     const next = workspacesView.value.find((workspace) => workspace.deviceId === deviceId);
     if (next !== undefined) selectWorkspace(next.id);
   }
@@ -1204,6 +1209,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     activePanelRoot,
     selectWorkspace,
     deviceScope,
+    isInDeviceScope,
     setDeviceScope,
     setWorkspaceSortMode,
     reorderWorkspaces,

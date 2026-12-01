@@ -5,6 +5,7 @@ import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
+import { devicesStore } from '../src/stores/devices';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionViewsStore } from '../src/stores/sessionViews';
@@ -283,7 +284,33 @@ describe('loadMoreFlatSessions — paging loop', () => {
       's-pinned-ws-1',
       's-unpinned-1',
     ]);
-    expect(sessionViewsStore().unpinnedFlatSessionsAll.map((s) => s.id)).toEqual(['s-unpinned-1']);
+    expect(sessionViewsStore().sidebarFlatSessionsAll.map((s) => s.id)).toEqual(['s-unpinned-1']);
     expect(listStore.flatSessionsHasMore).toBe(false);
+  });
+
+  it('ensureSidebarFlatSessions keeps paging until the device in scope has sessions', async () => {
+    const { listSessions, listStore } = createState({
+      pages: [
+        page([flatItem('s-local-1', { ws: 'ws1', updatedAt: 950 })], true, 'tok1'),
+        page([flatItem('s-remote-1', { ws: 'ws-remote', updatedAt: 850 })], false, null),
+      ],
+      seeded: false,
+    });
+    devicesStore().byId = { devbox: { id: 'devbox', connection: 'ssh', host: 'devbox', status: 'ready' } };
+    workspacesStore().workspaces = [
+      { id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 },
+      { id: 'ws-remote', root: '/repo/ws-remote', name: 'remote', sessionCount: 0, deviceId: 'devbox' },
+    ];
+    workspacesStore().setDeviceScope('devbox');
+    listStore.flatSessionsNextPageToken = null;
+    try {
+      await listStore.ensureSidebarFlatSessions(1);
+
+      expect(listSessions).toHaveBeenCalledTimes(2);
+      expect(sessionViewsStore().sidebarFlatSessionsAll.map((s) => s.id)).toEqual(['s-remote-1']);
+    } finally {
+      workspacesStore().setDeviceScope(undefined);
+      devicesStore().byId = {};
+    }
   });
 });

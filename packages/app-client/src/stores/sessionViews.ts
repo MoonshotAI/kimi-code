@@ -273,10 +273,12 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     );
   });
 
-  const unpinnedFlatSessionsAll = computed<Session[]>(() => {
-    const pinned = new Set(workspacesStore().pinnedWorkspaceIds);
-    if (pinned.size === 0) return flatSessionsAll.value;
-    return flatSessionsAll.value.filter((s) => !pinned.has(s.workspaceId ?? ''));
+  const sidebarFlatSessionsAll = computed<Session[]>(() => {
+    const workspaces = workspacesStore();
+    const pinned = new Set(workspaces.pinnedWorkspaceIds);
+    return flatSessionsAll.value.filter(
+      (s) => !pinned.has(s.workspaceId ?? '') && workspaces.isInDeviceScope(s.workspaceId, s.deviceId),
+    );
   });
 
   function rowTitle(s: { id: string; title: string }): string {
@@ -486,7 +488,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     localApprovalCounts,
     sessionsForView,
     flatSessionsAll,
-    unpinnedFlatSessionsAll,
+    sidebarFlatSessionsAll,
     workspaceGroups,
     unpinnedWorkspaceGroups,
     pinnedWorkspaceGroups,

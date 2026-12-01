@@ -810,7 +810,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function loadMoreFlatSessions(opts?: {
     excludePinnedWorkspaces?: boolean;
-    minUnpinnedCount?: number;
+    minSidebarCount?: number;
   }): Promise<void> {
     if (flatSessionsLoading.value || flatSessionsLoadingMore.value) return;
     if (!flatSessionsHasMore.value) return;
@@ -821,8 +821,8 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         await fetchFlatSessionsFirstPage(options);
         if (
           opts?.excludePinnedWorkspaces !== true ||
-          sessionViewsStore().unpinnedFlatSessionsAll.length >=
-            (opts.minUnpinnedCount ?? FLAT_SESSIONS_PAGE_SIZE)
+          sessionViewsStore().sidebarFlatSessionsAll.length >=
+            (opts.minSidebarCount ?? FLAT_SESSIONS_PAGE_SIZE)
         ) {
           return;
         }
@@ -850,8 +850,8 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         const added = upsertFlatSessionsPage(page, {
           excludePinnedWorkspaces: opts?.excludePinnedWorkspaces,
         });
-        if (opts?.excludePinnedWorkspaces === true && opts.minUnpinnedCount !== undefined) {
-          if (sessionViewsStore().unpinnedFlatSessionsAll.length >= opts.minUnpinnedCount) break;
+        if (opts?.excludePinnedWorkspaces === true && opts.minSidebarCount !== undefined) {
+          if (sessionViewsStore().sidebarFlatSessionsAll.length >= opts.minSidebarCount) break;
         } else if (added > 0) {
           break;
         }
@@ -864,17 +864,17 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   async function ensureSidebarFlatSessions(
-    minUnpinnedCount = FLAT_SESSIONS_PAGE_SIZE,
+    minSidebarCount = FLAT_SESSIONS_PAGE_SIZE,
   ): Promise<void> {
     await ensureFlatSessions();
     if (
       flatSessionsSeeded.value &&
       flatSessionsHasMore.value &&
-      sessionViewsStore().unpinnedFlatSessionsAll.length < minUnpinnedCount
+      sessionViewsStore().sidebarFlatSessionsAll.length < minSidebarCount
     ) {
       await loadMoreFlatSessions({
         excludePinnedWorkspaces: true,
-        minUnpinnedCount,
+        minSidebarCount,
       });
     }
   }

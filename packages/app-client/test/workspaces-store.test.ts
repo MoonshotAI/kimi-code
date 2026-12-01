@@ -115,6 +115,23 @@ describe('sidebar device scope', () => {
     expect(memStorage.has(STORAGE_KEYS.sidebarDeviceScope)).toBe(false);
     devices.byId = {};
   });
+
+  it('keeps the open session and its project when the scope switches to another device', () => {
+    const store = workspacesStore();
+    devicesStore().byId = { devbox: { id: 'devbox', connection: 'ssh', host: 'devbox', status: 'ready' } as AppDevice };
+    store.workspaces = [makeWorkspace('wm_local', '/a'), makeWorkspace('wm_remote', '/r', { deviceId: 'devbox' })];
+    sessionsStore().setSessions([makeSession('local-chat', '2026-01-01T00:00:00.000Z', { workspaceId: 'wm_local', cwd: '/a' })]);
+    sessionsStore().setActiveSessionId('local-chat');
+    store.selectWorkspace('wm_local');
+
+    store.setDeviceScope('devbox');
+    expect(store.deviceScope).toBe('devbox');
+    expect(store.activeWorkspaceId).toBe('wm_local');
+    expect(sessionsStore().activeSessionId).toBe('local-chat');
+
+    sessionsStore().setActiveSessionId(undefined);
+    devicesStore().byId = {};
+  });
 });
 
 describe('workspacesView ordering', () => {
