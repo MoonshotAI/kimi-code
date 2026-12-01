@@ -20,6 +20,7 @@ import conversationPaneSource from '../../src/renderer/components/chat/Conversat
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
+import composerSource from '../../../../packages/app-components/src/composer/Composer.vue?raw';
 import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
 
 const store = vi.hoisted(() => ({
@@ -342,6 +343,7 @@ describe('SessionInfoPanel', () => {
 
   it('wires the overflow action to the right panel', () => {
     expect(conversationPaneSource).toContain('@show-tabs="emit(\'showTabs\')"');
+    expect(conversationPaneSource).toContain('preserveDraft: true');
     expect(appSource).toContain('@show-tabs="panel.showPanel"');
     expect(appSource).not.toContain('commands.compactQueue.queued');
   });
@@ -709,6 +711,12 @@ describe('SessionInfoPanel', () => {
     const { panelComponents } = await import('../../src/renderer/components/panel/panelComponents');
     const { default: ContextPanel } = await import('../../src/renderer/inspector/ContextPanel.vue');
     expect(panelComponents.context).toBe(ContextPanel);
+  });
+
+  it('renders the composer context card behind the inspector flag', () => {
+    expect(composerSource).toContain('v-if="contextInspectorEnabled"');
+    expect(composerSource).toContain('<ContextSummaryBody');
+    expect(composerSource).toContain("emit('command', { cmd: '/compact', attachments: [], preserveDraft: true })");
   });
 });
 

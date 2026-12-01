@@ -23,7 +23,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const panelApi = inject(panelApiKey);
+// oxlint-disable-next-line unicorn/no-useless-undefined -- the explicit default silences Vue's "injection not found" dev warning
+const panelApi = inject(panelApiKey, undefined);
 const expanded = ref(true);
 
 const snapshot = computed(() => props.state?.value ?? null);
