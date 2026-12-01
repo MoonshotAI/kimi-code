@@ -56,6 +56,7 @@ packages/kap-server/src/lib/promptMedia.ts:readFile 1
 packages/kap-server/src/search/worker/host.ts:readFile 3
 packages/kap-server/src/services/auth/privateFiles.ts:readFile 1
 packages/kap-server/src/services/guiStore/guiStoreService.ts:readFile 1
+packages/kap-server/src/services/goalQueue/goalQueueStore.ts:readFile 1
 packages/kap-server/src/services/transcript/transcriptService.ts:readFile 1
 packages/migration-legacy/src/detect.ts:readFile 2
 packages/migration-legacy/src/marker.ts:readFile 1

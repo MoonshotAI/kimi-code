@@ -93,12 +93,14 @@ export async function restoreGoalQueueItem(
   sessionDir: string,
   goal: UpcomingGoal,
 ): Promise<GoalQueueSnapshot> {
+  const objective = normalizeObjective(goal.objective);
   const snapshot = await withQueueMutationLock(sessionDir, async () => {
     const state = await readQueueFile(sessionDir);
     if (state.goals.some((item) => item.id === goal.id)) {
       return toSnapshot(state);
     }
-    const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals: [goal, ...state.goals] };
+    const restored: UpcomingGoal = { ...goal, objective };
+    const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals: [restored, ...state.goals] };
     await writeQueueFile(sessionDir, next);
     return toSnapshot(next);
   });

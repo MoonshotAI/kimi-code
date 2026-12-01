@@ -125,6 +125,28 @@ describe('goal queue store', () => {
     const again = await restoreGoalQueueItem(sessionDir, first);
     expect(again.goals).toHaveLength(2);
   });
+
+  it('holds a restored objective to the same invariant as every other mutator', async () => {
+    const sessionDir = join(dir, 'restore-invariant');
+    const blank = { id: 'blank', objective: '   ', createdAt: 'x', updatedAt: 'x' };
+    const overLong = {
+      id: 'long',
+      objective: 'x'.repeat(MAX_GOAL_QUEUE_OBJECTIVE_LENGTH + 1),
+      createdAt: 'x',
+      updatedAt: 'x',
+    };
+    expect(await rejectionOf(restoreGoalQueueItem(sessionDir, blank))).toMatchObject({
+      code: ErrorCodes.GOAL_OBJECTIVE_EMPTY,
+    });
+    expect(await rejectionOf(restoreGoalQueueItem(sessionDir, overLong))).toMatchObject({
+      code: ErrorCodes.GOAL_OBJECTIVE_TOO_LONG,
+    });
+    expect(await readGoalQueue(sessionDir)).toEqual({ goals: [] });
+
+    const padded = { id: 'padded', objective: '  kept  ', createdAt: 'x', updatedAt: 'x' };
+    const snapshot = await restoreGoalQueueItem(sessionDir, padded);
+    expect(snapshot.goals.map((goal) => goal.objective)).toEqual(['kept']);
+  });
 });
 
 describe('server-v2 /api/v1/sessions/{sid}/goal-queue', () => {
@@ -319,6 +341,25 @@ describe('server-v2 /api/v1/sessions/{sid}/goal-queue', () => {
       objective: head.objective,
     });
     expect(badBody.body.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const blank = await call<GoalQueueResponse>('POST', `${root}:restore`, {
+      id: 'blank',
+      objective: '   ',
+      created_at: head.created_at,
+      updated_at: head.updated_at,
+    });
+    expect(blank.body.code).toBe(ErrorCode.GOAL_OBJECTIVE_EMPTY);
+
+    const overLong = await call<GoalQueueResponse>('POST', `${root}:restore`, {
+      id: 'long',
+      objective: 'x'.repeat(MAX_GOAL_QUEUE_OBJECTIVE_LENGTH + 1),
+      created_at: head.created_at,
+      updated_at: head.updated_at,
+    });
+    expect(overLong.body.code).toBe(ErrorCode.GOAL_OBJECTIVE_TOO_LONG);
+    expect(
+      (await call<GoalQueueResponse>('GET', root)).body.data.goals.map((goal) => goal.objective),
+    ).toEqual(['first', 'second']);
   });
 
   it('reports an unknown session instead of inventing a queue', async () => {

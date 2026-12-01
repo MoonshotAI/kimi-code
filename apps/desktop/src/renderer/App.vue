@@ -213,8 +213,6 @@ provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
 );
 const { t, locale } = useI18n();
 
-function ignoreEngineLocaleFailure(): void {}
-
 const goalQueueManagerOpen = ref(false);
 const goalQueueBusy = ref(false);
 
@@ -251,13 +249,17 @@ function onGoalQueueEdit(goalId: string, objective: string): void {
   void runGoalQueueAction((sid) => client.updateGoalQueueItem(sid, goalId, objective));
 }
 
-watch(
-  locale,
-  (next) => {
-    void client.setEngineLocale(next === 'zh' ? 'zh' : 'en').catch(ignoreEngineLocaleFailure);
-  },
-  { immediate: true },
-);
+async function pushEngineLocale(): Promise<void> {
+  try {
+    await client.setEngineLocale(locale.value === 'zh' ? 'zh' : 'en');
+  } catch {
+    client.notify({ severity: 'warning', title: t('settings.engineLocaleFailed') });
+  }
+}
+
+watch(locale, () => {
+  void pushEngineLocale();
+});
 onUnmounted(observeDesktopFailureToasts(client.notify, t));
 provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
@@ -423,7 +425,7 @@ onMounted(() => {
     authRequired.value = true;
     client.clearDangerousBypassAuth();
   });
-  void client.load();
+  void client.load().then(pushEngineLocale);
   refreshUpgradeRegion();
   setAppHeight();
   window.visualViewport?.addEventListener('resize', syncAppHeight);

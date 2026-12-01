@@ -276,6 +276,7 @@ export default {
   nativeTitleBarRestartMessage: '切换标题栏样式需要重启 Kimi Code，现在重启吗？',
   nativeTitleBarRestartConfirm: '立即重启',
   languageHint: '选择界面显示语言',
+  engineLocaleFailed: '引擎未切换语言——工具输出和报错信息可能仍是原来的语言。',
   browserTabTitle: '标签页标题',
   browserTabTitleHint: '点击开启或关闭 · 拖动调整顺序',
   browserTabTokenProject: '项目',

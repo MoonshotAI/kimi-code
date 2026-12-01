@@ -363,7 +363,7 @@ describe('GoalQueueManagerDialog', () => {
         }),
     });
     app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(IconResolverKey, () => '');
+    app.provide(IconResolverKey, (name) => ({ render: () => h('svg', { 'data-icon': name }) }));
     app.mount(host);
     await nextTick();
   }
