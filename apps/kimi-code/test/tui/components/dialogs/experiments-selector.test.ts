@@ -55,19 +55,36 @@ describe('ExperimentsSelectorComponent', () => {
     expect(out).toContain(' [ Apply changes and reload ]  no changes');
   });
 
-  it('hides a ga flag and locks a beta flag the Beta switch turned on', () => {
+  it('lists a ga flag and lets the user turn it off through config', () => {
+    const onApply = mock<(changes: readonly ExperimentalFeatureDraftChange[]) => void>();
     const selector = new ExperimentsSelectorComponent({
       features: [
         feature({ id: 'wait_for', stage: 'ga', enabled: true, active: true }),
+        feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config', enabled: true }),
+      ],
+      onApply,
+      onCancel: mock(),
+    });
+
+    expect(text(selector)).toContain('wait_for');
+    expect(text(selector)).toContain('prompt_prediction');
+
+    selector.handleInput(' ');
+    expect(onApply).not.toHaveBeenCalled();
+    selector.handleInput(ENTER);
+    expect(onApply).toHaveBeenCalledWith([{ id: 'wait_for', enabled: false }]);
+  });
+
+  it('locks a beta flag the Beta switch turned on', () => {
+    const selector = new ExperimentsSelectorComponent({
+      features: [
         feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config', enabled: true }),
       ],
       onApply: mock(),
       onCancel: mock(),
     });
 
-    const out = text(selector);
-    expect(out).not.toContain('wait_for');
-    expect(out).toContain('prompt_prediction');
+    expect(text(selector)).toContain('prompt_prediction');
 
     selector.handleInput(' ');
     expect(text(selector)).toContain('no changes');

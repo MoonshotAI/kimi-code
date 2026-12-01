@@ -205,6 +205,16 @@ describe('experimental feature command handlers', () => {
     },
   );
 
+  it('turns a ga flag off through the bucketed config patch', async () => {
+    const host = makeHost();
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'wait_for', enabled: false }]);
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      experimental: { cli: { wait_for: false } },
+    });
+  });
+
   it('still notices that LSP needs a restart when reload fails after the config write', async () => {
     const host = makeHost();
     host.harness.reloadSession.mockRejectedValue(new Error('session reload failed'));

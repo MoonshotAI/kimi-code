@@ -350,9 +350,9 @@ describe('FlagService', () => {
     expect(flags.explainAll().map((s) => s.id)).toEqual(['example_flag', 'off_flag', 'beta_flag']);
   });
 
-  it('keeps a ga flag out of exposedIds', () => {
+  it('keeps a ga flag in exposedIds so it stays in session_started.experimental_flags', () => {
     const { flags } = makeFlags();
-    expect(flags.exposedIds()).toEqual([]);
+    expect(flags.exposedIds()).toEqual(['example_flag']);
   });
 
   it('filters enabled flags out of exposedIds when their isExposed predicate fails', () => {
@@ -372,7 +372,7 @@ describe('FlagService', () => {
       'example_flag',
       'off_flag',
     ]);
-    expect(flags.exposedIds()).toEqual(['off_flag']);
+    expect(flags.exposedIds()).toEqual(['example_flag', 'off_flag']);
     expect(flags.explain('assembled_only')?.active).toBe(false);
     expect(flags.explain('off_flag')?.active).toBe(true);
   });

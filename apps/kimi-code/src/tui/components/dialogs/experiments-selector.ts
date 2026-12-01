@@ -47,7 +47,7 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     super();
     this.opts = opts;
     this.list = new SearchableList({
-      items: opts.features.filter((feature) => feature.stage !== 'ga'),
+      items: opts.features,
       toSearchText: (feature) =>
         `${featureTitle(feature)} ${feature.id} ${featureDescription(feature)}`,
       searchable: true,
