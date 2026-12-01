@@ -75,6 +75,38 @@ function makeDriver(): { driver: SignalDriver; tui: KimiTUI } {
   return { driver, tui };
 }
 
+/**
+ * Record which timers are armed at `delayMs` and which handles are cleared,
+ * so a test can assert that a bounded wait released its timer.
+ */
+function recordTimersAt(delayMs: number): {
+  armed: unknown[];
+  cleared: unknown[];
+  restore: () => void;
+} {
+  const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+  const realClearTimeout = globalThis.clearTimeout.bind(globalThis);
+  const armed: unknown[] = [];
+  const cleared: unknown[] = [];
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    const handle = realSetTimeout(callback, delay);
+    if (delay === delayMs) armed.push(handle);
+    return handle;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((handle: unknown) => {
+    cleared.push(handle);
+    realClearTimeout(handle as ReturnType<typeof setTimeout>);
+  }) as typeof clearTimeout;
+  return {
+    armed,
+    cleared,
+    restore: () => {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    },
+  };
+}
+
 // Capture handlers via process.prependListener spy so we can invoke them
 // directly without going through `process.emit`. Routing through emit also
 // fires unrelated listeners that vitest installs on its worker process, and
@@ -364,5 +396,23 @@ describe('KimiTUI signal handlers', () => {
     expect(process.listenerCount('SIGHUP')).toBe(beforeSighup);
     expect(process.stdout.listenerCount('error')).toBe(beforeStdout);
     expect(process.stderr.listenerCount('error')).toBe(beforeStderr);
+  });
+
+  it('clears the shutdown drain bound once the provider refresh wins', async () => {
+    const { tui } = makeDriver();
+    // The startup refresh already finished, so the bounded wait resolves at
+    // once; its 1.5 s timer must not stay armed and keep the loop alive.
+    (tui as unknown as { backgroundRefreshPromise?: Promise<void> }).backgroundRefreshPromise =
+      Promise.resolve();
+
+    const { armed, cleared, restore } = recordTimersAt(1500);
+    try {
+      await (tui as unknown as { stop(): Promise<void> }).stop();
+    } finally {
+      restore();
+    }
+
+    expect(armed).toHaveLength(1);
+    expect(cleared).toContain(armed[0]);
   });
 });

@@ -7237,6 +7237,55 @@ command = "vim"
     expect(session.compact).toHaveBeenCalledTimes(2);
   });
 
+  it('re-arms the queued-compact backoff when the session changed inside the window', async () => {
+    const first = makeSession({
+      compact: mock(() => Promise.reject(new Error('compaction unable'))),
+    });
+    const second = makeSession({
+      id: 'ses-2',
+      compact: mock(() => Promise.reject(new Error('compaction unable'))),
+    });
+    const { driver } = await makeDriver(first);
+    const internals = driver as unknown as { autoCompactionSerial: number; session: unknown };
+    const item = (): QueuedMessage =>
+      ({
+        mode: 'compact',
+        text: '/compact',
+        queuedAfterAutoSerial: internals.autoCompactionSerial,
+      }) as QueuedMessage;
+
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const { scheduled, restore } = captureTimersAt(1_000);
+
+    try {
+      // The first session's queued compact loses its race and arms a chain.
+      driver.sendQueuedMessage(first, item());
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+      expect(scheduled).toHaveLength(1);
+
+      // The session changes inside the backoff window (a reload in place keeps
+      // the queue, so nothing clears the pending chain).
+      internals.session = second;
+
+      // The second session's own queued compact loses its race too. A chain
+      // left over from the first session would only bail out when it fires,
+      // leaving this item requeued with no chain armed at all.
+      driver.sendQueuedMessage(second, item());
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+
+      expect(scheduled).toHaveLength(2);
+
+      for (const callback of [...scheduled]) callback();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    } finally {
+      restore();
+    }
+
+    // Only the live session's chain drained: the first session's item was left
+    // alone, the second session's item was retried.
+    expect(second.compact).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects a second /compact while one is already queued', async () => {
     const { driver, session, harness } = await makeDriver();
     driver.state.appState.streamingPhase = 'waiting';

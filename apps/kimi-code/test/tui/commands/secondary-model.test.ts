@@ -255,7 +255,32 @@ describe('model refresh deadline', () => {
   });
 
   it('passes the value through and leaves no timer behind when the refresh wins', async () => {
-    const value = await __configCommandInternals.withTimeout(Promise.resolve('ok'), 60_000);
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const realClearTimeout = globalThis.clearTimeout.bind(globalThis);
+    const armed: unknown[] = [];
+    const cleared: unknown[] = [];
+    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+      const handle = realSetTimeout(callback, delay);
+      armed.push(handle);
+      return handle;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((handle: unknown) => {
+      cleared.push(handle);
+      realClearTimeout(handle as ReturnType<typeof setTimeout>);
+    }) as typeof clearTimeout;
+
+    let value: string | undefined;
+    try {
+      value = await __configCommandInternals.withTimeout(Promise.resolve('ok'), 60_000);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    }
+
     expect(value).toBe('ok');
+    // The deadline timer must be released once the promise wins; a 60 s timer
+    // left armed would keep the process alive after the picker opened.
+    expect(armed).toHaveLength(1);
+    expect(cleared).toContain(armed[0]);
   });
 });
