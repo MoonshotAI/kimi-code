@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
-import { buildLinkPill } from '../../src/features/link/pill';
-import type { LinkAttrs } from '../../src/features/link/url';
+import { buildLinkPill, linkAttrsFromElement } from '../../src/features/link/pill';
+import { LINK_SITE_KINDS, type LinkAttrs } from '../../src/features/link/url';
 
 const MoveEvent: typeof MouseEvent = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
 
@@ -116,6 +116,36 @@ describe('mention tooltip pointer tracking', () => {
 });
 
 describe('composer link tooltip', () => {
+  it('reads back pill attributes for every built-in site kind', () => {
+    for (const kind of [...LINK_SITE_KINDS, 'web'] as const) {
+      const attrs: LinkAttrs = { href: 'https://example.com/page', label: 'Page title', kind, customLabel: true };
+      expect(linkAttrsFromElement(buildLinkPill(attrs)), kind).toEqual(attrs);
+    }
+  });
+
+  it('shows the edit action for branded links such as Kimi inside the composer', async () => {
+    vi.useFakeTimers();
+    const openLinkEdit = vi.fn();
+    stop?.();
+    stop = startMentionTooltip({ openLinkEdit, editLinkLabel: () => 'Edit link' });
+    const editor = document.createElement('div');
+    editor.className = 'ProseMirror ProseMirror-focused';
+    const pill = buildLinkPill({ href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' });
+    editor.append(pill);
+    document.body.append(editor);
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    const editBtn = [...document.querySelectorAll<HTMLButtonElement>('.mention-tip-link button')]
+      .find((btn) => btn.textContent?.trim() === 'Edit link');
+    expect(editBtn).toBeDefined();
+    editBtn!.click();
+    expect(openLinkEdit).toHaveBeenCalledWith(
+      { href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat' },
+      expect.any(Function),
+    );
+  });
+
   it('shows display text and URL, and opens the edit dialog on Enter without submitting', async () => {
     vi.useFakeTimers();
     const openLinkEdit = vi.fn();

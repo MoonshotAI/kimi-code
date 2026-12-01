@@ -1,5 +1,5 @@
 import { iconSvg } from '../../shared/icons';
-import type { LinkAttrs } from './url';
+import { isLinkKind, parseHttpUrl, type LinkAttrs } from './url';
 
 export function linkIconSvg(kind: LinkAttrs['kind']): string {
   return iconSvg(kind === 'web' ? 'link' : kind, 'sm');
@@ -35,6 +35,6 @@ export function linkAttrsFromElement(pill: HTMLElement): LinkAttrs | null {
   const href = pill.dataset.linkHref;
   const label = pill.dataset.linkLabel;
   const kind = pill.dataset.linkKind;
-  if (!href || !label || (kind !== 'github' && kind !== 'web')) return null;
+  if (!href || parseHttpUrl(href) === null || !label || !isLinkKind(kind)) return null;
   return { href, label, kind, customLabel: pill.dataset.linkCustomLabel === 'true' ? true : undefined };
 }

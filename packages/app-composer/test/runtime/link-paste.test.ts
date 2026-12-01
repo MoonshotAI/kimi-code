@@ -119,6 +119,18 @@ describe('pasting links into the composer', () => {
     expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkLabel).toBe('custom issue label');
   });
 
+  it('edits and unlinks branded Kimi links through the tooltip registry path', () => {
+    const editor = mountEditor();
+    const url = 'https://www.kimi.com/chat/123';
+    pasteData(editor, { 'text/plain': url });
+    const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
+    expect(pill.dataset.linkKind).toBe('kimi');
+    expect(updateComposerLink(pill, { href: url, label: 'Renamed Kimi chat', kind: 'kimi', customLabel: true })).toBe(true);
+    expect(editor.getText()).toBe(`[Renamed Kimi chat](${url}) `);
+    expect(updateComposerLink(editor.dom.querySelector<HTMLElement>('.link-pill')!, null)).toBe(true);
+    expect(editor.getText().trimEnd()).toBe(url);
+  });
+
   it('unlinks back to a plain URL and re-resolves when the URL is edited without a custom label', async () => {
     const resolver = vi.fn(async (href: string) => href.endsWith('/77') ? '#77 New PR title' : null);
     const editor = mountEditor({ resolveLinkTitle: resolver });

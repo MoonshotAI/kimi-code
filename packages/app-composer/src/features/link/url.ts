@@ -27,6 +27,10 @@ export const LINK_SITE_KINDS = [
 export type LinkSiteKind = typeof LINK_SITE_KINDS[number];
 export type LinkKind = LinkSiteKind | 'web';
 
+export function isLinkKind(value: unknown): value is LinkKind {
+  return value === 'web' || LINK_SITE_KINDS.includes(value as LinkSiteKind);
+}
+
 const SITE_HOSTS: ReadonlyArray<readonly [LinkSiteKind, readonly string[]]> = [
   ['kimi', ['kimi.com', 'kimi.ai', 'moonshot.cn', 'moonshot.ai']],
   ['github', ['github.com', 'githubusercontent.com', 'github.dev']],
