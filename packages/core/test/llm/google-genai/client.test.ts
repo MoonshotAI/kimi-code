@@ -56,6 +56,41 @@ describe('Google GenAI client', () => {
     expect((rejection as DOMException).name).toBe('AbortError');
   });
 
+  it('handles a rejecting SDK call when the signal is already aborted', async () => {
+    const rejections: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      rejections.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const controller = new AbortController();
+      controller.abort();
+      const client = {
+        models: {
+          generateContent: () =>
+            new Promise<Record<string, unknown>>((_resolve, reject) => {
+              setTimeout(() => {
+                reject(new Error('sdk rejected'));
+              }, 0);
+            }),
+        },
+      } as unknown as Parameters<typeof googleGenAIProtocol.send>[0];
+      const request = { params: {} } as unknown as Parameters<typeof googleGenAIProtocol.send>[1];
+
+      const rejection = await googleGenAIProtocol.send(client, request, controller.signal).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await Bun.sleep(10);
+
+      expect(rejection).toBeInstanceOf(DOMException);
+      expect((rejection as DOMException).name).toBe('AbortError');
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('passes Vertex project and location to the SDK when using ADC', () => {
     googleGenAIProtocol.client(
       {},

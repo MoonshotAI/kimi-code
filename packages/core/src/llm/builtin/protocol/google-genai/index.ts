@@ -70,9 +70,12 @@ function createAbortException(): DOMException {
 }
 
 async function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw createAbortException();
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
+    if (signal.aborted) {
+      reject(createAbortException());
+      return;
+    }
     onAbort = () => {
       reject(createAbortException());
     };
