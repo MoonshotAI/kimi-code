@@ -60,9 +60,12 @@ function normalizeFinishReason(raw: unknown): FinishInfo {
 
 interface PendingFunctionCall {
   readonly id: string;
-  readonly rawId: string | undefined;
+  rawId: string | undefined;
   readonly name: string;
+  readonly partIndex: number;
   args: Record<string, unknown>;
+  rawArgs: unknown;
+  hasRawArgs: boolean;
   extras: { thought_signature_b64: string } | undefined;
 }
 
@@ -71,8 +74,11 @@ type ExtractedChunkItem =
   | { readonly kind: 'function_call'; readonly call: PendingFunctionCall }
   | {
       readonly kind: 'function_call_continuation';
+      readonly partIndex: number;
       readonly rawId: string | undefined;
       readonly args: Record<string, unknown> | undefined;
+      readonly rawArgs: unknown;
+      readonly hasRawArgs: boolean;
       readonly extras: { thought_signature_b64: string } | undefined;
     };
 
@@ -86,7 +92,7 @@ function toToolCall(pending: PendingFunctionCall): ToolCall {
     id: pending.id,
     rawId: pending.rawId,
     name: pending.name,
-    arguments: JSON.stringify(pending.args),
+    arguments: pending.hasRawArgs ? JSON.stringify(pending.rawArgs) : JSON.stringify(pending.args),
     extras: pending.extras,
   };
 }
@@ -101,8 +107,8 @@ function extractChunkItems(response: Record<string, unknown>): ExtractedChunkIte
     const contentParts = content?.['parts'] as unknown[] | undefined;
     if (!contentParts) continue;
 
-    for (const part of contentParts) {
-      const p = part as Record<string, unknown>;
+    for (let partIndex = 0; partIndex < contentParts.length; partIndex += 1) {
+      const p = contentParts[partIndex] as Record<string, unknown>;
       const thoughtSignature = p['thoughtSignature'] ?? p['thought_signature'];
       const signature =
         typeof thoughtSignature === 'string' && thoughtSignature.length > 0
@@ -119,13 +125,18 @@ function extractChunkItems(response: Record<string, unknown>): ExtractedChunkIte
         const fc = (p['functionCall'] ?? p['function_call']) as Record<string, unknown>;
         const name = typeof fc['name'] === 'string' ? fc['name'] : '';
         const rawId = typeof fc['id'] === 'string' && fc['id'].length > 0 ? fc['id'] : undefined;
-        const args = isRecord(fc['args']) ? fc['args'] : undefined;
+        const rawArgsValue = fc['args'];
+        const hasObjectArgs = isRecord(rawArgsValue);
+        const hasNonObjectArgs = rawArgsValue !== undefined && !hasObjectArgs;
         if (!name) {
-          if (args !== undefined || signature !== undefined) {
+          if (hasObjectArgs || hasNonObjectArgs || rawId !== undefined || signature !== undefined) {
             items.push({
               kind: 'function_call_continuation',
+              partIndex,
               rawId,
-              args,
+              args: hasObjectArgs ? rawArgsValue : undefined,
+              rawArgs: hasNonObjectArgs ? rawArgsValue : undefined,
+              hasRawArgs: hasNonObjectArgs,
               extras: signature,
             });
           }
@@ -139,7 +150,10 @@ function extractChunkItems(response: Record<string, unknown>): ExtractedChunkIte
             id: toolCallId,
             rawId,
             name,
-            args: args ? { ...args } : {},
+            partIndex,
+            args: hasObjectArgs ? { ...rawArgsValue } : {},
+            rawArgs: hasNonObjectArgs ? rawArgsValue : undefined,
+            hasRawArgs: hasNonObjectArgs,
             extras: signature,
           },
         });
@@ -155,14 +169,34 @@ export function replay(response: unknown): unknown[] {
 }
 
 export function createDecoder(sink: DecodeSink): Decoder {
-  let pendingToolCall: PendingFunctionCall | undefined;
+  let pendingToolCalls: PendingFunctionCall[] = [];
 
-  const flushPendingToolCall = (): void => {
-    if (pendingToolCall === undefined) return;
-    const call = toToolCall(pendingToolCall);
-    pendingToolCall = undefined;
-    sink.onDelta(call);
-    sink.onToolCallEnd();
+  const flushPendingToolCalls = (): void => {
+    if (pendingToolCalls.length === 0) return;
+    const toFlush = pendingToolCalls;
+    pendingToolCalls = [];
+    for (const pending of toFlush) {
+      sink.onDelta(toToolCall(pending));
+      sink.onToolCallEnd();
+    }
+  };
+
+  const findPendingForContinuation = (
+    rawId: string | undefined,
+    partIndex: number,
+  ): PendingFunctionCall | undefined => {
+    if (pendingToolCalls.length === 0) return undefined;
+    if (rawId !== undefined) {
+      const byId = pendingToolCalls.find((call) => call.rawId === rawId);
+      if (byId !== undefined) return byId;
+      const byIndexWithoutId = pendingToolCalls.find(
+        (call) => call.partIndex === partIndex && call.rawId === undefined,
+      );
+      if (byIndexWithoutId !== undefined) return byIndexWithoutId;
+      return pendingToolCalls.find((call) => call.rawId === undefined);
+    }
+    const byIndex = pendingToolCalls.find((call) => call.partIndex === partIndex);
+    return byIndex ?? pendingToolCalls.at(-1);
   };
 
   const push = (chunk: unknown): void => {
@@ -181,32 +215,39 @@ export function createDecoder(sink: DecodeSink): Decoder {
     }
     for (const item of extractChunkItems(response)) {
       if (item.kind === 'function_call_continuation') {
-        if (
-          pendingToolCall !== undefined &&
-          (item.rawId === undefined || pendingToolCall.rawId === undefined || item.rawId === pendingToolCall.rawId)
-        ) {
-          if (item.args !== undefined) {
-            pendingToolCall.args = { ...pendingToolCall.args, ...item.args };
+        const target = findPendingForContinuation(item.rawId, item.partIndex);
+        if (target !== undefined) {
+          if (item.rawId !== undefined && target.rawId === undefined) {
+            target.rawId = item.rawId;
           }
-          if (item.extras !== undefined && pendingToolCall.extras === undefined) {
-            pendingToolCall.extras = item.extras;
+          if (item.hasRawArgs) {
+            target.rawArgs = item.rawArgs;
+            target.hasRawArgs = true;
+          } else if (item.args !== undefined) {
+            target.args = { ...target.args, ...item.args };
+          }
+          if (item.extras !== undefined && target.extras === undefined) {
+            target.extras = item.extras;
           }
         }
         continue;
       }
-      flushPendingToolCall();
       if (item.kind === 'function_call') {
-        pendingToolCall = item.call;
+        pendingToolCalls.push(item.call);
       } else {
+        flushPendingToolCalls();
         sink.onDelta(item.delta);
       }
     }
     if (rawFinish !== undefined && rawFinish !== null) {
-      flushPendingToolCall();
-      sink.onFinish(normalizeFinishReason(rawFinish));
+      const finish = normalizeFinishReason(rawFinish);
+      if (finish !== NO_FINISH) {
+        flushPendingToolCalls();
+      }
+      sink.onFinish(finish);
     }
   };
-  return { push, end: flushPendingToolCall };
+  return { push, end: flushPendingToolCalls };
 }
 
 function parseUsage(response: Record<string, unknown>): Partial<TokenUsage> | undefined {
