@@ -82,4 +82,19 @@ describe('startDesktopBackendProcess', () => {
     expect(await pending).toContain('spawn failed');
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
   });
+
+  it('leaves no exit timer behind once the child exits on close', async () => {
+    const child = spawnFakeChild();
+    vi.useFakeTimers();
+    try {
+      const pending = startDesktopBackendProcess({});
+      child.stdout.emit('data', `${JSON.stringify({ type: 'ready', origin: 'http://127.0.0.1:1234', port: 1234 })}\n`);
+      const handle = await pending;
+      await handle.close();
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

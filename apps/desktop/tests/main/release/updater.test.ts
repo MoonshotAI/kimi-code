@@ -628,8 +628,14 @@ describe('fetchReleaseNotes (production fetch)', () => {
     );
 
     const notes = await fetchReleaseNotes('1.2.3');
-    expect(netFetchMock).toHaveBeenCalledWith('https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.zh.md');
-    expect(netFetchMock).toHaveBeenCalledWith('https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.en.md');
+    expect(netFetchMock).toHaveBeenCalledWith(
+      'https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.zh.md',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(netFetchMock).toHaveBeenCalledWith(
+      'https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.en.md',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(notes).toEqual({ zh: '- 中文' });
   });
 
@@ -640,6 +646,16 @@ describe('fetchReleaseNotes (production fetch)', () => {
 });
 
 describe('serialized check chain', () => {
+  it('leaves no chain timer behind once a check settles', async () => {
+    const { updater, controller } = setup({ initialDelayMs: 120_000 });
+    const first = controller.check();
+    await flush();
+    updater.emit('update-not-available');
+    await expect(first).resolves.toEqual({ outcome: 'latest' });
+    controller.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('a hung check does not park the chain — later rounds skip instead of overlapping', async () => {
     const { updater, controller } = setup({ initialDelayMs: 120_000 });
     updater.checkForUpdates.mockImplementationOnce(() => new Promise<void>(() => {}));

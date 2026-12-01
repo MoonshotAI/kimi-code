@@ -665,6 +665,34 @@ describe('shutdownServerTelemetry', () => {
     await Promise.all([connectPromise, flushPromise]);
     expect(handle.shutdownTelemetry).toHaveBeenCalledOnce();
   });
+
+  it('leaves no wait timer behind once the in-flight start lands', async () => {
+    vi.useFakeTimers();
+    try {
+      const { connect, shutdownServerTelemetry } = await importConnect();
+      const handle = fakeHandle();
+      let resolveServer!: (h: DesktopServerHandle) => void;
+      mocks.startDesktopServer.mockImplementationOnce(
+        () =>
+          new Promise<DesktopServerHandle>((resolve) => {
+            resolveServer = resolve;
+          }),
+      );
+      const connectPromise = connect(fakeWindow() as unknown as MainWindow);
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(mocks.startDesktopServer).toHaveBeenCalledOnce();
+
+      const flush = shutdownServerTelemetry();
+      expect(flush).not.toBeNull();
+      resolveServer(handle);
+      await Promise.all([connectPromise, flush!]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('startup_connect_result', () => {

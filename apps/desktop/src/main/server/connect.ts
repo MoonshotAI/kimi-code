@@ -117,14 +117,19 @@ export function shutdownServerTelemetry(): Promise<void> | null {
   const initialization = serverInitialization;
   if (initialization === null) return null;
   return (async () => {
-    const handle = await Promise.race([
-      initialization,
-      new Promise<null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), 2_000);
-        timer.unref?.();
-      }),
-    ]);
-    await handle?.shutdownTelemetry();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const handle = await Promise.race([
+        initialization,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 2_000);
+          timer.unref?.();
+        }),
+      ]);
+      await handle?.shutdownTelemetry();
+    } finally {
+      clearTimeout(timer);
+    }
   })();
 }
 

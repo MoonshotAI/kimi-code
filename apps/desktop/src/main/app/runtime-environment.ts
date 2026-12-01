@@ -107,14 +107,20 @@ export function restoreRuntimeEnvironmentForRelaunch(): void {
   inheritedEnvironment.clear();
 }
 
-export function applyRuntimeEnvironmentOverrides(): void {
-  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) return;
+export function applyRuntimeEnvironmentOverrides(): string | null {
+  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) return null;
   for (const key of RUNTIME_ENVIRONMENT_KEYS) {
     if (!inheritedEnvironment.has(key)) inheritedEnvironment.set(key, process.env[key]);
   }
-  const overrides = readRuntimeEnvironmentOverrides();
+  let overrides: RuntimeEnvironmentOverrides;
+  try {
+    overrides = readRuntimeEnvironmentOverrides();
+  } catch (error) {
+    return `ignoring unreadable runtime environment overrides: ${error instanceof Error ? error.message : String(error)}`;
+  }
   for (const key of RUNTIME_ENVIRONMENT_KEYS) {
     const value = overrides[key];
     if (value !== undefined) process.env[key] = value;
   }
+  return null;
 }

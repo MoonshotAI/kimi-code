@@ -38,6 +38,17 @@ describe('resolveLocalHtmlFileUrl', () => {
     await expect(resolveLocalHtmlFileUrl(file, '?tab=2#intro')).resolves.toBe(expected);
     await expect(resolveLocalHtmlFileUrl(expected)).resolves.toBe(expected);
   });
+
+  it('leaves no validation timer behind once the stat answers', async () => {
+    vi.mocked(stat).mockResolvedValue({ isFile: () => true } as never);
+    vi.useFakeTimers();
+    try {
+      await expect(resolveLocalHtmlFileUrl('/work/site/index.html')).resolves.toContain('index.html');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('localFileAddressUrl', () => {

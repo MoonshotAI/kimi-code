@@ -99,6 +99,21 @@ async function ensureHost(): Promise<boolean> {
   return ready;
 }
 
+async function raceHostScript<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race<T>([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function enumerateSources(): Promise<Electron.DesktopCapturerSource[]> {
   return desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
 }
@@ -119,13 +134,11 @@ export async function warmCaptureStreams(displayIds: readonly string[]): Promise
       if (source === undefined) continue;
       pendingSource = source;
       try {
-        const result = await Promise.race<StartResult>([
-          win.webContents.executeJavaScript(`window.__shotCapture.startStream(${JSON.stringify(displayId)})`),
-          new Promise<never>((_resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error('stream-start-timeout')), STREAM_START_TIMEOUT_MS);
-            timer.unref();
-          }),
-        ]);
+        const result = await raceHostScript(
+          win.webContents.executeJavaScript(`window.__shotCapture.startStream(${JSON.stringify(displayId)})`) as Promise<StartResult>,
+          STREAM_START_TIMEOUT_MS,
+          'stream-start-timeout',
+        );
         if (result.ok) log.info(`[screenshot] capture stream ready display=${displayId} size=${result.width}x${result.height}`);
         else log.warn(`[screenshot] capture stream failed display=${displayId} reason=${result.error ?? 'unknown'}`);
       } catch (error) {
@@ -150,16 +163,18 @@ export async function grabStreamFrames(displayIds: readonly string[]): Promise<M
   const frames = new Map<string, StreamFrame>();
   for (const displayId of displayIds) {
     try {
-      const frame = await Promise.race<StreamFrame>([
-        win.webContents.executeJavaScript(`window.__shotCapture.grab(${JSON.stringify(displayId)})`),
-        new Promise<never>((_resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('grab-timeout')), GRAB_TIMEOUT_MS);
-          timer.unref();
-        }),
-      ]);
-      if (frame === null || typeof frame !== 'object' || !(frame.data instanceof Uint8Array) || frame.data.byteLength === 0) return discardFailedGrabHost(win);
+      const frame = await raceHostScript(
+        win.webContents.executeJavaScript(`window.__shotCapture.grab(${JSON.stringify(displayId)})`) as Promise<StreamFrame>,
+        GRAB_TIMEOUT_MS,
+        'grab-timeout',
+      );
+      if (frame === null || typeof frame !== 'object' || !(frame.data instanceof Uint8Array) || frame.data.byteLength === 0) {
+        log.warn(`[screenshot] capture stream grab returned no frame display=${displayId}`);
+        return discardFailedGrabHost(win);
+      }
       frames.set(displayId, frame);
-    } catch {
+    } catch (error) {
+      log.warn(`[screenshot] capture stream grab failed display=${displayId}: ${error instanceof Error ? error.message : String(error)}`);
       return discardFailedGrabHost(win);
     }
   }
