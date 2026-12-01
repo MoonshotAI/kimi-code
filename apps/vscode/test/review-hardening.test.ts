@@ -78,19 +78,21 @@ describe('baseline content provider', () => {
     expect(seen).toEqual(['shots/50%-done.png']);
   });
 
-  it('tries the literal path before the percent-decoded one', async () => {
+  it('never percent-decodes the path into another file', async () => {
     const seen: string[] = [];
+    const logged: unknown[] = [];
     const content = await provideBaselineContent(
       uri('/a%20b.png'),
-      baselineReader({ 'a b.png': 'decoded baseline' }, seen),
-      () => undefined,
+      baselineReader({ 'a b.png': 'the other file' }, seen),
+      (_message, error) => logged.push(error),
     );
 
-    expect(content).toBe('decoded baseline');
-    expect(seen).toEqual(['a%20b.png', 'a b.png']);
+    expect(content).toBe('');
+    expect(seen).toEqual(['a%20b.png']);
+    expect(logged).toEqual([expect.any(Error)]);
   });
 
-  it('reports and returns nothing when no candidate resolves', async () => {
+  it('reports and returns nothing when the path has no baseline', async () => {
     const logged: unknown[] = [];
     const content = await provideBaselineContent(
       uri('/missing.ts'),

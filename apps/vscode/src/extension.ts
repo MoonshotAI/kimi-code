@@ -159,11 +159,12 @@ export async function deactivate(): Promise<void> {
 /**
  * Content of a `kimi-baseline:` document.
  *
- * `Uri.path` already arrives decoded, so a real workspace file may carry a
- * stray `%` (`shots/50%-done.png`) — which `decodeURIComponent` rejects, taking
- * the whole diff view down — or a literal `%20`, which decoding would silently
- * turn into a space and read the wrong baseline. The literal path is tried
- * first and the decoded form only as a fallback.
+ * `Uri.path` already arrives decoded, so the path is used exactly as VS Code
+ * hands it over. Decoding it again would reject a real workspace file that
+ * carries a stray `%` (`shots/50%-done.png`) and take the whole diff view
+ * down, and it would resolve a literal `%20` to a space — reading the
+ * baseline of a *different* file and showing a wrong "before" side with no
+ * error at all.
  */
 export async function provideBaselineContent(
   uri: { readonly path: string; readonly query: string },
@@ -173,25 +174,12 @@ export async function provideBaselineContent(
   const sessionId = new URLSearchParams(uri.query).get('sessionId');
   if (!sessionId || getContent === undefined) return '';
 
-  const literal = uri.path.replace(/^\//, '');
-  let decoded: string | undefined;
   try {
-    decoded = decodeURIComponent(literal);
-  } catch {
-    decoded = undefined;
+    return await getContent(sessionId, uri.path.replace(/^\//, ''));
+  } catch (error) {
+    logError('Unable to open baseline content', error);
+    return '';
   }
-  const candidates = decoded === undefined || decoded === literal ? [literal] : [literal, decoded];
-
-  let lastError: unknown;
-  for (const relativePath of candidates) {
-    try {
-      return await getContent(sessionId, relativePath);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  logError('Unable to open baseline content', lastError);
-  return '';
 }
 
 function log(message: string): void {

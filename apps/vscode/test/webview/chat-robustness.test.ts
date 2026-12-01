@@ -199,4 +199,30 @@ describe('chat store handshake timer', () => {
       timers.restore();
     }
   });
+
+  it('sends the next queued message without arming a delay', () => {
+    const timers = installFakeTimers();
+    try {
+      useChatStore.setState({
+        queue: [{ id: 'queued-1', content: 'second', model: 'kimi-test' }],
+      });
+
+      useChatStore.getState().processEvent({
+        type: 'stream_complete',
+        payload: { result: { status: 'finished' } },
+      } as never);
+
+      // Sent on this tick: no timer stands between the terminal event and the
+      // next turn.
+      expect(streamChat).toHaveBeenCalledTimes(1);
+      expect(timers.live().filter((entry) => entry.ms === 50)).toEqual([]);
+      expect(useChatStore.getState().queue).toEqual([]);
+      expect(useChatStore.getState().pendingInput).toEqual({
+        content: 'second',
+        model: 'kimi-test',
+      });
+    } finally {
+      timers.restore();
+    }
+  });
 });

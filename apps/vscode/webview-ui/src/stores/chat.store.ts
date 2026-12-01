@@ -137,10 +137,11 @@ function clearHandshakeTimer() {
 
 /**
  * The timer measures how long the host stays silent before the turn starts,
- * not how long the request takes: creating or resuming a session can take
- * longer than the window on its own. Any host event renews it, so a turn the
- * host is still preparing is never cancelled, while a host that answers
- * nothing at all still trips it.
+ * not how long the request takes. Any host event renews it, so a host that is
+ * still preparing the turn keeps its window. It does not cover the work the
+ * host does before its first event: opening or resuming a session broadcasts
+ * nothing until the session is ready, so a session open that stays silent for
+ * the whole window is still cancelled.
  */
 function armHandshakeTimer() {
   clearHandshakeTimer();
@@ -291,11 +292,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }),
     );
 
-    // Auto-send next queued item when streaming ends (complete or error)
+    // Auto-send next queued item when streaming ends (complete or error).
+    // `sendNextQueued` re-checks `isStreaming` and the queue itself, and the
+    // host has already emitted its terminal event by the time the webview
+    // sees it, so no delay is needed before the next turn starts.
     if (event.type === 'stream_complete' || event.type === 'error') {
       const { queue, isStreaming: stillStreaming } = get();
       if (!stillStreaming && queue.length > 0) {
-        setTimeout(() => get().sendNextQueued(), 50);
+        get().sendNextQueued();
       }
     }
   },
