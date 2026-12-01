@@ -28,7 +28,7 @@ describe('createKimiI18n', () => {
   it('renders the /goal description in full (pipe chars are escaped literals, not plural separators)', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('commands.goal.desc')).toBe(
-      'Create/control a goal: /goal <objective>, /goal pause|resume|cancel',
+      'Create/control a goal: /goal <objective>, /goal status|pause|resume|cancel|replace',
     );
   });
 

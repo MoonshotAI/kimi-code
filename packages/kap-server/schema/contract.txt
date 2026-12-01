@@ -237,6 +237,24 @@ GET /api/v1/connections response 200.msg: string
 GET /api/v1/connections response 200.request_id: string
 GET /api/v1/connections response 200: object closed
 GET /api/v1/connections: operation
+GET /api/v1/experiments response 200.code: enum 0
+GET /api/v1/experiments response 200.data.experiments: array
+GET /api/v1/experiments response 200.data.experiments[].configValue: boolean optional
+GET /api/v1/experiments response 200.data.experiments[].defaultEnabled: boolean
+GET /api/v1/experiments response 200.data.experiments[].description: string
+GET /api/v1/experiments response 200.data.experiments[].enabled: boolean
+GET /api/v1/experiments response 200.data.experiments[].env: string
+GET /api/v1/experiments response 200.data.experiments[].id: string
+GET /api/v1/experiments response 200.data.experiments[].source: enum "config"|"default"|"env"|"master-env"
+GET /api/v1/experiments response 200.data.experiments[].surface: enum "both"|"core"|"tui"
+GET /api/v1/experiments response 200.data.experiments[].title: string
+GET /api/v1/experiments response 200.data.experiments[]: object closed
+GET /api/v1/experiments response 200.data: object closed
+GET /api/v1/experiments response 200.details: any optional
+GET /api/v1/experiments response 200.msg: string
+GET /api/v1/experiments response 200.request_id: string
+GET /api/v1/experiments response 200: object closed
+GET /api/v1/experiments: operation
 GET /api/v1/files/{file_id} param path:file_id: string minLength=1
 GET /api/v1/files/{file_id} response 200: string format binary
 GET /api/v1/files/{file_id} response 404: shape 4c937256
@@ -562,6 +580,18 @@ GET /api/v1/plugins response 200.details: any optional
 GET /api/v1/plugins response 200.msg: string
 GET /api/v1/plugins response 200.request_id: string
 GET /api/v1/plugins response 200: object closed
+GET /api/v1/plugins/commands response 200.code: enum 0
+GET /api/v1/plugins/commands response 200.data.commands: array
+GET /api/v1/plugins/commands response 200.data.commands[].description: string
+GET /api/v1/plugins/commands response 200.data.commands[].name: string
+GET /api/v1/plugins/commands response 200.data.commands[].pluginId: string
+GET /api/v1/plugins/commands response 200.data.commands[]: object closed
+GET /api/v1/plugins/commands response 200.data: object closed
+GET /api/v1/plugins/commands response 200.details: any optional
+GET /api/v1/plugins/commands response 200.msg: string
+GET /api/v1/plugins/commands response 200.request_id: string
+GET /api/v1/plugins/commands response 200: object closed
+GET /api/v1/plugins/commands: operation
 GET /api/v1/plugins/marketplace response 200.code: enum 0
 GET /api/v1/plugins/marketplace response 200.data.entries: array
 GET /api/v1/plugins/marketplace response 200.data.entries[].billing: any optional
@@ -778,7 +808,7 @@ GET /api/v1/sessions response 200<code=0>.data: anyOf
 GET /api/v1/sessions response 200<code=0>.data<#0>.has_more: boolean
 GET /api/v1/sessions response 200<code=0>.data<#0>.items: array
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]: anyOf
-GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#0>: shape 1b05d0ee
+GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#0>: shape 1cd33b5a
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.archived: boolean
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.id: string minLength=1
@@ -792,7 +822,7 @@ GET /api/v1/sessions response 200<code=0>.data<#1>.groups: array
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions: array
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]: anyOf
-GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#0>: shape 1b05d0ee
+GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#0>: shape 1cd33b5a
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.archived: boolean
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.id: string minLength=1
@@ -826,7 +856,7 @@ GET /api/v1/sessions response 200<code=50005>: object closed
 GET /api/v1/sessions/{session_id} param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id} param query:hosts: enum "include" optional
 GET /api/v1/sessions/{session_id} response 200: oneOf
-GET /api/v1/sessions/{session_id} response 200<code=0>: shape 2bf03d48
+GET /api/v1/sessions/{session_id} response 200<code=0>: shape cff9649f
 GET /api/v1/sessions/{session_id} response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id} response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id} response 200<code=40940>: shape b0ef3a47
@@ -1066,7 +1096,7 @@ GET /api/v1/sessions/{session_id}/children response 200: oneOf
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.has_more: boolean
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items: array
-GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items[]: shape 1b05d0ee
+GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items[]: shape 1cd33b5a
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data: object closed
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.details: any optional
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.msg: string
@@ -1337,6 +1367,12 @@ GET /api/v1/sessions/{session_id}/goal response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/goal response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id}/goal response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id}/goal: operation
+GET /api/v1/sessions/{session_id}/hello-world param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/hello-world response 200: oneOf
+GET /api/v1/sessions/{session_id}/hello-world response 200<code=0>: shape 924c1d66
+GET /api/v1/sessions/{session_id}/hello-world response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/hello-world response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/hello-world: operation
 GET /api/v1/sessions/{session_id}/interactions param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/interactions response 200: oneOf
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.code: enum 0
@@ -1508,9 +1544,24 @@ GET /api/v1/sessions/{session_id}/messages/{message_id} response 200<code=40403>
 GET /api/v1/sessions/{session_id}/messages/{message_id} response 200<code=40403>: object closed
 GET /api/v1/sessions/{session_id}/messages/{message_id}: operation
 GET /api/v1/sessions/{session_id}/messages: operation
+GET /api/v1/sessions/{session_id}/operations param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/operations param query:limit: integer minimum=1 maximum=200 optional
+GET /api/v1/sessions/{session_id}/operations response 200: oneOf
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.data.operations: array
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.data.operations[]: shape 5410bf5f
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/operations response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/operations response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/operations response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/operations response 200<code=40951>: shape a265777d
+GET /api/v1/sessions/{session_id}/operations: operation
 GET /api/v1/sessions/{session_id}/profile param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/profile response 200: oneOf
-GET /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 2bf03d48
+GET /api/v1/sessions/{session_id}/profile response 200<code=0>: shape cff9649f
 GET /api/v1/sessions/{session_id}/profile response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id}/profile response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id}/profile: operation
@@ -1566,6 +1617,28 @@ GET /api/v1/sessions/{session_id}/skills response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/skills response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id}/skills response 200<code=40940>: shape b0ef3a47
 GET /api/v1/sessions/{session_id}/skills: operation
+GET /api/v1/sessions/{session_id}/spec param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/spec response 200: oneOf
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.active: boolean
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.complete: boolean
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.dir: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.files: object
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.files{*}: string optional
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.id: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.missing: array
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.missing[]: enum "design.md"|"requirements.md"|"tasks.md"
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.progress: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec.stage: enum "implement"|"plan"|"specify"|"tasks"
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data.spec: object nullable closed
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.data: object closed
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.details: any optional
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.msg: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>.request_id: string
+GET /api/v1/sessions/{session_id}/spec response 200<code=0>: object closed
+GET /api/v1/sessions/{session_id}/spec response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/spec response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/spec: operation
 GET /api/v1/sessions/{session_id}/transcript param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/transcript param query:after_turn: string minLength=1 optional
 GET /api/v1/sessions/{session_id}/transcript param query:agent_id: string minLength=1
@@ -1954,6 +2027,24 @@ GET /api/v1/sessions/{session_id}/warnings response 200<code=40401>: shape 2bda5
 GET /api/v1/sessions/{session_id}/warnings: operation
 GET /api/v1/sessions/{session_id}: operation
 GET /api/v1/sessions: operation
+GET /api/v1/sessions:import-candidates response 200.code: enum 0
+GET /api/v1/sessions:import-candidates response 200.data.already_imported: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions:import-candidates response 200.data.candidates: array
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].cwd: string
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].modified_at: number
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].path: string minLength=1
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].session_id: string minLength=1
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].source: enum "claude-code"|"codex"
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].source_id: string minLength=1
+GET /api/v1/sessions:import-candidates response 200.data.candidates[].title: string optional
+GET /api/v1/sessions:import-candidates response 200.data.candidates[]: object closed
+GET /api/v1/sessions:import-candidates response 200.data.missing_folder: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions:import-candidates response 200.data: object closed
+GET /api/v1/sessions:import-candidates response 200.details: any optional
+GET /api/v1/sessions:import-candidates response 200.msg: string
+GET /api/v1/sessions:import-candidates response 200.request_id: string
+GET /api/v1/sessions:import-candidates response 200: object closed
+GET /api/v1/sessions:import-candidates: operation
 GET /api/v1/superagent/evaluations param query:decision: enum "accept"|"all"|"attach"|"ignore"|"stop"|"unavailable"|"would_accept" optional
 GET /api/v1/superagent/evaluations param query:limit: integer minimum=1 maximum=200 optional
 GET /api/v1/superagent/evaluations response 200: oneOf
@@ -3431,6 +3522,7 @@ POST /api/v1/sessions request.agent_config.model: string optional
 POST /api/v1/sessions request.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
 POST /api/v1/sessions request.agent_config.plan_mode: boolean optional
 POST /api/v1/sessions request.agent_config.profile: string minLength=1 optional
+POST /api/v1/sessions request.agent_config.spec_mode: boolean optional
 POST /api/v1/sessions request.agent_config.swarm_mode: boolean optional
 POST /api/v1/sessions request.agent_config.thinking: string minLength=1 optional
 POST /api/v1/sessions request.agent_config.tower_base: string minLength=1 optional
@@ -3446,7 +3538,7 @@ POST /api/v1/sessions request.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-
 POST /api/v1/sessions request.workspace_root: string minLength=1 optional
 POST /api/v1/sessions request: object closed
 POST /api/v1/sessions response 200: oneOf
-POST /api/v1/sessions response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions response 200<code=0>: shape cff9649f
 POST /api/v1/sessions response 200<code=40001>: shape d4845858
 POST /api/v1/sessions response 200<code=40113>: shape ffc7e294
 POST /api/v1/sessions response 200<code=40409>: shape 197643f0
@@ -3503,7 +3595,7 @@ POST /api/v1/sessions/{session_id}/children request.metadata{*}: any optional
 POST /api/v1/sessions/{session_id}/children request.title: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/children request: object closed
 POST /api/v1/sessions/{session_id}/children response 200: oneOf
-POST /api/v1/sessions/{session_id}/children response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions/{session_id}/children response 200<code=0>: shape cff9649f
 POST /api/v1/sessions/{session_id}/children response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/children response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/children response 200<code=40901>: shape e90ff74c
@@ -3539,7 +3631,39 @@ POST /api/v1/sessions/{session_id}/export request.desktop: boolean optional
 POST /api/v1/sessions/{session_id}/export request.web_log: string optional
 POST /api/v1/sessions/{session_id}/export request: object closed
 POST /api/v1/sessions/{session_id}/export response 200: shape 4c937256
+POST /api/v1/sessions/{session_id}/export-md param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/export-md response 200: oneOf
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.data.filename: string minLength=1
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.data.markdown: string
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/export-md response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}/export-md response 200<code=40001>: shape a642160a
+POST /api/v1/sessions/{session_id}/export-md response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/export-md response 200<code=50001>: shape c8fef53e
+POST /api/v1/sessions/{session_id}/export-md: operation
 POST /api/v1/sessions/{session_id}/export: operation
+POST /api/v1/sessions/{session_id}/hello-world:stage param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/hello-world:stage request.stage: anyOf
+POST /api/v1/sessions/{session_id}/hello-world:stage request.stage<#0>: enum "deliver"|"design"|"docs"|"implement"|"requirements"|"review"|"test"
+POST /api/v1/sessions/{session_id}/hello-world:stage request.stage<#1>: enum "next"
+POST /api/v1/sessions/{session_id}/hello-world:stage request: object closed
+POST /api/v1/sessions/{session_id}/hello-world:stage response 200: oneOf
+POST /api/v1/sessions/{session_id}/hello-world:stage response 200<code=0>: shape 924c1d66
+POST /api/v1/sessions/{session_id}/hello-world:stage response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/hello-world:stage response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/hello-world:stage: operation
+POST /api/v1/sessions/{session_id}/hello-world:waive param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/hello-world:waive request.item: enum "changeset-ready"|"design-written"|"docs-updated"|"requirements-approved"|"review-done"|"tasks-complete"|"tests-green"
+POST /api/v1/sessions/{session_id}/hello-world:waive request: object closed
+POST /api/v1/sessions/{session_id}/hello-world:waive response 200: oneOf
+POST /api/v1/sessions/{session_id}/hello-world:waive response 200<code=0>: shape 924c1d66
+POST /api/v1/sessions/{session_id}/hello-world:waive response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/hello-world:waive response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/hello-world:waive: operation
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:interaction_id: string minLength=1
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} request: oneOf
@@ -3611,6 +3735,45 @@ POST /api/v1/sessions/{session_id}/mcp/servers/{tail} response 200<code=0>: obje
 POST /api/v1/sessions/{session_id}/mcp/servers/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/mcp/servers/{tail} response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/mcp/servers/{tail}: operation
+POST /api/v1/sessions/{session_id}/operations:redo param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/operations:redo response 200: oneOf
+POST /api/v1/sessions/{session_id}/operations:redo response 200<code=0>: shape 1fefe7ea
+POST /api/v1/sessions/{session_id}/operations:redo response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/operations:redo response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/operations:redo response 200<code=40951>: shape a265777d
+POST /api/v1/sessions/{session_id}/operations:redo: operation
+POST /api/v1/sessions/{session_id}/operations:restore param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/operations:restore request.target_id: string minLength=1
+POST /api/v1/sessions/{session_id}/operations:restore request: object closed
+POST /api/v1/sessions/{session_id}/operations:restore response 200: oneOf
+POST /api/v1/sessions/{session_id}/operations:restore response 200<code=0>: shape 1fefe7ea
+POST /api/v1/sessions/{session_id}/operations:restore response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/operations:restore response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/operations:restore response 200<code=40951>: shape a265777d
+POST /api/v1/sessions/{session_id}/operations:restore: operation
+POST /api/v1/sessions/{session_id}/operations:undo param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/operations:undo response 200: oneOf
+POST /api/v1/sessions/{session_id}/operations:undo response 200<code=0>: shape 1fefe7ea
+POST /api/v1/sessions/{session_id}/operations:undo response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/operations:undo response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/operations:undo response 200<code=40951>: shape a265777d
+POST /api/v1/sessions/{session_id}/operations:undo: operation
+POST /api/v1/sessions/{session_id}/plugin-commands:activate param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/plugin-commands:activate request.args: string optional
+POST /api/v1/sessions/{session_id}/plugin-commands:activate request.command_name: string minLength=1
+POST /api/v1/sessions/{session_id}/plugin-commands:activate request.plugin_id: string minLength=1
+POST /api/v1/sessions/{session_id}/plugin-commands:activate request: object closed
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200: oneOf
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.data.activated: enum true
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=40001>: shape a642160a
+POST /api/v1/sessions/{session_id}/plugin-commands:activate response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/plugin-commands:activate: operation
 POST /api/v1/sessions/{session_id}/profile param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/profile request.agent_config.goal_control: enum "cancel"|"pause"|"resume" optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.goal_objective: string optional
@@ -3619,6 +3782,7 @@ POST /api/v1/sessions/{session_id}/profile request.agent_config.model: string op
 POST /api/v1/sessions/{session_id}/profile request.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.plan_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.profile: any optional
+POST /api/v1/sessions/{session_id}/profile request.agent_config.spec_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.swarm_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.thinking: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.tower_base: string minLength=1 optional
@@ -3640,7 +3804,7 @@ POST /api/v1/sessions/{session_id}/profile request.permission_rules[]: object
 POST /api/v1/sessions/{session_id}/profile request.title: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/profile request: object closed
 POST /api/v1/sessions/{session_id}/profile response 200: oneOf
-POST /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>: shape cff9649f
 POST /api/v1/sessions/{session_id}/profile response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/profile response 200<code=40113>: shape ffc7e294
 POST /api/v1/sessions/{session_id}/profile response 200<code=40401>: shape 2bda561c
@@ -4185,6 +4349,7 @@ POST /api/v1/sessions/{session_id}:archive response 200<code=40946>: shape f5fb0
 POST /api/v1/sessions/{session_id}:archive response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:archive response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:archive response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:archive response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:archive: operation
 POST /api/v1/sessions/{session_id}:btw param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:btw response 200: oneOf
@@ -4212,6 +4377,7 @@ POST /api/v1/sessions/{session_id}:btw response 200<code=40946>: shape f5fb0373
 POST /api/v1/sessions/{session_id}:btw response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:btw response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:btw response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:btw response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:btw: operation
 POST /api/v1/sessions/{session_id}:cancel param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:cancel request.agent_id: string minLength=1 optional
@@ -4242,7 +4408,36 @@ POST /api/v1/sessions/{session_id}:cancel response 200<code=40946>: shape f5fb03
 POST /api/v1/sessions/{session_id}:cancel response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:cancel response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:cancel response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:cancel response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:cancel: operation
+POST /api/v1/sessions/{session_id}:clear-plan param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}:clear-plan response 200: oneOf
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.data.cleared: enum true
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40422>: shape 9c4557ff
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40901>: shape e90ff74c
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40910>: shape f7431fdb
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40911>: shape faf07186
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40931>: shape 212b52bd
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40932>: shape e9b3b59d
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40942>: shape 1d6cbbea
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40944>: shape e6113284
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40945>: shape bf3b5304
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40946>: shape f5fb0373
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40947>: shape 4a70fafd
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40948>: shape 58732f86
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:clear-plan response 200<code=50006>: shape 6026e49d
+POST /api/v1/sessions/{session_id}:clear-plan: operation
 POST /api/v1/sessions/{session_id}:compact param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:compact request.instruction: string optional
 POST /api/v1/sessions/{session_id}:compact request: object closed optional
@@ -4270,6 +4465,7 @@ POST /api/v1/sessions/{session_id}:compact response 200<code=40946>: shape f5fb0
 POST /api/v1/sessions/{session_id}:compact response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:compact response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:compact response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:compact response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:compact: operation
 POST /api/v1/sessions/{session_id}:continue param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:continue response 200: oneOf
@@ -4297,6 +4493,7 @@ POST /api/v1/sessions/{session_id}:continue response 200<code=40946>: shape f5fb
 POST /api/v1/sessions/{session_id}:continue response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:continue response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:continue response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:continue response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:continue: operation
 POST /api/v1/sessions/{session_id}:delete param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:delete response 200: oneOf
@@ -4318,6 +4515,7 @@ POST /api/v1/sessions/{session_id}:delete response 200<code=40946>: shape f5fb03
 POST /api/v1/sessions/{session_id}:delete response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:delete response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:delete response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:delete response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:delete: operation
 POST /api/v1/sessions/{session_id}:fork param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:fork request.metadata: object optional
@@ -4326,7 +4524,7 @@ POST /api/v1/sessions/{session_id}:fork request.title: string minLength=1 option
 POST /api/v1/sessions/{session_id}:fork request.turn_index: integer minimum=0 maximum=9007199254740991 optional
 POST /api/v1/sessions/{session_id}:fork request: object closed optional
 POST /api/v1/sessions/{session_id}:fork response 200: oneOf
-POST /api/v1/sessions/{session_id}:fork response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions/{session_id}:fork response 200<code=0>: shape cff9649f
 POST /api/v1/sessions/{session_id}:fork response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:fork response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:fork response 200<code=40422>: shape 9c4557ff
@@ -4344,10 +4542,39 @@ POST /api/v1/sessions/{session_id}:fork response 200<code=40946>: shape f5fb0373
 POST /api/v1/sessions/{session_id}:fork response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:fork response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:fork response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:fork response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:fork: operation
+POST /api/v1/sessions/{session_id}:init param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}:init response 200: oneOf
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.data.initialized: enum true
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}:init response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}:init response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}:init response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}:init response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}:init response 200<code=40422>: shape 9c4557ff
+POST /api/v1/sessions/{session_id}:init response 200<code=40901>: shape e90ff74c
+POST /api/v1/sessions/{session_id}:init response 200<code=40910>: shape f7431fdb
+POST /api/v1/sessions/{session_id}:init response 200<code=40911>: shape faf07186
+POST /api/v1/sessions/{session_id}:init response 200<code=40931>: shape 212b52bd
+POST /api/v1/sessions/{session_id}:init response 200<code=40932>: shape e9b3b59d
+POST /api/v1/sessions/{session_id}:init response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}:init response 200<code=40942>: shape 1d6cbbea
+POST /api/v1/sessions/{session_id}:init response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}:init response 200<code=40944>: shape e6113284
+POST /api/v1/sessions/{session_id}:init response 200<code=40945>: shape bf3b5304
+POST /api/v1/sessions/{session_id}:init response 200<code=40946>: shape f5fb0373
+POST /api/v1/sessions/{session_id}:init response 200<code=40947>: shape 4a70fafd
+POST /api/v1/sessions/{session_id}:init response 200<code=40948>: shape 58732f86
+POST /api/v1/sessions/{session_id}:init response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:init response 200<code=50006>: shape 6026e49d
+POST /api/v1/sessions/{session_id}:init: operation
 POST /api/v1/sessions/{session_id}:reload param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:reload response 200: oneOf
-POST /api/v1/sessions/{session_id}:reload response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions/{session_id}:reload response 200<code=0>: shape cff9649f
 POST /api/v1/sessions/{session_id}:reload response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:reload response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:reload response 200<code=40422>: shape 9c4557ff
@@ -4365,10 +4592,11 @@ POST /api/v1/sessions/{session_id}:reload response 200<code=40946>: shape f5fb03
 POST /api/v1/sessions/{session_id}:reload response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:reload response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:reload response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:reload response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:reload: operation
 POST /api/v1/sessions/{session_id}:restore param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:restore response 200: oneOf
-POST /api/v1/sessions/{session_id}:restore response 200<code=0>: shape 2bf03d48
+POST /api/v1/sessions/{session_id}:restore response 200<code=0>: shape cff9649f
 POST /api/v1/sessions/{session_id}:restore response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:restore response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:restore response 200<code=40422>: shape 9c4557ff
@@ -4386,6 +4614,7 @@ POST /api/v1/sessions/{session_id}:restore response 200<code=40946>: shape f5fb0
 POST /api/v1/sessions/{session_id}:restore response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:restore response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:restore response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:restore response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:restore: operation
 POST /api/v1/sessions/{session_id}:takeover param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:takeover response 200: oneOf
@@ -4413,6 +4642,7 @@ POST /api/v1/sessions/{session_id}:takeover response 200<code=40946>: shape f5fb
 POST /api/v1/sessions/{session_id}:takeover response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:takeover response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:takeover response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:takeover response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:takeover: operation
 POST /api/v1/sessions/{session_id}:undo param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:undo request.agent_id: string minLength=1 optional
@@ -4454,6 +4684,7 @@ POST /api/v1/sessions/{session_id}:undo response 200<code=40946>: shape f5fb0373
 POST /api/v1/sessions/{session_id}:undo response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:undo response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:undo response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:undo response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:undo: operation
 POST /api/v1/sessions/{session_id}:wait param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:wait request.timeout_ms: integer minimum=0 maximum=60000 optional
@@ -4497,7 +4728,7 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_intera
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.tool_call_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>: object closed
-POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.session: shape 1b05d0ee
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.session: shape 1cd33b5a
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.timed_out: boolean
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.details: any optional
@@ -4521,6 +4752,7 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=40946>: shape f5fb0373
 POST /api/v1/sessions/{session_id}:wait response 200<code=40947>: shape 4a70fafd
 POST /api/v1/sessions/{session_id}:wait response 200<code=40948>: shape 58732f86
 POST /api/v1/sessions/{session_id}:wait response 200<code=40950>: shape 9fdd9a9f
+POST /api/v1/sessions/{session_id}:wait response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:wait: operation
 POST /api/v1/sessions: operation
 POST /api/v1/sessions:archive request.ids: array minItems=1
@@ -4544,6 +4776,30 @@ POST /api/v1/sessions:archive response 200<code=0>.request_id: string
 POST /api/v1/sessions:archive response 200<code=0>: object closed
 POST /api/v1/sessions:archive response 200<code=40001>: shape d4845858
 POST /api/v1/sessions:archive: operation
+POST /api/v1/sessions:import request.days: integer minimum=1 maximum=365 optional
+POST /api/v1/sessions:import request.session_ids: array optional
+POST /api/v1/sessions:import request.session_ids[]: string minLength=1
+POST /api/v1/sessions:import request: object closed
+POST /api/v1/sessions:import response 200: oneOf
+POST /api/v1/sessions:import response 200<code=0>.code: enum 0
+POST /api/v1/sessions:import response 200<code=0>.data.already_imported: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions:import response 200<code=0>.data.empty: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions:import response 200<code=0>.data.failed: array
+POST /api/v1/sessions:import response 200<code=0>.data.failed[].message: string
+POST /api/v1/sessions:import response 200<code=0>.data.failed[].path: string
+POST /api/v1/sessions:import response 200<code=0>.data.failed[]: object closed
+POST /api/v1/sessions:import response 200<code=0>.data.imported: array
+POST /api/v1/sessions:import response 200<code=0>.data.imported[]: string
+POST /api/v1/sessions:import response 200<code=0>.data.in_use: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions:import response 200<code=0>.data.missing_folder: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions:import response 200<code=0>.data.unsupported: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions:import response 200<code=0>.data: object closed
+POST /api/v1/sessions:import response 200<code=0>.details: any optional
+POST /api/v1/sessions:import response 200<code=0>.msg: string
+POST /api/v1/sessions:import response 200<code=0>.request_id: string
+POST /api/v1/sessions:import response 200<code=0>: object closed
+POST /api/v1/sessions:import response 200<code=40001>: shape d4845858
+POST /api/v1/sessions:import: operation
 POST /api/v1/sessions:restore request.ids: array minItems=1
 POST /api/v1/sessions:restore request.ids[]: string minLength=1
 POST /api/v1/sessions:restore request: object closed
@@ -5007,11 +5263,13 @@ ws server message agent.agent_id: string minLength=1
 ws server message agent.compacting: boolean
 ws server message agent.event_created_at: string
 ws server message agent.goal_mode_available: boolean
+ws server message agent.hello_world_mode: boolean optional
 ws server message agent.model: string optional
 ws server message agent.permission_mode: enum "auto"|"manual"|"yolo" optional
 ws server message agent.plan_mode: boolean
 ws server message agent.plan_mode_available: boolean
 ws server message agent.session_id: string minLength=1
+ws server message agent.spec_mode: boolean optional
 ws server message agent.status: enum "idle"|"running"
 ws server message agent.swarm_mode: boolean
 ws server message agent.swarm_mode_available: boolean
@@ -5257,6 +5515,7 @@ ws server message session_event.payload<event.session.created>.session.agent_con
 ws server message session_event.payload<event.session.created>.session.agent_config.model: string
 ws server message session_event.payload<event.session.created>.session.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
 ws server message session_event.payload<event.session.created>.session.agent_config.plan_mode: boolean optional
+ws server message session_event.payload<event.session.created>.session.agent_config.spec_mode: boolean optional
 ws server message session_event.payload<event.session.created>.session.agent_config.swarm_mode: boolean optional
 ws server message session_event.payload<event.session.created>.session.agent_config.thinking: string minLength=1 optional
 ws server message session_event.payload<event.session.created>.session.agent_config.tower_base: string minLength=1 optional
@@ -5468,6 +5727,17 @@ shape 06ee8a4f.source<#1>: object closed
 shape 06ee8a4f.source<#2>.fileId: string
 shape 06ee8a4f.source<#2>.kind: enum "session_media"
 shape 06ee8a4f.source<#2>: object closed
+shape 0c4a3ae1.goal_control: enum "cancel"|"pause"|"resume" optional
+shape 0c4a3ae1.goal_objective: string optional
+shape 0c4a3ae1.hello_world_mode: boolean optional
+shape 0c4a3ae1.model: string
+shape 0c4a3ae1.permission_mode: enum "auto"|"manual"|"yolo" optional
+shape 0c4a3ae1.plan_mode: boolean optional
+shape 0c4a3ae1.spec_mode: boolean optional
+shape 0c4a3ae1.swarm_mode: boolean optional
+shape 0c4a3ae1.thinking: string minLength=1 optional
+shape 0c4a3ae1.tower_base: string minLength=1 optional
+shape 0c4a3ae1.tower_mode: boolean optional
 shape 0c8381c8.detail: string optional
 shape 0c8381c8.id: string
 shape 0c8381c8.optional: boolean optional
@@ -5512,45 +5782,51 @@ shape 197643f0.data: enum null nullable
 shape 197643f0.details: any optional
 shape 197643f0.msg: string
 shape 197643f0.request_id: string
-shape 1b05d0ee.activity: enum "background"|"idle"|"turn" optional
-shape 1b05d0ee.agent_config: shape fe7aee9c
-shape 1b05d0ee.archived: boolean optional
-shape 1b05d0ee.archived_at: any optional
-shape 1b05d0ee.busy: boolean
-shape 1b05d0ee.created_at: any
-shape 1b05d0ee.current_prompt_id: string minLength=1 optional
-shape 1b05d0ee.cwd: string
-shape 1b05d0ee.environment_cwd: string optional
-shape 1b05d0ee.environment_id: string optional
-shape 1b05d0ee.git.branch: string optional
-shape 1b05d0ee.git.pull_request: shape 1b0e86ef optional
-shape 1b05d0ee.git: object closed optional
-shape 1b05d0ee.host_id: string optional
-shape 1b05d0ee.id: string minLength=1
-shape 1b05d0ee.last_prompt: string optional
-shape 1b05d0ee.last_turn_outcome: enum "completed"|"failed"|"interrupted" optional
-shape 1b05d0ee.last_turn_reason: enum "cancelled"|"completed"|"failed" optional
-shape 1b05d0ee.main_turn_active: boolean optional
-shape 1b05d0ee.message_count: integer minimum=0 maximum=9007199254740991
-shape 1b05d0ee.metadata.cwd: string minLength=1
-shape 1b05d0ee.metadata: object
-shape 1b05d0ee.metadata{*}: any optional
-shape 1b05d0ee.pending_interaction: enum "approval"|"none"|"question" optional
-shape 1b05d0ee.permission_rules: array
-shape 1b05d0ee.permission_rules[]: shape 22fd3987
-shape 1b05d0ee.title: string
-shape 1b05d0ee.updated_at: any
-shape 1b05d0ee.usage: shape 888796cb
-shape 1b05d0ee.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-shape 1b05d0ee.workspace_root: string optional
 shape 1b0e86ef.number: integer minimum=-9007199254740991 maximum=9007199254740991
 shape 1b0e86ef.state: enum "closed"|"merged"|"open"
 shape 1b0e86ef.url: string
+shape 1cd33b5a.activity: enum "background"|"idle"|"turn" optional
+shape 1cd33b5a.agent_config: shape 0c4a3ae1
+shape 1cd33b5a.archived: boolean optional
+shape 1cd33b5a.archived_at: any optional
+shape 1cd33b5a.busy: boolean
+shape 1cd33b5a.created_at: any
+shape 1cd33b5a.current_prompt_id: string minLength=1 optional
+shape 1cd33b5a.cwd: string
+shape 1cd33b5a.environment_cwd: string optional
+shape 1cd33b5a.environment_id: string optional
+shape 1cd33b5a.git.branch: string optional
+shape 1cd33b5a.git.pull_request: shape 1b0e86ef optional
+shape 1cd33b5a.git: object closed optional
+shape 1cd33b5a.host_id: string optional
+shape 1cd33b5a.id: string minLength=1
+shape 1cd33b5a.last_prompt: string optional
+shape 1cd33b5a.last_turn_outcome: enum "completed"|"failed"|"interrupted" optional
+shape 1cd33b5a.last_turn_reason: enum "cancelled"|"completed"|"failed" optional
+shape 1cd33b5a.main_turn_active: boolean optional
+shape 1cd33b5a.message_count: integer minimum=0 maximum=9007199254740991
+shape 1cd33b5a.metadata.cwd: string minLength=1
+shape 1cd33b5a.metadata: object
+shape 1cd33b5a.metadata{*}: any optional
+shape 1cd33b5a.pending_interaction: enum "approval"|"none"|"question" optional
+shape 1cd33b5a.permission_rules: array
+shape 1cd33b5a.permission_rules[]: shape 22fd3987
+shape 1cd33b5a.title: string
+shape 1cd33b5a.updated_at: any
+shape 1cd33b5a.usage: shape 888796cb
+shape 1cd33b5a.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+shape 1cd33b5a.workspace_root: string optional
 shape 1d6cbbea.code: enum 40942
 shape 1d6cbbea.data: enum null nullable
 shape 1d6cbbea.details: any optional
 shape 1d6cbbea.msg: string
 shape 1d6cbbea.request_id: string
+shape 1fefe7ea.code: enum 0
+shape 1fefe7ea.data.operation: shape 5410bf5f
+shape 1fefe7ea.data: object closed
+shape 1fefe7ea.details: any optional
+shape 1fefe7ea.msg: string
+shape 1fefe7ea.request_id: string
 shape 20670f7d.customData: any optional
 shape 20670f7d.customKind: string optional
 shape 20670f7d.kind: enum "custom"|"progress"|"status"|"stderr"|"stdout"
@@ -5586,6 +5862,11 @@ shape 23333c2a.source<#4>.kind: enum "path"
 shape 23333c2a.source<#4>.path: string minLength=1
 shape 23333c2a.source<#4>: object
 shape 23333c2a.type: enum "video"
+shape 24eacb79.agentId: string optional
+shape 24eacb79.sessionId: string optional
+shape 24eacb79.toolCallId: string optional
+shape 24eacb79.toolName: string optional
+shape 24eacb79.turnId: number optional
 shape 2a2cb87a.input: any
 shape 2a2cb87a.tool_call_id: string minLength=1
 shape 2a2cb87a.tool_name: string minLength=1
@@ -5595,11 +5876,6 @@ shape 2bda561c.data: enum null nullable
 shape 2bda561c.details: any optional
 shape 2bda561c.msg: string
 shape 2bda561c.request_id: string
-shape 2bf03d48.code: enum 0
-shape 2bf03d48.data: shape 1b05d0ee
-shape 2bf03d48.details: any optional
-shape 2bf03d48.msg: string
-shape 2bf03d48.request_id: string
 shape 350d689d.args: array optional
 shape 350d689d.args[]: string
 shape 350d689d.command: string minLength=1
@@ -5634,6 +5910,12 @@ shape 3fb7704d.data: enum null nullable
 shape 3fb7704d.details: any optional
 shape 3fb7704d.msg: string
 shape 3fb7704d.request_id: string
+shape 40db2112.items: array
+shape 40db2112.items[]: shape 6835c1e1
+shape 40db2112.stage: enum "deliver"|"design"|"docs"|"implement"|"requirements"|"review"|"test"
+shape 40db2112.task: string optional
+shape 40db2112.waivers: array
+shape 40db2112.waivers[]: enum "changeset-ready"|"design-written"|"docs-updated"|"requirements-approved"|"review-done"|"tasks-complete"|"tests-green"
 shape 42acff5a.auth: enum "oauth" optional
 shape 42acff5a.bearerTokenEnvVar: string minLength=1 optional
 shape 42acff5a.deferred: boolean optional
@@ -5722,6 +6004,18 @@ shape 4e462bd9.text: string
 shape 533122e0.id: string
 shape 533122e0.name: string optional
 shape 533122e0.source: string
+shape 5410bf5f.at: string
+shape 5410bf5f.beforeViewId: string optional
+shape 5410bf5f.description: string
+shape 5410bf5f.id: string
+shape 5410bf5f.kind: enum "capture"|"redo"|"restore"|"undo"
+shape 5410bf5f.nonce: string
+shape 5410bf5f.origin: shape 24eacb79 optional
+shape 5410bf5f.parents: array
+shape 5410bf5f.parents[]: string
+shape 5410bf5f.targetId: string optional
+shape 5410bf5f.version: number
+shape 5410bf5f.viewId: string
 shape 545b41d4.attachmentIds: array optional
 shape 545b41d4.attachmentIds[]: string
 shape 545b41d4.frameId: string minLength=1
@@ -5758,6 +6052,11 @@ shape 5cf0aa58.promptId: string
 shape 5cf0aa58.status: enum "aborted"|"blocked"|"completed"|"failed"|"queued"|"running"
 shape 5cf0aa58.steeredAt: string optional
 shape 5cf0aa58.userMessageId: string optional
+shape 6026e49d.code: enum 50006
+shape 6026e49d.data: enum null nullable
+shape 6026e49d.details: any optional
+shape 6026e49d.msg: string
+shape 6026e49d.request_id: string
 shape 6367494b.code: enum 40926
 shape 6367494b.data: enum null nullable
 shape 6367494b.details: any optional
@@ -5774,6 +6073,9 @@ shape 6711b18b.data: enum null nullable
 shape 6711b18b.details: any optional
 shape 6711b18b.msg: string
 shape 6711b18b.request_id: string
+shape 6835c1e1.done: boolean
+shape 6835c1e1.evidence: string optional
+shape 6835c1e1.id: enum "changeset-ready"|"design-written"|"docs-updated"|"requirements-approved"|"review-done"|"tasks-complete"|"tests-green"
 shape 6a8d7f6c.kind: enum "task"
 shape 6a8d7f6c.payload: any optional
 shape 6a8d7f6c.taskId: string minLength=1
@@ -5875,6 +6177,13 @@ shape 90bfd007.data: enum null nullable
 shape 90bfd007.details: any optional
 shape 90bfd007.msg: string
 shape 90bfd007.request_id: string
+shape 924c1d66.code: enum 0
+shape 924c1d66.data.active: boolean
+shape 924c1d66.data.run: shape 40db2112
+shape 924c1d66.data: object closed
+shape 924c1d66.details: any optional
+shape 924c1d66.msg: string
+shape 924c1d66.request_id: string
 shape 9284928a.code: enum 40419
 shape 9284928a.data: enum null nullable
 shape 9284928a.details: any optional
@@ -5928,6 +6237,11 @@ shape a1ffb7b0.modified_at: any
 shape a1ffb7b0.name: string
 shape a1ffb7b0.path: string
 shape a1ffb7b0.size: integer minimum=0 maximum=9007199254740991 optional
+shape a265777d.code: enum 40951
+shape a265777d.data: enum null nullable
+shape a265777d.details: any optional
+shape a265777d.msg: string
+shape a265777d.request_id: string
 shape a291653c.code: enum 40918
 shape a291653c.data: enum null nullable
 shape a291653c.details: any optional
@@ -6027,6 +6341,11 @@ shape c8fef53e.data: enum null nullable
 shape c8fef53e.details: any optional
 shape c8fef53e.msg: string
 shape c8fef53e.request_id: string
+shape cff9649f.code: enum 0
+shape cff9649f.data: shape 1cd33b5a
+shape cff9649f.details: any optional
+shape cff9649f.msg: string
+shape cff9649f.request_id: string
 shape d08e456a.input_cache_creation: number minimum=0
 shape d08e456a.input_cache_read: number minimum=0
 shape d08e456a.input_other: number minimum=0
@@ -6182,16 +6501,6 @@ shape faf07186.data: enum null nullable
 shape faf07186.details: any optional
 shape faf07186.msg: string
 shape faf07186.request_id: string
-shape fe7aee9c.goal_control: enum "cancel"|"pause"|"resume" optional
-shape fe7aee9c.goal_objective: string optional
-shape fe7aee9c.hello_world_mode: boolean optional
-shape fe7aee9c.model: string
-shape fe7aee9c.permission_mode: enum "auto"|"manual"|"yolo" optional
-shape fe7aee9c.plan_mode: boolean optional
-shape fe7aee9c.swarm_mode: boolean optional
-shape fe7aee9c.thinking: string minLength=1 optional
-shape fe7aee9c.tower_base: string minLength=1 optional
-shape fe7aee9c.tower_mode: boolean optional
 shape fea0ab4f.code: enum 0
 shape fea0ab4f.data.items: array
 shape fea0ab4f.data.items[]: shape d86bb85a

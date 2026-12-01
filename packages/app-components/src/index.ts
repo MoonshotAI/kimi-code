@@ -105,6 +105,15 @@ export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDi
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
 export { default as WorkspaceEditDialog } from './dialogs/WorkspaceEditDialog.vue';
+export { default as OperationLogDialog } from './dialogs/OperationLogDialog.vue';
+export { default as CronDialog } from './dialogs/CronDialog.vue';
+export { default as ImportSessionsDialog } from './dialogs/ImportSessionsDialog.vue';
+export { default as TasksBrowserDialog } from './dialogs/TasksBrowserDialog.vue';
+export { default as UsageDialog } from './dialogs/UsageDialog.vue';
+export { default as HelpDialog } from './dialogs/HelpDialog.vue';
+export { default as McpPanel } from './settings/McpPanel.vue';
+export { default as ExperimentsPanel } from './settings/ExperimentsPanel.vue';
+export { default as SuperAgentPanel } from './settings/SuperAgentPanel.vue';
 export { default as MobileTopBar } from './mobile/MobileTopBar.vue';
 export { default as AddProviderPage } from './settings/AddProviderPage.vue';
 export { default as BrowserTabTitleSetting } from './settings/BrowserTabTitleSetting.vue';

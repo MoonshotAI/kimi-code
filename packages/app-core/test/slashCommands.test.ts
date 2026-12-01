@@ -351,7 +351,9 @@ describe('same-name skill variants', () => {
       { name: 'reviewer', description: 'review', path: '/work/C/reviewer/SKILL.md', workspaceDir: '/work/C' },
     ];
 
-    const matches = filterCommandMatches('revi', buildSlashItems(ordered));
+    const matches = filterCommandMatches('revi', buildSlashItems(ordered)).filter(
+      (match) => match.item.isSkill,
+    );
 
     expect(matches.map((match) => match.item.skillPath)).toEqual([
       variants[0]!.path,
@@ -442,5 +444,26 @@ describe('skillCommandArgs', () => {
     expect(skillCommandArgs('/mystery', 'deploy', 'original message')).toBe('original message');
     expect(skillCommandArgs('/mystery', 'deploy')).toBeUndefined();
     expect(skillCommandArgs('/mystery', 'deploy', '   ')).toBeUndefined();
+  });
+});
+
+describe('buildSlashItems — plugin commands and TUI parity commands', () => {
+  it('includes TUI parity built-in commands and plugin commands with acceptsInput', () => {
+    const items = buildSlashItems([], {
+      pluginCommands: [{ pluginId: 'git', name: 'commit', description: 'Commit staged files' }],
+    });
+    expect(items.some((i) => i.name === '/spec')).toBe(true);
+    expect(items.some((i) => i.name === '/hello-world')).toBe(true);
+    expect(items.some((i) => i.name === '/mcp')).toBe(true);
+    expect(items.some((i) => i.name === '/experiments')).toBe(true);
+    expect(items.some((i) => i.name === '/import-sessions')).toBe(true);
+    const pluginCmd = items.find((i) => i.name === '/git:commit');
+    expect(pluginCmd).toMatchObject({
+      isPluginCommand: true,
+      pluginId: 'git',
+      commandName: 'commit',
+      sourceKind: 'plugin',
+      acceptsInput: true,
+    });
   });
 });

@@ -7,6 +7,9 @@ export interface SlashCommand {
   name: string;
   desc: string;
   isSkill?: boolean;
+  isPluginCommand?: boolean;
+  pluginId?: string;
+  commandName?: string;
   skillPath?: string;
   sourceKind?: 'global' | 'builtin' | 'plugin';
   workspaceLabel?: string;
@@ -16,20 +19,55 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { name: '/new',        desc: 'commands.new.desc', noArgs: true },
-  { name: '/clear',      desc: 'commands.clear.desc', noArgs: true },
-  { name: '/login',      desc: 'commands.login.desc', noArgs: true },
-  { name: '/plan',       desc: 'commands.plan.desc' },
-  { name: '/swarm',      desc: 'commands.swarm.desc' },
-  { name: '/tower',      desc: 'commands.tower.desc' },
-  { name: '/goal',       desc: 'commands.goal.desc' },
-  { name: '/btw',        desc: 'commands.btw.desc', acceptsInput: true, argHint: 'commands.btw.argHint' },
-  { name: '/compact',    desc: 'commands.compact.desc', acceptsInput: true, argHint: 'commands.compact.argHint' },
-  { name: '/undo',       desc: 'commands.undo.desc', noArgs: true },
-  { name: '/fork',       desc: 'commands.fork.desc', noArgs: true },
-  { name: '/reload',     desc: 'commands.reload.desc', noArgs: true },
-  { name: '/export',     desc: 'commands.export.desc', noArgs: true },
-  { name: '/status',     desc: 'commands.status.desc', noArgs: true },
+  { name: '/new',             desc: 'commands.new.desc', noArgs: true },
+  { name: '/clear',           desc: 'commands.clear.desc', noArgs: true },
+  { name: '/reset',           desc: 'commands.clear.desc', noArgs: true },
+  { name: '/login',           desc: 'commands.login.desc', noArgs: true },
+  { name: '/logout',          desc: 'commands.logout.desc', noArgs: true },
+  { name: '/plan',            desc: 'commands.plan.desc' },
+  { name: '/spec',            desc: 'commands.spec.desc' },
+  { name: '/hello-world',     desc: 'commands.helloWorld.desc' },
+  { name: '/swarm',           desc: 'commands.swarm.desc' },
+  { name: '/tower',           desc: 'commands.tower.desc' },
+  { name: '/goal',            desc: 'commands.goal.desc' },
+  { name: '/btw',             desc: 'commands.btw.desc', acceptsInput: true, argHint: 'commands.btw.argHint' },
+  { name: '/compact',         desc: 'commands.compact.desc', acceptsInput: true, argHint: 'commands.compact.argHint' },
+  { name: '/undo',            desc: 'commands.undo.desc', noArgs: true },
+  { name: '/stop',            desc: 'commands.stop.desc', noArgs: true },
+  { name: '/fork',            desc: 'commands.fork.desc', noArgs: true },
+  { name: '/reload',          desc: 'commands.reload.desc', noArgs: true },
+  { name: '/export',          desc: 'commands.export.desc', noArgs: true },
+  { name: '/export-md',       desc: 'commands.exportMd.desc', noArgs: true },
+  { name: '/status',          desc: 'commands.status.desc', noArgs: true },
+  { name: '/init',            desc: 'commands.init.desc', noArgs: true },
+  { name: '/operation',       desc: 'commands.operation.desc', acceptsInput: true, argHint: 'commands.operation.argHint' },
+  { name: '/op',              desc: 'commands.operation.desc', acceptsInput: true, argHint: 'commands.operation.argHint' },
+  { name: '/title',           desc: 'commands.title.desc', acceptsInput: true, argHint: 'commands.title.argHint' },
+  { name: '/add-dir',         desc: 'commands.addDir.desc', acceptsInput: true, argHint: 'commands.addDir.argHint' },
+  { name: '/optimize',        desc: 'commands.optimize.desc', acceptsInput: true },
+  { name: '/mcp',             desc: 'commands.mcp.desc', noArgs: true },
+  { name: '/cron',            desc: 'commands.cron.desc', noArgs: true },
+  { name: '/superagent',      desc: 'commands.superagent.desc', noArgs: true },
+  { name: '/tasks',           desc: 'commands.tasks.desc', noArgs: true },
+  { name: '/workflow',        desc: 'commands.workflow.desc', noArgs: true },
+  { name: '/import-sessions', desc: 'commands.importSessions.desc', noArgs: true },
+  { name: '/experiments',     desc: 'commands.experiments.desc', noArgs: true },
+  { name: '/usage',           desc: 'commands.usage.desc', noArgs: true },
+  { name: '/model',           desc: 'commands.model.desc', noArgs: true },
+  { name: '/secondary-model', desc: 'commands.secondaryModel.desc', noArgs: true },
+  { name: '/effort',          desc: 'commands.effort.desc' },
+  { name: '/provider',        desc: 'commands.provider.desc', noArgs: true },
+  { name: '/permission',      desc: 'commands.permission.desc' },
+  { name: '/yolo',            desc: 'commands.yolo.desc', noArgs: true },
+  { name: '/auto',            desc: 'commands.auto.desc', noArgs: true },
+  { name: '/theme',           desc: 'commands.theme.desc' },
+  { name: '/plugins',         desc: 'commands.plugins.desc', noArgs: true },
+  { name: '/remote-control',  desc: 'commands.remoteControl.desc', noArgs: true },
+  { name: '/settings',        desc: 'commands.settings.desc', noArgs: true },
+  { name: '/feedback',        desc: 'commands.feedback.desc', noArgs: true },
+  { name: '/copy',            desc: 'commands.copy.desc', noArgs: true },
+  { name: '/help',            desc: 'commands.help.desc', noArgs: true },
+  { name: '/version',         desc: 'commands.version.desc', noArgs: true },
 ];
 
 export const MODE_COMMANDS = {
@@ -176,6 +214,7 @@ export function buildSlashItems(
     swarmEnabled?: boolean;
     goalEnabled?: boolean;
     extraBuiltins?: readonly SlashCommand[];
+    pluginCommands?: ReadonlyArray<{ pluginId: string; name: string; description: string }>;
   },
 ): SlashCommand[] {
   const builtins = SLASH_COMMANDS.filter((item) => {
@@ -185,6 +224,15 @@ export function buildSlashItems(
     if (item.name === '/goal') return opts?.goalEnabled !== false;
     return true;
   });
+  const pluginItems: SlashCommand[] = (opts?.pluginCommands ?? []).map((c) => ({
+    name: `/${c.pluginId}:${c.name}`,
+    desc: c.description,
+    isPluginCommand: true,
+    pluginId: c.pluginId,
+    commandName: c.name,
+    sourceKind: 'plugin',
+    acceptsInput: true,
+  }));
   const skillItems: SlashCommand[] = skills.map((s) => ({
     name: s.source === 'builtin' ? `/${s.name}` : `/${SKILL_COMMAND_PREFIX}${s.name}`,
     desc: s.description,
@@ -194,7 +242,7 @@ export function buildSlashItems(
     workspaceLabel: skillDirectoryName(s.workspaceDir),
     acceptsInput: true,
   }));
-  return [...builtins, ...skillItems];
+  return [...builtins, ...pluginItems, ...skillItems];
 }
 
 interface DescPinyin {

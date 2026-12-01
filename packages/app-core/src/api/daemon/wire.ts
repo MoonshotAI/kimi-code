@@ -315,7 +315,9 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto';
   plan_mode: boolean;
+  spec_mode?: boolean;
   swarm_mode: boolean;
+  hello_world_mode?: boolean;
   tower_mode: boolean;
   plan_mode_available: boolean;
   swarm_mode_available: boolean;
@@ -506,6 +508,7 @@ export interface WireConfig {
   loop_control?: unknown;
   background?: unknown;
   experimental?: Record<string, boolean>;
+  prompt_optimizer?: { timeout_ms?: number; effort?: string };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;

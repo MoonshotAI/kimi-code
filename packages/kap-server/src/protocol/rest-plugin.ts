@@ -167,3 +167,29 @@ export const pluginIdParamSchema = z.object({
   tail: z.string().min(1),
 });
 export type PluginIdParam = z.infer<typeof pluginIdParamSchema>;
+
+export const pluginCommandInfoSchema = z.object({
+  pluginId: z.string(),
+  name: z.string(),
+  description: z.string(),
+});
+export type PluginCommandInfoWire = z.infer<typeof pluginCommandInfoSchema>;
+
+export const listPluginCommandsResponseSchema = z.object({
+  commands: z.array(pluginCommandInfoSchema),
+});
+export type ListPluginCommandsResponse = z.infer<typeof listPluginCommandsResponseSchema>;
+
+export const activatePluginCommandRequestSchema = z
+  .object({
+    plugin_id: z.string().min(1),
+    command_name: z.string().min(1),
+    args: z.string().optional(),
+  })
+  .strict();
+export type ActivatePluginCommandRequest = z.infer<typeof activatePluginCommandRequestSchema>;
+
+export const activatePluginCommandResponseSchema = z.object({
+  activated: z.literal(true),
+});
+export type ActivatePluginCommandResponse = z.infer<typeof activatePluginCommandResponseSchema>;

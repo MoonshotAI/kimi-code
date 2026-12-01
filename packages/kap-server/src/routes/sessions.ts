@@ -1,7 +1,10 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  IAgentHelloWorldService,
+  IAgentPlanService,
   IAgentProfileService,
+  IAgentSpecService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -17,6 +20,7 @@ import {
   ISessionBtwService,
   ISessionContext,
   ISessionIndex,
+  ISessionInitService,
   ISessionMetadata,
   ISessionLegacyService,
   ISessionRunGate,
@@ -66,10 +70,12 @@ import { booleanQueryParam } from '../protocol/query-params';
 import { type PendingInteraction } from '../protocol/interaction';
 import { listPendingInteractions } from '../protocol/interaction-wire';
 import {
+  advanceHelloWorldRequestSchema,
   archiveSessionResponseSchema,
   cancelPromptPredictionRequestSchema,
   cancelPromptPredictionResponseSchema,
   cancelSessionRequestSchema,
+  clearPlanSessionResponseSchema,
   compactSessionRequestSchema,
   sessionContinueResponseSchema,
   compactSessionResponseSchema,
@@ -82,6 +88,7 @@ import {
   editSessionGoalResponseSchema,
   forkSessionRequestSchema,
   getSessionGoalResponseSchema,
+  initSessionResponseSchema,
   listSessionChildrenResponseSchema,
   optimizePromptSessionRequestSchema,
   optimizePromptSessionResponseSchema,
@@ -89,6 +96,8 @@ import {
   predictPromptResponseSchema,
   sessionAbortResponseSchema,
   sessionCancelResponseSchema,
+  sessionHelloWorldResponseSchema,
+  sessionSpecResponseSchema,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
   takeoverSessionResponseSchema,
@@ -97,6 +106,7 @@ import {
   updateSessionProfileRequestSchema,
   waitSessionRequestSchema,
   waitSessionResponseSchema,
+  waiveHelloWorldRequestSchema,
 } from '../protocol/rest-session';
 import {
   emptySessionUsage,
@@ -622,6 +632,8 @@ export function registerSessionsRoutes(
           optimizePromptSessionResponseSchema,
           predictPromptResponseSchema,
           cancelPromptPredictionResponseSchema,
+          clearPlanSessionResponseSchema,
+          initSessionResponseSchema,
           archiveSessionResponseSchema,
           deleteSessionResponseSchema,
           takeoverSessionResponseSchema,
@@ -635,6 +647,7 @@ export function registerSessionsRoutes(
         ...sessionConflictErrors,
         [ErrorCode.COMPACTION_UNABLE]: {},
         [ErrorCode.SESSION_UNDO_UNAVAILABLE]: {},
+        [ErrorCode.SESSION_INIT_FAILED]: {},
         [ErrorCode.TURN_NOT_FOUND]: {},
         [ErrorCode.TURN_NOT_CONTINUABLE]: {},
         [ErrorCode.PROMPT_OPTIMIZER_BUSY]: {},
@@ -921,6 +934,176 @@ export function registerSessionsRoutes(
     sessionWarningsRoute.options,
     sessionWarningsRoute.handler as Parameters<SessionRouteHost['get']>[2],
   );
+
+  const sessionSpecRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/spec',
+      params: sessionIdParamSchema,
+      success: { data: sessionSpecResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Get the current spec workflow status for a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        const spec = await agent.accessor.get(IAgentSpecService).status();
+        reply.send(
+          okEnvelope(
+            {
+              active: spec !== null,
+              spec: spec === null ? null : { ...spec, missing: [...spec.missing] },
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    sessionSpecRoute.path,
+    sessionSpecRoute.options,
+    sessionSpecRoute.handler as Parameters<SessionRouteHost['get']>[2],
+  );
+
+  const sessionHelloWorldRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/hello-world',
+      params: sessionIdParamSchema,
+      success: { data: sessionHelloWorldResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Get the current Hello World workflow run state for a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        const hw = agent.accessor.get(IAgentHelloWorldService);
+        reply.send(
+          okEnvelope(
+            {
+              active: hw.isActive,
+              run: hw.run
+                ? {
+                    ...hw.run,
+                    items: [...hw.run.items],
+                    waivers: [...hw.run.waivers],
+                  }
+                : null,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    sessionHelloWorldRoute.path,
+    sessionHelloWorldRoute.options,
+    sessionHelloWorldRoute.handler as Parameters<SessionRouteHost['get']>[2],
+  );
+
+  const advanceHelloWorldRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/hello-world::stage',
+      params: sessionIdParamSchema,
+      body: advanceHelloWorldRequestSchema,
+      success: { data: sessionHelloWorldResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Advance the Hello World workflow stage in a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        const hw = agent.accessor.get(IAgentHelloWorldService);
+        hw.advance(req.body.stage);
+        reply.send(
+          okEnvelope(
+            {
+              active: hw.isActive,
+              run: hw.run
+                ? {
+                    ...hw.run,
+                    items: [...hw.run.items],
+                    waivers: [...hw.run.waivers],
+                  }
+                : null,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.post(
+    advanceHelloWorldRoute.path,
+    advanceHelloWorldRoute.options,
+    advanceHelloWorldRoute.handler as Parameters<SessionRouteHost['post']>[2],
+  );
+
+  const waiveHelloWorldRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/hello-world::waive',
+      params: sessionIdParamSchema,
+      body: waiveHelloWorldRequestSchema,
+      success: { data: sessionHelloWorldResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Waive a checklist item in the Hello World workflow for a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        const hw = agent.accessor.get(IAgentHelloWorldService);
+        hw.waive(req.body.item);
+        reply.send(
+          okEnvelope(
+            {
+              active: hw.isActive,
+              run: hw.run
+                ? {
+                    ...hw.run,
+                    items: [...hw.run.items],
+                    waivers: [...hw.run.waivers],
+                  }
+                : null,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.post(
+    waiveHelloWorldRoute.path,
+    waiveHelloWorldRoute.options,
+    waiveHelloWorldRoute.handler as Parameters<SessionRouteHost['post']>[2],
+  );
 }
 
 type SessionAction =
@@ -935,6 +1118,8 @@ type SessionAction =
   | 'optimize'
   | 'predict-prompt'
   | 'cancel-prompt-prediction'
+  | 'clear-plan'
+  | 'init'
   | 'restore'
   | 'archive'
   | 'delete'
@@ -980,6 +1165,8 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
     body: cancelPromptPredictionRequestSchema,
     handle: cancelPromptPredictionAction,
   },
+  'clear-plan': { handle: clearPlanSessionAction },
+  init: { handle: initSessionAction },
   restore: { handle: restoreSessionAction },
   archive: { handle: archiveSessionAction },
   delete: { handle: deleteSessionAction },
@@ -1522,6 +1709,26 @@ async function optimizePromptSessionAction(
   } finally {
     raw?.off('close', onClose);
   }
+}
+
+async function clearPlanSessionAction(ctx: SessionActionCtx): Promise<void> {
+  const { core, req, reply, id } = ctx;
+  const agent = await resolveMainAgent(core, id);
+  await agent.accessor.get(IAgentPlanService).clear();
+  requestLog(req)?.info({ session_id: id, action: 'clear-plan' }, 'session action completed');
+  reply.send(okEnvelope({ cleared: true as const }, req.id));
+}
+
+async function initSessionAction(ctx: SessionActionCtx): Promise<void> {
+  const { core, req, reply, id } = ctx;
+  const session = await resumeSessionById(core.accessor, id);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  await ensureMainAgent(session);
+  await session.accessor.get(ISessionInitService).generateAgentsMd();
+  requestLog(req)?.info({ session_id: id, action: 'init' }, 'session action completed');
+  reply.send(okEnvelope({ initialized: true as const }, req.id));
 }
 
 async function restoreSessionAction(ctx: SessionActionCtx): Promise<void> {

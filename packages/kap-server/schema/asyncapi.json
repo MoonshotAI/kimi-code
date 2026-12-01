@@ -86,6 +86,9 @@
             "goal_mode_available": {
               "type": "boolean"
             },
+            "hello_world_mode": {
+              "type": "boolean"
+            },
             "model": {
               "type": "string"
             },
@@ -106,6 +109,9 @@
             "session_id": {
               "minLength": 1,
               "type": "string"
+            },
+            "spec_mode": {
+              "type": "boolean"
             },
             "status": {
               "enum": [
@@ -847,6 +853,9 @@
                               "type": "string"
                             },
                             "plan_mode": {
+                              "type": "boolean"
+                            },
+                            "spec_mode": {
                               "type": "boolean"
                             },
                             "swarm_mode": {

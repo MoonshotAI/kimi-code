@@ -1,6 +1,7 @@
 import {
   IAgentFullCompactionService,
   IAgentGoalService,
+  IAgentHelloWorldService,
   IAgentPermissionModeService,
   IAgentProfileService,
   IAgentStateService,
@@ -10,6 +11,7 @@ import {
   IAgentTowerService,
   MAIN_AGENT_ID,
   planKey,
+  specKey,
   type IAgentScopeHandle,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
@@ -36,7 +38,9 @@ export function readAgentState(handle: IAgentScopeHandle, running: boolean): Age
     thinking: model === '' ? undefined : text(profile?.getEffectiveThinkingLevel()),
     permission_mode: optionalService(handle, IAgentPermissionModeService)?.mode,
     plan_mode: planActive(handle),
+    spec_mode: specActive(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
+    hello_world_mode: optionalService(handle, IAgentHelloWorldService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
     plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,
     swarm_mode_available: toolPolicy?.isToolActive('AgentSwarm') === true,
@@ -79,6 +83,11 @@ export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
 function planActive(handle: IAgentScopeHandle): boolean {
   const states = optionalService(handle, IAgentStateService);
   return states?.has(planKey) === true && states.get(planKey).active;
+}
+
+function specActive(handle: IAgentScopeHandle): boolean {
+  const states = optionalService(handle, IAgentStateService);
+  return states?.has(specKey) === true && states.get(specKey).active;
 }
 
 export function optionalService<T>(

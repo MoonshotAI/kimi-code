@@ -32,7 +32,23 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | undefined>(undefined);
+const settingsInitialTab = ref<
+  | 'general'
+  | 'providers'
+  | 'archived'
+  | 'agent'
+  | 'mcp'
+  | 'plugins'
+  | 'hosts'
+  | 'remoteControl'
+  | 'browser'
+  | 'account'
+  | 'lab'
+  | 'superagent'
+  | 'advanced'
+  | 'shortcuts'
+  | undefined
+>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const modelPickerTargetSid = ref<string | undefined>(undefined);
@@ -203,6 +219,20 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showSettings.value = true;
   }
 
+  function openSettingsTab(tab: NonNullable<typeof settingsInitialTab.value>): void {
+    ++dialogOpenSeq;
+    settingsHighlightKey.value = undefined;
+    settingsInitialTab.value = tab;
+    if (isMobile.value) {
+      showSettings.value = false;
+      mobileSettingsInitialTab.value = tab === 'providers' ? 'providers' : undefined;
+      showMobileSettings.value = true;
+    } else {
+      showMobileSettings.value = false;
+      showSettings.value = true;
+    }
+  }
+
   registerArchivedSettingsOpener(openArchivedSettings);
 
   function dropPendingWorkspaceSubmit(): void {
@@ -279,6 +309,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     openAddWorkspace,
     openProviderSettings,
     openArchivedSettings,
+    openSettingsTab,
     openHostSettings,
     openAgentSettings: () => openAgentSettings(isMobile.value),
     dropPendingWorkspaceSubmit,

@@ -122,6 +122,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/experiments",
+    ],
+    [
+      "GET",
       "/api/v1/files/{file_id}",
     ],
     [
@@ -214,6 +218,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/plugins/commands",
+    ],
+    [
+      "GET",
       "/api/v1/plugins/marketplace",
     ],
     [
@@ -235,6 +243,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions",
+    ],
+    [
+      "GET",
+      "/api/v1/sessions:import-candidates",
     ],
     [
       "GET",
@@ -290,6 +302,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/hello-world",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/interactions",
     ],
     [
@@ -314,6 +330,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/operations",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/profile",
     ],
     [
@@ -323,6 +343,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions/{session_id}/skills",
+    ],
+    [
+      "GET",
+      "/api/v1/sessions/{session_id}/spec",
     ],
     [
       "GET",
@@ -610,6 +634,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions:import",
+    ],
+    [
+      "POST",
       "/api/v1/sessions:restore",
     ],
     [
@@ -626,6 +654,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions/{session_id}:clear-plan",
+    ],
+    [
+      "POST",
       "/api/v1/sessions/{session_id}:compact",
     ],
     [
@@ -639,6 +671,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/sessions/{session_id}:fork",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}:init",
     ],
     [
       "POST",
@@ -682,11 +718,39 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions/{session_id}/export-md",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/hello-world:stage",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/hello-world:waive",
+    ],
+    [
+      "POST",
       "/api/v1/sessions/{session_id}/interactions/{interaction_id}",
     ],
     [
       "POST",
       "/api/v1/sessions/{session_id}/mcp/servers/{tail}",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/operations:redo",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/operations:restore",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/operations:undo",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/plugin-commands:activate",
     ],
     [
       "POST",

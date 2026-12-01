@@ -5,8 +5,10 @@ import {
   IAgentGoalService,
   IAgentHelloWorldService,
   IAgentLifecycleService,
+  IAgentModeMutexService,
   IAgentPlanService,
   IAgentProfileService,
+  IAgentSpecService,
   IAgentSwarmService,
   IAgentTowerService,
   IModelCatalog,
@@ -120,6 +122,17 @@ export async function applyAgentConfigToSession(
       else plan.exit();
     }
   }
+  if (agentConfig.spec_mode !== undefined) {
+    const spec = agent.accessor.get(IAgentSpecService);
+    const active = (await spec.status()) !== null;
+    if (active !== agentConfig.spec_mode) {
+      if (agentConfig.spec_mode) {
+        await agent.accessor.get(IAgentModeMutexService).switchTo('spec');
+      } else {
+        spec.exit();
+      }
+    }
+  }
   if (agentConfig.swarm_mode !== undefined) {
     const swarm = agent.accessor.get(IAgentSwarmService);
     if (swarm.isActive !== agentConfig.swarm_mode) {
@@ -130,8 +143,11 @@ export async function applyAgentConfigToSession(
   if (agentConfig.hello_world_mode !== undefined) {
     const helloWorld = agent.accessor.get(IAgentHelloWorldService);
     if (helloWorld.isActive !== agentConfig.hello_world_mode) {
-      if (agentConfig.hello_world_mode) helloWorld.enter('manual');
-      else helloWorld.exit();
+      if (agentConfig.hello_world_mode) {
+        await agent.accessor.get(IAgentModeMutexService).switchTo('hello-world');
+      } else {
+        helloWorld.exit();
+      }
     }
   }
   if (agentConfig.tower_mode !== undefined) {

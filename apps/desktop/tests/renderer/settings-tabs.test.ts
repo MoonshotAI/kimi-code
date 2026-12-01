@@ -9,14 +9,17 @@ describe('visibleSettingsTabs', () => {
     expect(SETTINGS_TABS.find((tab) => tab.id === 'plugins')?.icon).toBe('plugin');
   });
 
-  it('hides the browser, remote control, and shortcuts tabs without the desktop bridge', () => {
+  it('hides only the browser and shortcuts tabs without the desktop bridge', () => {
     expect(visibleSettingsTabs(false, false).map((tab) => tab.id)).toEqual([
       'general',
       'account',
       'agent',
+      'mcp',
       'providers',
       'hosts',
+      'remoteControl',
       'plugins',
+      'superagent',
       'advanced',
       'lab',
       'archived',
@@ -28,8 +31,11 @@ describe('visibleSettingsTabs', () => {
       'general',
       'account',
       'agent',
+      'mcp',
       'providers',
       'hosts',
+      'remoteControl',
+      'superagent',
       'advanced',
       'lab',
       'archived',

@@ -1,6 +1,6 @@
 import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppConfig } from '@moonshot-ai/app-core/api';
+import type { AppConfig, AppExperimentalFeatureState } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
@@ -29,6 +29,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
   const availableOpenInApps = ref<string[]>([]);
   const dangerousBypassAuth = ref(false);
   const experimentalFlags = ref<Record<string, boolean>>({});
+  const experiments = ref<AppExperimentalFeatureState[]>([]);
+  const experimentsLoading = ref(false);
   const backend = ref<'v1' | 'v2'>('v1');
   const webTitle = ref('');
   const homeDir = ref('');
@@ -150,12 +152,50 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return saved;
   }
 
+  async function refreshExperiments(): Promise<AppExperimentalFeatureState[]> {
+    experimentsLoading.value = true;
+    try {
+      const list = await getKimiWebApi().listExperiments();
+      experiments.value = list;
+      const flagMap: Record<string, boolean> = {};
+      for (const item of list) {
+        flagMap[item.id] = item.enabled;
+      }
+      experimentalFlags.value = { ...experimentalFlags.value, ...flagMap };
+      return list;
+    } catch {
+      return experiments.value;
+    } finally {
+      experimentsLoading.value = false;
+    }
+  }
+
+  async function setExperimentFlag(id: string, value: boolean | undefined): Promise<boolean> {
+    const saved = await updateConfig({
+      experimental: value === undefined ? {} : { [id]: value },
+    });
+    if (saved && value !== undefined) {
+      experimentalFlags.value = { ...experimentalFlags.value, [id]: value };
+    }
+    await refreshExperiments();
+    return saved;
+  }
+
+  function setPromptOptimizerConfig(patch: {
+    timeoutMs?: number;
+    effort?: string;
+  }): Promise<boolean> {
+    return updateConfig({ promptOptimizer: patch });
+  }
+
   function resetConfig(): void {
     config.value = null;
     serverVersion.value = '';
     availableOpenInApps.value = [];
     dangerousBypassAuth.value = false;
     experimentalFlags.value = {};
+    experiments.value = [];
+    experimentsLoading.value = false;
     backend.value = 'v1';
     webTitle.value = '';
     homeDir.value = '';
@@ -171,6 +211,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
     availableOpenInApps,
     dangerousBypassAuth,
     experimentalFlags,
+    experiments,
+    experimentsLoading,
     backend,
     webTitle,
     homeDir,
@@ -179,7 +221,10 @@ export const useConfigStore = defineStore('kimi.config', () => {
     updateConfig,
     setNotifyUserEnabled,
     setPromptPredictionEnabled,
-  refreshServerMeta,
+    refreshExperiments,
+    setExperimentFlag,
+    setPromptOptimizerConfig,
+    refreshServerMeta,
     resetConfig,
   };
 });

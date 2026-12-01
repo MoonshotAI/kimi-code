@@ -36,6 +36,7 @@ export const sessionAgentConfigSchema = z.object({
   thinking: promptThinkingSchema.optional(),
   permission_mode: promptPermissionModeSchema.optional(),
   plan_mode: z.boolean().optional(),
+  spec_mode: z.boolean().optional(),
   swarm_mode: z.boolean().optional(),
   hello_world_mode: z.boolean().optional(),
   tower_mode: z.boolean().optional(),

@@ -47,7 +47,7 @@ function shiftRanges(ranges: [number, number][] | undefined, offset: number): [n
 const skillIcon = mentionIconSvg('skill', '', '');
 
 function descText(item: SlashCommand): string {
-  return item.isSkill ? item.desc : t(item.desc);
+  return item.isSkill || item.isPluginCommand ? item.desc : t(item.desc);
 }
 
 const segmented = computed(() =>

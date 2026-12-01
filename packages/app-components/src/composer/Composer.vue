@@ -31,7 +31,7 @@ import {
   segmentsFor,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, usePlugins, useRunningSendMode } from '@moonshot-ai/app-client/composables';
 import { slashMenuQuery, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
@@ -124,6 +124,7 @@ const props = defineProps<{
 const isSideChat = computed(() => props.variant === 'side-chat');
 
 const { t, locale } = useI18n();
+const { pluginCommands } = usePlugins({ locale });
 const client = useKimiWebClient();
 
 const sessionId = client.activeSessionId;
@@ -273,6 +274,7 @@ const highlightCommands = computed(() => buildSlashItems([], {
   swarmEnabled: swarmEnabled.value,
   goalEnabled: goalEnabled.value,
   extraBuiltins: props.extraBuiltinCommands,
+  pluginCommands: pluginCommands.value,
 }));
 
 const pendingCommandArgument = computed(() => {
@@ -924,10 +926,11 @@ const {
   clearDraft,
   towerEnabled: () => towerEntryEnabled.value,
   extraBuiltins: () => props.extraBuiltinCommands,
+  pluginCommands: () => pluginCommands.value,
   planEnabled: () => planEnabled.value,
   swarmEnabled: () => swarmEnabled.value,
   goalEnabled: () => goalEnabled.value,
-  resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
+  resolveDesc: (item) => (item.isSkill || item.isPluginCommand ? item.desc : t(item.desc)),
 });
 
 const slashQuery = computed(() => slashMenuQuery(text.value) ?? '');
@@ -1744,6 +1747,7 @@ function submitCommandContext() {
     towerAvailable: towerAvailable.value,
     towerActive: towerOn.value,
     extraBuiltins: props.extraBuiltinCommands,
+    pluginCommands: pluginCommands.value,
     planEnabled: planEnabled.value,
     swarmEnabled: swarmEnabled.value,
     goalEnabled: goalEnabled.value,
@@ -1905,6 +1909,20 @@ function handleSubmit(): void {
       return;
     }
 
+    case 'plugin-command': {
+      resetAfterDispatch(clearDispatchPolicy);
+      void client
+        .activatePluginCommand(decision.pluginId, decision.commandName, decision.args)
+        .catch((error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error);
+          client.notify({
+            severity: 'error',
+            title: t('commands.pluginCommand.failed', { message: msg }),
+          });
+        });
+      return;
+    }
+
     case 'skill-activation':
     case 'skill-command':
     case 'unresolved-skill-command': {
@@ -2018,6 +2036,34 @@ function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
 }
 
+const promptOptimizeBusy = ref(false);
+
+async function optimizeCurrentDraft(): Promise<void> {
+  if (promptOptimizeBusy.value || isSideChat.value) return;
+  const raw = submitNormalizedText(text.value).text.trim();
+  if (!raw) {
+    client.notify({ severity: 'info', title: t('commands.optimize.empty') });
+    return;
+  }
+  promptOptimizeBusy.value = true;
+  try {
+    const res = await client.optimizePrompt(raw);
+    if (res?.prompt) {
+      loadTextForEdit(res.prompt);
+      handleInput();
+      client.notify({ severity: 'success', title: t('commands.optimize.done') });
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    client.notify({
+      severity: 'error',
+      title: t('commands.optimize.failed', { message: msg }),
+    });
+  } finally {
+    promptOptimizeBusy.value = false;
+  }
+}
+
 function handleKeydown(e: KeyboardEvent): boolean {
   if (isComposingKeyEvent(e)) return false;
 
@@ -2083,10 +2129,13 @@ function handleKeydown(e: KeyboardEvent): boolean {
       return true;
     }
     if (e.key === 'Enter') {
-      e.preventDefault();
-      const item = slashItems.value[slashActive.value];
-      if (item) selectSlashCommand(item);
-      return true;
+      if (currentSubmitDecision().kind !== 'disabled-command') {
+        e.preventDefault();
+        const item = slashItems.value[slashActive.value];
+        if (item) selectSlashCommand(item);
+        return true;
+      }
+      closeSlashMenu();
     }
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -2154,6 +2203,12 @@ function handleKeydown(e: KeyboardEvent): boolean {
       if (queued.value.length > 0) emit('steerQueued', 0);
       else handleSteer();
     }
+    return true;
+  }
+
+  if (e.key.toLowerCase() === 'g' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    if (!e.repeat) void optimizeCurrentDraft();
     return true;
   }
 

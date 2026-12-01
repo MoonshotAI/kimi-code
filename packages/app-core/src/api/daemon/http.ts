@@ -753,8 +753,8 @@ export class DaemonHttpClient {
     return this.request<T>('PUT', path, content, query, {}, 'text');
   }
 
-  async delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  async delete<T>(path: string, query?: RestQuery): Promise<T> {
+    return this.request<T>('DELETE', path, undefined, query);
   }
 
   private async request<T>(

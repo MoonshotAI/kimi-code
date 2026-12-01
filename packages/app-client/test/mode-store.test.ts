@@ -191,12 +191,16 @@ describe('mode store resetMode', () => {
     store.planModeBySession = { sess_1: true };
     store.planArmedBySession = { sess_1: true };
     store.pendingPlanBySession = { sess_1: 1 };
+    store.specModeBySession = { sess_1: true };
     store.swarmModeBySession = { sess_1: true };
     store.pendingSwarmBySession = { sess_1: 1 };
+    store.helloWorldModeBySession = { sess_1: true };
     store.towerModeBySession = { sess_1: true };
     store.pendingTowerBySession = { sess_1: 1 };
     store.goalModeBySession = { sess_1: true };
     store.draftModes.planMode = true;
+    store.draftModes.specMode = true;
+    store.draftModes.helloWorldMode = true;
 
     store.resetMode();
 
@@ -207,11 +211,21 @@ describe('mode store resetMode', () => {
     expect(store.planModeBySession).toEqual({});
     expect(store.planArmedBySession).toEqual({});
     expect(store.pendingPlanBySession).toEqual({});
+    expect(store.specModeBySession).toEqual({});
     expect(store.swarmModeBySession).toEqual({});
     expect(store.pendingSwarmBySession).toEqual({});
+    expect(store.helloWorldModeBySession).toEqual({});
     expect(store.towerModeBySession).toEqual({});
     expect(store.pendingTowerBySession).toEqual({});
     expect(store.goalModeBySession).toEqual({});
-    expect(store.draftModes).toEqual({ planMode: false, swarmMode: false, towerMode: false, towerBase: undefined, goalMode: false });
+    expect(store.draftModes).toEqual({
+      planMode: false,
+      specMode: false,
+      swarmMode: false,
+      helloWorldMode: false,
+      towerMode: false,
+      towerBase: undefined,
+      goalMode: false,
+    });
   });
 });

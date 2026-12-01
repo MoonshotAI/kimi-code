@@ -469,7 +469,9 @@ export interface AppAgentState {
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
   planMode: boolean;
+  specMode?: boolean;
   swarmMode: boolean;
+  helloWorldMode?: boolean;
   towerMode: boolean;
   planModeAvailable?: boolean;
   swarmModeAvailable?: boolean;
@@ -843,6 +845,7 @@ export interface AppConfig {
   loopControl?: unknown;
   background?: unknown;
   experimental?: Record<string, boolean>;
+  promptOptimizer?: { timeoutMs?: number; effort?: string };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
@@ -1091,7 +1094,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; swarmMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
@@ -1261,6 +1264,331 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+
+  listExperiments(): Promise<AppExperimentalFeatureState[]>;
+  getSessionSpec(sessionId: string): Promise<AppSpecStatus>;
+  getSessionHelloWorld(sessionId: string): Promise<AppHelloWorldStatus>;
+  advanceSessionHelloWorld(
+    sessionId: string,
+    stage: AppHelloWorldStage | 'next',
+  ): Promise<AppHelloWorldStatus>;
+  waiveSessionHelloWorld(
+    sessionId: string,
+    item: AppHelloWorldRunItemId,
+  ): Promise<AppHelloWorldStatus>;
+  clearPlan(sessionId: string): Promise<{ cleared: true }>;
+  initSession(sessionId: string): Promise<{ initialized: true }>;
+  exportSessionMarkdown(sessionId: string): Promise<{ markdown: string; filename: string }>;
+  optimizePrompt(
+    sessionId: string,
+    input: { text: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
+  ): Promise<{ prompt: string }>;
+  listSessionOperations(sessionId: string, limit?: number): Promise<AppOperationRecord[]>;
+  undoSessionOperation(sessionId: string): Promise<AppOperationRecord>;
+  redoSessionOperation(sessionId: string): Promise<AppOperationRecord>;
+  restoreSessionOperation(sessionId: string, targetId: string): Promise<AppOperationRecord>;
+  listPluginCommands(): Promise<AppPluginCommand[]>;
+  activatePluginCommand(
+    sessionId: string,
+    input: { pluginId: string; commandName: string; args?: string },
+  ): Promise<{ activated: true }>;
+  listImportCandidates(): Promise<AppImportCandidatesResult>;
+  importSessions(input?: { sessionIds?: string[]; days?: number }): Promise<AppImportSessionsReport>;
+  addWorkspaceDir(
+    workspaceId: string,
+    input: { path: string; persist?: boolean },
+  ): Promise<AppAddDirResult>;
+
+  listMcpServers(cwd?: string): Promise<AppMcpManagedServer[]>;
+  getMcpServer(name: string, cwd?: string): Promise<AppMcpManagedServer>;
+  addMcpServer(input: AppMcpServerCreateInput, cwd?: string): Promise<AppMcpManagedServer>;
+  updateMcpServer(
+    name: string,
+    input: AppMcpServerUpdateInput,
+    cwd?: string,
+  ): Promise<AppMcpManagedServer>;
+  removeMcpServer(name: string, cwd?: string): Promise<{ removed: boolean }>;
+  testMcpServer(input: {
+    name?: string;
+    server?: AppMcpServerCreateInput;
+    cwd?: string;
+  }): Promise<AppMcpServerTestResult>;
+  inspectMcpServers(input?: {
+    targets?: AppMcpServerLocator[];
+    cwd?: string;
+  }): Promise<AppMcpServerInspection[]>;
+
+  listCronTasks(sessionId: string): Promise<AppCronTask[]>;
+  createCronTask(
+    sessionId: string,
+    input: { cron: string; prompt: string; recurring?: boolean },
+  ): Promise<AppCronTask>;
+  deleteCronTask(sessionId: string, taskId: string): Promise<{ deleted: boolean }>;
+
+  getSuperAgentStatus(): Promise<AppSuperAgentStatus>;
+  getSuperAgentHealth(): Promise<AppSuperAgentHealth>;
+  listSuperAgentTickets(input?: {
+    state?: string;
+    action?: string;
+    attentionOnly?: boolean;
+    limit?: number;
+  }): Promise<AppSuperAgentTicket[]>;
+  getSuperAgentTicket(id: string): Promise<AppSuperAgentTicket>;
+  runSuperAgentTicketAction(
+    id: string,
+    action: 'stop' | 'retry' | 'resume' | 'answer',
+    body?: { answer?: string },
+  ): Promise<{ applied: boolean }>;
+  getSuperAgentPolicy(): Promise<AppSuperAgentPolicy>;
+  updateSuperAgentPolicy(policy: Record<string, unknown>): Promise<AppSuperAgentPolicy>;
+  resetSuperAgentPolicy(): Promise<AppSuperAgentPolicy>;
+  listSuperAgentEvaluations(): Promise<Record<string, unknown>[]>;
+  pauseSuperAgent(): Promise<{ paused: boolean }>;
+  resumeSuperAgent(): Promise<{ paused: boolean }>;
+  listSuperAgentSources(): Promise<AppSuperAgentSource[]>;
+  pollSuperAgentSource(id: string): Promise<Record<string, unknown>>;
+}
+
+export interface AppExperimentalFeatureState {
+  id: string;
+  title: string;
+  description: string;
+  surface: 'core' | 'tui' | 'both';
+  env: string;
+  defaultEnabled: boolean;
+  enabled: boolean;
+  source: 'master-env' | 'env' | 'config' | 'default';
+  configValue?: boolean;
+}
+
+export type AppSpecStage = 'specify' | 'plan' | 'tasks' | 'implement';
+
+export interface AppSpecData {
+  id: string;
+  dir: string;
+  files: Record<string, string>;
+  progress: string;
+  missing: Array<'requirements.md' | 'design.md' | 'tasks.md'>;
+  complete: boolean;
+  stage: AppSpecStage;
+}
+
+export interface AppSpecStatus {
+  active: boolean;
+  spec: AppSpecData | null;
+}
+
+export type AppHelloWorldStage =
+  | 'requirements'
+  | 'design'
+  | 'implement'
+  | 'test'
+  | 'review'
+  | 'docs'
+  | 'deliver';
+
+export type AppHelloWorldRunItemId =
+  | 'requirements-approved'
+  | 'design-written'
+  | 'tasks-complete'
+  | 'tests-green'
+  | 'review-done'
+  | 'docs-updated'
+  | 'changeset-ready';
+
+export interface AppHelloWorldRunState {
+  stage: AppHelloWorldStage;
+  task?: string;
+  items: Array<{ id: AppHelloWorldRunItemId; done: boolean; evidence?: string }>;
+  waivers: AppHelloWorldRunItemId[];
+}
+
+export interface AppHelloWorldStatus {
+  active: boolean;
+  run: AppHelloWorldRunState | null;
+}
+
+export interface AppOperationRecord {
+  version: number;
+  id: string;
+  parents: string[];
+  beforeViewId?: string;
+  viewId: string;
+  kind: 'capture' | 'undo' | 'redo' | 'restore';
+  targetId?: string;
+  at: string;
+  description: string;
+  nonce: string;
+  origin?: {
+    sessionId?: string;
+    agentId?: string;
+    turnId?: number;
+    toolCallId?: string;
+    toolName?: string;
+  };
+}
+
+export interface AppPluginCommand {
+  pluginId: string;
+  name: string;
+  description: string;
+}
+
+export interface AppImportCandidate {
+  sessionId: string;
+  source: 'claude-code' | 'codex';
+  sourceId: string;
+  path: string;
+  cwd: string;
+  modifiedAt: number;
+}
+
+export interface AppImportCandidatesResult {
+  candidates: AppImportCandidate[];
+  alreadyImported: number;
+  missingFolder: number;
+}
+
+export interface AppImportSessionsReport {
+  imported: string[];
+  alreadyImported: number;
+  missingFolder: number;
+  inUse: number;
+  empty: number;
+  unsupported: number;
+  failed: Array<{ path: string; message: string }>;
+}
+
+export interface AppAddDirResult {
+  projectRoot: string;
+  configPath: string;
+  additionalDirs: string[];
+  persisted: boolean;
+}
+
+export type AppMcpServerUpdateInput =
+  | {
+      transport: 'stdio';
+      command: string;
+      args?: string[];
+      env?: Record<string, string>;
+      cwd?: string;
+    }
+  | {
+      transport: 'http';
+      url: string;
+      headers?: Record<string, string>;
+    }
+  | {
+      transport: 'sse';
+      url: string;
+      headers?: Record<string, string>;
+    };
+
+export type AppMcpServerCreateInput = AppMcpServerUpdateInput & { name: string };
+
+export interface AppMcpManagedServer {
+  name: string;
+  config: Record<string, unknown>;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  plugin?: { id: string; name: string };
+}
+
+export interface AppMcpServerTestResult {
+  success: boolean;
+  output: string;
+}
+
+export interface AppMcpServerInspection {
+  serverId: string;
+  locator: AppMcpServerLocator;
+  runtimeName: string;
+  canonicalUrl?: string;
+  origin: 'global' | 'plugin' | 'caller';
+  config: Record<string, unknown>;
+  enabled: boolean;
+  editable: boolean;
+  authStatus: AppMcpAuthState;
+  checkedAt?: number;
+  error?: string;
+}
+
+export interface AppCronTask {
+  id: string;
+  cron: string;
+  humanSchedule?: string;
+  prompt: string;
+  createdAt: number;
+  recurring?: boolean;
+  lastFiredAt?: number;
+  nextFireAt?: number | null;
+}
+
+export interface AppSuperAgentStatus {
+  workspace_id: string;
+  started: boolean;
+  paused: boolean;
+  policy_version: string;
+  accept_mode: 'off' | 'observe' | 'auto';
+  setup: {
+    ready: boolean;
+    problems: Array<{ code: string; detail: string; setting: string }>;
+  };
+  tickets: {
+    open: number;
+    ended: number;
+    attention: number;
+    review: number;
+    working: number;
+    idle: number;
+  };
+  evaluations: number;
+  effects: number;
+  sources: number;
+  health: { ok: boolean; errors: number };
+  last_event_seq: number;
+  updated_at: number;
+  last_error?: string;
+}
+
+export interface AppSuperAgentHealth {
+  ok: boolean;
+  entries: Array<{ key: string; state: 'ready' | 'error'; detail: string; at: number }>;
+}
+
+export interface AppSuperAgentTicket {
+  id: string;
+  title: string;
+  scope: string;
+  stage: 'ended' | 'person' | 'working' | 'idle';
+  action?: string;
+  created_at: number;
+  updated_at: number;
+  mandate: Record<string, unknown>;
+  assignment?: { id: string; worker_session_id: string; state: string; started_at?: number; ended_at?: number };
+  latest_report?: { state: string; summary: string; question?: string; at: number };
+  attention?: { id: string; question: string; since: number; status: string; answer?: string };
+  delivery_error?: string;
+  ended?: { at: number; outcome: string; reason: string };
+}
+
+export interface AppSuperAgentPolicy {
+  version: string;
+  accept_mode: 'off' | 'observe' | 'auto';
+  rules: Array<{ id: string; name: string; enabled: boolean; instruction: string }>;
+  sources: Record<string, unknown>;
+}
+
+export interface AppSuperAgentSource {
+  id: string;
+  kind: string;
+  enabled: boolean;
+  failures: number;
+  last_polled_at?: number;
+  last_error?: string;
+  cursor?: Record<string, unknown>;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';

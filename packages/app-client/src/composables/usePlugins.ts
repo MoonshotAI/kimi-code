@@ -1,10 +1,11 @@
-import { computed, reactive, toValue, type MaybeRefOrGetter } from 'vue';
+import { computed, reactive, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { getKimiWebApi } from '../client/deps';
 import { DaemonNetworkError, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
   AppPluginCapabilities,
+  AppPluginCommand,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
 } from '@moonshot-ai/app-core/api';
@@ -69,6 +70,15 @@ const state = reactive<PluginsShelfState>({
 
 const settleListeners = new Set<(capabilityId: string) => void>();
 const capabilityReconcileErrors = new Set<string>();
+const pluginCommands = ref<AppPluginCommand[]>([]);
+
+async function refreshPluginCommands(): Promise<void> {
+  try {
+    pluginCommands.value = await getKimiWebApi().listPluginCommands();
+  } catch {
+    pluginCommands.value = [];
+  }
+}
 const EXTENSION_HINT_DISMISSED_KEY = 'kimi-web.plugins.extension-hint-dismissed';
 
 function loadExtensionHintDismissed(): boolean {
@@ -403,6 +413,7 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
     const installed = await getKimiWebApi().listPlugins();
     if (generation !== installedReadGeneration) return;
     state.installed = installed;
+    void refreshPluginCommands();
     if (opts?.errorId !== undefined) clearCapabilityReconcileError(opts.errorId);
     clearResolvedCapabilityReconcileErrors();
     reconcileCatalogVersions({ requeueCatalogOnDivergence: true });
@@ -821,6 +832,8 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     capabilityRows,
     installedRows,
     installedGroups,
+    pluginCommands,
+    refreshPluginCommands,
     probeSupport,
     clearRowErrors: () => {
       capabilityReconcileErrors.clear();

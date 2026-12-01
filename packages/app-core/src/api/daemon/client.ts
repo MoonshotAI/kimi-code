@@ -83,6 +83,27 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  AppAddDirResult,
+  AppCronTask,
+  AppExperimentalFeatureState,
+  AppHelloWorldRunItemId,
+  AppHelloWorldStage,
+  AppHelloWorldStatus,
+  AppImportCandidatesResult,
+  AppImportSessionsReport,
+  AppMcpManagedServer,
+  AppMcpServerCreateInput,
+  AppMcpServerInspection,
+  AppMcpServerTestResult,
+  AppMcpServerUpdateInput,
+  AppOperationRecord,
+  AppPluginCommand,
+  AppSpecStatus,
+  AppSuperAgentHealth,
+  AppSuperAgentPolicy,
+  AppSuperAgentSource,
+  AppSuperAgentStatus,
+  AppSuperAgentTicket,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
@@ -566,7 +587,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       model?: string;
       permissionMode?: string;
       planMode?: boolean;
+      specMode?: boolean;
       swarmMode?: boolean;
+      helloWorldMode?: boolean;
       towerMode?: boolean;
       towerBase?: string;
       goalObjective?: string;
@@ -581,7 +604,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.model !== undefined) agentConfig['model'] = input.model;
     if (input.permissionMode !== undefined) agentConfig['permission_mode'] = input.permissionMode;
     if (input.planMode !== undefined) agentConfig['plan_mode'] = input.planMode;
+    if (input.specMode !== undefined) agentConfig['spec_mode'] = input.specMode;
     if (input.swarmMode !== undefined) agentConfig['swarm_mode'] = input.swarmMode;
+    if (input.helloWorldMode !== undefined) agentConfig['hello_world_mode'] = input.helloWorldMode;
     if (input.towerMode !== undefined) agentConfig['tower_mode'] = input.towerMode;
     if (input.towerBase !== undefined) agentConfig['tower_base'] = input.towerBase;
     if (input.goalObjective !== undefined) agentConfig['goal_objective'] = input.goalObjective;
@@ -1881,6 +1906,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       loopControl: 'loop_control',
       background: 'background',
       experimental: 'experimental',
+      promptOptimizer: 'prompt_optimizer',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
       raw: 'raw',
@@ -1888,7 +1914,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     for (const [key, value] of Object.entries(patch)) {
       const wireKey = keyMap[key as keyof AppConfig];
       if (wireKey !== undefined) {
-        wirePatch[wireKey] = value;
+        if (key === 'promptOptimizer' && value && typeof value === 'object') {
+          const po = value as { timeoutMs?: number; effort?: string };
+          const wirePo: Record<string, unknown> = {};
+          if (po.timeoutMs !== undefined) wirePo['timeout_ms'] = po.timeoutMs;
+          if (po.effort !== undefined) wirePo['effort'] = po.effort;
+          wirePatch[wireKey] = wirePo;
+        } else {
+          wirePatch[wireKey] = value;
+        }
       }
     }
     const data = await this.http.post<WireConfig>('/config', wirePatch);
@@ -2033,6 +2067,417 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  async listExperiments(): Promise<AppExperimentalFeatureState[]> {
+    const data = await this.http.get<{ experiments: AppExperimentalFeatureState[] }>('/experiments');
+    return data.experiments;
+  }
+
+  getSessionSpec(sessionId: string): Promise<AppSpecStatus> {
+    return this.http.get<AppSpecStatus>(`/sessions/${encodeURIComponent(sessionId)}/spec`);
+  }
+
+  getSessionHelloWorld(sessionId: string): Promise<AppHelloWorldStatus> {
+    return this.http.get<AppHelloWorldStatus>(
+      `/sessions/${encodeURIComponent(sessionId)}/hello-world`,
+    );
+  }
+
+  advanceSessionHelloWorld(
+    sessionId: string,
+    stage: AppHelloWorldStage | 'next',
+  ): Promise<AppHelloWorldStatus> {
+    return this.http.post<AppHelloWorldStatus>(
+      `/sessions/${encodeURIComponent(sessionId)}/hello-world:stage`,
+      { stage },
+    );
+  }
+
+  waiveSessionHelloWorld(
+    sessionId: string,
+    item: AppHelloWorldRunItemId,
+  ): Promise<AppHelloWorldStatus> {
+    return this.http.post<AppHelloWorldStatus>(
+      `/sessions/${encodeURIComponent(sessionId)}/hello-world:waive`,
+      { item },
+    );
+  }
+
+  clearPlan(sessionId: string): Promise<{ cleared: true }> {
+    return this.http.post<{ cleared: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}:clear-plan`,
+      {},
+    );
+  }
+
+  initSession(sessionId: string): Promise<{ initialized: true }> {
+    return this.http.post<{ initialized: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}:init`,
+      {},
+    );
+  }
+
+  exportSessionMarkdown(
+    sessionId: string,
+  ): Promise<{ markdown: string; filename: string }> {
+    return this.http.post<{ markdown: string; filename: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/export-md`,
+      {},
+    );
+  }
+
+  optimizePrompt(
+    sessionId: string,
+    input: { text: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
+  ): Promise<{ prompt: string }> {
+    const body: Record<string, unknown> = { text: input.text };
+    if (input.recentTurns !== undefined) body['recent_turns'] = input.recentTurns;
+    if (input.timeoutMs !== undefined) body['timeout_ms'] = input.timeoutMs;
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    return this.http.post<{ prompt: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}:optimize`,
+      body,
+    );
+  }
+
+  async listSessionOperations(
+    sessionId: string,
+    limit?: number,
+  ): Promise<AppOperationRecord[]> {
+    const data = await this.http.get<{ operations: AppOperationRecord[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/operations`,
+      limit !== undefined ? { limit } : undefined,
+    );
+    return data.operations;
+  }
+
+  async undoSessionOperation(sessionId: string): Promise<AppOperationRecord> {
+    const data = await this.http.post<{ operation: AppOperationRecord }>(
+      `/sessions/${encodeURIComponent(sessionId)}/operations:undo`,
+      {},
+    );
+    return data.operation;
+  }
+
+  async redoSessionOperation(sessionId: string): Promise<AppOperationRecord> {
+    const data = await this.http.post<{ operation: AppOperationRecord }>(
+      `/sessions/${encodeURIComponent(sessionId)}/operations:redo`,
+      {},
+    );
+    return data.operation;
+  }
+
+  async restoreSessionOperation(
+    sessionId: string,
+    targetId: string,
+  ): Promise<AppOperationRecord> {
+    const data = await this.http.post<{ operation: AppOperationRecord }>(
+      `/sessions/${encodeURIComponent(sessionId)}/operations:restore`,
+      { target_id: targetId },
+    );
+    return data.operation;
+  }
+
+  async listPluginCommands(): Promise<AppPluginCommand[]> {
+    const data = await this.http.get<{ commands: AppPluginCommand[] }>('/plugins/commands');
+    return data.commands;
+  }
+
+  activatePluginCommand(
+    sessionId: string,
+    input: { pluginId: string; commandName: string; args?: string },
+  ): Promise<{ activated: true }> {
+    const body: Record<string, unknown> = {
+      plugin_id: input.pluginId,
+      command_name: input.commandName,
+    };
+    if (input.args !== undefined) body['args'] = input.args;
+    return this.http.post<{ activated: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}/plugin-commands:activate`,
+      body,
+    );
+  }
+
+  async listImportCandidates(): Promise<AppImportCandidatesResult> {
+    const data = await this.http.get<{
+      candidates: Array<{
+        session_id: string;
+        source: 'claude-code' | 'codex';
+        source_id: string;
+        path: string;
+        cwd: string;
+        modified_at: number;
+      }>;
+      already_imported: number;
+      missing_folder: number;
+    }>('/sessions:import-candidates');
+    return {
+      candidates: data.candidates.map((c) => ({
+        sessionId: c.session_id,
+        source: c.source,
+        sourceId: c.source_id,
+        path: c.path,
+        cwd: c.cwd,
+        modifiedAt: c.modified_at,
+      })),
+      alreadyImported: data.already_imported,
+      missingFolder: data.missing_folder,
+    };
+  }
+
+  async importSessions(input?: {
+    sessionIds?: string[];
+    days?: number;
+  }): Promise<AppImportSessionsReport> {
+    const body: Record<string, unknown> = {};
+    if (input?.sessionIds !== undefined) body['session_ids'] = input.sessionIds;
+    if (input?.days !== undefined) body['days'] = input.days;
+    const data = await this.http.post<{
+      imported: string[];
+      already_imported: number;
+      missing_folder: number;
+      in_use: number;
+      empty: number;
+      unsupported: number;
+      failed: Array<{ path: string; message: string }>;
+    }>('/sessions:import', body);
+    return {
+      imported: data.imported,
+      alreadyImported: data.already_imported,
+      missingFolder: data.missing_folder,
+      inUse: data.in_use,
+      empty: data.empty,
+      unsupported: data.unsupported,
+      failed: data.failed,
+    };
+  }
+
+  async addWorkspaceDir(
+    workspaceId: string,
+    input: { path: string; persist?: boolean },
+  ): Promise<AppAddDirResult> {
+    const body: Record<string, unknown> = { path: input.path };
+    if (input.persist !== undefined) body['persist'] = input.persist;
+    const data = await this.http.post<{
+      project_root: string;
+      config_path: string;
+      additional_dirs: string[];
+      persisted: boolean;
+    }>(`/workspaces/${encodeURIComponent(workspaceId)}/add-dir`, body);
+    return {
+      projectRoot: data.project_root,
+      configPath: data.config_path,
+      additionalDirs: data.additional_dirs,
+      persisted: data.persisted,
+    };
+  }
+
+  listMcpServers(cwd?: string): Promise<AppMcpManagedServer[]> {
+    return this.http.get<AppMcpManagedServer[]>(
+      '/mcp/servers',
+      cwd !== undefined ? { cwd } : undefined,
+    );
+  }
+
+  getMcpServer(name: string, cwd?: string): Promise<AppMcpManagedServer> {
+    return this.http.get<AppMcpManagedServer>(
+      `/mcp/servers/${encodeURIComponent(name)}`,
+      cwd !== undefined ? { cwd } : undefined,
+    );
+  }
+
+  addMcpServer(
+    input: AppMcpServerCreateInput,
+    cwd?: string,
+  ): Promise<AppMcpManagedServer> {
+    const query = cwd === undefined ? '' : `?cwd=${encodeURIComponent(cwd)}`;
+    return this.http.post<AppMcpManagedServer>(`/mcp/servers${query}`, input);
+  }
+
+  updateMcpServer(
+    name: string,
+    input: AppMcpServerUpdateInput,
+    cwd?: string,
+  ): Promise<AppMcpManagedServer> {
+    const query = cwd === undefined ? '' : `?cwd=${encodeURIComponent(cwd)}`;
+    return this.http.put<AppMcpManagedServer>(
+      `/mcp/servers/${encodeURIComponent(name)}${query}`,
+      input,
+    );
+  }
+
+  removeMcpServer(name: string, cwd?: string): Promise<{ removed: boolean }> {
+    return this.http.delete<{ removed: boolean }>(
+      `/mcp/servers/${encodeURIComponent(name)}`,
+      cwd !== undefined ? { cwd } : undefined,
+    );
+  }
+
+  testMcpServer(input: {
+    name?: string;
+    server?: AppMcpServerCreateInput;
+    cwd?: string;
+  }): Promise<AppMcpServerTestResult> {
+    return this.http.post<AppMcpServerTestResult>('/mcp/servers:test', input);
+  }
+
+  inspectMcpServers(input?: {
+    targets?: AppMcpServerLocator[];
+    cwd?: string;
+  }): Promise<AppMcpServerInspection[]> {
+    return this.http.post<AppMcpServerInspection[]>('/mcp/servers:inspect', input ?? {});
+  }
+
+  async listCronTasks(sessionId: string): Promise<AppCronTask[]> {
+    const data = await this.http.get<{
+      tasks: Array<{
+        id: string;
+        cron: string;
+        human_schedule?: string;
+        prompt: string;
+        created_at: number;
+        recurring?: boolean;
+        last_fired_at?: number;
+        next_fire_at?: number | null;
+      }>;
+    }>(`/sessions/${encodeURIComponent(sessionId)}/cron`);
+    return data.tasks.map((t) => ({
+      id: t.id,
+      cron: t.cron,
+      humanSchedule: t.human_schedule,
+      prompt: t.prompt,
+      createdAt: t.created_at,
+      recurring: t.recurring,
+      lastFiredAt: t.last_fired_at,
+      nextFireAt: t.next_fire_at,
+    }));
+  }
+
+  async createCronTask(
+    sessionId: string,
+    input: { cron: string; prompt: string; recurring?: boolean },
+  ): Promise<AppCronTask> {
+    const t = await this.http.post<{
+      id: string;
+      cron: string;
+      human_schedule?: string;
+      prompt: string;
+      created_at: number;
+      recurring?: boolean;
+      last_fired_at?: number;
+      next_fire_at?: number | null;
+    }>(`/sessions/${encodeURIComponent(sessionId)}/cron`, input);
+    return {
+      id: t.id,
+      cron: t.cron,
+      humanSchedule: t.human_schedule,
+      prompt: t.prompt,
+      createdAt: t.created_at,
+      recurring: t.recurring,
+      lastFiredAt: t.last_fired_at,
+      nextFireAt: t.next_fire_at,
+    };
+  }
+
+  deleteCronTask(sessionId: string, taskId: string): Promise<{ deleted: boolean }> {
+    return this.http.delete<{ deleted: boolean }>(
+      `/sessions/${encodeURIComponent(sessionId)}/cron/${encodeURIComponent(taskId)}`,
+    );
+  }
+
+  getSuperAgentStatus(): Promise<AppSuperAgentStatus> {
+    return this.http.get<AppSuperAgentStatus>('/superagent/status');
+  }
+
+  getSuperAgentHealth(): Promise<AppSuperAgentHealth> {
+    return this.http.get<AppSuperAgentHealth>('/superagent/health');
+  }
+
+  async listSuperAgentTickets(input?: {
+    state?: string;
+    action?: string;
+    attentionOnly?: boolean;
+    limit?: number;
+  }): Promise<AppSuperAgentTicket[]> {
+    const query: RestQuery = {};
+    if (input?.state !== undefined) query['state'] = input.state;
+    if (input?.action !== undefined) query['action'] = input.action;
+    if (input?.attentionOnly !== undefined) query['attention_only'] = String(input.attentionOnly);
+    if (input?.limit !== undefined) query['limit'] = input.limit;
+    const data = await this.http.get<{ tickets: AppSuperAgentTicket[] }>(
+      '/superagent/tickets',
+      Object.keys(query).length > 0 ? query : undefined,
+    );
+    return data.tickets;
+  }
+
+  async getSuperAgentTicket(id: string): Promise<AppSuperAgentTicket> {
+    const data = await this.http.get<{ ticket: AppSuperAgentTicket }>(
+      `/superagent/tickets/${encodeURIComponent(id)}`,
+    );
+    return data.ticket;
+  }
+
+  runSuperAgentTicketAction(
+    id: string,
+    action: 'stop' | 'retry' | 'resume' | 'answer',
+    body?: { answer?: string },
+  ): Promise<{ applied: boolean }> {
+    return this.http.post<{ applied: boolean }>(
+      `/superagent/tickets/${encodeURIComponent(id)}:${action}`,
+      body ?? {},
+    );
+  }
+
+  async getSuperAgentPolicy(): Promise<AppSuperAgentPolicy> {
+    const data = await this.http.get<{ policy: AppSuperAgentPolicy }>('/superagent/policy');
+    return data.policy;
+  }
+
+  async updateSuperAgentPolicy(
+    policy: Record<string, unknown>,
+  ): Promise<AppSuperAgentPolicy> {
+    const data = await this.http.patch<{ policy: AppSuperAgentPolicy }>(
+      '/superagent/policy',
+      policy,
+    );
+    return data.policy;
+  }
+
+  async resetSuperAgentPolicy(): Promise<AppSuperAgentPolicy> {
+    const data = await this.http.post<{ policy: AppSuperAgentPolicy }>(
+      '/superagent/policy:reset',
+      {},
+    );
+    return data.policy;
+  }
+
+  async listSuperAgentEvaluations(): Promise<Record<string, unknown>[]> {
+    const data = await this.http.get<{ evaluations: Record<string, unknown>[] }>(
+      '/superagent/evaluations',
+    );
+    return data.evaluations;
+  }
+
+  pauseSuperAgent(): Promise<{ paused: boolean }> {
+    return this.http.post<{ paused: boolean }>('/superagent/pause', {});
+  }
+
+  resumeSuperAgent(): Promise<{ paused: boolean }> {
+    return this.http.post<{ paused: boolean }>('/superagent/resume', {});
+  }
+
+  async listSuperAgentSources(): Promise<AppSuperAgentSource[]> {
+    const data = await this.http.get<{ sources: AppSuperAgentSource[] }>('/superagent/sources');
+    return data.sources;
+  }
+
+  pollSuperAgentSource(id: string): Promise<Record<string, unknown>> {
+    return this.http.post<Record<string, unknown>>(
+      `/superagent/sources/${encodeURIComponent(id)}:poll`,
+      {},
+    );
   }
 
   async uploadFile(input: { file: Blob; name?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }> {

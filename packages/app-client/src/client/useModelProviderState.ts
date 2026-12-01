@@ -32,7 +32,9 @@ export interface PersistSessionProfilePatch {
   model?: string;
   permissionMode?: string;
   planMode?: boolean;
+  specMode?: boolean;
   swarmMode?: boolean;
+  helloWorldMode?: boolean;
   towerMode?: boolean;
   towerBase?: string;
   goalObjective?: string;

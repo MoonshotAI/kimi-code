@@ -1,6 +1,8 @@
 import {
   computeUpdateStatus,
   ErrorCodes as DomainErrorCodes,
+  Error2,
+  IAgentPluginCommandService,
   IBootstrapService,
   ICapabilityService,
   IPluginMarketplaceService,
@@ -9,6 +11,7 @@ import {
   isError2,
   marketplaceEntryVisibleOnHost,
   pluginClientForIdentity,
+  resumeSessionById,
   type PluginMarketplace,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -16,9 +19,13 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
+import { sessionIdParamSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  activatePluginCommandRequestSchema,
+  activatePluginCommandResponseSchema,
   installPluginRequestSchema,
+  listPluginCommandsResponseSchema,
   listPluginsResponseSchema,
   pluginCapabilitiesSchema,
   pluginInfoSchema,
@@ -29,6 +36,8 @@ import {
   previewPluginRequestSchema,
   type PluginMarketplaceEntryWire,
 } from '../protocol/rest-plugin';
+import { ensureMainAgent } from '../transport/mainAgent';
+import { sendMappedError as sendSessionMappedError } from './sessionErrors';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 
 interface PluginsRouteHost {
@@ -333,6 +342,80 @@ export function registerPluginsRoutes(
     actionRoute.path,
     actionRoute.options,
     actionRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const listCommandsRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/commands',
+      success: { data: listPluginCommandsResponseSchema },
+      errors: {},
+      description: 'List slash commands provided by enabled plugins',
+      tags: ['plugins'],
+      operationId: 'listPluginCommands',
+    },
+    async (req, reply) => {
+      const commands = await core.accessor.get(IPluginService).listPluginCommands();
+      reply.send(
+        okEnvelope(
+          {
+            commands: commands.map((c) => ({
+              pluginId: c.pluginId,
+              name: c.name,
+              description: c.description,
+            })),
+          },
+          req.id,
+        ),
+      );
+    },
+  );
+  app.get(
+    listCommandsRoute.path,
+    listCommandsRoute.options,
+    listCommandsRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
+  const activateCommandRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/plugin-commands::activate',
+      params: sessionIdParamSchema,
+      body: activatePluginCommandRequestSchema,
+      success: { data: activatePluginCommandResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+      },
+      description: 'Activate a plugin slash command inside a session',
+      tags: ['plugins'],
+      operationId: 'activatePluginCommand',
+    },
+    async (req, reply) => {
+      try {
+        const session = await resumeSessionById(core.accessor, req.params.session_id);
+        if (session === undefined) {
+          throw new Error2(
+            DomainErrorCodes.SESSION_NOT_FOUND,
+            `session ${req.params.session_id} does not exist`,
+          );
+        }
+        const agent = await ensureMainAgent(session);
+        await agent.accessor.get(IAgentPluginCommandService).activate({
+          pluginId: req.body.plugin_id,
+          commandName: req.body.command_name,
+          args: req.body.args,
+        });
+        reply.send(okEnvelope({ activated: true as const }, req.id));
+      } catch (error) {
+        sendSessionMappedError(reply, req, error);
+      }
+    },
+  );
+  app.post(
+    activateCommandRoute.path,
+    activateCommandRoute.options,
+    activateCommandRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 }
 

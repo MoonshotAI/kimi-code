@@ -39,7 +39,19 @@ import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-compon
 import { ConfirmDialogHost, PastedTextDialog, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
+import {
+  CronDialog,
+  HelpDialog,
+  ImportSessionsDialog,
+  OperationLogDialog,
+  TasksBrowserDialog,
+  UsageDialog,
+} from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
+import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
+import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
+import type { AppHelloWorldRunItemId, AppHelloWorldStage } from '@moonshot-ai/app-core/api';
+import { copyTextToClipboard, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
@@ -1364,6 +1376,7 @@ const {
   openLogin,
   openProviderSettings,
   openHostSettings,
+  openSettingsTab,
   dropPendingWorkspaceSubmit,
   completeWorkspaceCreation,
   addWorkspace,
@@ -1421,22 +1434,47 @@ type SubmitPayload = {
   forceQueue?: boolean;
 };
 const forcedUpgradeVisible = ref(false);
+const showOperationLogDialog = ref(false);
+const showCronDialog = ref(false);
+const showImportSessionsDialog = ref(false);
+const showTasksDialog = ref(false);
+const showUsageDialog = ref(false);
+const showHelpDialog = ref(false);
+const feedbackTarget = ref<GlobalFeedbackTarget | null>(null);
+const desktopFeedback = useDesktopFeedback({
+  signedIn: () => signedIn.value,
+  accountId: () => managedUserInfo.value?.userId,
+  openLogin: () => openLogin(),
+  sessionHost: (sid) => sessionsStore().sessions.find((session) => session.id === sid)?.hostId,
+  hostAccounts: () => hostsStore().accounts,
+  hostUserId: () => Promise.all<string | undefined>([]).then((rows) => rows[0]),
+  openHostLogin: (hostId) => hostsStore().openLogin(hostId),
+});
+provide(DesktopFeedbackKey, desktopFeedback);
 const anyOverlayOpen = computed<boolean>(
-  () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value,
+  () =>
+    interruptiveOverlayOpen.value ||
+    isConfirmOpen.value ||
+    forcedUpgradeVisible.value ||
+    showOperationLogDialog.value ||
+    showCronDialog.value ||
+    showImportSessionsDialog.value ||
+    showTasksDialog.value ||
+    showUsageDialog.value ||
+    showHelpDialog.value ||
+    feedbackTarget.value !== null,
 );
 const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
   provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
 }
-if (desktopBridge) {
-  provide(
-    SessionRatingKey,
-    enableSessionRating({
-      canPrompt: () =>
-        !anyOverlayOpen.value && conversationPaneRef.value?.composerPopupOpen() !== true,
-    }),
-  );
-}
+provide(
+  SessionRatingKey,
+  enableSessionRating({
+    canPrompt: () =>
+      !anyOverlayOpen.value && conversationPaneRef.value?.composerPopupOpen() !== true,
+  }),
+);
 const browserConfirmUsesNativeSurface = computed(
   () =>
     !isMobile.value &&
@@ -1856,6 +1894,33 @@ function onToggleTower(): void {
   void client.toggleTowerMode();
 }
 
+function errorMessageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function downloadMarkdownFile(filename: string, markdown: string): void {
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function handleHelpSelectCommand(cmd: string): void {
+  showHelpDialog.value = false;
+  const spec = SLASH_COMMANDS.find((entry) => entry.name === cmd);
+  if (spec?.argHint) {
+    conversationPaneRef.value?.loadComposerForEdit(`${cmd} `, []);
+    focusComposerAfterDraft();
+    return;
+  }
+  void handleCommand({ cmd, attachments: [] });
+}
+
 async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }): Promise<void> {
   const { cmd, attachments, restoreText, restoreEntries, snapshot } = payload;
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
@@ -1872,6 +1937,95 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         severity: 'warning',
         title: t(result === 'duplicate' ? 'commands.compactQueue.alreadyQueued' : 'commands.compactQueue.compacting'),
       });
+    }
+    return;
+  }
+  if (cmd === '/plan' || cmd.startsWith('/plan ')) {
+    const arg = cmd.slice('/plan'.length).trim().toLowerCase();
+    if (arg === 'on') client.setPlanMode(true);
+    else if (arg === 'off') client.setPlanMode(false);
+    else if (arg === 'clear') {
+      const cleared = await client.clearPlan();
+      if (cleared) client.notify({ severity: 'info', title: t('commands.plan.cleared') });
+    }
+    else if (arg === '') client.togglePlanMode();
+    else client.notify({ severity: 'warning', title: t('commands.plan.unknownSubcommand', { subcmd: arg }) });
+    return;
+  }
+  if (cmd === '/spec' || cmd.startsWith('/spec ')) {
+    const arg = cmd.slice('/spec'.length).trim().toLowerCase();
+    if (arg === 'on') {
+      client.setSpecMode(true);
+      client.notify({ severity: 'info', title: t('commands.spec.enabled') });
+    } else if (arg === 'off') {
+      client.setSpecMode(false);
+      client.notify({ severity: 'info', title: t('commands.spec.disabled') });
+    } else if (arg === 'status') {
+      const sid = client.activeSessionId.value;
+      if (!sid) return;
+      const status = await getKimiWebApi().getSessionSpec(sid);
+      if (!status.active || !status.spec) {
+        client.notify({ severity: 'info', title: t('commands.spec.inactive') });
+      } else {
+        client.notify({
+          severity: 'info',
+          title: t('commands.spec.statusSummary', {
+            id: status.spec.id,
+            stage: status.spec.stage,
+            progress: status.spec.progress,
+          }),
+        });
+      }
+    } else {
+      const next = !client.specMode.value;
+      client.setSpecMode(next);
+      client.notify({ severity: 'info', title: t(next ? 'commands.spec.enabled' : 'commands.spec.disabled') });
+    }
+    return;
+  }
+  if (cmd === '/hello-world' || cmd.startsWith('/hello-world ')) {
+    const arg = cmd.slice('/hello-world'.length).trim();
+    const lowerArg = arg.toLowerCase();
+    if (lowerArg === 'on') {
+      client.setHelloWorldMode(true);
+      client.notify({ severity: 'info', title: t('commands.helloWorld.enabled') });
+    } else if (lowerArg === 'off') {
+      client.setHelloWorldMode(false);
+      client.notify({ severity: 'info', title: t('commands.helloWorld.disabled') });
+    } else if (lowerArg === '') {
+      const next = !client.helloWorldMode.value;
+      client.setHelloWorldMode(next);
+      client.notify({
+        severity: 'info',
+        title: t(next ? 'commands.helloWorld.enabled' : 'commands.helloWorld.disabled'),
+      });
+    } else {
+      const sid = client.activeSessionId.value;
+      if (!sid) return;
+      let res = null;
+      if (lowerArg === 'status') {
+        res = await getKimiWebApi().getSessionHelloWorld(sid);
+      } else if (lowerArg === 'stage' || lowerArg.startsWith('stage ')) {
+        const stageArg = (arg.slice('stage'.length).trim() || 'next') as AppHelloWorldStage | 'next';
+        res = await getKimiWebApi().advanceSessionHelloWorld(sid, stageArg);
+      } else if (lowerArg.startsWith('waive ')) {
+        const itemArg = arg.slice('waive'.length).trim() as AppHelloWorldRunItemId;
+        res = await getKimiWebApi().waiveSessionHelloWorld(sid, itemArg);
+      } else {
+        res = await getKimiWebApi().getSessionHelloWorld(sid);
+      }
+      if (!res?.active || !res.run) {
+        client.notify({ severity: 'info', title: t('commands.helloWorld.inactive') });
+      } else {
+        client.notify({
+          severity: 'info',
+          title: t('commands.helloWorld.statusSummary', {
+            stage: res.run.stage,
+            done: res.run.items.filter((item) => item.done).length,
+            total: res.run.items.length,
+          }),
+        });
+      }
     }
     return;
   }
@@ -1929,8 +2083,38 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   if (cmd === '/goal' || cmd.startsWith('/goal ')) {
     const arg = cmd.slice('/goal'.length).trim();
-    if (arg === 'pause' || arg === 'resume' || arg === 'cancel') client.controlGoal(arg);
-    else if (arg) {
+    const lowerArg = arg.toLowerCase();
+    if (lowerArg === 'pause' || lowerArg === 'resume' || lowerArg === 'cancel') client.controlGoal(lowerArg);
+    else if (lowerArg === 'status') {
+      const current = client.goal.value;
+      if (!current) {
+        client.notify({ severity: 'info', title: t('commands.goal.noActiveGoal') });
+      } else {
+        client.notify({
+          severity: 'info',
+          title: t('commands.goal.statusSummary', { status: current.status, objective: current.objective }),
+        });
+      }
+    } else if (lowerArg === 'replace' || lowerArg.startsWith('replace ')) {
+      const nextObjective = arg.slice('replace'.length).trim();
+      if (!nextObjective) {
+        client.notify({ severity: 'warning', title: t('commands.goal.replaceUsage') });
+      } else {
+        void client.editGoalObjective(nextObjective);
+      }
+    } else if (lowerArg === 'next' || lowerArg.startsWith('next ')) {
+      const nextObjective = arg.slice('next'.length).trim();
+      if (!nextObjective) {
+        client.notify({ severity: 'warning', title: t('commands.goal.nextUsage') });
+      } else {
+        if (client.goal.value) {
+          client.enqueue(client.createPromptEnvelope({ text: `/goal ${nextObjective}` }));
+        } else {
+          void client.createGoal({ text: nextObjective });
+        }
+        client.notify({ severity: 'info', title: t('commands.goal.nextQueued', { objective: nextObjective }) });
+      }
+    } else if (arg) {
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
       const forceQueue = payload.delivery === 'queue';
       const generation =
@@ -1973,6 +2157,127 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
     }
     return;
   }
+  if (cmd === '/operation' || cmd.startsWith('/operation ') || cmd === '/op' || cmd.startsWith('/op ')) {
+    const prefix = cmd.startsWith('/operation') ? '/operation' : '/op';
+    const arg = cmd.slice(prefix.length).trim();
+    const lowerArg = arg.toLowerCase();
+    if (!arg || lowerArg === 'list') {
+      showOperationLogDialog.value = true;
+      return;
+    }
+    try {
+      if (lowerArg === 'undo') {
+        const op = await client.undoSessionOperation();
+        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+      } else if (lowerArg === 'redo') {
+        const op = await client.redoSessionOperation();
+        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+      } else if (lowerArg.startsWith('restore ')) {
+        const targetId = arg.slice('restore'.length).trim();
+        if (!targetId) {
+          showOperationLogDialog.value = true;
+          return;
+        }
+        const op = await client.restoreSessionOperation(targetId);
+        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+      } else {
+        showOperationLogDialog.value = true;
+      }
+    } catch (error) {
+      client.notify({ severity: 'warning', title: t('commands.operation.failed', { message: errorMessageOf(error) }) });
+    }
+    return;
+  }
+  if (cmd === '/title' || cmd.startsWith('/title ')) {
+    const nextTitle = cmd.slice('/title'.length).trim();
+    const sid = client.activeSessionId.value;
+    if (!sid) return;
+    if (!nextTitle) {
+      client.notify({ severity: 'info', title: t('commands.title.current', { title: sessionViews.activeSessionTitle }) });
+    } else {
+      await client.renameSession(sid, nextTitle);
+      client.notify({ severity: 'info', title: t('commands.title.updated', { title: nextTitle }) });
+    }
+    return;
+  }
+  if (cmd === '/add-dir' || cmd.startsWith('/add-dir ')) {
+    const wsId = client.activeWorkspaceId.value;
+    if (!wsId) return;
+    let dirPath = cmd.slice('/add-dir'.length).trim();
+    if (!dirPath) {
+      const picked = await pickMoreWorkspaceDirs();
+      dirPath = picked[0] ?? '';
+      if (!dirPath) {
+        client.notify({ severity: 'info', title: t('commands.addDir.usage') });
+        return;
+      }
+    }
+    try {
+      const res = await getKimiWebApi().addWorkspaceDir(wsId, { path: dirPath, persist: true });
+      await workspaces.loadWorkspaces();
+      client.notify({ severity: 'info', title: t('commands.addDir.done', { path: res.additionalDirs.at(-1) ?? dirPath }) });
+    } catch (error) {
+      client.notify({ severity: 'warning', title: t('commands.addDir.failed', { message: errorMessageOf(error) }) });
+    }
+    return;
+  }
+  if (cmd === '/optimize' || cmd.startsWith('/optimize ')) {
+    const draft = commandArgumentText(cmd, snapshot).trim();
+    if (!draft) {
+      client.notify({ severity: 'warning', title: t('commands.optimize.empty') });
+      return;
+    }
+    client.notify({ severity: 'info', title: t('commands.optimize.running') });
+    try {
+      const res = await client.optimizePrompt(draft);
+      if (res?.prompt) {
+        conversationPaneRef.value?.loadComposerForEdit(res.prompt, []);
+        focusComposerAfterDraft();
+        client.notify({ severity: 'info', title: t('commands.optimize.done') });
+      }
+    } catch (error) {
+      client.notify({ severity: 'warning', title: t('commands.optimize.failed', { message: errorMessageOf(error) }) });
+    }
+    return;
+  }
+  if (cmd === '/effort' || cmd.startsWith('/effort ')) {
+    const levels: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max'];
+    const arg = cmd.slice('/effort'.length).trim().toLowerCase();
+    let nextLevel: ThinkingLevel;
+    if (arg) {
+      nextLevel = arg as ThinkingLevel;
+    } else {
+      const idx = thinking.value !== undefined ? levels.indexOf(thinking.value) : -1;
+      nextLevel = levels[(idx + 1) % levels.length] ?? 'medium';
+    }
+    setThinking(nextLevel);
+    client.notify({ severity: 'info', title: t('commands.effort.updated', { level: nextLevel }) });
+    return;
+  }
+  if (cmd === '/permission' || cmd.startsWith('/permission ')) {
+    const modes = ['manual', 'auto', 'yolo'] as const;
+    const arg = cmd.slice('/permission'.length).trim().toLowerCase();
+    const curMode = client.permission.value ?? 'manual';
+    const nextMode =
+      arg === 'manual' || arg === 'auto' || arg === 'yolo'
+        ? arg
+        : (modes[(modes.indexOf(curMode) + 1) % modes.length] ?? 'manual');
+    setPermission(nextMode);
+    client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: nextMode }) });
+    return;
+  }
+  if (cmd === '/theme' || cmd.startsWith('/theme ')) {
+    const schemes: ColorScheme[] = ['system', 'light', 'dark'];
+    const arg = cmd.slice('/theme'.length).trim().toLowerCase();
+    const curScheme: ColorScheme = colorScheme.value ?? 'system';
+    const nextScheme: ColorScheme =
+      arg === 'light' || arg === 'dark' || arg === 'system'
+        ? arg
+        : (schemes[(schemes.indexOf(curScheme) + 1) % schemes.length] ?? 'system');
+    setColorSchemeFromSettings(nextScheme);
+    client.notify({ severity: 'info', title: t('commands.theme.updated', { theme: nextScheme }) });
+    return;
+  }
   switch (cmd) {
     case '/new':
     case '/clear':
@@ -1989,14 +2294,125 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
     case '/export':
       void client.exportSessionWithToast();
       break;
+    case '/export-md':
+      try {
+        const res = await client.exportSessionMarkdown();
+        if (res) {
+          downloadMarkdownFile(res.filename, res.markdown);
+          client.notify({ severity: 'info', title: t('commands.exportMd.done', { filename: res.filename }) });
+        }
+      } catch (error) {
+        client.notify({ severity: 'warning', title: t('commands.exportMd.failed', { message: errorMessageOf(error) }) });
+      }
+      break;
+    case '/init':
+      client.notify({ severity: 'info', title: t('commands.init.started') });
+      try {
+        if (await client.initSession()) {
+          client.notify({ severity: 'info', title: t('commands.init.done') });
+        }
+      } catch (error) {
+        client.notify({ severity: 'warning', title: t('commands.init.failed', { message: errorMessageOf(error) }) });
+      }
+      break;
+    case '/stop':
+      if (client.activeSessionId.value) void client.abortCurrentPrompt();
+      break;
     case '/undo':
       void client.undo();
       break;
     case '/status':
       showStatusPanel.value = true;
       break;
+    case '/mcp':
+      openSettingsTab('mcp');
+      break;
+    case '/cron':
+      showCronDialog.value = true;
+      break;
+    case '/superagent':
+      openSettingsTab('superagent');
+      break;
+    case '/tasks':
+      showTasksDialog.value = true;
+      break;
+    case '/workflow':
+      client.notify({ severity: 'info', title: t('commands.workflow.summary') });
+      break;
+    case '/import-sessions':
+      showImportSessionsDialog.value = true;
+      break;
+    case '/experiments':
+      openSettingsTab('lab');
+      break;
+    case '/usage':
+      showUsageDialog.value = true;
+      break;
+    case '/model':
+      void openModelPicker();
+      break;
+    case '/secondary-model':
+      openSettingsTab('agent');
+      break;
+    case '/provider':
+      openProviderSettings();
+      break;
+    case '/yolo': {
+      const next = client.permission.value === 'yolo' ? 'manual' : 'yolo';
+      setPermission(next);
+      client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: next }) });
+      break;
+    }
+    case '/auto': {
+      const next = client.permission.value === 'auto' ? 'manual' : 'auto';
+      setPermission(next);
+      client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: next }) });
+      break;
+    }
+    case '/plugins':
+      openSettingsTab('plugins');
+      break;
+    case '/remote-control':
+      openSettingsTab('remoteControl');
+      break;
+    case '/settings':
+      openSettingsTab('general');
+      break;
+    case '/feedback':
+      feedbackTarget.value = { source: 'command', sessionId: client.activeSessionId.value || undefined };
+      break;
     case '/login':
       openLogin();
+      break;
+    case '/logout':
+      void confirmLogout();
+      break;
+    case '/copy': {
+      const latestAssistant = client.turns.value
+        .toReversed()
+        .find((turn) => turn.role === 'assistant' && turn.text.trim().length > 0);
+      if (!latestAssistant) {
+        client.notify({ severity: 'info', title: t('commands.copy.empty') });
+        break;
+      }
+      const copied = await copyTextToClipboard(latestAssistant.text);
+      client.notify({
+        severity: copied ? 'info' : 'warning',
+        title: t(copied ? 'commands.copy.done' : 'commands.copy.failed'),
+      });
+      break;
+    }
+    case '/help':
+      showHelpDialog.value = true;
+      break;
+    case '/version':
+      client.notify({
+        severity: 'info',
+        title: t('commands.version.summary', {
+          serverVersion: serverVersion.value || 'unknown',
+          backend: client.backend.value,
+        }),
+      });
       break;
     default: {
       const space = cmd.indexOf(' ');
@@ -2768,6 +3184,41 @@ function openPr(url: string): void {
         mediaLightboxImages = undefined;
         mediaLightboxIndex = undefined;
       "
+    />
+    <OperationLogDialog
+      :open="showOperationLogDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showOperationLogDialog = false"
+    />
+    <CronDialog
+      :open="showCronDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showCronDialog = false"
+    />
+    <ImportSessionsDialog
+      :open="showImportSessionsDialog"
+      @close="showImportSessionsDialog = false"
+      @imported="() => { void workspaces.loadWorkspaces(); void client.ensureFlatSessions(); }"
+    />
+    <TasksBrowserDialog
+      :open="showTasksDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showTasksDialog = false"
+    />
+    <UsageDialog
+      :open="showUsageDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showUsageDialog = false"
+    />
+    <HelpDialog
+      :open="showHelpDialog"
+      @close="showHelpDialog = false"
+      @select-command="handleHelpSelectCommand($event)"
+    />
+    <GlobalFeedbackDialog
+      :target="feedbackTarget"
+      :supports-session-upload="Boolean(feedbackTarget?.sessionId)"
+      @close="feedbackTarget = null"
     />
     <FileContextMenuHost />
     <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />

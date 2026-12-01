@@ -141,9 +141,19 @@ describe('decideComposerSubmit — bare work-mode commands', () => {
       .toMatchObject({ kind: 'disabled-command', cmd: 'cmd' in disabled ? disabled.cmd : disabled.text });
   });
 
-  it.each(['/goal pause', '/goal cancel'])('keeps %s available when UpdateGoal is disabled', (text) => {
+  it.each(['/goal pause', '/goal cancel', '/goal status'])('keeps %s available when UpdateGoal is disabled', (text) => {
     expect(decideComposerSubmit(input({ text, rewritten: text, goalEnabled: false })))
       .toMatchObject({ kind: 'builtin-command', cmd: text });
+  });
+
+  it.each(['/plan off', '/plan clear'])('keeps %s available when ExitPlanMode is disabled', (text) => {
+    expect(decideComposerSubmit(input({ text, rewritten: text, planEnabled: false })))
+      .toMatchObject({ kind: 'builtin-command', cmd: text });
+  });
+
+  it('routes /plan on as builtin-command rather than falling through to skill activation', () => {
+    expect(decideComposerSubmit(input({ text: '/plan on', rewritten: '/plan on' })))
+      .toMatchObject({ kind: 'builtin-command', cmd: '/plan on' });
   });
 
   it('keeps /swarm off available when AgentSwarm is disabled', () => {
@@ -604,6 +614,9 @@ describe('decideSubmitKind — agrees with decideComposerSubmit without rewritin
     ['attachment pill followed by a mode command', { text: `${fileLink('a1')} /plan`, rewritten: `${fileLink('a1')} /plan` }],
     ['attachment pill followed by text', { text: `${fileLink('a1')} please read`, rewritten: `${fileLink('a1')} please read` }],
     ['plain text', {}],
+    ['plugin command', { text: '/git:commit fix', rewritten: '/git:commit fix', pluginCommands: [{ pluginId: 'git', name: 'commit', description: 'Commit staged files' }] }],
+    ['goal replace control', { text: '/goal replace New objective', rewritten: '/goal replace New objective' }],
+    ['goal next control', { text: '/goal next queued objective', rewritten: '/goal next queued objective' }],
   ];
   for (const [name, partial] of cases) {
     it(name, () => {
@@ -611,4 +624,45 @@ describe('decideSubmitKind — agrees with decideComposerSubmit without rewritin
       expect(decideSubmitKind(data).kind).toBe(decideComposerSubmit(data).kind);
     });
   }
+});
+
+describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => {
+  it('routes /goal replace and /goal next as builtin-command controls', () => {
+    expect(decideComposerSubmit(input({ text: '/goal replace Ship feature', rewritten: '/goal replace Ship feature' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/goal replace Ship feature',
+    });
+    expect(decideComposerSubmit(input({ text: '/goal next Follow-up task', rewritten: '/goal next Follow-up task' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/goal next Follow-up task',
+    });
+  });
+
+  it('routes /spec, /hello-world, /operation, /init, /export-md as builtin commands', () => {
+    expect(decideComposerSubmit(input({ text: '/spec on', rewritten: '/spec on' }))).toMatchObject({ kind: 'builtin-command', cmd: '/spec on' });
+    expect(decideComposerSubmit(input({ text: '/hello-world status', rewritten: '/hello-world status' }))).toMatchObject({ kind: 'builtin-command', cmd: '/hello-world status' });
+    expect(decideComposerSubmit(input({ text: '/operation undo', rewritten: '/operation undo' }))).toMatchObject({ kind: 'builtin-command', cmd: '/operation undo' });
+    expect(decideComposerSubmit(input({ text: '/init', rewritten: '/init' }))).toMatchObject({ kind: 'builtin-command', cmd: '/init' });
+    expect(decideComposerSubmit(input({ text: '/export-md', rewritten: '/export-md' }))).toMatchObject({ kind: 'builtin-command', cmd: '/export-md' });
+  });
+
+  it('routes known plugin commands as plugin-command with pluginId, commandName, and args', () => {
+    const pluginCommands = [{ pluginId: 'my-plugin', name: 'review', description: 'Review diff' }];
+    expect(
+      decideComposerSubmit(input({ text: '/my-plugin:review src/', rewritten: '/my-plugin:review src/', pluginCommands })),
+    ).toMatchObject({
+      kind: 'plugin-command',
+      pluginId: 'my-plugin',
+      commandName: 'review',
+      args: 'src/',
+    });
+    expect(
+      decideComposerSubmit(input({ text: '/my-plugin:review', rewritten: '/my-plugin:review', pluginCommands })),
+    ).toMatchObject({
+      kind: 'plugin-command',
+      pluginId: 'my-plugin',
+      commandName: 'review',
+      args: undefined,
+    });
+  });
 });

@@ -371,7 +371,9 @@ export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
     thinking: frame.thinking,
     permissionMode: frame.permission_mode,
     planMode: frame.plan_mode,
+    specMode: frame.spec_mode,
     swarmMode: frame.swarm_mode,
+    helloWorldMode: frame.hello_world_mode,
     towerMode: frame.tower_mode,
     planModeAvailable: frame.plan_mode_available,
     swarmModeAvailable: frame.swarm_mode_available,
@@ -913,6 +915,13 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     loopControl: wire.loop_control,
     background: wire.background,
     experimental: wire.experimental,
+    promptOptimizer:
+      wire.prompt_optimizer === undefined
+        ? undefined
+        : {
+            timeoutMs: wire.prompt_optimizer.timeout_ms,
+            effort: wire.prompt_optimizer.effort,
+          },
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
     raw: wire.raw,

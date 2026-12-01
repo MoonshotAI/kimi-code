@@ -12,7 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel } from '@moonshot-ai/app-components';
+import { ExperimentsPanel, HostsPanel, McpPanel, PluginsPanel, ProvidersPanel, SuperAgentPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -1038,7 +1038,7 @@ defineExpose({ confirmDiscard });
                 @update:model-value="toggleTelemetry()"
               />
             </div>
-            <div v-if="desktopBridge" class="row">
+            <div class="row">
               <span class="rlabel">
                 {{ t('settings.sessionRatingPrompts') }}
                 <span class="hint">{{ t('settings.sessionRatingPromptsHint') }}</span>
@@ -1492,6 +1492,7 @@ defineExpose({ confirmDiscard });
               />
             </div>
             </div>
+            <ExperimentsPanel />
           </section>
         </section>
 
@@ -1572,6 +1573,14 @@ defineExpose({ confirmDiscard });
 
         <section v-if="activeTab === 'plugins'" class="panel">
           <PluginsPanel />
+        </section>
+
+        <section v-if="activeTab === 'mcp'" class="panel">
+          <McpPanel />
+        </section>
+
+        <section v-if="activeTab === 'superagent'" class="panel">
+          <SuperAgentPanel />
         </section>
 
         <!-- Hotkeys (desktop-only). v-if (not v-show): the panel

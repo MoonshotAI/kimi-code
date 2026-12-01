@@ -88,12 +88,6 @@ export default defineConfig({
       },
       { find: /^.*\/browser\/PanelBrowserTab\.vue$/, replacement: emptyComponentStub },
       { find: /^.*\/TerminalFontPreview\.vue$/, replacement: emptyComponentStub },
-      {
-        find: /^.*\/lib\/remoteControlQr$/,
-        replacement: fileURLToPath(
-          new URL('./src/renderer/web-stubs/remoteControlQr.ts', import.meta.url),
-        ),
-      },
     ],
   },
   plugins: [

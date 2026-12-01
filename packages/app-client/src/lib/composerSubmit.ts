@@ -19,6 +19,7 @@ export interface SubmitKindInput {
   towerAvailable?: boolean;
   towerActive?: boolean;
   extraBuiltins?: readonly SlashCommand[];
+  pluginCommands?: ReadonlyArray<{ pluginId: string; name: string; description: string }>;
   planEnabled?: boolean;
   swarmEnabled?: boolean;
   goalEnabled?: boolean;
@@ -33,6 +34,7 @@ export type SubmitDecision =
   | { kind: 'mode'; mode: 'plan' | 'goal' | 'swarm' | 'tower'; historyText: string }
   | { kind: 'skill-activation'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
   | { kind: 'skill-command'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
+  | { kind: 'plugin-command'; cmd: string; pluginId: string; commandName: string; args?: string; restoreText: string; historyText: string }
   | { kind: 'prompt-command'; cmd: string; target: 'main' | 'side'; attachments: PromptAttachment[]; restoreText: string; historyText: string; editText: string }
   | { kind: 'builtin-command'; cmd: string; leave: boolean; historyText: string; restoreText: string;
       editText?: string }
@@ -48,6 +50,7 @@ export type SubmitKind =
   | { kind: 'multi-skill-activation'; skills: { name: string; path?: string }[] }
   | { kind: 'skill-activation'; skillName: string; skillPath?: string }
   | { kind: 'skill-command'; cmdToken: string; matched: SlashCommand }
+  | { kind: 'plugin-command'; cmdToken: string; pluginId: string; commandName: string }
   | { kind: 'invalid-command'; cmdToken: string }
   | { kind: 'disabled-command'; cmdToken: string }
   | { kind: 'builtin-command'; cmdToken: string; noArgs: boolean }
@@ -59,7 +62,12 @@ export function steerHistoryText(trimmed: string): string {
   return trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(trimmed);
 }
 
-const COMMAND_CONTROLS: Record<string, readonly string[]> = { '/swarm': ['on', 'off'], '/goal': ['pause', 'resume', 'cancel'], '/btw': [] };
+const COMMAND_CONTROLS: Record<string, readonly string[]> = {
+  '/plan': ['on', 'off', 'clear'],
+  '/swarm': ['on', 'off'],
+  '/goal': ['pause', 'resume', 'cancel', 'status'],
+  '/btw': [],
+};
 
 const leaves = (cmdToken: string): boolean => cmdToken === '/new' || cmdToken === '/clear';
 
@@ -73,8 +81,15 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
 
   const command = parseSlash(bareText)?.cmd;
   const controlArg = command === undefined ? '' : bareText.trim().slice(command.length).trim();
+  const planControlAllowed = command === '/plan' && (controlArg === 'off' || controlArg === 'clear');
   const swarmControlAllowed = command === '/swarm' && controlArg === 'off';
-  const goalControlAllowed = command === '/goal' && ['pause', 'cancel'].includes(controlArg);
+  const goalControlAllowed =
+    command === '/goal' &&
+    (['pause', 'cancel', 'status'].includes(controlArg) ||
+      controlArg === 'replace' ||
+      controlArg.startsWith('replace ') ||
+      controlArg === 'next' ||
+      controlArg.startsWith('next '));
   const towerExitAllowed = command === '/tower' && controlArg === 'off';
   const towerCommandAllowed =
     towerExitAllowed ||
@@ -83,7 +98,7 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
         controlArg === 'status' ||
         controlArg === 'teardown'));
   if (
-    (command === '/plan' && input.planEnabled === false) ||
+    (command === '/plan' && input.planEnabled === false && !planControlAllowed) ||
     (command === '/swarm' && input.swarmEnabled === false && !swarmControlAllowed) ||
     (command === '/goal' && input.goalEnabled === false && !goalControlAllowed) ||
     (command === '/tower' && input.towerEnabled && input.towerAvailable === false && !towerCommandAllowed)
@@ -99,10 +114,11 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
     const cmdToken = extra?.name ?? parseSlash(bareText)?.cmd;
     const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, {
       towerEnabled: input.towerEnabled || towerExitAllowed,
-      planEnabled: input.planEnabled,
+      planEnabled: input.planEnabled !== false || planControlAllowed,
       swarmEnabled: input.swarmEnabled !== false || swarmControlAllowed,
       goalEnabled: input.goalEnabled !== false || goalControlAllowed,
       extraBuiltins: input.extraBuiltins,
+      pluginCommands: input.pluginCommands,
     }), cmdToken) : undefined);
     const staleSkillPill =
       skillMentions.length === 1 && skillsLoaded && !skills.some((skill) => {
@@ -138,6 +154,10 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
     }
 
     if (cmdToken && matched) {
+      if (matched.isPluginCommand === true && matched.pluginId && matched.commandName) {
+        if (blocked) return { kind: 'noop' };
+        return { kind: 'plugin-command', cmdToken, pluginId: matched.pluginId, commandName: matched.commandName };
+      }
       if (matched.isSkill === true) {
         if (blocked) return { kind: 'noop' };
         return { kind: 'skill-command', cmdToken, matched };
@@ -147,7 +167,18 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
         return { kind: 'builtin-command', cmdToken, noArgs: true };
       }
       const argument = trimmed.slice(cmdToken.length).trim();
-      if (argument !== '' && Object.hasOwn(COMMAND_CONTROLS, cmdToken) && !COMMAND_CONTROLS[cmdToken]!.includes(argument)) {
+      const isGoalPrefixControl =
+        cmdToken === '/goal' &&
+        (argument === 'replace' ||
+          argument.startsWith('replace ') ||
+          argument === 'next' ||
+          argument.startsWith('next '));
+      if (
+        argument !== '' &&
+        !isGoalPrefixControl &&
+        Object.hasOwn(COMMAND_CONTROLS, cmdToken) &&
+        !COMMAND_CONTROLS[cmdToken]!.includes(argument)
+      ) {
         if (blocked) return { kind: 'noop' };
         return { kind: 'prompt-command', cmdToken, target: cmdToken === '/btw' ? 'side' : 'main' };
       }
@@ -203,6 +234,18 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
         skillName: stripSkillPrefix(plan.matched.name),
         restoreText: trimmed,
         attachments: assembly.promptAttachments,
+        historyText: historyText(),
+      };
+    }
+    case 'plugin-command': {
+      const arg = rewriteInlineLinksForSubmit(rewritten.slice(plan.cmdToken.length)).trim();
+      return {
+        kind: 'plugin-command',
+        cmd: arg ? `${plan.cmdToken} ${arg}` : plan.cmdToken,
+        pluginId: plan.pluginId,
+        commandName: plan.commandName,
+        args: arg || undefined,
+        restoreText: trimmed,
         historyText: historyText(),
       };
     }

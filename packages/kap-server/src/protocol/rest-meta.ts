@@ -52,3 +52,21 @@ export const metaResponseSchema = z.object({
 
 export type MetaResponse = z.infer<typeof metaResponseSchema>;
 
+export const experimentalFlagStateSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  surface: z.enum(['core', 'tui', 'both']),
+  env: z.string(),
+  defaultEnabled: z.boolean(),
+  enabled: z.boolean(),
+  source: z.enum(['master-env', 'env', 'config', 'default']),
+  configValue: z.boolean().optional(),
+});
+export type ExperimentalFlagStateWire = z.infer<typeof experimentalFlagStateSchema>;
+
+export const listExperimentsResponseSchema = z.object({
+  experiments: z.array(experimentalFlagStateSchema),
+});
+export type ListExperimentsResponse = z.infer<typeof listExperimentsResponseSchema>;
+

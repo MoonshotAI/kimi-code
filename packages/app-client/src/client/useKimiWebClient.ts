@@ -571,6 +571,15 @@ function applyMainAgentState(sessionId: string, state: AppAgentState): void {
   foldDaemonPlanMode(rawState, sessionId, state.planMode);
   foldDaemonSwarmMode(rawState, sessionId, state.swarmMode);
   foldDaemonTowerMode(rawState, sessionId, state.towerMode);
+  if (state.specMode !== undefined) {
+    modeStore().specModeBySession = { ...modeStore().specModeBySession, [sessionId]: state.specMode };
+  }
+  if (state.helloWorldMode !== undefined) {
+    modeStore().helloWorldModeBySession = {
+      ...modeStore().helloWorldModeBySession,
+      [sessionId]: state.helloWorldMode,
+    };
+  }
   modeStore().saveTowerModeToStorage();
   if (sessionRuntimeStore().peekRuntime(sessionId)?.pendingModel === undefined) {
     const model = state.model ?? '';
@@ -3397,7 +3406,9 @@ export function useKimiWebClient() {
     thinking,
     planMode,
     planArmed,
+    specMode: computed(() => modeStore().specMode),
     swarmMode,
+    helloWorldMode: computed(() => modeStore().helloWorldMode),
     towerMode,
     planModeAvailable,
     swarmModeAvailable,
@@ -3583,8 +3594,75 @@ export function useKimiWebClient() {
     setThinking: modelProvider.setThinking,
     setPlanMode: modeStore().setPlanMode,
     togglePlanMode: modeStore().togglePlanMode,
+    setSpecMode: modeStore().setSpecMode,
+    toggleSpecMode: modeStore().toggleSpecMode,
     setSwarmMode: modeStore().setSwarmMode,
     toggleSwarmMode: modeStore().toggleSwarmMode,
+    setHelloWorldMode: modeStore().setHelloWorldMode,
+    toggleHelloWorldMode: modeStore().toggleHelloWorldMode,
+    clearPlan: async (sessionId?: string): Promise<boolean> => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return false;
+      await getKimiWebApi().clearPlan(sid);
+      modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
+      modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
+      return true;
+    },
+    initSession: async (sessionId?: string): Promise<boolean> => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return false;
+      await getKimiWebApi().initSession(sid);
+      return true;
+    },
+    exportSessionMarkdown: (sessionId?: string) => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().exportSessionMarkdown(sid);
+    },
+    optimizePrompt: (
+      text: string,
+      opts?: { sessionId?: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
+    ) => {
+      const sid = opts?.sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().optimizePrompt(sid, {
+        text,
+        recentTurns: opts?.recentTurns,
+        timeoutMs: opts?.timeoutMs,
+        thinking: opts?.thinking,
+      });
+    },
+    listSessionOperations: (limit?: number, sessionId?: string) => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve([]);
+      return getKimiWebApi().listSessionOperations(sid, limit);
+    },
+    undoSessionOperation: (sessionId?: string) => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().undoSessionOperation(sid);
+    },
+    redoSessionOperation: (sessionId?: string) => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().redoSessionOperation(sid);
+    },
+    restoreSessionOperation: (targetId: string, sessionId?: string) => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return Promise.resolve(null);
+      return getKimiWebApi().restoreSessionOperation(sid, targetId);
+    },
+    activatePluginCommand: async (
+      pluginId: string,
+      commandName: string,
+      args?: string,
+      sessionId?: string,
+    ): Promise<boolean> => {
+      const sid = sessionId ?? rawState.activeSessionId;
+      if (!sid) return false;
+      await getKimiWebApi().activatePluginCommand(sid, { pluginId, commandName, args });
+      return true;
+    },
     setTowerMode: modeStore().setTowerMode,
     toggleTowerMode: modeStore().toggleTowerMode,
     sendTowerPrompt,

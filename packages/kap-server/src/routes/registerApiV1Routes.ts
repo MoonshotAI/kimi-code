@@ -43,12 +43,14 @@ import { registerMessagesRoutes } from './messages';
 import { registerMetaRoute } from './meta';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
+import { registerOperationsRoutes } from './operations';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerEnvironmentRoutes } from './environment';
 import { registerSearchRoutes } from './search';
 import { registerSessionExportRoute } from './sessionExport';
+import { registerSessionImportRoutes } from './sessionImport';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionsRoutes } from './sessions';
@@ -124,6 +126,10 @@ export async function registerApiV1Routes(
           await core.accessor.get(IConfigService).ready;
           return core.accessor.get(IFlagService).snapshot();
         },
+        getExperiments: async () => {
+          await core.accessor.get(IConfigService).ready;
+          return [...core.accessor.get(IFlagService).explainAll()];
+        },
         getFeatures: () =>
           core.accessor
             .get(IFeatureManager)
@@ -181,6 +187,14 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionExportRoute>[0],
         core,
         { hostIdentity: opts.hostIdentity },
+      );
+      registerSessionImportRoutes(
+        apiV1 as unknown as Parameters<typeof registerSessionImportRoutes>[0],
+        core,
+      );
+      registerOperationsRoutes(
+        apiV1 as unknown as Parameters<typeof registerOperationsRoutes>[0],
+        core,
       );
       registerSkillsRoutes(apiV1 as unknown as Parameters<typeof registerSkillsRoutes>[0], core);
       registerCapabilitiesRoutes(

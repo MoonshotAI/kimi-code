@@ -17,6 +17,7 @@ export interface SlashMenuDeps {
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
+  pluginCommands?: () => ReadonlyArray<{ pluginId: string; name: string; description: string }> | undefined;
   planEnabled?: () => boolean;
   swarmEnabled?: () => boolean;
   goalEnabled?: () => boolean;
@@ -29,7 +30,7 @@ export function slashMenuQuery(text: string): string | null {
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, resolveDesc, towerEnabled, extraBuiltins, planEnabled, swarmEnabled, goalEnabled } = deps;
+  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, planEnabled, swarmEnabled, goalEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -61,6 +62,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       swarmEnabled: swarmEnabled?.() !== false,
       goalEnabled: goalEnabled?.() !== false,
       extraBuiltins: extraBuiltins?.(),
+      pluginCommands: pluginCommands?.(),
     }), resolveDesc);
     items.value = matches.map((match) => match.item);
     ranges.value = matches.map((match) => match.ranges);

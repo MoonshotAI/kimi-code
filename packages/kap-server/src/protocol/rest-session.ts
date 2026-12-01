@@ -354,6 +354,8 @@ export type SessionAction =
   | 'btw'
   | 'predict-prompt'
   | 'cancel-prompt-prediction'
+  | 'clear-plan'
+  | 'init'
   | 'restore'
   | 'archive'
   | 'delete'
@@ -573,6 +575,184 @@ export const waitSessionResponseSchema = z.object({
   timed_out: z.boolean(),
 });
 export type WaitSessionResponse = z.infer<typeof waitSessionResponseSchema>;
+
+export const clearPlanSessionResponseSchema = z.object({
+  cleared: z.literal(true),
+});
+export type ClearPlanSessionResponse = z.infer<typeof clearPlanSessionResponseSchema>;
+
+export const initSessionResponseSchema = z.object({
+  initialized: z.literal(true),
+});
+export type InitSessionResponse = z.infer<typeof initSessionResponseSchema>;
+
+export const sessionExportMarkdownResponseSchema = z.object({
+  markdown: z.string(),
+  filename: z.string().min(1),
+});
+export type SessionExportMarkdownResponse = z.infer<typeof sessionExportMarkdownResponseSchema>;
+
+export const specStageSchema = z.enum(['specify', 'plan', 'tasks', 'implement']);
+
+export const specDataSchema = z.object({
+  id: z.string(),
+  dir: z.string(),
+  files: z.record(z.string(), z.string()),
+  progress: z.string(),
+  missing: z.array(z.enum(['requirements.md', 'design.md', 'tasks.md'])),
+  complete: z.boolean(),
+  stage: specStageSchema,
+});
+export type SpecDataWire = z.infer<typeof specDataSchema>;
+
+export const sessionSpecResponseSchema = z.object({
+  active: z.boolean(),
+  spec: specDataSchema.nullable(),
+});
+export type SessionSpecResponse = z.infer<typeof sessionSpecResponseSchema>;
+
+export const helloWorldStageSchema = z.enum([
+  'requirements',
+  'design',
+  'implement',
+  'test',
+  'review',
+  'docs',
+  'deliver',
+]);
+
+export const helloWorldRunItemIdSchema = z.enum([
+  'requirements-approved',
+  'design-written',
+  'tasks-complete',
+  'tests-green',
+  'review-done',
+  'docs-updated',
+  'changeset-ready',
+]);
+
+export const helloWorldRunItemSchema = z.object({
+  id: helloWorldRunItemIdSchema,
+  done: z.boolean(),
+  evidence: z.string().optional(),
+});
+
+export const helloWorldRunStateSchema = z.object({
+  stage: helloWorldStageSchema,
+  task: z.string().optional(),
+  items: z.array(helloWorldRunItemSchema),
+  waivers: z.array(helloWorldRunItemIdSchema),
+});
+export type HelloWorldRunStateWire = z.infer<typeof helloWorldRunStateSchema>;
+
+export const sessionHelloWorldResponseSchema = z.object({
+  active: z.boolean(),
+  run: helloWorldRunStateSchema.nullable(),
+});
+export type SessionHelloWorldResponse = z.infer<typeof sessionHelloWorldResponseSchema>;
+
+export const advanceHelloWorldRequestSchema = z
+  .object({
+    stage: z.union([helloWorldStageSchema, z.literal('next')]),
+  })
+  .strict();
+export type AdvanceHelloWorldRequest = z.infer<typeof advanceHelloWorldRequestSchema>;
+
+export const waiveHelloWorldRequestSchema = z
+  .object({
+    item: helloWorldRunItemIdSchema,
+  })
+  .strict();
+export type WaiveHelloWorldRequest = z.infer<typeof waiveHelloWorldRequestSchema>;
+
+export const operationGitHeadSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('branch'), ref: z.string(), target: z.string() }),
+  z.object({ kind: z.literal('detached'), target: z.string() }),
+  z.object({ kind: z.literal('unborn'), ref: z.string() }),
+]);
+
+export const operationOriginSchema = z.object({
+  sessionId: z.string().optional(),
+  agentId: z.string().optional(),
+  turnId: z.number().optional(),
+  toolCallId: z.string().optional(),
+  toolName: z.string().optional(),
+});
+
+export const operationRecordSchema = z.object({
+  version: z.number(),
+  id: z.string(),
+  parents: z.array(z.string()),
+  beforeViewId: z.string().optional(),
+  viewId: z.string(),
+  kind: z.enum(['capture', 'undo', 'redo', 'restore']),
+  targetId: z.string().optional(),
+  at: z.string(),
+  description: z.string(),
+  nonce: z.string(),
+  origin: operationOriginSchema.optional(),
+});
+export type OperationRecordWire = z.infer<typeof operationRecordSchema>;
+
+export const listOperationsQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .strict();
+
+export const listOperationsResponseSchema = z.object({
+  operations: z.array(operationRecordSchema),
+});
+export type ListOperationsResponse = z.infer<typeof listOperationsResponseSchema>;
+
+export const restoreOperationRequestSchema = z
+  .object({
+    target_id: z.string().min(1),
+  })
+  .strict();
+
+export const operationActionResponseSchema = z.object({
+  operation: operationRecordSchema,
+});
+export type OperationActionResponse = z.infer<typeof operationActionResponseSchema>;
+
+export const importSessionSourceSchema = z.enum(['claude-code', 'codex']);
+
+export const importSessionCandidateSchema = z.object({
+  session_id: z.string().min(1),
+  source: importSessionSourceSchema,
+  source_id: z.string().min(1),
+  path: z.string().min(1),
+  cwd: z.string(),
+  title: z.string().optional(),
+  modified_at: z.number(),
+});
+export type ImportSessionCandidateWire = z.infer<typeof importSessionCandidateSchema>;
+
+export const listImportCandidatesResponseSchema = z.object({
+  candidates: z.array(importSessionCandidateSchema),
+  already_imported: z.number().int().nonnegative(),
+  missing_folder: z.number().int().nonnegative(),
+});
+export type ListImportCandidatesResponse = z.infer<typeof listImportCandidatesResponseSchema>;
+
+export const runImportSessionsRequestSchema = z
+  .object({
+    session_ids: z.array(z.string().min(1)).optional(),
+    days: z.number().int().min(1).max(365).optional(),
+  })
+  .strict();
+
+export const runImportSessionsResponseSchema = z.object({
+  imported: z.array(z.string()),
+  already_imported: z.number().int().nonnegative(),
+  missing_folder: z.number().int().nonnegative(),
+  in_use: z.number().int().nonnegative(),
+  empty: z.number().int().nonnegative(),
+  unsupported: z.number().int().nonnegative(),
+  failed: z.array(z.object({ path: z.string(), message: z.string() })),
+});
+export type RunImportSessionsResponse = z.infer<typeof runImportSessionsResponseSchema>;
 
 function fitsUtf8ByteLimit(value: string, limit: number): boolean {
   let bytes = 0;
