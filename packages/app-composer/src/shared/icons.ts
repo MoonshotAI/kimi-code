@@ -15,7 +15,7 @@ import RawChatQuoteLine from '~icons/ri/chat-quote-line?raw';
 import RawBrowser from '~icons/kimi/browser?raw';
 import RawFileText from '~icons/kimi/file-text?raw';
 import RawComment from '~icons/kimi/comment?raw';
-import RawGithub from '~icons/ri/github-line?raw';
+import RawGithub from '~icons/ri/github-fill?raw';
 import RawLink from '~icons/ri/link?raw';
 
 type IconName = 'file' | 'folder' | 'skill' | 'session' | 'copy' | 'check' | 'external-link' | 'target' | 'file-edit' | 'close' | 'attachment' | 'image' | 'video' | 'fullscreen' | 'quote' | 'browser' | 'text' | 'github' | 'link';
