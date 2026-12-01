@@ -32,6 +32,32 @@ describe('feedback upload telemetry classification', () => {
     });
   });
 
+  it('classifies presign and complete timeouts, network resets, and aborts wrapped by the gateway', () => {
+    expect(classifyFeedbackUploadError(
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', undefined, {
+        cause: new DOMException('timed out', 'TimeoutError'),
+      }),
+    )).toEqual({ error_class: 'timeout', error_code: '50001' });
+    expect(classifyFeedbackUploadError(
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', undefined, {
+        cause: new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }),
+      }),
+    )).toEqual({ error_class: 'network', error_code: 'ECONNRESET' });
+    expect(classifyFeedbackUploadError(
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', undefined, {
+        cause: new TypeError('fetch failed', { cause: { code: 'SELF_SIGNED_CERT_IN_CHAIN' } }),
+      }),
+    )).toEqual({ error_class: 'network', error_code: 'SELF_SIGNED_CERT_IN_CHAIN' });
+    expect(classifyFeedbackUploadError(
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.', undefined, {
+        cause: new DOMException('aborted', 'AbortError'),
+      }),
+    )).toEqual({ error_class: 'aborted', error_code: '50001' });
+    expect(classifyFeedbackUploadError(
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'Rejected', undefined, { cause: new Error('bad json') }),
+    )).toEqual({ error_class: 'internal', error_code: '50001' });
+  });
+
   it('classifies storage part HTTP errors, timeouts, aborts, and filesystem or TLS codes', () => {
     expect(classifyFeedbackUploadError(new UploadPartHttpError(2, 403, 'Private XML body with signed url'))).toEqual({
       error_class: 'http', http_status: 403,
@@ -58,6 +84,11 @@ describe('feedback upload telemetry classification', () => {
     expect(classifyFeedbackUploadError(new Error('unable to verify', { cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } }))).toEqual({
       error_class: 'network', error_code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
     });
+    expect(classifyFeedbackUploadError(
+      Object.assign(new Error('PAC resolution failed for https://signed.example.test/session.zip'), {
+        code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
+      }),
+    )).toEqual({ error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION' });
     expect(classifyFeedbackUploadError(Object.assign(new Error('disk full /Users/alice'), { code: 'ENOSPC' }))).toEqual({
       error_class: 'fs', error_code: 'ENOSPC',
     });
@@ -171,6 +202,9 @@ describe('feedback upload telemetry classification', () => {
       new Error(sensitive, { cause: Object.assign(new Error(sensitive), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' }) }),
       new TypeError(sensitive, { cause: { code: 'EPROTO', message: sensitive } }),
       new Error2(ErrorCodes.SESSION_NOT_FOUND, sensitive),
+      new FeedbackError(ErrorCode.INTERNAL_ERROR, 'gateway failed', undefined, {
+        cause: new TypeError(sensitive, { cause: { code: 'ECONNRESET', message: sensitive } }),
+      }),
     ];
     for (const error of errors) {
       const serialized = JSON.stringify(classifyFeedbackUploadError(error));

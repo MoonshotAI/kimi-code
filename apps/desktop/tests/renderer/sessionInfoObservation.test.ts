@@ -8,11 +8,6 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app
 import { sessionInfoStore } from '../../../../packages/app-client/src/stores/sessionInfo';
 import { sessionsStore } from '../../../../packages/app-client/src/stores/sessions';
 
-vi.mock('@moonshot-ai/app-client/stores', async () => {
-  const { sessionInfoStore } = await import('../../../../packages/app-client/src/stores/sessionInfo');
-  return { sessionInfoStore };
-});
-
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
 
 function deferred<T>() {
@@ -31,7 +26,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   host?.remove();
-  sessionInfoStore().unobserve('s1');
+  sessionInfoStore().$resetSession('s1');
   sessionsStore().setSessions([]);
   resetClientApi();
   resetKimiClientDeps();

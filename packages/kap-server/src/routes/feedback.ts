@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
+import { type ExportSessionStats, type FeedbackAttachmentUploadEvent, IFileService, ISessionExportService, ITelemetryService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
@@ -28,6 +28,8 @@ import type { ConversationService } from '../services/conversation/conversationS
 import {
   classifyFeedbackUploadError,
   FeedbackError,
+  type FeedbackGateway,
+  type FeedbackProxyResolver,
   feedbackSizeBucket,
   isFeedbackSessionMissingError,
   openFeedbackGateway,
@@ -55,7 +57,12 @@ type FeedbackRouteRegistration = (path: string, options: ReturnType<typeof defin
 export function registerFeedbackRoutes(
   app: { post: FeedbackRouteRegistration; patch: FeedbackRouteRegistration },
   core: Scope,
-  options: { readonly hostIdentity: KimiHostIdentity; readonly conversations: ConversationService; readonly hostBridges: HostBridgeManager },
+  options: {
+    readonly hostIdentity: KimiHostIdentity;
+    readonly conversations: ConversationService;
+    readonly hostBridges: HostBridgeManager;
+    readonly feedbackProxy?: FeedbackProxyResolver;
+  },
 ): void {
   const create = defineRoute({
     method: 'POST',
@@ -71,7 +78,7 @@ export function registerFeedbackRoutes(
     tags: ['feedback'],
   }, async (req, reply) => {
     await withFeedback(req, reply, async () => {
-      const gateway = await openFeedbackGateway(core);
+      const gateway = await openFeedbackGateway(core, options.feedbackProxy);
       const kind = req.body.client ?? (req.headers['x-kimi-client-ui-mode'] === 'web' ? 'web' : 'desktop');
       const client = {
         kind,
@@ -95,7 +102,7 @@ export function registerFeedbackRoutes(
     tags: ['feedback'],
   }, async (req, reply) => {
     await withFeedback(req, reply, async () => {
-      const gateway = await openFeedbackGateway(core);
+      const gateway = await openFeedbackGateway(core, options.feedbackProxy);
       await gateway.update(req.params.feedback_id, req.body);
       return { feedback_id: req.params.feedback_id };
     });
@@ -115,7 +122,7 @@ export function registerFeedbackRoutes(
   }, async (req, reply) => {
     const kind = req.query.kind;
     await withFeedback(req, reply, () =>
-      uploadWithTelemetry(core, reply as FastifyReply, { feedbackId: req.params.feedback_id, kind }, async (scratch, signal) => {
+      uploadWithTelemetry(core, reply as FastifyReply, { feedbackId: req.params.feedback_id, kind, resolveProxy: options.feedbackProxy }, async (scratch, signal) => {
         const path = join(scratch, 'attachment');
         const filename = await receiveFile(req as FastifyRequest, kind, path, signal);
         return { filename, path };
@@ -124,12 +131,20 @@ export function registerFeedbackRoutes(
   });
   app.post(attachFile.path, attachFile.options, attachFile.handler as RouteHandlerMethod);
 
-  async function exportSession(sessionId: string, outputPath: string, signal: AbortSignal, onSize?: (size: number) => void): Promise<void> {
-    await core.accessor.get(ISessionExportService).export({
+  async function exportSession(
+    sessionId: string,
+    outputPath: string,
+    signal: AbortSignal,
+    onExport?: (stats: ExportSessionStats & { sizeBytes?: number }) => void,
+  ): Promise<void> {
+    const exported = await core.accessor.get(ISessionExportService).export({
       sessionId, outputPath, includeGlobalLog: false, includeDesktopLog: false, version: options.hostIdentity.version,
-    }, { signal });
+    }, {
+      signal,
+      ...(onExport === undefined ? {} : { onStats: (stats) => onExport(stats) }),
+    });
     const { size } = await stat(outputPath);
-    onSize?.(size);
+    onExport?.({ sizeBytes: size, skippedFiles: exported.skippedFiles, lockRetries: exported.lockRetries });
     if (size > FEEDBACK_ARCHIVE_LIMIT) throw fileTooLarge();
   }
 
@@ -184,15 +199,16 @@ export function registerFeedbackRoutes(
         kind: 'session',
         sessionId,
         hostKind: hostId === undefined ? 'local' : 'ssh',
-      }, async (scratch, signal, onSize) => {
+        resolveProxy: options.feedbackProxy,
+      }, async (scratch, signal, onExport) => {
         const filename = 'session.zip';
         const path = join(scratch, filename);
         if (hostId === undefined) {
-          await exportSession(sessionId, path, signal, onSize);
+          await exportSession(sessionId, path, signal, onExport);
         } else {
           const host = await options.hostBridges.connect(hostId);
           await fetchRemoteFeedbackArchive(host, sessionId, path, signal);
-          onSize((await stat(path)).size);
+          onExport({ sizeBytes: (await stat(path)).size });
         }
         return { filename, path };
       }),
@@ -205,6 +221,8 @@ interface AttachmentUploadTrace {
   stage: 'validation' | 'export' | 'presign' | 'upload' | 'complete';
   sizeBytes?: number;
   partCount?: number;
+  skippedFiles?: number;
+  lockRetries?: number;
   aborted: boolean;
 }
 
@@ -216,35 +234,50 @@ async function uploadWithTelemetry(
     kind: 'session' | 'diagnostics' | 'media';
     sessionId?: string;
     hostKind?: 'local' | 'ssh';
+    resolveProxy?: FeedbackProxyResolver;
   },
-  produce: (scratch: string, signal: AbortSignal, onSize: (size: number) => void) => Promise<{ filename: string; path: string }>,
+  produce: (
+    scratch: string,
+    signal: AbortSignal,
+    onExport: (stats: ExportSessionStats & { sizeBytes?: number }) => void,
+  ) => Promise<{ filename: string; path: string }>,
 ): Promise<{ upload_id: number }> {
   const startedAt = Date.now();
   const rootTelemetry = core.accessor.get(ITelemetryService);
   const telemetry = meta.sessionId === undefined ? rootTelemetry : rootTelemetry.withContext({ session_id: meta.sessionId });
   const trace: AttachmentUploadTrace = { stage: meta.kind === 'session' ? 'export' : 'validation', aborted: false };
+  let gateway: FeedbackGateway | undefined;
   const properties = () => ({
     emitter: 'server' as const,
     attachment_kind: meta.kind,
     stage: trace.stage,
     duration_ms: Date.now() - startedAt,
     feedback_id: meta.feedbackId,
+    proxy_used: gateway?.proxyUsed ?? false,
     ...(meta.hostKind === undefined ? {} : { host_kind: meta.hostKind }),
     ...(trace.sizeBytes === undefined ? {} : { size_bytes: trace.sizeBytes, size_bucket: feedbackSizeBucket(trace.sizeBytes) }),
     ...(trace.partCount === undefined ? {} : { part_count: trace.partCount }),
+    ...(gateway !== undefined && gateway.partRetries > 0 ? { part_retries: gateway.partRetries } : {}),
+    ...(trace.skippedFiles === undefined || trace.skippedFiles === 0 ? {} : { skipped_files: trace.skippedFiles }),
+    ...(trace.lockRetries === undefined || trace.lockRetries === 0 ? {} : { lock_retries: trace.lockRetries }),
   });
   const disconnect = watchClientDisconnect(reply);
   trace.aborted = disconnect.signal.aborted;
   disconnect.signal.addEventListener('abort', () => { trace.aborted = true; }, { once: true });
   try {
     disconnect.signal.throwIfAborted();
-    const gateway = await openFeedbackGateway(core);
+    const activeGateway = await openFeedbackGateway(core, meta.resolveProxy);
+    gateway = activeGateway;
     disconnect.signal.throwIfAborted();
     return await withAttachment(reply, disconnect.signal, async (scratch, signal) => {
-      const { filename, path } = await produce(scratch, signal, (size) => { trace.sizeBytes = size; });
+      const { filename, path } = await produce(scratch, signal, (stats) => {
+        if (stats.sizeBytes !== undefined) trace.sizeBytes = stats.sizeBytes;
+        if (stats.skippedFiles !== undefined) trace.skippedFiles = stats.skippedFiles;
+        if (stats.lockRetries !== undefined) trace.lockRetries = stats.lockRetries;
+      });
       const file = await readFeedbackFile(filename, path, signal);
       trace.sizeBytes = file.size;
-      const uploadId = await gateway.upload(meta.feedbackId, file, signal, (stage, partCount) => {
+      const uploadId = await activeGateway.upload(meta.feedbackId, file, signal, (stage, partCount) => {
         trace.stage = stage;
         if (partCount !== undefined) trace.partCount = partCount;
       });

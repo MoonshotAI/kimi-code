@@ -3,8 +3,7 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import type { CompactPhase } from '@moonshot-ai/app-components/support';
-import { sessionInfoStore } from '@moonshot-ai/app-client/stores';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
@@ -42,9 +41,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
-const store = sessionInfoStore();
-const rows = computed(() => store.rows(props.sessionId));
-const contextState = computed(() => store.contextState?.(props.sessionId));
+const {
+  rows: sessionInfoRows,
+  contextState: sessionInfoContextState,
+  foldersForSession,
+  observe,
+  unobserve,
+  observeContext,
+  unobserveContext,
+  refreshContext,
+} = useSessionInfo();
+const rows = computed(() => sessionInfoRows(props.sessionId));
+const contextState = computed(() => sessionInfoContextState(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => rows.value.map(row => row.state.status), (statuses) => {
@@ -61,14 +69,14 @@ onScopeDispose(() => {
   if (folderLoadingTimer !== undefined) clearTimeout(folderLoadingTimer);
 });
 const folderSignature = computed(() =>
-  JSON.stringify(store.foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
+  JSON.stringify(foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
 );
 
 watch(
   [() => props.sessionId, folderSignature],
   ([sessionId], _previous, onCleanup) => {
-    void store.observe(sessionId, store.foldersForSession(sessionId));
-    onCleanup(() => store.unobserve(sessionId));
+    void observe(sessionId, foldersForSession(sessionId));
+    onCleanup(() => unobserve(sessionId));
   },
   { immediate: true },
 );
@@ -77,8 +85,8 @@ watch(
   [() => props.sessionId, contextInspectorEnabled],
   ([sessionId, enabled], _previous, onCleanup) => {
     if (!sessionId || !enabled) return;
-    void store.observeContext?.(sessionId);
-    onCleanup(() => store.unobserveContext?.(sessionId));
+    void observeContext(sessionId);
+    onCleanup(() => unobserveContext(sessionId));
   },
   { immediate: true },
 );
@@ -90,7 +98,7 @@ watch(
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {
-      void store.refreshContext?.(props.sessionId);
+      void refreshContext(props.sessionId);
     }
   },
 );

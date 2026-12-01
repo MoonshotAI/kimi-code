@@ -33,8 +33,9 @@ const store = vi.hoisted(() => ({
   unobserveContext: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
-  sessionInfoStore: () => store,
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+  useSessionInfo: () => store,
 }));
 
 let app: App | undefined;

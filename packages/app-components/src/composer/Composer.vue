@@ -83,8 +83,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInputHistory, useIsMobile, useRunningSendMode } from '@moonshot-ai/app-client/composables';
-import { slashMenuQuery, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
@@ -929,21 +928,29 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
   );
 }
 
+const { inlineSlashTrigger } = useInlineSlashTrigger();
+
 const {
   open: slashOpen,
   items: slashItems,
   ranges: slashRanges,
   active: slashActive,
+  query: slashQuery,
   update: updateSlashMenu,
+  syncCaret: syncSlashCaret,
   close: closeSlashMenu,
   dismiss: dismissSlashMenu,
+  primeInline: primeInlineSlashMenu,
   select: selectSlashCommand,
   complete: completeSlashCommand,
+  getToken: getSlashToken,
 } = useSlashMenu({
   text,
   editorRef,
   skills: () => skills.value,
+  inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
+  replaceText: (value, range) => editor?.replaceTextRange(range, value),
   beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
     if (cmd === '/plan') {
@@ -970,8 +977,6 @@ const {
   extraBuiltins: () => props.extraBuiltinCommands,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
-
-const slashQuery = computed(() => slashMenuQuery(text.value) ?? '');
 
 const menuAriaControls = computed(() => {
   if (slashOpen.value) return 'composer-slash-menu';
@@ -1013,10 +1018,8 @@ const {
   })),
   insertMention: insertMentionEntry,
   completeMention: (completion, range) => {
-    editor?.replaceTextRange(range, completion);
+    editor?.replaceTextRange(range, completion, { focus: !(isMobile.value && mentionOpen.value) });
     if (isMobile.value && mentionOpen.value) {
-      const live = getMentionToken();
-      if (live) mentionSheetQuery.value = live.token;
       mentionSearchRef.value?.focus();
     }
   },
@@ -1027,34 +1030,26 @@ const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('me
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
   set: (v) => {
+    const token = getSlashToken();
+    if (token !== null && editor) {
+      editor.replaceTextRange({ start: token.start, end: token.end }, `/${v}`, { focus: false });
+      return;
+    }
     text.value = `/${v}`;
     updateSlashMenu();
   },
 });
-const mentionSheetStart = ref<number | null>(null);
-const mentionSheetQuery = ref('');
-watch(mentionSheetQuery, (v) => {
-  const start = mentionSheetStart.value;
-  if (start == null || !mentionOpen.value) return;
-  const val = text.value;
-  const after = val.slice(start + 1);
-  let ws = -1;
-  for (let i = 0; i < after.length; i++) {
-    if (/\s/.test(after[i]!)) {
-      ws = i;
-      break;
+const mentionSheetQuery = computed<string>({
+  get: () => mentionQuery.value,
+  set: (v) => {
+    const range = getMentionToken();
+    if (range !== null && editor) {
+      editor.replaceTextRange({ start: range.start, end: range.end }, `@${v}`, { focus: false });
+      return;
     }
-  }
-  const tokenEnd = ws === -1 ? val.length : start + 1 + ws;
-  const anchored = val.slice(start, tokenEnd);
-  if (anchored === `@${v}`) return;
-  text.value = `${val.slice(0, start)}@${v}${val.slice(tokenEnd)}`;
-  void nextTick(() => {
-    const ed = editorRef.value;
-    const pos = start + 1 + v.length;
-    ed?.setSelectionRange(pos, pos);
+    text.value = `@${v}`;
     updateMentionMenu();
-  });
+  },
 });
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
@@ -1062,14 +1057,7 @@ watch(slashOpen, (open) => {
   if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
 });
 watch(mentionOpen, (open) => {
-  if (open && isMobile.value) {
-    const range = getMentionToken();
-    mentionSheetStart.value = range?.start ?? null;
-    mentionSheetQuery.value = range?.token ?? '';
-    void nextTick(() => mentionSearchRef.value?.focus());
-  } else {
-    mentionSheetStart.value = null;
-  }
+  if (open && isMobile.value) void nextTick(() => mentionSearchRef.value?.focus());
 });
 function onSlashSheetClose(): void {
   closeSlashMenu();
@@ -1096,6 +1084,18 @@ function onTokenMenuOutsidePointerDown(e: PointerEvent): void {
   closeMentionMenu();
 }
 
+function onEditorSelectionChange(): void {
+  syncSlashCaret();
+}
+
+watch(
+  () => !isMobile.value && slashOpen.value,
+  (open) => {
+    if (open) document.addEventListener('selectionchange', onEditorSelectionChange);
+    else document.removeEventListener('selectionchange', onEditorSelectionChange);
+  },
+);
+
 watch(
   () => !isMobile.value && (slashOpen.value || mentionOpen.value),
   (open) => {
@@ -1106,6 +1106,7 @@ watch(
 
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+  document.removeEventListener('selectionchange', onEditorSelectionChange);
 });
 
 watch(() => scopeId.value, () => {
@@ -1115,7 +1116,7 @@ watch(() => scopeId.value, () => {
 });
 
 function handleEditorBlur(): void {
-  if (isMobile.value) return;
+  if (isMobile.value && (slashOpen.value || mentionOpen.value)) return;
   closeSlashMenu();
   closeMentionMenu();
 }
@@ -2567,16 +2568,33 @@ function onConfigureScreenshotShortcut(): void {
 
 function primeComposerToken(token: '/' | '@'): void {
   closeAddMenu();
-  text.value = token;
+  const ed = editor;
+  if (!ed) {
+    text.value = token;
+    void nextTick(() => {
+      const end = text.value.length;
+      editorRef.value?.setSelectionRange(end, end);
+      if (token === '/') updateSlashMenu();
+      else updateMentionMenu();
+    });
+    return;
+  }
+  const start = ed.selectionStart ?? text.value.length;
+  const end = ed.selectionEnd ?? start;
+  const before = start > 0 ? text.value[start - 1] : undefined;
+  const prefix = before !== undefined && !/\s/.test(before) ? ' ' : '';
+  ed.replaceTextRange({ start, end }, `${prefix}${token}`);
   void nextTick(() => {
-    const ed = editorRef.value;
-    const end = text.value.length;
-    ed?.setSelectionRange(end, end);
-    if (token === '/') updateSlashMenu();
-    else updateMentionMenu();
+    if (isMobile.value) {
+      if (token === '/') slashSearchRef.value?.focus();
+      else mentionSearchRef.value?.focus();
+      return;
+    }
+    ed.focus();
   });
 }
 function onAddSlashMenu(): void {
+  primeInlineSlashMenu();
   primeComposerToken('/');
 }
 function onAddMentionMenu(): void {

@@ -281,6 +281,10 @@ export interface FeedbackAttachmentUploadEvent {
   size_bytes?: number;
   size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
   part_count?: number;
+  proxy_used?: boolean;
+  part_retries?: number;
+  skipped_files?: number;
+  lock_retries?: number;
   error_class?: string;
   error_code?: string;
   http_status?: number;
@@ -1075,6 +1079,10 @@ export const telemetryEventDefinitions = {
       size_bytes: 'Attachment byte size when known',
       size_bucket: 'Bucketed attachment byte size reported by kap-server',
       part_count: 'Number of multipart upload parts returned by the feedback service',
+      proxy_used: 'Whether the upload used an environment or system proxy',
+      part_retries: 'Number of storage part retries attempted before the upload settled',
+      skipped_files: 'Number of locked or vanished non-core files omitted from the session archive',
+      lock_retries: 'Number of transient file-lock retries attempted while exporting the session archive',
       error_class: 'Bounded failure category; never contains message text or paths',
       error_code: 'Protocol or OS/network error code such as 41301 or ECONNRESET',
       http_status: 'Upstream feedback or storage HTTP status code when available',

@@ -88,6 +88,7 @@ import {
 } from './services/telemetry';
 import { createServerSessionRating } from './services/sessionRating';
 import { ConversationService } from './services/conversation/conversationService';
+import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
@@ -146,6 +147,7 @@ export interface ServerStartOptions {
   readonly socketPath?: string;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export interface RunningServer {
@@ -688,6 +690,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
+      feedbackProxy: opts.feedbackProxy,
     });
 
     registerHostProxyRoutes(app, hostBridges);

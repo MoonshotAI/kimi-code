@@ -5,7 +5,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
-import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
+import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
 import { isLongPastedText, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
 import { orderedDocAttachments } from '../features/attachment/registry';
@@ -537,6 +537,10 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       return inlineRunStartOffset(view.state.doc, view.state.selection.$from);
     },
 
+    inlineTextRunEnd(): number | null {
+      return inlineRunEndOffset(view.state.doc, view.state.selection.$from);
+    },
+
     setSelectionRange(start: number, end: number): void {
       const { doc } = view.state;
       const sel = TextSelection.create(doc, textOffsetToPos(doc, start), textOffsetToPos(doc, end));
@@ -677,10 +681,10 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dispatch(tr.replaceSelection(parseClipboardText(text, { reviveMentions: opts?.reviveMentions ?? true })).scrollIntoView());
     },
 
-    replaceTextRange(range: { start: number; end: number }, text: string): void {
+    replaceTextRange(range: { start: number; end: number }, text: string, opts?: { focus?: boolean }): void {
       view.dispatch(buildTextRangeReplacement(view.state, text, range));
       view.dispatch(closeHistory(view.state.tr));
-      view.focus();
+      if (opts?.focus !== false) view.focus();
     },
 
     getSkillMentions(): SkillMentionRef[] {

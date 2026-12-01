@@ -22,6 +22,7 @@ import type { PluginReloadEvent } from '#/app/plugin/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IProjectStateService } from '#/project/state/projectState';
@@ -55,6 +56,7 @@ import { ILogService } from '#/_base/log/log';
 import type { WatchChange, WatchOptions } from '#human/utils/watch';
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
+import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubSkill } from '../catalog/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';
@@ -141,6 +143,7 @@ function configStub(): IConfigService & {
 function pluginStub(
   skillRoots: readonly SkillRoot[] = [],
   reloadEmitter?: Emitter<PluginReloadEvent>,
+  managedSkillRoots: readonly SkillRoot[] = [],
 ): IPluginService {
   return {
     _serviceBrand: undefined,
@@ -161,12 +164,16 @@ function pluginStub(
     listPluginCommands: async () => [],
     checkUpdates: async () => [],
     pluginSkillRoots: async () => skillRoots,
+    managedPluginSkillRoots: async () => managedSkillRoots,
     pluginAgentRoots: async () => [],
+    managedPluginAgentRoots: async () => [],
     enabledSessionStarts: async () => [],
     enabledSystemPrompts: async () => [],
     enabledMcpServers: async () => ({}),
+    enabledManagedMcpServers: async () => ({}),
     mcpServerEntries: async () => [],
     enabledHooks: async () => [],
+    enabledManagedHooks: async () => [],
     hasLoadedSnapshot: () => true,
     enabledPluginIds: () => undefined,
   };
@@ -1335,6 +1342,7 @@ describe('WorkspaceSkillCatalogService', () => {
       stubPair(IFlagService, stubFlag(true)),
       stubPair(ISkillDiscovery, store),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(IManagedPolicyService, stubManagedPolicyService()),
       stubPair(IConfigService, configStub()),
       stubPair(ILogService, stubLog()),
       stubPair(IProviderCatalogService, stubProviderService()),
@@ -1705,6 +1713,67 @@ describe('WorkspaceSkillCatalogService', () => {
 
     host.dispose();
     expect(handles.every((handle) => handle.disposed)).toBe(true);
+  });
+
+  it('lets managed-plugin skills override same-name project, user, extra, and plugin skills', async () => {
+    const staticSource = (id: string, priority: number, from?: string) => ({
+      _serviceBrand: undefined,
+      id,
+      priority,
+      load: async () => ({
+        skills:
+          from === undefined
+            ? []
+            : [stubSkill('org-plugin:shared', { description: from })],
+      }),
+    });
+    const discovery: ISkillDiscovery = {
+      _serviceBrand: undefined,
+      discover: async (roots) => {
+        const plugin = roots[0]?.plugin;
+        const skills = [
+          stubSkill('shared', {
+            description: plugin?.id === 'org-plugin' ? 'from managed-plugin' : 'from plugin',
+            plugin,
+          }),
+        ];
+        return {
+          skills,
+          variants: skills,
+          skipped: [],
+          scannedRoots: [],
+          scannedDirectories: [],
+        };
+      },
+    };
+    const userRoot: SkillRoot = {
+      path: '/plugins/user/skills',
+      source: 'extra',
+      plugin: { id: 'org-plugin' },
+    };
+    const managedRoot: SkillRoot = {
+      path: '/etc/kimi/code/plugins/org/skills',
+      source: 'extra',
+      plugin: { id: 'org-plugin' },
+    };
+    const plugins = pluginStub([userRoot], undefined, [managedRoot]);
+    const catalog = new ProjectSkillCatalogService(
+      staticSource('builtin', 0),
+      staticSource('user', 20, 'from user'),
+      staticSource('explicit', 10),
+      staticSource('extra', 10, 'from extra'),
+      staticSource('workspace', 30, 'from project'),
+      new PluginSkillSource(discovery, plugins),
+      new ProjectStateService(new AppStateService()),
+      stubLog(),
+      new PluginSkillSource(discovery, plugins, true),
+    );
+    await catalog.load();
+    expect(catalog.catalog.getSkill('org-plugin:shared')?.description).toBe('from managed-plugin');
+    expect(catalog.catalog.getPluginSkill('org-plugin', 'shared')?.description).toBe(
+      'from managed-plugin',
+    );
+    catalog.dispose();
   });
 
 });
