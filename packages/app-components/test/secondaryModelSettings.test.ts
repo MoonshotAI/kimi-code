@@ -187,6 +187,30 @@ describe('SecondaryModelSettings', () => {
     });
   });
 
+  it('clears a stale defaultEffort when changing the fallback model in all-models mode', async () => {
+    mount({
+      allModels: true,
+      defaultModel: 'kimi/k3',
+      defaultEffort: 'max',
+      rule: '自定义规则',
+    });
+    await nextTick();
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="兜底模型"]')!.click();
+    await nextTick();
+    const highspeedOption = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (el) => el.textContent?.trim() === 'Kimi Highspeed',
+    )!;
+    highspeedOption.click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      allModels: true,
+      defaultModel: 'kimi/highspeed',
+      rule: '自定义规则',
+    });
+  });
+
   it('treats a lone default_model with rule as fixed mode without empty-pool warning', async () => {
     mount({ defaultModel: 'kimi/k3', rule: '自定义规则' });
     await nextTick();

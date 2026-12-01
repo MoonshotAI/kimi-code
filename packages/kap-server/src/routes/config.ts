@@ -56,7 +56,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
       },
-      description: 'Update the global Kimi configuration (merge semantics)',
+      description: 'Update the global Kimi configuration (merge semantics; secondary_model replaces the whole section)',
       tags: ['config'],
     },
     async (req, reply) => {

@@ -14,12 +14,13 @@ interface PickerOptions {
   readonly onSelect: (selection: { alias: string }) => void;
 }
 
-function model(name: string): ModelAlias {
+function model(name: string, extra?: Partial<ModelAlias>): ModelAlias {
   return {
     provider: 'test',
     model: name,
     maxContextSize: 200_000,
     displayName: name,
+    ...extra,
   } as unknown as ModelAlias;
 }
 
@@ -34,8 +35,12 @@ function makeHost(options?: {
 }) {
   const appState = {
     availableModels: {
-      k2: model('k2'),
-      cheap: model('cheap'),
+      k2: model('k2', { capabilities: ['thinking'] }),
+      cheap: model('cheap', { capabilities: ['thinking'], supportEfforts: ['low', 'high'] }),
+      k3: model('k3', {
+        capabilities: ['thinking', 'always_thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+      }),
       'primary': model('primary'),
     } as Record<string, ModelAlias>,
     availableProviders: {},
@@ -90,7 +95,7 @@ describe('handleSecondaryModelCommand', () => {
     await handleSecondaryModelCommand(host, '');
 
     const opts = mountedPicker(host);
-    expect(Object.keys(opts.models)).toEqual(['k2', 'cheap', 'primary']);
+    expect(Object.keys(opts.models)).toEqual(['k2', 'cheap', 'k3', 'primary']);
     expect(opts.currentValue).toBe('cheap');
     expect(opts.title).toContain('secondary model');
     expect(opts.thinkingControl).toBe(false);
@@ -337,6 +342,90 @@ describe('handleSecondaryModelCommand', () => {
         rule: 'Cost first.',
         defaultEffort: 'high',
       },
+    });
+  });
+
+  it('clears an unsupported defaultEffort when changing the fallback model in all_models mode', async () => {
+    const { host } = makeHost({
+      secondaryModel: {
+        allModels: true,
+        defaultModel: 'k3',
+        defaultEffort: 'max',
+        rule: 'Cost first.',
+      },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'cheap' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: {
+        defaultModel: 'cheap',
+        allModels: true,
+        rule: 'Cost first.',
+      },
+    });
+    expect(host.showStatus.mock.calls[0]![0]).toContain('Cleared unsupported thinking effort "max"');
+  });
+
+  it('clears an unsupported defaultEffort when changing a lone default model', async () => {
+    const { host } = makeHost({
+      secondaryModel: { defaultModel: 'k3', defaultEffort: 'max' },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'cheap' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { defaultModel: 'cheap' },
+    });
+  });
+
+  it('clears defaultEffort "off" when switching to an always-thinking model', async () => {
+    const { host } = makeHost({
+      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'off' },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'k3' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { defaultModel: 'k3' },
+    });
+  });
+
+  it('keeps defaultEffort when the new model supports it or declares no effort list', async () => {
+    const supported = makeHost({
+      secondaryModel: { defaultModel: 'k3', defaultEffort: 'high' },
+    });
+    await handleSecondaryModelCommand(supported.host, '');
+    mountedPicker(supported.host).onSelect({ alias: 'cheap' });
+    await vi.waitFor(() => {
+      expect(supported.host.showStatus).toHaveBeenCalled();
+    });
+    expect(supported.host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'high' },
+    });
+
+    const undeclared = makeHost({
+      secondaryModel: { defaultModel: 'k3', defaultEffort: 'high' },
+    });
+    await handleSecondaryModelCommand(undeclared.host, '');
+    mountedPicker(undeclared.host).onSelect({ alias: 'k2' });
+    await vi.waitFor(() => {
+      expect(undeclared.host.showStatus).toHaveBeenCalled();
+    });
+    expect(undeclared.host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { defaultModel: 'k2', defaultEffort: 'high' },
     });
   });
 });

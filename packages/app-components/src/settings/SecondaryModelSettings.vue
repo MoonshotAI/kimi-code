@@ -337,6 +337,7 @@ function onScopeChange(next: string): void {
 function onAllDefaultModelChange(value: string): void {
   if (allDefaultModel.value === value) return;
   allDefaultModel.value = value;
+  allDefaultEffort.value = '';
   emitCurrentAutoNow();
 }
 

@@ -18,7 +18,12 @@ import {
   type ExperimentalFeatureDraftChange,
 } from '../components/dialogs/experiments-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
-import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
+import {
+  effortsOf,
+  modelDisplayName,
+  segmentsFor,
+  thinkingAvailability,
+} from '../components/dialogs/model-selector';
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
@@ -750,8 +755,21 @@ function showSecondaryModelPicker(
   );
 }
 
+function secondaryEffortSupported(model: ModelAlias | undefined, effort: string): boolean {
+  if (model === undefined) return false;
+  const normalized = effort.trim().toLowerCase();
+  const availability = thinkingAvailability(model);
+  if (normalized === 'off') return availability !== 'always-on';
+  if (availability === 'unsupported') return false;
+  const efforts = effortsOf(model);
+  return efforts.length === 0 || normalized === 'on' || efforts.includes(normalized);
+}
+
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
-  const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  const target = host.state.appState.availableModels[alias];
+  const effective = target === undefined ? undefined : effectiveModelForHost(host, target);
+  const displayName = modelDisplayName(alias, target);
+  let clearedEffort: string | undefined;
   try {
     const config = await host.harness.getConfig({ reload: true });
     const secondary = config.secondaryModel;
@@ -771,14 +789,24 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       patch.models = { ...existing, [alias]: existing[alias] ?? '' };
     }
     if (secondary?.rule) patch.rule = secondary.rule;
-    if (secondary?.defaultEffort) patch.defaultEffort = secondary.defaultEffort;
+    const effort = secondary?.defaultEffort;
+    if (effort !== undefined) {
+      const previousModel = secondary?.defaultModel ?? secondary?.model;
+      if (alias === previousModel || secondaryEffortSupported(effective, effort)) {
+        patch.defaultEffort = effort;
+      } else {
+        clearedEffort = effort;
+      }
+    }
     await host.harness.setConfig({ secondaryModel: patch });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
+  const effortNote =
+    clearedEffort === undefined ? '' : ` Cleared unsupported thinking effort "${clearedEffort}".`;
   host.showStatus(
-    `Secondary model set to ${displayName}. Newly spawned subagents will use it by default. Run /secondary-model follow to reset.`,
+    `Secondary model set to ${displayName}. Newly spawned subagents will use it by default.${effortNote} Run /secondary-model follow to reset.`,
     'success',
   );
 }
