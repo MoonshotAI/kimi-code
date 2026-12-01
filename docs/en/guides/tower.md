@@ -124,7 +124,7 @@ You can explicitly choose the model for an individual new spawn in a normal mess
 - "Spawn the worker agent-docs with smart/slow."
 - "Use smart/slow for the reviewer of feat/build-gemm."
 
-When a pool is configured, the allowed choices are aliases from `[secondary_model.models]`, `default_model`, or any configured model when `all_models = true`. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
+When a pool is configured, the allowed choices are aliases from `[secondary_model.models]`, `default_model`, the caller's current model when `default_model` is omitted, or any configured model when `all_models = true`. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
 
 To control token costs, set the pool default to a cheaper model: workers use it by default, and either workers or reviewers can override their own default for a single spawn by passing an explicit pool alias.
 

@@ -1,30 +1,126 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildAllModelsSecondaryConfig,
-  buildFixedSecondaryModelConfig,
-  buildSecondaryModelPatch,
-  buildSelectedModelsSecondaryConfig,
+  buildSecondaryModelConfig,
   readSecondaryModelEntry,
-  resolveSecondaryModelAutoScope,
-  resolveSecondaryModelMode,
+  readSecondaryModelSelection,
   serializeSecondaryModelEntry,
   toSecondaryModelConfigPatch,
 } from './secondaryModel';
 
-describe('secondaryModel helpers', () => {
-  it('resolves modes and auto scopes from config shapes', () => {
-    expect(resolveSecondaryModelMode(undefined)).toBe('follow');
-    expect(resolveSecondaryModelMode(null)).toBe('follow');
-    expect(resolveSecondaryModelMode({ defaultModel: 'kimi/k2' })).toBe('fixed');
-    expect(resolveSecondaryModelMode({ model: 'kimi/k2' })).toBe('fixed');
-    expect(resolveSecondaryModelMode({ allModels: true })).toBe('auto');
-    expect(resolveSecondaryModelMode({ defaultModel: 'a', models: { a: '' } })).toBe('auto');
-    expect(resolveSecondaryModelMode({ defaultModel: 'kimi/k2', rule: 'Custom' })).toBe('fixed');
-    expect(resolveSecondaryModelMode({ rule: 'Custom' })).toBe('follow');
-    expect(resolveSecondaryModelAutoScope({ allModels: true })).toBe('all');
-    expect(resolveSecondaryModelAutoScope({ defaultModel: 'a', models: { a: '' } })).toBe('selected');
+describe('readSecondaryModelSelection', () => {
+  it('maps an unconfigured section to follow-main only', () => {
+    expect(readSecondaryModelSelection(undefined)).toEqual({
+      followMain: true,
+      items: [],
+      rule: '',
+      defaultEffort: '',
+      allModels: false,
+    });
+    expect(readSecondaryModelSelection(null)).toEqual({
+      followMain: true,
+      items: [],
+      rule: '',
+      defaultEffort: '',
+      allModels: false,
+    });
   });
 
+  it('maps a lone default_model or legacy model to one selected concrete model', () => {
+    expect(readSecondaryModelSelection({ defaultModel: 'kimi/k2', defaultEffort: 'low' })).toEqual({
+      followMain: false,
+      items: [{ alias: 'kimi/k2', description: '', effort: '' }],
+      rule: '',
+      defaultEffort: 'low',
+      allModels: false,
+    });
+    expect(readSecondaryModelSelection({ model: 'kimi/k2' }).items).toEqual([
+      { alias: 'kimi/k2', description: '', effort: '' },
+    ]);
+  });
+
+  it('maps a pool without default_model to follow-main plus concrete models', () => {
+    expect(
+      readSecondaryModelSelection({
+        rule: 'Cost first',
+        models: { a: 'fast', b: { description: 'smart', effort: 'high' } },
+      }),
+    ).toEqual({
+      followMain: true,
+      items: [
+        { alias: 'a', description: 'fast', effort: '' },
+        { alias: 'b', description: 'smart', effort: 'high' },
+      ],
+      rule: 'Cost first',
+      defaultEffort: '',
+      allModels: false,
+    });
+  });
+
+  it('puts default_model first when it is part of the pool, or prepends it when missing', () => {
+    expect(
+      readSecondaryModelSelection({
+        defaultModel: 'b',
+        models: { a: 'fast', b: 'smart' },
+      }).items.map((item) => item.alias),
+    ).toEqual(['b', 'a']);
+    expect(
+      readSecondaryModelSelection({
+        defaultModel: 'c',
+        models: { a: 'fast' },
+      }).items.map((item) => item.alias),
+    ).toEqual(['c', 'a']);
+  });
+});
+
+describe('buildSecondaryModelConfig', () => {
+  it('returns null when only following the main model', () => {
+    expect(buildSecondaryModelConfig({ followMain: true, items: [], rule: '' })).toBeNull();
+  });
+
+  it('omits defaultModel when following the main model alongside concrete models', () => {
+    expect(
+      buildSecondaryModelConfig({
+        followMain: true,
+        items: [{ alias: 'a', description: 'fast', effort: 'low' }],
+        rule: '  Use a for simple tasks  ',
+      }),
+    ).toEqual({
+      rule: 'Use a for simple tasks',
+      models: { a: { description: 'fast', effort: 'low' } },
+    });
+  });
+
+  it('uses the first selected model as defaultModel when not following the main model', () => {
+    expect(
+      buildSecondaryModelConfig({
+        followMain: false,
+        items: [
+          { alias: 'b', description: 'smart', effort: '' },
+          { alias: 'a', description: '', effort: 'high' },
+        ],
+        defaultEffort: 'low',
+      }),
+    ).toEqual({
+      defaultModel: 'b',
+      defaultEffort: 'low',
+      models: { b: 'smart', a: { effort: 'high' } },
+    });
+  });
+
+  it('keeps allModels without carrying defaultEffort', () => {
+    expect(
+      buildSecondaryModelConfig({
+        followMain: true,
+        items: [],
+        allModels: true,
+        defaultEffort: 'high',
+        rule: 'Cost first',
+      }),
+    ).toEqual({ allModels: true, rule: 'Cost first' });
+  });
+});
+
+describe('secondaryModel entries', () => {
   it('normalizes and collapses pool entries on demand', () => {
     expect(readSecondaryModelEntry('fast')).toEqual({ description: 'fast', effort: '' });
     expect(readSecondaryModelEntry({ description: 'fast', effort: 'low' })).toEqual({
@@ -39,98 +135,6 @@ describe('secondaryModel helpers', () => {
     expect(serializeSecondaryModelEntry({ description: '', effort: 'high' })).toEqual({
       effort: 'high',
     });
-  });
-
-  it('builds fixed, all-models, and selected-models configs cleanly', () => {
-    expect(buildFixedSecondaryModelConfig({ model: 'kimi/k2', effort: 'low' })).toEqual({
-      defaultModel: 'kimi/k2',
-      defaultEffort: 'low',
-    });
-    expect(buildAllModelsSecondaryConfig({ rule: '  Prefer cheap models  ' })).toEqual({
-      allModels: true,
-      rule: 'Prefer cheap models',
-    });
-    expect(buildAllModelsSecondaryConfig({ rule: 'Cost first', defaultModel: 'kimi/k3' })).toEqual({
-      allModels: true,
-      rule: 'Cost first',
-      defaultModel: 'kimi/k3',
-    });
-    expect(
-      buildAllModelsSecondaryConfig({
-        entries: { a: { description: 'fast', effort: '' }, b: { description: '', effort: 'high' } },
-      }),
-    ).toEqual({
-      allModels: true,
-      models: { a: 'fast', b: { effort: 'high' } },
-    });
-    expect(
-      buildSelectedModelsSecondaryConfig({
-        defaultModel: 'b',
-        entries: {
-          a: { description: 'fast', effort: 'low' },
-          b: { description: 'strong', effort: '' },
-        },
-        rule: 'Cost first',
-      }),
-    ).toEqual({
-      defaultModel: 'b',
-      rule: 'Cost first',
-      models: {
-        a: { description: 'fast', effort: 'low' },
-        b: 'strong',
-      },
-    });
-    expect(buildSelectedModelsSecondaryConfig({ entries: {} })).toBeNull();
-  });
-});
-
-describe('buildSecondaryModelPatch', () => {
-  it('writes defaultModel when no pool exists', () => {
-    expect(buildSecondaryModelPatch(undefined, { model: 'kimi/k2' })).toEqual({
-      defaultModel: 'kimi/k2',
-    });
-  });
-
-  it('appends an empty-description entry when the choice is outside the pool', () => {
-    expect(
-      buildSecondaryModelPatch(
-        { defaultModel: 'a', models: { a: 'fast', b: '' } },
-        { model: 'c' },
-      ),
-    ).toEqual({
-      defaultModel: 'c',
-      models: { a: 'fast', b: '', c: '' },
-    });
-  });
-
-  it('leaves the pool untouched when the choice is already a pool key', () => {
-    expect(
-      buildSecondaryModelPatch({ defaultModel: 'a', models: { a: '', b: '' } }, { model: 'b' }),
-    ).toEqual({ defaultModel: 'b' });
-  });
-
-  it('passes effort through as defaultEffort when set', () => {
-    expect(buildSecondaryModelPatch(undefined, { model: 'kimi/k2', effort: 'high' })).toEqual({
-      defaultModel: 'kimi/k2',
-      defaultEffort: 'high',
-    });
-  });
-
-  it('omits defaultEffort when effort is not set', () => {
-    const patch = buildSecondaryModelPatch(
-      { defaultModel: 'a', defaultEffort: 'high' },
-      { model: 'b' },
-    );
-    expect(patch).toEqual({ defaultModel: 'b' });
-    expect('defaultEffort' in patch).toBe(false);
-  });
-
-  it('does not write the legacy model key or touch force', () => {
-    const patch = buildSecondaryModelPatch(
-      { defaultModel: 'a', force: true },
-      { model: 'b', effort: 'low' },
-    );
-    expect(patch).toEqual({ defaultModel: 'b', defaultEffort: 'low' });
   });
 });
 
@@ -153,12 +157,12 @@ describe('toSecondaryModelConfigPatch', () => {
     });
   });
 
-  it('deletes the whole pool when switching to a fixed model', () => {
+  it('clears defaultModel when switching from a fixed model to follow-main plus pool', () => {
     expect(
       toSecondaryModelConfigPatch(
         { defaultModel: 'a', models: { a: 'fast' } },
-        { defaultModel: 'b', defaultEffort: 'low' },
+        { models: { a: 'fast', b: '' } },
       ),
-    ).toEqual({ defaultModel: 'b', defaultEffort: 'low', models: null });
+    ).toEqual({ defaultModel: null, models: { a: 'fast', b: '' } });
   });
 });

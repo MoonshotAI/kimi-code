@@ -2,37 +2,91 @@ import type { AppConfig, SecondaryModelConfigPatch, SecondaryModelEntry } from '
 
 export type SecondaryModelConfig = NonNullable<AppConfig['secondaryModel']>;
 
-export type SecondaryModelMode = 'follow' | 'fixed' | 'auto';
-export type SecondaryModelAutoScope = 'all' | 'selected';
-export type SecondaryModelRulePreset = 'cost' | 'speed' | 'custom';
-
-export interface NormalizedSecondaryModelEntry {
-  readonly description: string;
-  readonly effort: string;
+export interface SecondaryModelSelectionItem {
+  alias: string;
+  description: string;
+  effort: string;
 }
 
-export function resolveSecondaryModelMode(
-  config: AppConfig['secondaryModel'],
-): SecondaryModelMode {
-  if (!config) return 'follow';
-  if (config.allModels === true || config.models !== undefined) {
-    return 'auto';
-  }
-  if (config.defaultModel !== undefined || config.model !== undefined) {
-    return 'fixed';
-  }
-  return 'follow';
+export interface SecondaryModelSelection {
+  followMain: boolean;
+  items: SecondaryModelSelectionItem[];
+  rule: string;
+  defaultEffort: string;
+  allModels: boolean;
 }
 
-export function resolveSecondaryModelAutoScope(
+export function readSecondaryModelSelection(
   config: AppConfig['secondaryModel'],
-): SecondaryModelAutoScope {
-  return config?.allModels === true ? 'all' : 'selected';
+): SecondaryModelSelection {
+  if (!config) {
+    return { followMain: true, items: [], rule: '', defaultEffort: '', allModels: false };
+  }
+  const defaultEffort = config.defaultEffort ?? '';
+  const allModels = config.allModels === true;
+  const rule = config.rule ?? '';
+  if (config.models !== undefined) {
+    const items = Object.entries(config.models).map(([alias, raw]) => ({
+      alias,
+      ...readSecondaryModelEntry(raw),
+    }));
+    const defaultModel = config.defaultModel;
+    if (defaultModel !== undefined) {
+      const index = items.findIndex((item) => item.alias === defaultModel);
+      if (index > 0) {
+        const [item] = items.splice(index, 1);
+        items.unshift(item!);
+      } else if (index === -1) {
+        items.unshift({ alias: defaultModel, description: '', effort: '' });
+      }
+    }
+    return { followMain: defaultModel === undefined, items, rule, defaultEffort, allModels };
+  }
+  const loneModel = config.defaultModel ?? config.model;
+  if (loneModel !== undefined) {
+    return {
+      followMain: false,
+      items: [{ alias: loneModel, description: '', effort: '' }],
+      rule,
+      defaultEffort,
+      allModels,
+    };
+  }
+  return { followMain: true, items: [], rule, defaultEffort, allModels };
+}
+
+export function buildSecondaryModelConfig(selection: {
+  followMain: boolean;
+  items: ReadonlyArray<{ alias: string; description?: string; effort?: string }>;
+  rule?: string;
+  defaultEffort?: string;
+  allModels?: boolean;
+}): SecondaryModelConfig | null {
+  if (selection.items.length === 0 && selection.allModels !== true) return null;
+  const config: SecondaryModelConfig = {};
+  if (!selection.followMain && selection.items.length > 0) {
+    config.defaultModel = selection.items[0]!.alias;
+  }
+  if (selection.allModels === true) {
+    config.allModels = true;
+  } else if (selection.defaultEffort) {
+    config.defaultEffort = selection.defaultEffort;
+  }
+  if (selection.items.length > 0) {
+    const models: Record<string, SecondaryModelEntry> = {};
+    for (const item of selection.items) {
+      models[item.alias] = serializeSecondaryModelEntry(item);
+    }
+    config.models = models;
+  }
+  const rule = selection.rule?.trim();
+  if (rule) config.rule = rule;
+  return Object.keys(config).length > 0 ? config : null;
 }
 
 export function readSecondaryModelEntry(
   entry: SecondaryModelEntry | undefined,
-): NormalizedSecondaryModelEntry {
+): { description: string; effort: string } {
   if (typeof entry === 'string') return { description: entry, effort: '' };
   if (entry !== undefined) {
     return {
@@ -51,70 +105,6 @@ export function serializeSecondaryModelEntry(entry: {
   const effort = entry.effort ?? '';
   if (!effort) return description;
   return description.length > 0 ? { description, effort } : { effort };
-}
-
-export function buildFixedSecondaryModelConfig(choice: {
-  model: string;
-  effort?: string;
-}): SecondaryModelConfig {
-  const config: SecondaryModelConfig = { defaultModel: choice.model };
-  if (choice.effort) config.defaultEffort = choice.effort;
-  return config;
-}
-
-export function buildAllModelsSecondaryConfig(input: {
-  defaultModel?: string;
-  entries?: Readonly<Record<string, { description?: string; effort?: string }>>;
-  rule?: string;
-}): SecondaryModelConfig {
-  const config: SecondaryModelConfig = { allModels: true };
-  if (input.defaultModel) config.defaultModel = input.defaultModel;
-  const entries = Object.entries(input.entries ?? {});
-  if (entries.length > 0) {
-    const models: Record<string, SecondaryModelEntry> = {};
-    for (const [alias, entry] of entries) {
-      models[alias] = serializeSecondaryModelEntry(entry);
-    }
-    config.models = models;
-  }
-  const trimmed = input.rule?.trim();
-  if (trimmed) config.rule = trimmed;
-  return config;
-}
-
-export function buildSelectedModelsSecondaryConfig(input: {
-  defaultModel?: string;
-  defaultEffort?: string;
-  entries: Readonly<Record<string, { description?: string; effort?: string }>>;
-  rule?: string;
-}): SecondaryModelConfig | null {
-  const aliases = Object.keys(input.entries);
-  if (aliases.length === 0) return null;
-  const defaultModel =
-    input.defaultModel !== undefined && Object.hasOwn(input.entries, input.defaultModel)
-      ? input.defaultModel
-      : aliases[0]!;
-  const models: Record<string, SecondaryModelEntry> = {};
-  for (const alias of aliases) {
-    models[alias] = serializeSecondaryModelEntry(input.entries[alias]!);
-  }
-  const config: SecondaryModelConfig = { defaultModel, models };
-  if (input.defaultEffort) config.defaultEffort = input.defaultEffort;
-  const trimmed = input.rule?.trim();
-  if (trimmed) config.rule = trimmed;
-  return config;
-}
-
-export function buildSecondaryModelPatch(
-  current: AppConfig['secondaryModel'],
-  choice: { model: string; effort?: string },
-): SecondaryModelConfig {
-  const patch: SecondaryModelConfig = { defaultModel: choice.model };
-  if (current?.models !== undefined && !Object.hasOwn(current.models, choice.model)) {
-    patch.models = { ...current.models, [choice.model]: '' };
-  }
-  if (choice.effort) patch.defaultEffort = choice.effort;
-  return patch;
 }
 
 function scalarPatch<T>(next: T | undefined, current: T | undefined): T | null | undefined {

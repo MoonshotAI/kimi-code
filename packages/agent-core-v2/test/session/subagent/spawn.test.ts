@@ -477,6 +477,22 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/deep',
     });
     expect(deep).toMatchObject({ model: 'provider/deep', modelSource: 'secondary_pool', thinking: 'max' });
+
+    const explicitCaller = await svc.planSpawn({
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+      model: 'main-model',
+    });
+    expect(explicitCaller).toEqual({
+      profileName: 'coder',
+      model: 'main-model',
+      modelSource: 'inherited',
+      thinking: 'high',
+    });
+
+    await expect(
+      svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder', model: 'provider/other' }),
+    ).rejects.toThrow('Invalid model "provider/other"');
   });
 
   it('falls back to the bound model default_effort when the section declares none', async () => {

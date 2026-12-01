@@ -262,28 +262,6 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     );
     return;
   }
-  if (normalized === 'all' && models[alias] === undefined) {
-    let removedEffort: string | undefined;
-    try {
-      removedEffort = (await host.harness.getConfig({ reload: true })).secondaryModel?.defaultEffort;
-      await host.harness.setConfig({ secondaryModel: { allModels: true, defaultEffort: null } });
-    } catch (error) {
-      host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
-      return;
-    }
-    if (removedEffort === undefined) {
-      host.showStatus(
-        'Subagents can now choose from all configured models. Run /secondary-model follow to reset.',
-        'success',
-      );
-    } else {
-      host.showStatus(
-        `Subagents can now choose from all configured models. Removed default_effort "${removedEffort}", which all-models mode does not support; set effort per model under [secondary_model.models].`,
-        'warning',
-      );
-    }
-    return;
-  }
   if (alias.length > 0 && models[alias] === undefined) {
     host.showError(`Unknown model alias: ${alias}`);
     return;
@@ -788,10 +766,14 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     const patch: {
       defaultModel: string;
       models?: Record<string, string | { description?: string; effort?: string }>;
+      allModels?: null;
       defaultEffort?: null;
     } = {
       defaultModel: alias,
     };
+    if (secondary?.allModels === true) {
+      patch.allModels = null;
+    }
     if (existing !== undefined) {
       patch.models = { ...existing, [alias]: existing[alias] ?? '' };
     }

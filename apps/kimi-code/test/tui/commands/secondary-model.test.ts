@@ -236,7 +236,7 @@ describe('handleSecondaryModelCommand', () => {
     );
   });
 
-  it('enables all_models via /secondary-model all as a patch that keeps the pool, rule, and default', async () => {
+  it('rejects /secondary-model all when no model alias is named all', async () => {
     const { host } = makeHost({
       secondaryModel: {
         defaultModel: 'cheap',
@@ -247,30 +247,9 @@ describe('handleSecondaryModelCommand', () => {
 
     await handleSecondaryModelCommand(host, 'all');
 
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { allModels: true, defaultEffort: null },
-    });
+    expect(host.showError).toHaveBeenCalledWith('Unknown model alias: all');
+    expect(host.harness.setConfig).not.toHaveBeenCalled();
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
-    expect(host.showStatus).toHaveBeenCalledWith(
-      'Subagents can now choose from all configured models. Run /secondary-model follow to reset.',
-      'success',
-    );
-  });
-
-  it('removes default_effort with a warning when switching to all_models', async () => {
-    const { host } = makeHost({
-      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'low' },
-    });
-
-    await handleSecondaryModelCommand(host, 'all');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { allModels: true, defaultEffort: null },
-    });
-    expect(host.showStatus).toHaveBeenCalledWith(
-      expect.stringContaining('Removed default_effort "low"'),
-      'warning',
-    );
   });
 
   it('preserves object pool entries with effort when changing the default model', async () => {
@@ -341,9 +320,9 @@ describe('handleSecondaryModelCommand', () => {
     });
   });
 
-  it('patches only the fallback model when picking one in all_models mode', async () => {
+  it('exits all_models mode and pins the picked default model', async () => {
     const { host } = makeHost({
-      secondaryModel: { allModels: true, rule: 'Cost first.', defaultEffort: 'high' },
+      secondaryModel: { allModels: true, rule: 'Cost first.' },
     });
 
     await handleSecondaryModelCommand(host, '');
@@ -353,7 +332,7 @@ describe('handleSecondaryModelCommand', () => {
       expect(host.showStatus).toHaveBeenCalled();
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2' },
+      secondaryModel: { defaultModel: 'k2', allModels: null },
     });
   });
 

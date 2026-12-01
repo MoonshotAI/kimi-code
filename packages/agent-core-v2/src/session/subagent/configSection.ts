@@ -355,7 +355,12 @@ export function resolveSubagentBinding(
     }
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  if (requested !== undefined && !Object.hasOwn(pool.models, requested)) {
+  const followsCaller =
+    pool.defaultModel === undefined &&
+    requested !== undefined &&
+    requested === own.modelAlias &&
+    !Object.hasOwn(pool.models, requested);
+  if (requested !== undefined && !Object.hasOwn(pool.models, requested) && !followsCaller) {
     const available = Object.keys(pool.models);
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
@@ -364,7 +369,7 @@ export function resolveSubagentBinding(
     );
   }
   const choice = requested ?? pool.defaultModel;
-  if (choice === undefined) {
+  if (choice === undefined || followsCaller) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
   const entryEffort = pool.models[choice]?.effort;

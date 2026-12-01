@@ -145,6 +145,12 @@ function renderSubagentModelsReminder(
     const effortMarker = entry.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
     lines.push(formatModelLine(`${alias}${defaultMarker}${effortMarker}`, entry.description));
   }
+  if (disclosure.allModels !== true && disclosure.defaultModel === undefined) {
+    lines.push(
+      '',
+      'Your current model is also available and is the default: omit model (or pass your current model alias) to inherit your model and thinking effort.',
+    );
+  }
   const body =
     disclosure.rule !== undefined
       ? `${lines.join('\n')}\n\nSelection rule:\n${disclosure.rule}`

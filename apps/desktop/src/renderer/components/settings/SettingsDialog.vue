@@ -21,6 +21,7 @@ import {
   commitLevel,
   defaultThinkingLevelFor,
   effortLabel,
+  groupModelsByProvider,
   logWarn,
   modelThinkingAvailability,
   nativePath,
@@ -640,20 +641,9 @@ const modelOptions = computed<ModelOption[]>(() => {
   return Array.from(byId.values());
 });
 
-const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>>(() => {
-  const map = new Map<string, ModelOption[]>();
-  for (const option of modelOptions.value) {
-    const list = map.get(option.provider) ?? [];
-    list.push(option);
-    map.set(option.provider, list);
-  }
-  for (const list of map.values()) {
-    list.sort((a, b) => a.label.localeCompare(b.label));
-  }
-  return Array.from(map.entries())
-    .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([provider, options]) => ({ provider, options }));
-});
+const modelGroups = computed(() =>
+  groupModelsByProvider(modelOptions.value, t, providerCatalog.providers),
+);
 
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -1213,7 +1203,6 @@ defineExpose({ confirmDiscard });
             :default-model="config.defaultModel"
             :groups="modelGroups"
             :model-info-by-id="modelInfoById"
-            :local-only="hostsStore().hosts.length > 0"
             @update="updateSecondaryModel"
           />
 
