@@ -7,7 +7,7 @@ import { watchBrowserControlPresentation } from './lib/browserControlPresentatio
 import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
 import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
-import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from '@moonshot-ai/app-client/lib';
+import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata, helloWorldRunSubcommand, resolveWorkflowCommand, undoChoicesOf } from '@moonshot-ai/app-client/lib';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
@@ -31,6 +31,7 @@ import { FileContextMenuHost } from '@moonshot-ai/app-components';
 import { ModelPicker } from '@moonshot-ai/app-components';
 import { ModelSwitchConfirmDialog } from '@moonshot-ai/app-components';
 import LoginDialog from './components/dialogs/LoginDialog.vue';
+import UndoSelectorDialog from './components/dialogs/UndoSelectorDialog.vue';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -1458,6 +1459,7 @@ const showOperationLogDialog = ref(false);
 const showCronDialog = ref(false);
 const showImportSessionsDialog = ref(false);
 const showTasksDialog = ref(false);
+const showUndoDialog = ref(false);
 const showUsageDialog = ref(false);
 const showHelpDialog = ref(false);
 const feedbackTarget = ref<GlobalFeedbackTarget | null>(null);
@@ -1480,6 +1482,7 @@ const anyOverlayOpen = computed<boolean>(
     showCronDialog.value ||
     showImportSessionsDialog.value ||
     showTasksDialog.value ||
+    showUndoDialog.value ||
     showUsageDialog.value ||
     showHelpDialog.value ||
     feedbackTarget.value !== null,
@@ -1669,6 +1672,40 @@ async function handleEditMessage(payload: {
   await nextTick();
   conversationPaneRef.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
   conversationPaneRef.value?.notifyUndone();
+}
+
+function undoDefaultSkillPath(name: string): string | undefined {
+  return client.skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
+}
+
+// One row per undoable anchor, oldest first; picking a row undoes that turn and
+// every later one, exactly like the TUI selector.
+type UndoChoice = ReturnType<typeof undoChoicesOf>[number];
+
+const undoChoices = computed(() =>
+  undoChoicesOf(client.turns.value, { defaultSkillPath: undoDefaultSkillPath, t }),
+);
+
+function openUndoSelector(): void {
+  if (working.value) {
+    client.notify({ severity: 'warning', title: t('commands.undo.cannotWhileStreaming') });
+    return;
+  }
+  if (undoChoices.value.length === 0) {
+    client.notify({ severity: 'info', title: t('commands.undo.nothingToUndo') });
+    return;
+  }
+  showUndoDialog.value = true;
+}
+
+async function handleUndoChoice(choice: UndoChoice): Promise<void> {
+  showUndoDialog.value = false;
+  await handleEditMessage({
+    text: choice.text,
+    attachments: choice.attachments,
+    snapshot: choice.snapshot,
+    turnId: choice.turnId,
+  });
 }
 
 async function handleInterrupt(): Promise<void> {
@@ -1943,7 +1980,83 @@ function handleHelpSelectCommand(cmd: string): void {
   void handleCommand({ cmd, attachments: [] });
 }
 
-async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }): Promise<void> {
+type CommandPayload = { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean };
+
+type HelloWorldRunSubcommand = NonNullable<ReturnType<typeof helloWorldRunSubcommand>>;
+
+function runHelloWorldSubcommand(
+  sessionId: string,
+  subcommand: HelloWorldRunSubcommand,
+) {
+  if (subcommand.kind === 'status') return getKimiWebApi().getSessionHelloWorld(sessionId);
+  if (subcommand.kind === 'stage') {
+    return getKimiWebApi().advanceSessionHelloWorld(sessionId, (subcommand.arg || 'next') as AppHelloWorldStage | 'next');
+  }
+  if (subcommand.arg.length === 0) {
+    client.notify({ severity: 'warning', title: t('commands.helloWorld.usage') });
+    return null;
+  }
+  return getKimiWebApi().waiveSessionHelloWorld(sessionId, subcommand.arg as AppHelloWorldRunItemId);
+}
+
+// `/hello-world <task>` starts the staged run: enter the mode when it is off,
+// then send the task as an ordinary prompt — the same two steps the TUI takes.
+async function startHelloWorldTask(task: string, payload: CommandPayload): Promise<void> {
+  const { cmd, attachments, restoreText, restoreEntries, snapshot } = payload;
+  if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+  const previousPermission = client.permission.value ?? 'manual';
+  let switched = false;
+  if (previousPermission === 'manual') {
+    const approved = await confirm({
+      title: t('commands.helloWorld.permissionTitle'),
+      message: t('commands.helloWorld.permissionMessage'),
+      confirmLabel: t('commands.helloWorld.permissionConfirm'),
+      variant: 'primary',
+    });
+    if (!approved) {
+      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      client.notify({ severity: 'info', title: t('commands.helloWorld.taskNotStarted') });
+      return;
+    }
+    setPermission('auto');
+    switched = true;
+  }
+  if (!client.helloWorldMode.value && !(await client.setHelloWorldMode(true))) {
+    if (switched) setPermission(previousPermission);
+    client.notify({ severity: 'warning', title: t('commands.helloWorld.enableFailed') });
+    return;
+  }
+  const originSid = client.activeSessionId.value;
+  const prompt = client.createPromptEnvelope({ text: task });
+  if (payload.delivery === 'steer') {
+    const generation = ++sendGeneration;
+    const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
+    if (outcome === 'rejected') {
+      restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (switched) setPermission(previousPermission);
+    }
+    return;
+  }
+  const forceQueue = payload.delivery === 'queue';
+  const generation =
+    forceQueue || (client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+      ? sendGeneration
+      : ++sendGeneration;
+  const sid = client.activeSessionId.value;
+  const outcome = await client.sendPrompt(
+    prompt,
+    payload.editText,
+    forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
+  );
+  if (outcome === 'rejected') {
+    restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+    if (switched) setPermission(previousPermission);
+    return;
+  }
+  client.notify({ severity: 'info', title: t('commands.helloWorld.taskStarted', { task }) });
+}
+
+async function handleCommand(payload: CommandPayload): Promise<void> {
   const { cmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
     if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
@@ -2012,6 +2125,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   if (cmd === '/hello-world' || cmd.startsWith('/hello-world ')) {
     const arg = cmd.slice('/hello-world'.length).trim();
     const lowerArg = arg.toLowerCase();
+    const runSubcommand = helloWorldRunSubcommand(arg);
     if (lowerArg === 'on') {
       client.setHelloWorldMode(true);
       client.notify({ severity: 'info', title: t('commands.helloWorld.enabled') });
@@ -2025,22 +2139,12 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         severity: 'info',
         title: t(next ? 'commands.helloWorld.enabled' : 'commands.helloWorld.disabled'),
       });
-    } else {
+    } else if (runSubcommand !== undefined) {
       const sid = client.activeSessionId.value;
       if (!sid) return;
-      let res = null;
-      if (lowerArg === 'status') {
-        res = await getKimiWebApi().getSessionHelloWorld(sid);
-      } else if (lowerArg === 'stage' || lowerArg.startsWith('stage ')) {
-        const stageArg = (arg.slice('stage'.length).trim() || 'next') as AppHelloWorldStage | 'next';
-        res = await getKimiWebApi().advanceSessionHelloWorld(sid, stageArg);
-      } else if (lowerArg.startsWith('waive ')) {
-        const itemArg = arg.slice('waive'.length).trim() as AppHelloWorldRunItemId;
-        res = await getKimiWebApi().waiveSessionHelloWorld(sid, itemArg);
-      } else {
-        res = await getKimiWebApi().getSessionHelloWorld(sid);
-      }
-      if (!res?.active || !res.run) {
+      const res = await runHelloWorldSubcommand(sid, runSubcommand);
+      if (res === null) return;
+      if (!res.active || !res.run) {
         client.notify({ severity: 'info', title: t('commands.helloWorld.inactive') });
       } else {
         client.notify({
@@ -2052,6 +2156,8 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
           }),
         });
       }
+    } else {
+      await startHelloWorldTask(arg, payload);
     }
     return;
   }
@@ -2304,6 +2410,39 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
     client.notify({ severity: 'info', title: t('commands.theme.updated', { theme: nextScheme }) });
     return;
   }
+  if (cmd === '/workflow' || cmd.startsWith('/workflow ')) {
+    const plan = resolveWorkflowCommand(commandArgumentText(cmd, snapshot), t);
+    if (plan.kind === 'usage') {
+      client.notify({ severity: 'info', title: plan.title, message: plan.message });
+      return;
+    }
+    if (plan.kind === 'error') {
+      client.notify({ severity: 'warning', title: plan.message });
+      return;
+    }
+    if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+    const originSid = client.activeSessionId.value;
+    const prompt = client.createPromptEnvelope({ text: plan.prompt });
+    if (payload.delivery === 'steer') {
+      const generation = ++sendGeneration;
+      const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
+      if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      return;
+    }
+    const forceQueue = payload.delivery === 'queue';
+    const generation =
+      forceQueue || (client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+        ? sendGeneration
+        : ++sendGeneration;
+    const sid = client.activeSessionId.value;
+    const outcome = await client.sendPrompt(
+      prompt,
+      payload.editText,
+      forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
+    );
+    if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+    return;
+  }
   switch (cmd) {
     case '/new':
     case '/clear':
@@ -2345,7 +2484,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       if (client.activeSessionId.value) void client.abortCurrentPrompt();
       break;
     case '/undo':
-      void client.undo();
+      openUndoSelector();
       break;
     case '/status':
       showStatusPanel.value = true;
@@ -2361,9 +2500,6 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       break;
     case '/tasks':
       showTasksDialog.value = true;
-      break;
-    case '/workflow':
-      client.notify({ severity: 'info', title: t('commands.workflow.summary') });
       break;
     case '/import-sessions':
       showImportSessionsDialog.value = true;
@@ -3230,6 +3366,12 @@ function openPr(url: string): void {
       :open="showTasksDialog"
       :session-id="client.activeSessionId.value"
       @close="showTasksDialog = false"
+    />
+    <UndoSelectorDialog
+      :open="showUndoDialog"
+      :choices="undoChoices"
+      @select="handleUndoChoice"
+      @close="showUndoDialog = false"
     />
     <UsageDialog
       :open="showUsageDialog"

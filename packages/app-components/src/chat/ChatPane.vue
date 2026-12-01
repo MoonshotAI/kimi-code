@@ -3,7 +3,7 @@ import { docToText, composerSnapshotDocument, parseComposerSnapshot, type Compos
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
-import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '@moonshot-ai/app-client/lib';
+import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-ai/app-client/lib';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '@moonshot-ai/app-core/client/types';
@@ -50,7 +50,7 @@ import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '@moonshot-ai/app-composer/features/attachment';
-import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
+import { skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
 import {
   activityRunTailIndex as getActivityRunTailIndex,
@@ -645,21 +645,10 @@ const dragFrom = ref<number | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
 const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
-const turnSnapshotCache = new WeakMap<ChatTurn, ComposerDocumentSnapshot | null>();
 const queueSnapshotCache = new WeakMap<QueuedPromptView, ComposerDocumentSnapshot | null>();
 
 function turnSnapshot(turn: ChatTurn): ComposerDocumentSnapshot | undefined {
-  if (!turnSnapshotCache.has(turn)) {
-    const snapshot = composerSnapshotFromMetadata(turn.clientMetadata);
-    if (snapshot === null) {
-      turnSnapshotCache.set(turn, null);
-    } else {
-      const acts = turn.skillActivation === undefined ? (turn.skillActivations ?? []) : [turn.skillActivation];
-      const rebound = rebindComposerSnapshotMedia(snapshot, editRefillAttachments(turn));
-      turnSnapshotCache.set(turn, skillSnapshotWithVariantPaths(acts, rebound, { defaultPath: defaultSkillPath }));
-    }
-  }
-  return turnSnapshotCache.get(turn) ?? undefined;
+  return undoTurnSnapshotOf(turn, { defaultSkillPath });
 }
 
 function queueSnapshot(item: QueuedPromptView): ComposerDocumentSnapshot | undefined {
@@ -811,19 +800,9 @@ function canEditTurn(turn: ChatTurn): boolean {
   return (
     !props.readOnly &&
     props.undoable &&
-    turn.role === 'user' &&
-    undoableTurnIds.value.has(turn.id) &&
-    turn.steered !== true &&
     !props.working &&
-    !turn.pluginCommand &&
-    !(turn.skillActivation && !canUndoSkillActivation(turn.skillActivation, {
-      revivePill: true,
-      defaultPath: defaultSkillPath(turn.skillActivation.name),
-    })) &&
-    !(
-      turn.skillActivations &&
-      !canUndoSkillActivations(turn.skillActivations, turn.text, { revivePill: true, defaultPath: defaultSkillPath })
-    )
+    undoableTurnIds.value.has(turn.id) &&
+    canUndoTurn(turn, { defaultSkillPath })
   );
 }
 
@@ -891,20 +870,8 @@ function confirmEditMessage(turn: ChatTurn): void {
   const turnId = turn.undoTurnId;
   if (turnId === undefined) return;
   undoingTurnId.value = turn.id;
-  const text = turn.skillActivation
-    ? (skillActivationEditText(turn.skillActivation, {
-        revivePill: true,
-        defaultPath: defaultSkillPath(turn.skillActivation.name),
-      }) ?? turn.text)
-    : turn.skillActivations
-      ? (skillActivationsEditText(turn.skillActivations, turn.text, { revivePill: true, defaultPath: defaultSkillPath }) ??
-        turn.text)
-      : turn.text;
-  const attachments = editRefillAttachments(turn);
   emit('editMessage', {
-    text,
-    attachments,
-    snapshot: turnSnapshot(turn),
+    ...undoChoicePayloadOf(turn, { defaultSkillPath }),
     turnId,
   });
   undoFallbackTimer = setTimeout(() => {

@@ -49,7 +49,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/cron',            desc: 'commands.cron.desc', noArgs: true },
   { name: '/superagent',      desc: 'commands.superagent.desc', noArgs: true },
   { name: '/tasks',           desc: 'commands.tasks.desc', noArgs: true },
-  { name: '/workflow',        desc: 'commands.workflow.desc', noArgs: true },
+  { name: '/workflow',        desc: 'commands.workflow.desc', acceptsInput: true, argHint: 'commands.workflow.argHint' },
   { name: '/import-sessions', desc: 'commands.importSessions.desc', noArgs: true },
   { name: '/experiments',     desc: 'commands.experiments.desc', noArgs: true },
   { name: '/usage',           desc: 'commands.usage.desc', noArgs: true },
