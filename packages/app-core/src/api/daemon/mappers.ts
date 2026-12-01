@@ -451,6 +451,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
     origin: wire.origin,
@@ -636,6 +637,14 @@ export function toAppEvent(wire: WireEvent): AppEvent {
         hosts: Array.isArray(w.hosts) ? w.hosts.map((host: WireHost) => toAppHost(host)) : [],
       };
 
+    case 'ui_preferences': {
+      const event = wire as { readonly revision?: unknown; readonly changed?: unknown };
+      if (typeof event.revision !== 'number' || typeof event.changed !== 'object' || event.changed === null) {
+        return { type: 'unknown', raw: wire };
+      }
+      return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
+    }
+
     default:
       return { type: 'unknown', raw: wire };
   }
@@ -672,6 +681,7 @@ export function toAppModel(wire: WireModel): AppModel {
 export function toAppProvider(wire: WireProvider): AppProvider {
   return {
     id: wire.id,
+    displayName: wire.display_name,
     type: wire.type,
     baseUrl: wire.base_url,
     defaultModel: wire.default_model,
@@ -735,6 +745,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
     raw: wire.raw,
+    warnings: wire.warnings,
   };
 }
 

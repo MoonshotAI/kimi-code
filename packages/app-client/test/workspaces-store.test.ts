@@ -836,6 +836,48 @@ describe('loadWorkspaces', () => {
     expect(store.recentRoots).toEqual(['/a']);
   });
 
+  it('moves a rename this browser kept locally to the server and forgets the local copy', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockResolvedValue(makeWorkspace('a', '/a', { name: 'Mine' }));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(loadWorkspaceNameOverridesById()).toEqual({}));
+    expect(apiMock.updateWorkspace).toHaveBeenCalledWith('a', { name: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
+  });
+
+  it('keeps a name the server already has and drops the older local rename', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a', { name: 'From desktop' })]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn();
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Old local' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(store.workspaces[0]!.name).toBe('From desktop'));
+    expect(apiMock.updateWorkspace).not.toHaveBeenCalled();
+    expect(loadWorkspaceNameOverridesById()).toEqual({});
+  });
+
+  it('keeps the local rename when the server cannot take it yet', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockRejectedValue(new Error('down'));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(apiMock.updateWorkspace).toHaveBeenCalled());
+    expect(loadWorkspaceNameOverridesById()).toEqual({ a: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
+  });
+
   it('clears the registry when the daemon calls fail (derived workspaces still work)', async () => {
     apiMock.listWorkspaces = vi.fn().mockRejectedValue(new Error('down'));
     apiMock.getFsHome = vi.fn().mockRejectedValue(new Error('down'));

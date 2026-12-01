@@ -19,6 +19,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private releasing = false;
+  private openedReadOnly = false;
 
   constructor(
     @ISessionContext private readonly ctx: ISessionContext,
@@ -49,13 +50,15 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
-    const stale = this.agents
-      .list()
-      .some(
-        (agent) =>
-          this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).externallyModified() ??
-          false,
-      );
+    const stale =
+      this.openedReadOnly ||
+      this.agents
+        .list()
+        .some(
+          (agent) =>
+            this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).externallyModified() ??
+            false,
+        );
     if (!stale) return;
     this.sessionLocks.release(sessionId);
     throw new Error2(
@@ -71,7 +74,10 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   }
 
   tryAcquire(): SessionLockLease | undefined {
-    if (!this.sessionLocks.tryHold(this.ctx.sessionId)) return undefined;
+    if (this.openedReadOnly || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
+      this.openedReadOnly = true;
+      return undefined;
+    }
     this.checkWritable();
     return this.sessionLocks.lease(this.ctx.sessionId);
   }

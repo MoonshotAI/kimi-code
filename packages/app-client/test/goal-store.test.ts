@@ -244,14 +244,14 @@ describe('goalStore editGoalObjective', () => {
 
 describe('goalErrorMessage', () => {
   it('maps known daemon error codes', () => {
-    expect(goalErrorMessage(new DaemonApiError({ code: 40918, msg: 'x', requestId: 'r' }))).toBe(
+    expect(goalErrorMessage((key) => key, new DaemonApiError({ code: 40918, msg: 'x', requestId: 'r' }))).toBe(
       'warnings.goal.objectiveTooLong',
     );
   });
 
   it('returns undefined for unknown codes and non-daemon errors', () => {
-    expect(goalErrorMessage(new DaemonApiError({ code: 99999, msg: 'x', requestId: 'r' }))).toBeUndefined();
-    expect(goalErrorMessage(new TypeError('fetch failed'))).toBeUndefined();
+    expect(goalErrorMessage((key) => key, new DaemonApiError({ code: 99999, msg: 'x', requestId: 'r' }))).toBeUndefined();
+    expect(goalErrorMessage((key) => key, new TypeError('fetch failed'))).toBeUndefined();
   });
 });
 

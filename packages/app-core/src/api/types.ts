@@ -3,6 +3,12 @@ import type { ToolMedia } from '../client/types';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
 import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
 import type { RcDeviceList } from '../lib/rcDevicesApi';
+import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+
+export interface AppUiPreferences {
+  readonly revision: number;
+  readonly values: Record<string, unknown>;
+}
 
 export interface AgentRef {
   readonly agentId: string;
@@ -569,6 +575,7 @@ export type AppEvent =
   | { type: 'pluginsChanged' }
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
+  | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
   | {
       type: 'modelCatalogChanged';
       changed: { providerId: string; providerName: string; added: number; removed: number }[];
@@ -633,6 +640,7 @@ export interface AppModel {
 
 export interface AppProvider {
   id: string;
+  displayName?: string;
   type: string;
   baseUrl?: string;
   defaultModel?: string;
@@ -656,11 +664,14 @@ export interface ProviderRefreshResult {
   failed: Array<{ provider: string; reason: string }>;
 }
 
+export type ProviderModelProtocol = 'anthropic' | 'openai' | 'openai_responses';
+
 export interface AddProviderModelInput {
   model: string;
   maxContextSize: number;
   displayName?: string;
   capabilities?: string[];
+  protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
   supportEfforts?: string[];
   adaptiveThinking?: boolean;
@@ -668,6 +679,7 @@ export interface AddProviderModelInput {
 
 export interface AddProviderInput {
   id?: string;
+  displayName?: string;
   type: string;
   apiKey?: string;
   baseUrl?: string;
@@ -680,7 +692,7 @@ export interface DeleteProviderResult {
 }
 
 export interface UpdateProviderInput {
-  newId?: string;
+  displayName?: string;
   type: string;
   apiKey?: string;
   baseUrl?: string;
@@ -718,6 +730,7 @@ export interface ImportCatalogProviderInput {
   apiKey?: string;
   baseUrl?: string;
   id?: string;
+  displayName?: string;
 }
 
 export interface ImportCatalogProviderResult {
@@ -831,6 +844,7 @@ export interface AppConfig {
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;
+  warnings?: readonly { domain?: string; message: string }[];
 }
 
 export interface EditableTextFile {
@@ -902,6 +916,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
   origin: AppPluginOrigin;
@@ -1009,7 +1024,7 @@ export interface ReadRequestOptions {
 export type CreateFeedbackInput =
   | {
     kind: 'global';
-    source: 'sidebar' | 'command' | 'menu';
+    source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
     session_id?: string;
@@ -1264,6 +1279,15 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+  getUiPreferences(): Promise<AppUiPreferences>;
+  patchUiPreferences(
+    ops: readonly UiPreferenceOperation[],
+    clientId: string,
+  ): Promise<{ revision: number; changed: Record<string, unknown> }>;
+  importUiPreferences(
+    values: Readonly<Record<string, unknown>>,
+    clientId: string,
+  ): Promise<{ revision: number; imported: string[]; skipped: string[] }>;
   getSessionContextSummary(sessionId: string, agentId?: string, options?: ReadRequestOptions): Promise<SessionContextSummary>;
   getSessionContextItems(
     sessionId: string,

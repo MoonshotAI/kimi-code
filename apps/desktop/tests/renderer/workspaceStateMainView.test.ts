@@ -143,6 +143,7 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
     sideChat: { clearSideChatForSession: vi.fn() },
     modelProvider: {
       loadModels: vi.fn().mockResolvedValue(undefined),
+      loadProviders: vi.fn().mockResolvedValue(undefined),
       skillsBySession: { value: {} as Record<string, unknown> },
       loadSkillsForSession: vi.fn().mockResolvedValue(undefined),
     },
