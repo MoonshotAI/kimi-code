@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { EnvironmentError, EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import { fakeEnvironment } from './stubs';
@@ -131,6 +135,33 @@ describe('EnvironmentRegistry', () => {
     await removal;
     expect(first.disposed).toBe(true);
     expect(scheduled[0]?.cleared).toBe(true);
+  });
+
+  it('reports an expired drain instead of retiring the environment silently', async () => {
+    const { timers, scheduled } = makeControlledTimers();
+    const controlledRegistry = new EnvironmentRegistry({
+      drainTimeoutMs: DRAIN_TIMEOUT_MS,
+      timers,
+    });
+    const first = fakeEnvironment('local', 'one');
+    const registration = controlledRegistry.register(first);
+    const lease = controlledRegistry.acquire({ environmentId: 'local' });
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      const removal = registration.remove();
+      await Promise.resolve();
+      scheduled[0]!.callback();
+      await removal;
+      expect(reported).toHaveLength(1);
+      expect(reported[0]).toBeInstanceOf(Error);
+      expect((reported[0] as Error).message).toContain('still had 1 active lease');
+    } finally {
+      resetUnexpectedErrorHandler();
+      lease.dispose();
+    }
   });
 
   it('does not fallback when a environment is missing', () => {

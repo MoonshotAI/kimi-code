@@ -311,7 +311,21 @@ export class RemoteExecConnection implements ExecChannel {
 
   notify(method: string, params?: unknown): void {
     if (this.state !== 'ready') return;
-    this.pipe.write(encodeFrame({ method, params }));
+    let frame: Uint8Array;
+    try {
+      frame = encodeFrame({ method, params });
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new ProtocolViolationError(String(error)));
+      return;
+    }
+    try {
+      this.pipe.write(frame);
+    } catch (error) {
+      this.fail(
+        new ConnectionClosedError(`pipe error: ${error instanceof Error ? error.message : String(error)}`),
+        'pipe_error',
+      );
+    }
   }
 
   onNotification(method: string, handler: (params: unknown) => void): () => void {

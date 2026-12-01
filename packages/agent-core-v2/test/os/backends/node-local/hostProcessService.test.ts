@@ -86,6 +86,27 @@ async function collect(stream: Readable): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+async function waitForBufferedBytes(stream: Readable, minBytes: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (stream.readableLength < minBytes) {
+    if (Date.now() >= deadline) return;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  }
+}
+
+function raceWithDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: T): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<T>((resolve) => {
+      setTimeout(() => {
+        resolve(onTimeout);
+      }, timeoutMs);
+    }),
+  ]);
+}
+
 describe('HostProcessService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -169,11 +190,7 @@ describe('HostProcessService', () => {
       `process.stdout.write(Buffer.alloc(${total}, 65))`,
     ]);
     try {
-      const deadline = Date.now() + 10_000;
-      while (proc.stdout.readableLength < 128 * 1024) {
-        if (Date.now() >= deadline) break;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await waitForBufferedBytes(proc.stdout, 128 * 1024);
       expect(proc.stdout.readableLength).toBeGreaterThanOrEqual(128 * 1024);
       const drained = (async () => {
         let bytes = 0;
@@ -182,14 +199,11 @@ describe('HostProcessService', () => {
         }
         return bytes;
       })();
-      const bytes = await Promise.race([
-        drained,
-        new Promise<number>((resolve) => setTimeout(() => resolve(-1), 10_000)),
-      ]);
+      const bytes = await raceWithDeadline(drained, 10_000, -1);
       expect(bytes).toBe(total);
     } finally {
       await proc.kill('SIGKILL').catch(() => {});
-      proc.dispose();
+      await proc.dispose();
     }
   }, 30_000);
 });

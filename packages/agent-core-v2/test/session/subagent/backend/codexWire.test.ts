@@ -103,6 +103,7 @@ describe('CodexWire', () => {
       id: (request as { id: number }).id,
       result: { turnId: 'turn-1' },
     });
-    await expect(promise).resolves.toEqual({ turnId: 'turn-1' });
+    const value = await promise;
+    expect(value).toEqual({ turnId: 'turn-1' });
   });
 });

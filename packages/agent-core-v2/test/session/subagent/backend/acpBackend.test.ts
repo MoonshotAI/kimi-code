@@ -5,13 +5,14 @@ import { PassThrough } from 'node:stream';
 import type { IConfigService } from '#/app/config/config';
 import type { IProcess, ISessionProcessRunner } from '#/session/process/processRunner';
 import { AcpBackend } from '#/session/subagent/backend/acpBackend';
+import type { SubagentBackendResult } from '#/session/subagent/backend/subagentBackend';
 
 interface FakeAgent {
   readonly proc: IProcess;
   readonly promptSeen: Promise<void>;
 }
 
-function makeFakeAgent(): FakeAgent {
+function makeFakeAgent(options: { readonly killClosesStreams?: boolean } = {}): FakeAgent {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -42,9 +43,12 @@ function makeFakeAgent(): FakeAgent {
     pid: 1,
     exitCode: null,
     wait: () => new Promise<number>(() => {}),
-    kill: async () => {
-      stdout.destroy();
-      stdin.destroy();
+    kill: () => {
+      if (options.killClosesStreams !== false) {
+        stdout.destroy();
+        stdin.destroy();
+      }
+      return Promise.resolve();
     },
     dispose: () => {},
   };
@@ -61,8 +65,20 @@ function makeConfig(): IConfigService {
 function makeRunner(proc: IProcess): ISessionProcessRunner {
   return {
     _serviceBrand: undefined,
-    exec: async () => proc,
+    exec: () => Promise.resolve(proc),
   };
+}
+
+function stopReasonOf(outcome: SubagentBackendResult | string): string {
+  return typeof outcome === 'string' ? outcome : outcome.stopReason;
+}
+
+function hungAfter(timeoutMs: number): Promise<string> {
+  return new Promise<string>((resolve) => {
+    setTimeout(() => {
+      resolve('hung');
+    }, timeoutMs);
+  });
 }
 
 describe('AcpBackend', () => {
@@ -77,10 +93,7 @@ describe('AcpBackend', () => {
     });
     await agent.promptSeen;
     controller.abort();
-    const outcome = await Promise.race([
-      run.result,
-      new Promise<string>((resolve) => setTimeout(() => resolve('hung'), 5_000)),
-    ]);
+    const outcome = await Promise.race([run.result, hungAfter(5_000)]);
     expect(outcome).toEqual({ output: '', stopReason: 'aborted' });
     await run.dispose();
   }, 20_000);
@@ -95,11 +108,24 @@ describe('AcpBackend', () => {
       cwd: '/ws',
       signal: controller.signal,
     });
-    const outcome = await Promise.race([
-      run.result,
-      new Promise<string>((resolve) => setTimeout(() => resolve('hung'), 5_000)),
-    ]);
-    expect(typeof outcome === 'string' ? outcome : outcome.stopReason).toBe('aborted');
+    const outcome = await Promise.race([run.result, hungAfter(5_000)]);
+    expect(stopReasonOf(outcome)).toBe('aborted');
+    await run.dispose();
+  }, 20_000);
+
+  it('settles as aborted even when the child survives the abort', async () => {
+    const agent = makeFakeAgent({ killClosesStreams: false });
+    const backend = new AcpBackend(makeRunner(agent.proc), makeConfig());
+    const controller = new AbortController();
+    const run = await backend.start({
+      prompt: 'do the thing',
+      cwd: '/ws',
+      signal: controller.signal,
+    });
+    await agent.promptSeen;
+    controller.abort();
+    const outcome = await Promise.race([run.result, hungAfter(5_000)]);
+    expect(outcome).toEqual({ output: '', stopReason: 'aborted' });
     await run.dispose();
   }, 20_000);
 });

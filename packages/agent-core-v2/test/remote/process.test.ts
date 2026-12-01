@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
+import type { IHostProcess } from '#/os/interface/hostProcess';
+
 async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
   const deadline = Date.now() + (opts?.timeout ?? 1000);
   for (;;) {
@@ -24,7 +26,6 @@ import { RemoteExecConnection } from '#/remote/client/connection';
 import { RemoteProcessService } from '#/os/backends/remote/remoteProcess';
 import { PROCESS_CLOSED_METHOD, PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
-import type { IHostProcess } from '#/os/interface/hostProcess';
 import { ProcessManager } from '#/remote/server/processManager';
 import {
   connectInProcess,
@@ -567,10 +568,10 @@ describe('process exit bookkeeping', () => {
         stdout,
         stderr,
         wait: () => Promise.reject(new Error('wait failed')),
-        kill: async () => {},
+        kill: () => Promise.resolve(),
         dispose: () => {},
       } as unknown as IHostProcess;
-      const host = { spawn: async () => child } as unknown as HostProcessService;
+      const host = { spawn: () => Promise.resolve(child) } as unknown as HostProcessService;
       const notifications: Array<{ method: string; params: unknown }> = [];
       const manager = new ProcessManager((method, params) => {
         notifications.push({ method, params });

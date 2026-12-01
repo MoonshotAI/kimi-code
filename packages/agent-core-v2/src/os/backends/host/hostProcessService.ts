@@ -133,11 +133,18 @@ function escapeCmdArg(arg: string): string {
 
 function streamToReadable(stream: ReadableStream<Uint8Array>): Readable {
   let resumePump: (() => void) | undefined;
+  const pause = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      resumePump = resolve;
+    });
+  const resume = (): void => {
+    const pending = resumePump;
+    resumePump = undefined;
+    pending?.();
+  };
   const readable = new Readable({
     read() {
-      const resume = resumePump;
-      resumePump = undefined;
-      resume?.();
+      resume();
     },
   });
   const reader = stream.getReader();
@@ -145,7 +152,7 @@ function streamToReadable(stream: ReadableStream<Uint8Array>): Readable {
     for (;;) {
       const { done, value } = await reader.read();
       if (readable.destroyed) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(() => {});
         return;
       }
       if (done) {
@@ -154,9 +161,7 @@ function streamToReadable(stream: ReadableStream<Uint8Array>): Readable {
       }
       if (value === undefined) continue;
       if (!readable.push(Buffer.from(value))) {
-        await new Promise<void>((resolve) => {
-          resumePump = resolve;
-        });
+        await pause();
       }
     }
   };
@@ -164,9 +169,7 @@ function streamToReadable(stream: ReadableStream<Uint8Array>): Readable {
     readable.destroy(error instanceof Error ? error : new Error(String(error)));
   });
   readable.once('close', () => {
-    const resume = resumePump;
-    resumePump = undefined;
-    resume?.();
+    resume();
   });
   return readable;
 }
