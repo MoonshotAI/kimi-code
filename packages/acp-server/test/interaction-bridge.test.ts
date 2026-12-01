@@ -1,14 +1,16 @@
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 
-import type { RequestPermissionResponse } from '@agentclientprotocol/sdk';
+import type { RequestPermissionResponse, ResumeSessionRequest } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
 import type { Interaction } from '@moonshot-ai/agent-core-v2';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
-import type { SessionHandle } from '@moonshot-ai/klient';
+import type { Klient, SessionHandle } from '@moonshot-ai/klient';
 
 import type { AcpClient } from '../src/acp-client';
+import type { IAcpConnection } from '../src/acp-fs';
 import { AcpInteractionBridge } from '../src/interaction-bridge';
 import { log } from '../src/log';
+import { AcpServer } from '../src/server';
 
 const SESSION_ID = 'session_test';
 
@@ -493,5 +495,86 @@ describe('AcpInteractionBridge', () => {
     expect(respond).toHaveBeenCalledTimes(4);
     warn.mockRestore();
     bridge.dispose();
+  });
+});
+
+interface EventHub {
+  on(name: string, listener: (payload: readonly Interaction[]) => void): { dispose(): void };
+  fire(name: string, payload: readonly Interaction[]): void;
+}
+
+function makeEventHub(): EventHub {
+  const handlers = new Map<string, Set<(payload: readonly Interaction[]) => void>>();
+  return {
+    on(name, listener) {
+      const set = handlers.get(name) ?? new Set<(payload: readonly Interaction[]) => void>();
+      set.add(listener);
+      handlers.set(name, set);
+      return {
+        dispose: () => {
+          set.delete(listener);
+        },
+      };
+    },
+    fire(name, payload) {
+      for (const listener of [...(handlers.get(name) ?? [])]) listener(payload);
+    },
+  };
+}
+
+describe('AcpServer session handover', () => {
+  it('drains the previous session on the engine event instead of polling', async () => {
+    const hub = makeEventHub();
+    let listCalls = 0;
+    const pending: readonly Interaction[] = [approvalInteraction];
+    const agent = {
+      getModel: () => Promise.resolve('model-1'),
+      getThinking: () => Promise.resolve('off'),
+      events: { on: () => ({ dispose: () => {} }) },
+    };
+    const session = {
+      restore: () => Promise.resolve(true),
+      agent: () => agent,
+      events: { on: hub.on },
+      interactions: {
+        list: () => {
+          listCalls += 1;
+          return Promise.resolve(pending);
+        },
+        respond: () => Promise.resolve(),
+      },
+      skills: { list: () => Promise.resolve([]) },
+      get: () => Promise.resolve({ title: null }),
+    };
+    const klient = {
+      session: () => session,
+      global: {
+        auth: {
+          ensureReady: () => Promise.resolve(),
+          summarize: () => Promise.resolve([{ loggedIn: true }]),
+        },
+        config: { inspect: () => Promise.resolve({}) },
+        kosong: { listModels: () => Promise.resolve([]) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const server = new AcpServer({} as AcpClient, klient, acpConnection, { disableAuth: true });
+    const params = { sessionId: SESSION_ID, cwd: '/repo' } as ResumeSessionRequest;
+
+    await server.resumeSession(params);
+    listCalls = 0;
+
+    const loading = server.resumeSession(params);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // One read, then the wait is event-driven: a polling drain would have read
+    // the pending set several times in 50ms.
+    expect(listCalls).toBe(1);
+
+    const firedAt = Date.now();
+    hub.fire('interactions.changed', []);
+    await loading;
+
+    expect(Date.now() - firedAt).toBeLessThan(500);
+    expect(listCalls).toBeLessThanOrEqual(2);
   });
 });

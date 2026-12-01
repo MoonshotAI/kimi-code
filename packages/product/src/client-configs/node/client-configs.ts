@@ -106,7 +106,12 @@ export class ClientConfigClient {
         body: JSON.stringify({ name }),
         signal: AbortSignal.timeout(options.timeoutMs ?? FETCH_TIMEOUT_MS),
       });
-      if (!response.ok) return undefined;
+      if (!response.ok) {
+        // Nothing reads the body on this path; an unconsumed one keeps the
+        // socket (and its buffers) alive until GC.
+        await response.body?.cancel().catch(() => {});
+        return undefined;
+      }
       const body: unknown = await response.json();
       if (typeof body !== 'object' || body === null) return undefined;
       const envelope = body as Record<string, unknown>;

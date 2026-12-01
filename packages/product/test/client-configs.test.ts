@@ -52,6 +52,31 @@ afterEach(() => {
 });
 
 describe('fetchClientConfig', () => {
+  it('releases the body of a rejected response instead of holding the socket until GC', async () => {
+    let cancelled = 0;
+    const response = {
+      ok: false,
+      status: 503,
+      body: {
+        cancel: () => {
+          cancelled += 1;
+          return Promise.resolve();
+        },
+      },
+    } as unknown as Response;
+    const fetchImpl = jest.fn(() => Promise.resolve(response));
+
+    const result = await client.fetch('estimated_cache_duration', configSchema, {
+      fetchImpl: fetchImpl as unknown as (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ) => Promise<Response>,
+    });
+
+    expect(result).toBeUndefined();
+    expect(cancelled).toBe(1);
+  });
+
   it('POSTs the config name and unwraps the envelope', async () => {
     const fetchImpl = jest.fn(async () => jsonResponse(ENVELOPE));
 

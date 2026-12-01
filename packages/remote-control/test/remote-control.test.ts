@@ -1745,6 +1745,59 @@ describe('Remote Control device client', () => {
   });
 });
 
+describe('Remote Control start', () => {
+  const ignoreSocketError = (): void => {};
+
+  it('rejects instead of hanging when the reconnect loop dies before the first connection', async () => {
+    const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
+    const managementServer = new WebSocketServer({ noServer: true });
+    const relayServer = createServer();
+    managementServer.on('connection', (ws) => {
+      ws.on('error', ignoreSocketError);
+      ws.on('message', () => {
+        ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));
+      });
+    });
+    relayServer.on('upgrade', (request, socket, head) => {
+      managementServer.handleUpgrade(request, socket, head, (ws) => {
+        managementServer.emit('connection', ws, request);
+      });
+    });
+    const port = await listen(relayServer);
+    cleanups.push(() => closeServer(relayServer));
+
+    // A throwing status callback escapes the reconnect loop's own handling:
+    // `run()` rejects, so `start()` must reject rather than await a promise
+    // nothing will ever settle.
+    const started = startRemoteControl({
+      homeDir,
+      localOrigin: 'http://127.0.0.1:1',
+      localServerToken: 'local-server-token',
+      clientVersion: CLIENT_VERSION,
+      urlSource: 'kimi_code_cli',
+      relayOrigin: `http://127.0.0.1:${port}`,
+      onStatus: () => {
+        throw new Error('status handler exploded');
+      },
+    });
+
+    const outcome = await Promise.race([
+      started.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => {
+        setTimeout(() => {
+          resolve('pending');
+        }, 3000);
+      }),
+    ]);
+
+    expect(outcome).not.toBe('pending');
+    expect(outcome).toBeInstanceOf(Error);
+  });
+});
+
 describe('Remote Control manager', () => {
   it('cancels an in-flight start on disable and releases the lock', async () => {
     const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
