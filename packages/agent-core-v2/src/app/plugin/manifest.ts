@@ -1,5 +1,6 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 
 import { HookDefSchema, type HookDefConfig } from '#/features/externalHooks/configSection';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
@@ -14,10 +15,37 @@ import {
   type PluginManifestKind,
 } from './types';
 
-const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
-const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
+export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
+export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
 
 export const PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
+
+const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
+
+export const PluginManifestFileSchema = z.object({
+  name: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX),
+  version: z.string().optional(),
+  description: z.string().optional(),
+  keywords: z.array(z.string()).optional(),
+  author: z
+    .union([z.string(), z.object({ name: z.string().optional(), email: z.string().optional() })])
+    .optional(),
+  homepage: z.string().optional(),
+  license: z.string().optional(),
+  skills: relativePathListSchema.optional(),
+  rootSkillFallback: z.boolean().optional(),
+  agents: relativePathListSchema.optional(),
+  sessionStart: z.object({ skill: z.string().trim().min(1) }).optional(),
+  mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
+  hooks: z.array(HookDefSchema).optional(),
+  commands: relativePathListSchema.optional(),
+  interface: z.object({ locales: z.string().optional() }).optional(),
+  skillInstructions: z.string().optional(),
+  systemPrompt: z.string().optional(),
+  systemPromptPath: z.string().optional(),
+});
+
+export type PluginManifestFile = z.infer<typeof PluginManifestFileSchema>;
 
 const UNSUPPORTED_RUNTIME_FIELDS = [
   'tools',

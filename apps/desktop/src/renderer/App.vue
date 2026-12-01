@@ -37,7 +37,7 @@ import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
@@ -1504,8 +1504,12 @@ provide(DesktopFeedbackKey, desktopFeedback);
 watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
 
 function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
-  if (globalFeedbackTarget.value !== null || !desktopFeedback.requireLogin()) return;
-  desktopFeedback.closePopover();
+  if (globalFeedbackTarget.value !== null) return;
+  if (!desktopFeedback.requireLogin()) {
+    track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
+    return;
+  }
+  desktopFeedback.closePopover(undefined, 'opened_dialog');
   const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
   globalFeedbackTarget.value = {
     source,
@@ -1516,7 +1520,10 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
 const anyOverlayOpen = computed<boolean>(
   () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value || globalFeedbackTarget.value !== null,
 );
-watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => desktopFeedback.closePopover());
+watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
+  if (!signedIn.value) return;
+  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
+});
 const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
   provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
@@ -2454,6 +2461,10 @@ function handleSelectSession(selection: {
 
 function openPr(url: string): void {
   if (!url) return;
+  if (canOpenBrowserTab.value && panelTabsRef.value !== null) {
+    void panelTabsRef.value.openBrowserUrl(url);
+    return;
+  }
   window.open(url, '_blank', 'noopener');
 }
 </script>
@@ -2497,7 +2508,7 @@ function openPr(url: string): void {
         @generate-title="(id, done) => void regenerateSessionTitle(id).then(done)"
         @delete-workspace="confirmDeleteWorkspace($event)"
         @open-settings="openSettingsFromButton"
-        @open-feedback="openGlobalFeedback('sidebar')"
+        @open-feedback="openGlobalFeedback('user_menu')"
         @login="openLogin"
         @collapse="runShortcutAction('toggleSidebar', 'button')"
       />
@@ -2760,6 +2771,7 @@ function openPr(url: string): void {
       :hosts="remoteHosts"
       :manage-hosts="() => openHostSettings(undefined, { addIfEmpty: true })"
       :import-project-config="importProjectConfigDirs"
+      :enclosing-repo-root="(dir) => getKimiWebApi().enclosingRepoRoot(dir)"
       :busy="workspaceDialogBusy"
       :primary-immutable="workspaceDialog.mode === 'edit' && workspaceDialog.primaryImmutable"
       @submit="onWorkspaceDialogSubmit"
@@ -2805,6 +2817,7 @@ function openPr(url: string): void {
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+    <WorktreeManageDialogHost />
     <PastedTextDialog />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the

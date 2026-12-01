@@ -91,7 +91,8 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
 };
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
-const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07]*\x07|[@-Z\\-_])/g;
+const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
+const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
 
 const KEYS = {
@@ -344,6 +345,15 @@ function unfinishedBeginning(text: string): number {
     if (BEGIN_FRAME.startsWith(text.slice(-length))) return length;
   }
   return 0;
+}
+
+function unrepaintedClear(text: string): number {
+  const clear = Math.max(text.lastIndexOf('\x1b[2J'), text.lastIndexOf('\x1b[3J'));
+  if (clear < 0) return text.length;
+  const after = text.slice(clear + 4).replaceAll(TERMINAL_ESCAPE, '').replace(INCOMPLETE_ESCAPE, '');
+  if (/\S/.test(after)) return text.length;
+  const frame = text.lastIndexOf(BEGIN_FRAME, clear);
+  return frame >= 0 && frame > text.lastIndexOf(END_FRAME, clear) ? frame : clear;
 }
 
 function paste(text: string): string {
@@ -911,6 +921,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private left = false;
   private size: WindowSize;
   private fullRedraws = 0;
+  private screenClears = 0;
   private redrawTail = '';
   private received = 0;
   private readonly kitty: boolean;
@@ -1185,13 +1196,21 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const reloaded = rowsShowing(before, SESSION_RELOADED, true);
     const failures = commandFailures(before);
+    const clears = this.screenClears;
     this.queued = [];
     this.turn = undefined;
     this.write(paste(RELOAD_COMMAND));
     this.write(KEYS.enter);
-    const outcome = await this.wait('the CLI to report the session reloaded', (screen) => {
+    let previous: string | undefined;
+    const outcome = await this.wait('the CLI to reload the session and finish redrawing it', (screen) => {
       if (commandFailures(screen) > failures) return 'failed' as const;
-      return rowsShowing(screen, SESSION_RELOADED, true) > reloaded && this.turnOver(screen) ? ('reloaded' as const) : undefined;
+      if (this.screenClears <= clears || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen)) {
+        previous = undefined;
+        return undefined;
+      }
+      const settled = screen.text === previous;
+      previous = screen.text;
+      return settled ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure('reload() saw the CLI fail to reload the session.', await this.read());
   }
@@ -1303,7 +1322,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async send(text: string): Promise<void> {
-    const screen = await this.read();
+    const screen = await this.readPainted();
     if (!this.turnOver(screen)) {
       throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
@@ -1314,7 +1333,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async submit(text: string): Promise<void> {
-    const screen = await this.read();
+    const screen = await this.readPainted();
     if (!this.turnOver(screen)) {
       throw this.failure('submit() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
@@ -2103,6 +2122,21 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return screenOf(this.terminal.getScrollBuffer(), this.terminal.getViewport());
   }
 
+  private async readPainted(): Promise<Screen> {
+    const first = await this.read();
+    if (first.input !== 'none' || this.exitCode() !== undefined) return first;
+    let previous: string | undefined;
+    let quiet = false;
+    return this.wait('the terminal to finish painting the screen', (current) => {
+      if (current.input !== 'none') return current;
+      const blank = current.viewport.every((line) => line.trim() === '');
+      if (!blank && quiet && current.text === previous) return current;
+      quiet = !blank && current.text === previous;
+      previous = current.text;
+      return undefined;
+    });
+  }
+
   private assertKeyboard(): void {
     if (!this.kitty) return;
     if (this.keyboardProblem !== undefined) throw new Error(this.keyboardProblem);
@@ -2161,13 +2195,15 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private countFullRedraws(text: string): void {
     const scanned = this.redrawTail + text;
     this.fullRedraws += scanned.split(FULL_REDRAW).length - 1;
+    this.screenClears += scanned.split('\x1b[2J').length - 1;
     this.redrawTail = scanned.slice(-(FULL_REDRAW.length - 1));
   }
 
   private show(text: string): void {
     const arrived = this.unshown + text;
     const begin = arrived.lastIndexOf(BEGIN_FRAME);
-    const framed = begin > arrived.lastIndexOf(END_FRAME) ? begin : arrived.length - unfinishedBeginning(arrived);
+    const framed =
+      begin > arrived.lastIndexOf(END_FRAME) ? begin : Math.min(arrived.length - unfinishedBeginning(arrived), unrepaintedClear(arrived));
     const whole = this.exitCode() === undefined ? framed : arrived.length;
     this.terminal.write(arrived.slice(0, whole));
     this.unshown = arrived.slice(whole);
