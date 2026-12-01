@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, ref, nextTick, type App } from 'vue';
+import { createApp, h, ref, nextTick, KeepAlive, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
@@ -162,6 +162,46 @@ it('terminates pending computation when the panel unmounts', async () => {
   app!.unmount();
   app = undefined;
   expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
+});
+
+it('cancels pending work when deactivated inside KeepAlive and resumes on activation', async () => {
+  TestWorker.automatic = false;
+  const visible = ref(true);
+  const change = { path: 'file.txt', added: 1, removed: 0 };
+  const fetchContent = vi.fn(async (_turnId: number, _path: string, phase: 'start' | 'end') => ({
+    version: 1,
+    content: phase === 'start' ? '' : 'resumed\n',
+  }));
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () => h(KeepAlive, { max: 2 }, [
+      visible.value
+        ? h(TurnDiffPanel, { key: 'diff-1', change, daemonTurnId: 23, sessionId: 'session-1' })
+        : null,
+    ]),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(FetchTurnFileContentKey, fetchContent);
+  app.mount(host);
+
+  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(1));
+  visible.value = false;
+  await nextTick();
+  expect(TestWorker.instances[0]!.terminate).toHaveBeenCalled();
+
+  visible.value = true;
+  await nextTick();
+  await vi.waitFor(() => expect(TestWorker.instances).toHaveLength(2));
+  TestWorker.instances[1]!.complete();
+  await vi.waitFor(() => expect(host!.querySelector('.row-add .hl-text')?.textContent).toBe('resumed'));
+
+  visible.value = false;
+  await nextTick();
+  visible.value = true;
+  await nextTick();
+  expect(TestWorker.instances).toHaveLength(2);
+  expect(fetchContent).toHaveBeenCalledTimes(4);
 });
 
 it('clears loading when the next turn has no snapshot identity', async () => {
