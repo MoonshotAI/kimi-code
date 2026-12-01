@@ -1638,6 +1638,8 @@ export type ManagedWorkspaceSwitchResult =
     }
   | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
 
+export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
+
 export function isBusinessMembershipRevokedCode(code: string | undefined): boolean {
   return code === 'REASON_BUSINESS_MEMBER_REMOVED' || code === 'REASON_BUSINESS_MEMBER_DISABLED';
 }

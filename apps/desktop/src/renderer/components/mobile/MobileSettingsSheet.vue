@@ -3,6 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
 import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
+import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
@@ -202,6 +203,7 @@ const signedIn = computed(() => props.managedProviderStatus === 'authenticated')
 const rcMode = isRcLocation(window.location);
 const desktopBridge = hasDesktopBridge();
 const mobileWorkspaceQuery = ref('');
+const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
 
 watch(
   () => props.modelValue,
@@ -210,14 +212,22 @@ watch(
       mobileWorkspaceQuery.value = '';
       return;
     }
-    if (signedIn.value) {
+    if (signedIn.value && client.switchingWorkspaceKey.value === null) {
       void client.probeManagedMembership();
     }
   },
+  { immediate: true },
 );
+
+watch(showMobileWorkspaceSearch, (visible) => {
+  if (!visible) {
+    mobileWorkspaceQuery.value = '';
+  }
+});
 
 const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const all = client.managedWorkspaces.value;
+  if (!showMobileWorkspaceSearch.value) return all;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
   if (!query) return all;
   return all.filter((item) => item.name.toLowerCase().includes(query));
@@ -253,14 +263,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
     }
     return;
   }
-  if (!res.revoked && res.message) {
-    toast({
-      variant: 'danger',
-      position: 'bottom-right',
-      title: t('account.switchFailedTitle'),
-      message: res.message,
-    });
-  }
+  showWorkspaceSwitchFailureToast(res, t);
 }
 
 const permColor = computed<string>(() => {
@@ -545,7 +548,7 @@ function toggleAutoSessionTitle(): void {
     <template v-if="signedIn && client.hasBusinessWorkspace.value">
       <div class="group-title">{{ t('account.workspaceSection') }}</div>
       <div class="card">
-        <div v-if="client.managedWorkspaces.value.length > 3" class="srow read-only mobile-ws-search-row">
+        <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
           <input
             v-model="mobileWorkspaceQuery"
             type="search"
@@ -587,7 +590,7 @@ function toggleAutoSessionTitle(): void {
             <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
           </span>
         </div>
-        <div v-else-if="mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
+        <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
           <span class="srow-main">
             <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
           </span>
@@ -596,7 +599,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-main">
             <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
           </span>
-          <Button variant="ghost" size="sm" @click="void client.reloadManagedWorkspaces()">
+          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
             {{ t('account.retryWorkspaces') }}
           </Button>
         </div>

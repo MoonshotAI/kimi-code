@@ -4,6 +4,7 @@ import { computed, createApp, defineComponent, h, nextTick, ref, type App } from
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 
 const mockManagedProviderStatus = ref<string | null>('authenticated');
@@ -449,5 +450,131 @@ describe('UserMenu enterprise workspace behavior', () => {
     } finally {
       window.history.replaceState({}, '', previousUrl);
     }
+  });
+
+  it('shows the localized disabled-workspace toast when switchManagedWorkspace fails with business_workspace_disabled', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace
+      .mockResolvedValueOnce({
+        ok: false,
+        errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        message: 'This business workspace is disabled. Contact your workspace administrator.',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        message: 'Workspace service temporarily unavailable',
+      });
+
+    const { el } = mountUserMenu('zh');
+    const menu = await openMenu(el);
+
+    const businessItem = [...menu.querySelectorAll<HTMLButtonElement>('.user-menu-ws-item')].find((item) =>
+      item.textContent?.includes('Acme Studio'),
+    );
+    if (!businessItem) throw new Error('Expected business workspace item');
+
+    businessItem.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockToast).toHaveBeenNthCalledWith(1, {
+      variant: 'danger',
+      position: 'bottom-right',
+      title: '企业空间已停用',
+      message: '请联系企业管理员恢复使用',
+    });
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
+
+    businessItem.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockToast).toHaveBeenNthCalledWith(2, {
+      variant: 'danger',
+      position: 'bottom-right',
+      title: '切换工作空间失败',
+      message: 'Workspace service temporarily unavailable',
+    });
+  });
+
+  it('probes managed membership on open and disables workspace retry buttons while a switch is in flight', async () => {
+    const betaWorkspace: ManagedWorkspace = {
+      kind: 'business',
+      key: 'business:biz_beta_992',
+      businessId: 'biz_beta_992',
+      name: 'Beta Labs',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    const cobaltWorkspace: ManagedWorkspace = {
+      kind: 'business',
+      key: 'business:biz_cobalt_993',
+      businessId: 'biz_cobalt_993',
+      name: 'Cobalt Works',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    mockManagedWorkspaces.value = [
+      personalWorkspace,
+      businessWorkspace,
+      betaWorkspace,
+      cobaltWorkspace,
+    ];
+    mockManagedWorkspacesError.value = 'Workspace service unavailable';
+
+    const { el } = mountUserMenu('zh');
+    await nextTick();
+    expect(mockProbeManagedMembership).not.toHaveBeenCalled();
+
+    const menu = await openMenu(el);
+    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+
+    const moreRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((row) =>
+      row.textContent?.includes('更多工作空间'),
+    );
+    if (!moreRow) throw new Error('Expected overflow workspaces trigger row');
+    moreRow.click();
+    await nextTick();
+    await nextTick();
+
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    await nextTick();
+
+    const submenu = document.body.querySelector<HTMLElement>('.user-submenu--workspaces');
+    if (!submenu) throw new Error('Expected overflow submenu to remain open while workspacesError is set');
+
+    const inlineRetry = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === '重试',
+    );
+    const submenuRetry = [...submenu.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === '重试',
+    );
+    if (!inlineRetry || !submenuRetry) throw new Error('Expected retry buttons in menu and submenu');
+
+    expect(inlineRetry.disabled).toBe(false);
+    expect(submenuRetry.disabled).toBe(false);
+
+    mockSwitchingWorkspaceKey.value = 'business:biz_acme_991';
+    await nextTick();
+
+    expect(inlineRetry.disabled).toBe(true);
+    expect(submenuRetry.disabled).toBe(true);
+    inlineRetry.click();
+    submenuRetry.click();
+    expect(mockReloadManagedWorkspaces).not.toHaveBeenCalled();
+
+    mockSwitchingWorkspaceKey.value = null;
+    await nextTick();
+
+    expect(inlineRetry.disabled).toBe(false);
+    expect(submenuRetry.disabled).toBe(false);
+    inlineRetry.click();
+    expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
   });
 });

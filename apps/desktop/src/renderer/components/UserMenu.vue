@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import FeedbackIcon from '~icons/kimi/feedback';
 import UserMenuWorkspaceItem from './UserMenuWorkspaceItem.vue';
 import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
+import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
 import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { availableLocales, setLocale, type LocaleCode } from '../i18n';
@@ -151,14 +152,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     }
     return;
   }
-  if (!outcome.revoked && outcome.message) {
-    toast({
-      variant: 'danger',
-      position: 'bottom-right',
-      title: t('account.switchFailedTitle'),
-      message: outcome.message,
-    });
-  }
+  showWorkspaceSwitchFailureToast(outcome, t);
 }
 
 function clearWorkspaceSearch(): void {
@@ -548,7 +542,7 @@ async function onLogout(): Promise<void> {
           </div>
           <div v-if="workspacesError && !workspacesLoading" class="user-menu-ws-inline-state user-menu-ws-inline-state--error">
             <span>{{ t('account.loadWorkspacesFailed') }}</span>
-            <Button variant="ghost" size="sm" @click="void client.reloadManagedWorkspaces()">
+            <Button variant="ghost" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
               {{ t('account.retryWorkspaces') }}
             </Button>
           </div>
@@ -692,7 +686,7 @@ async function onLogout(): Promise<void> {
             <div v-else-if="workspacesError && overflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <Icon name="warning" size="md" />
               <span>{{ t('account.loadWorkspacesFailed') }}</span>
-              <Button variant="secondary" size="sm" @click="void client.reloadManagedWorkspaces()">
+              <Button variant="secondary" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}
               </Button>
             </div>

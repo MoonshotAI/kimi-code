@@ -23,7 +23,12 @@ export type AuthCheckResult = 'proceed' | 'retry' | 'server-auth-required';
 
 export type SwitchManagedWorkspaceOutcome =
   | { readonly ok: true; readonly warning?: string }
-  | { readonly ok: false; readonly revoked?: boolean; readonly message?: string };
+  | {
+      readonly ok: false;
+      readonly revoked?: boolean;
+      readonly errorCode?: string;
+      readonly message?: string;
+    };
 
 export interface AuthHooks {
   reload: () => Promise<void>;
@@ -80,6 +85,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   let userInfoFetchGeneration = 0;
   let workspacesFetchGeneration = 0;
   let membershipFlight: Promise<void> | null = null;
+  let silentWorkspacesRefreshFlight: Promise<void> | null = null;
   let switchWorkspaceFlight: Promise<SwitchManagedWorkspaceOutcome> | null = null;
   let revokingFlight: Promise<void> | null = null;
   let revocationLogoutPending = false;
@@ -93,6 +99,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   }
 
   function clearWorkspaceState(): void {
+    silentWorkspacesRefreshFlight = null;
     managedWorkspaces.value = [];
     managedWorkspacesLoaded.value = false;
     managedWorkspacesLoading.value = false;
@@ -167,17 +174,61 @@ export const useAuthStore = defineStore('kimi.auth', () => {
 
   async function probeMembership(): Promise<void> {
     if (managedProviderStatus.value !== 'authenticated') return;
-    if (!managedWorkspacesLoaded.value && !managedWorkspacesLoading.value) {
-      void reloadManagedWorkspaces();
+    if (switchingWorkspaceKey.value === null) {
+      if (!managedWorkspacesLoaded.value) {
+        if (!managedWorkspacesLoading.value) {
+          void reloadManagedWorkspaces();
+        }
+      } else {
+        void reloadManagedWorkspaces({ silent: true });
+      }
     }
     if (membershipFlight !== null) return membershipFlight;
     await trackMembershipFlight(++userInfoFetchGeneration);
   }
 
-  async function reloadManagedWorkspaces(): Promise<void> {
+  function runSilentWorkspacesRefresh(api: ReturnType<typeof getClientApi>): Promise<void> {
+    if (switchingWorkspaceKey.value !== null || managedWorkspacesLoading.value) {
+      return Promise.resolve();
+    }
+    if (silentWorkspacesRefreshFlight !== null) return silentWorkspacesRefreshFlight;
+    const generation = ++workspacesFetchGeneration;
+    const flight = (async () => {
+      try {
+        const wsResult = await api.listManagedWorkspaces();
+        if (
+          generation !== workspacesFetchGeneration ||
+          managedProviderStatus.value !== 'authenticated' ||
+          switchingWorkspaceKey.value !== null
+        ) {
+          return;
+        }
+        if (wsResult.kind === 'ok') {
+          applyWorkspacesResult(wsResult);
+        } else if (isBusinessMembershipRevokedCode(wsResult.errorCode)) {
+          void handleBusinessMembershipRevoked();
+        }
+      } catch {
+        return;
+      }
+    })().finally(() => {
+      if (silentWorkspacesRefreshFlight === flight) {
+        silentWorkspacesRefreshFlight = null;
+      }
+    });
+    silentWorkspacesRefreshFlight = flight;
+    return flight;
+  }
+
+  async function reloadManagedWorkspaces(options?: { silent?: boolean }): Promise<void> {
     if (managedProviderStatus.value !== 'authenticated') return;
     const api = getClientApi();
     if (typeof api.listManagedWorkspaces !== 'function') return;
+    if (options?.silent === true && managedWorkspacesLoaded.value) {
+      return runSilentWorkspacesRefresh(api);
+    }
+
+    silentWorkspacesRefreshFlight = null;
     const generation = ++workspacesFetchGeneration;
     managedWorkspacesLoading.value = true;
     try {
@@ -259,6 +310,10 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       target.kind === 'business' ? 'enterprise' : 'personal';
 
     switchingWorkspaceKey.value = targetKey;
+    workspacesFetchGeneration += 1;
+    silentWorkspacesRefreshFlight = null;
+    managedWorkspacesLoading.value = false;
+    let refreshWorkspacesAfterFailure = false;
     try {
       const result = await api.switchManagedWorkspace!(target);
       if (switchEpoch !== epoch || managedProviderStatus.value !== 'authenticated') {
@@ -269,7 +324,12 @@ export const useAuthStore = defineStore('kimi.auth', () => {
           await handleBusinessMembershipRevoked();
           return { ok: false, revoked: true };
         }
-        return { ok: false, message: result.message };
+        refreshWorkspacesAfterFailure = true;
+        return {
+          ok: false,
+          ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
+          message: result.message,
+        };
       }
 
       track('identity_switch', {
@@ -323,6 +383,14 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     } finally {
       if (switchingWorkspaceKey.value === targetKey) {
         switchingWorkspaceKey.value = null;
+      }
+      if (
+        refreshWorkspacesAfterFailure &&
+        switchEpoch === epoch &&
+        managedProviderStatus.value === 'authenticated' &&
+        !businessMembershipRevokedOpen.value
+      ) {
+        void reloadManagedWorkspaces({ silent: true });
       }
     }
   }
@@ -385,7 +453,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       authChecked.value = true;
       modelsStore().setModelsReady(result.modelsReady);
       if (managedProviderStatus.value === 'authenticated') {
-        if (!skipMembershipProbe) {
+        if (!skipMembershipProbe && switchingWorkspaceKey.value === null) {
           void trackMembershipFlight(++userInfoFetchGeneration);
           void reloadManagedWorkspaces();
         }
@@ -449,6 +517,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     checkAuthFlight = null;
     checkAuthDirty = false;
     membershipFlight = null;
+    silentWorkspacesRefreshFlight = null;
     switchWorkspaceFlight = null;
     managedProviderStatus.value = null;
     managedUserInfo.value = null;
