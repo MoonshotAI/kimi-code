@@ -19,6 +19,9 @@ export * from './browserScreenshotRecovery';
 export * from './sessionExecutionReadiness';
 
 export * from './commandPrompt';
+export * from './workflowCommand';
+export * from './helloWorldCommand';
+export * from './undoChoices';
 export * from './dockMetrics';
 export * from './dockPills';
 export * from './appViewportVars';
