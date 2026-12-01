@@ -159,6 +159,7 @@ describe('client visibility filtering', () => {
     const groupA = views.workspaceGroups.find((g) => g.workspace.id === 'ws-a');
     expect(groupA?.sessions.map((s) => s.id)).toEqual(['s-own']);
     expect(groupA?.pinnedCount).toBe(0);
+    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).not.toContain('s-hidden');
 
     sessionsStore().setSessions([
       { ...hidden, visibility: ['cli', 'vscode', 'acp', 'desktop'] },

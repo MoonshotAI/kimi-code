@@ -45,6 +45,8 @@ npx skills add https://code.kimi.com/kimi-code/skills/use-kimi-code.md -g
 
 > 帮我整理本机 Kimi Code 各工作区的历史会话，总结一份我最近做的事情，还有哪些没做完或者忘记了，并汇总还在进行中的工作。
 
+外部 Agent 通过 `kimi web` 或桌面端服务枚举会话时，看到的是对应宿主可见的会话范围（见[会话管理](../guides/sessions.md#启动与恢复会话)）；已知会话 ID 时仍可直接读取任意会话。
+
 ### 示例场景三：协调 Agent Team 使用
 
 以下只是简易示例，实际使用时可根据需求灵活组装。

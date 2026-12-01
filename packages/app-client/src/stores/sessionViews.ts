@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import {
   basename,
+  filterListedSessions,
   isVisibleToClient,
   STORAGE_KEYS,
   loadUnread,
@@ -203,11 +204,9 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     return out;
   });
 
-  const listedSessions = computed<readonly AppSession[]>(() => {
-    const all = sessionsStore().sessions;
-    const kind = useHostProfile().visibilityKind.value;
-    return all.filter((s) => isVisibleToClient(s.visibility, kind));
-  });
+  const listedSessions = computed<readonly AppSession[]>(() =>
+    filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
+  );
 
   const attentionByWorkspace = computed<Record<string, number>>(() => {
     const out: Record<string, number> = {};
@@ -480,12 +479,16 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       cwdLabel: s.cwd ? basename(s.cwd) : '-',
       pullRequest: s.pullRequest,
     });
-    const open = sessionsStore().sessions
+    const open = listedSessions.value
       .filter(
         (s) => !s.parentSessionId && !s.archived && workspacesStore().workspaceIdForSession(s) === workspaceId,
       )
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    const done = doneSessions.filter((s) => workspacesStore().workspaceIdForSession(s) === workspaceId);
+      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    const done = doneSessions.filter(
+      (s) =>
+        isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
+        workspacesStore().workspaceIdForSession(s) === workspaceId,
+    );
     return [
       ...open.map((s) => toRow(s)),
       ...done.map((s) => toRow(s, s.updatedAt)),

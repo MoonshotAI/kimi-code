@@ -59,6 +59,8 @@ Stop:    Ctrl+C
 
 Web 界面和 CLI 共享同一份登录态、配置（`config.toml`）和会话数据。浏览器标签页标题会显示当前项目与会话，便于在多个标签页之间区分任务。
 
+从 CLI 启动的 Web（`kimi web`）和 CLI Remote Control（`kimi rc`）会展示存量会话以及桌面端、Web/Remote Control 和 CLI 新建的会话（不含 VS Code、ACP 新建的会话）；从桌面端开启 Remote Control 打开的网页则与桌面端一致，只展示桌面端可见的项目与会话。无论在哪种网页里新建会话，都会默认在桌面端显示。
+
 Web 支持的斜杠命令见上文 [常用斜杠命令](#常用斜杠命令)，与 CLI 不完全一致；部分 CLI 指令在 Web 里有对应的图形入口（设置页、模型选择器、账户菜单、任务面板）。
 
 两端能力对照如下：

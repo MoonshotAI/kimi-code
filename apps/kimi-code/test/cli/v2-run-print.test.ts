@@ -932,9 +932,43 @@ describe('runV2Print', () => {
 
     await runV2Print(opts({ continue: true }) as never, '1.2.3-test', { stdout, stderr });
 
-    expect(workdirSessions.listForWorkdir).toHaveBeenCalledWith(process.cwd(), { limit: 1 });
+    expect(workdirSessions.listForWorkdir).toHaveBeenCalledWith(process.cwd(), { limit: 20, before: undefined });
     expect(index.listRecent).not.toHaveBeenCalled();
     expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_here']);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('skips newer sessions hidden from the CLI host when continuing in print mode', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices } = makeFakeHarness();
+    Object.assign(appServices.get(IBootstrapService) as object, { clientKind: 'cli' });
+    const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof vi.fn> };
+    workdirSessions.listForWorkdir
+      .mockResolvedValueOnce({
+        items: [
+          { id: 'ses_vscode', cwd: process.cwd(), clientKind: 'vscode', visibility: ['vscode'] },
+          { id: 'ses_acp', cwd: process.cwd(), clientKind: 'acp', visibility: ['acp'] },
+        ],
+        nextCursor: 'cursor-1',
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'ses_cli', cwd: process.cwd(), clientKind: 'cli', visibility: ['cli'] }],
+        nextCursor: undefined,
+      });
+    const sessions = appServices.get(ISessionManager) as {
+      create: ReturnType<typeof vi.fn>;
+      resume: ReturnType<typeof vi.fn>;
+    };
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts({ continue: true }) as never, '1.2.3-test', { stdout, stderr });
+
+    expect(workdirSessions.listForWorkdir).toHaveBeenNthCalledWith(1, process.cwd(), { limit: 20, before: undefined });
+    expect(workdirSessions.listForWorkdir).toHaveBeenNthCalledWith(2, process.cwd(), { limit: 20, before: 'cursor-1' });
+    expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_cli']);
     expect(sessions.create).not.toHaveBeenCalled();
   });
 

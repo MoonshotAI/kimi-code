@@ -195,9 +195,12 @@ describe('SessionMetadata', () => {
       _serviceBrand: undefined,
       get: async (id: string) => (id === project.id ? project : undefined),
       addVisibleClients: async (id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
-        calls.push({ id, clientKinds });
         if (project.visibility !== undefined) {
-          project = { ...project, visibility: [...new Set([...project.visibility, ...clientKinds])] };
+          const merged = [...new Set([...project.visibility, ...clientKinds])];
+          if (merged.length !== project.visibility.length) {
+            calls.push({ id, clientKinds });
+            project = { ...project, visibility: merged };
+          }
         }
         return project;
       },
@@ -239,6 +242,46 @@ describe('SessionMetadata', () => {
     expect(await meta.addVisibleClients(['desktop', 'cli'])).toBeUndefined();
     expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
     expect(projects.calls).toHaveLength(1);
+  });
+
+  it('addVisibleClients repairs the parent project even when the session already contains the target visibility', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    let failProjectWrite = true;
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: ['cli'],
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async () => project,
+      addVisibleClients: async (_id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        if (failProjectWrite) throw new Error('projects.json write failed');
+        project = { ...project, visibility: [...new Set([...(project.visibility ?? []), ...clientKinds])] };
+        return project;
+      },
+    });
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    await expect(meta.addVisibleClients(['desktop'])).rejects.toThrow('projects.json write failed');
+    expect((await meta.read()).visibility).toEqual(['cli']);
+
+    failProjectWrite = false;
+    expect(await meta.addVisibleClients(['desktop'])).toEqual(['cli', 'desktop']);
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+
+    project = { ...project, visibility: ['cli'] };
+    expect(await meta.addVisibleClients(['desktop'])).toBeUndefined();
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
   });
 
   it('addVisibleClients leaves unrestricted legacy sessions and already-visible desktop sessions untouched', async () => {

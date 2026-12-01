@@ -149,6 +149,7 @@ export class SessionEventBroadcaster {
   private readonly sessions = new Map<string, SessionState>();
   private readonly workTrackers = new Map<string, WorkTracker>();
   private readonly globalTargets = new Set<BroadcastTarget>();
+  private readonly deletedSessionTargets = new Map<string, Set<BroadcastTarget>>();
   private globalQueue: Promise<void> = Promise.resolve();
   private readonly coreEventSubscription: IDisposable;
   private readonly deletionSubscription: IDisposable | undefined;
@@ -166,6 +167,10 @@ export class SessionEventBroadcaster {
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
     this.deletionSubscription = sessionManager.onWillDeleteSession?.((event) => {
+      const targets = this.sessions.get(event.sessionId)?.targets;
+      if (targets !== undefined && targets.size > 0) {
+        this.deletedSessionTargets.set(event.sessionId, new Set(targets.keys()));
+      }
       this.evictSession(event.sessionId);
     });
     this.lifecycleSubscription = followSessionLifecycles(opts.core.accessor, (service) => {
@@ -214,6 +219,10 @@ export class SessionEventBroadcaster {
 
   removeGlobalTarget(target: BroadcastTarget): void {
     this.globalTargets.delete(target);
+    for (const [sessionId, targets] of this.deletedSessionTargets) {
+      targets.delete(target);
+      if (targets.size === 0) this.deletedSessionTargets.delete(sessionId);
+    }
   }
 
   async subscribe(
@@ -410,6 +419,7 @@ export class SessionEventBroadcaster {
     for (const sessionId of this.workTrackers.keys()) this.untrackWork(sessionId);
     for (const state of this.sessions.values()) disposeSessionState(state);
     this.sessions.clear();
+    this.deletedSessionTargets.clear();
     await this.globalQueue;
   }
 
@@ -807,16 +817,22 @@ export class SessionEventBroadcaster {
 
   private sendGlobal(event: Event): void {
     const clientKind = visibilityClientKind(this.opts.core.accessor.get(IBootstrapService).clientKind);
+    const deletedTargets =
+      event.type === 'session' && event.change === 'deleted'
+        ? this.deletedSessionTargets.get(event.session.id)
+        : undefined;
+    if (event.type === 'session' && event.change === 'deleted') {
+      this.deletedSessionTargets.delete(event.session.id);
+    }
     if (
       event.type === 'session' &&
-      event.change !== 'deleted' &&
+      deletedTargets === undefined &&
       !isVisibleToClient(event.session.visibility, clientKind)
     ) {
       return;
     }
     if (
       event.type === 'workspace' &&
-      event.change !== 'deleted' &&
       !isVisibleToClient(event.workspace.visibility, clientKind)
     ) {
       return;
@@ -827,6 +843,7 @@ export class SessionEventBroadcaster {
       event_created_at: time !== undefined ? new Date(time).toISOString() : new Date().toISOString(),
     } as EventEnvelope;
     for (const target of this.globalTargets) {
+      if (deletedTargets !== undefined && !deletedTargets.has(target)) continue;
       try {
         target.send(envelope, 'immediate');
       } catch {

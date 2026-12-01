@@ -191,6 +191,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     return this.enqueueUpdate(async () => {
       if (clientKinds.length === 0) return undefined;
       if (!(await this.prepareWrite())) return undefined;
+      await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
       const current = this.data.visibility;
       if (current === undefined) return undefined;
       const merged = [...new Set([...current, ...clientKinds])];
@@ -218,7 +219,6 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           ),
         );
         await this.appendLogStore.flush();
-        await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
         this._onDidChangeMetadata.fire({ changed: ['visibility'] });
         return merged;
       } finally {

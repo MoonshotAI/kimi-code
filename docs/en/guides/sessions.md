@@ -52,6 +52,8 @@ kimi --session
 
 When a session is being restored, the TUI shows progress while it attempts the session's recorded environment connection.
 
+Each client lists sessions created in related surfaces: sessions from before this change remain visible everywhere; sessions created in the desktop app or in a Web / Remote Control browser appear in Desktop, Web, and the CLI; sessions created in the CLI terminal appear in the CLI and `kimi web` / CLI Remote Control, but are hidden from the desktop app by default; sessions created in VS Code or ACP appear only in that client by default. `--continue`, `/sessions`, and `kimi session list` only pick from sessions visible to the current client, while `kimi --session <id>` can always resume a session directly by ID.
+
 ::: warning
 `--continue` and `--session` are mutually exclusive.
 :::

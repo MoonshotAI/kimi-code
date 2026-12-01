@@ -26,6 +26,8 @@ import {
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
+  isVisibleToClient,
+  visibilityClientKind,
   reloadOnStale,
   ErrorCodes,
   isError2,
@@ -497,7 +499,15 @@ async function resolveNativeSession(
   }
 
   if (opts.continue) {
-    const [previous] = (await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 1 })).items;
+    const view = visibilityClientKind(services.get(IBootstrapService).clientKind);
+    let before: string | undefined;
+    let previous;
+    for (;;) {
+      const page = await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 20, before });
+      previous = page.items.find((item) => isVisibleToClient(item.visibility, view));
+      if (previous !== undefined || page.nextCursor === undefined) break;
+      before = page.nextCursor;
+    }
     if (previous !== undefined) {
       const session = await resumeById(previous.id);
       const agentContext = await ensureMainAgent(session);

@@ -67,6 +67,8 @@ Remote sessions have essentially the same capabilities as local ones:
 - **Interrupt or stop tasks**: stop the running task at any time
 - **Check subagent / workflow status**: track subagents or workflows dispatched by the task in the task panel
 
+When Remote Control is started from the CLI, the browser lists all projects visible to the CLI and Web. When started from the desktop app, it shows the same projects and sessions as the desktop app: sessions created in the CLI terminal are hidden by default, and opening one by link and sending a message from the desktop app or its Remote Control page makes it visible in the desktop app.
+
 ## What happens on your machine
 
 Remote Control is only a remote window — all computation and file operations still happen on your machine. The boundaries:

@@ -620,7 +620,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     (socket as Socket).setNoDelay(true);
     if (wss === undefined) {
-      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head);
+      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
     if (isV1) hostBridges.activate();

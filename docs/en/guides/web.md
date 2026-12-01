@@ -58,6 +58,8 @@ The `#token=` fragment is the access credential — don't share it. Stop the ser
 
 The web UI and the CLI share the same login state, configuration (`config.toml`), and session data. Browser tab titles show the current project and session so you can distinguish tasks across tabs.
 
+Web started from the CLI (`kimi web`) and CLI Remote Control (`kimi rc`) list pre-existing sessions plus sessions created in Desktop, Web / Remote Control, and the CLI (excluding new VS Code and ACP sessions). A browser opened through the desktop app's Remote Control follows the desktop app and only shows desktop-visible projects and sessions. Sessions created in any Web or Remote Control browser are visible in the desktop app by default.
+
 The web UI supports only a subset of the CLI's slash commands — see [Common slash commands](#common-slash-commands) above. Everything else usually has a point-and-click equivalent in the UI (the settings page, the model picker, the account menu, the task panel).
 
 How the two sides compare:

@@ -67,6 +67,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -330,7 +331,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
             sessionId: session_id,
             clientKind:
               req.body.agent_id === undefined || req.body.agent_id === MAIN_AGENT_ID
-                ? visibilityClientKind(core.accessor.get(IBootstrapService).clientKind)
+                ? visibilityClientKind(callerClientKind(core, req.headers))
                 : undefined,
           }, promptMetadataTextFromContentParts(parts, clientMetadata));
           const status = resolved.prompt.snapshot();

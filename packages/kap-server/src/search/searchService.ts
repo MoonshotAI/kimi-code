@@ -19,6 +19,7 @@ import {
   sessionDirOf,
   projectPersistenceScope,
   type SessionSummary,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { normalizeLiteral, tokenize } from '@moonshot-ai/minidb';
 
@@ -88,7 +89,7 @@ export async function drainGlobalSearchDisposals(): Promise<void> {
 
 export interface IGlobalSearchService {
   readonly _serviceBrand: undefined;
-  search(query: GlobalSearchQuery): Promise<GlobalSearchPage>;
+  search(query: GlobalSearchQuery, clientKind?: VisibilityClientKind): Promise<GlobalSearchPage>;
   reindex(): Promise<{ sessions: number; documents: number }>;
   status(): Promise<{
     sessions: number;
@@ -402,12 +403,15 @@ export class GlobalSearchService implements IGlobalSearchService {
     return this.refreshPromise;
   }
 
-  async search(input: GlobalSearchQuery): Promise<GlobalSearchPage> {
+  async search(
+    input: GlobalSearchQuery,
+    clientKind: VisibilityClientKind | undefined = visibilityClientKind(this.bootstrap.clientKind),
+  ): Promise<GlobalSearchPage> {
     const q = normalizeQuery(input, this.maxQueryTerms);
     if (!(await this.enabled())) {
       throw new GlobalSearchError('index_unavailable', GLOBAL_SEARCH_DISABLED_DETAIL);
     }
-    return this.searchIndex(q, input.pageToken);
+    return this.searchIndex(q, input.pageToken, clientKind);
   }
 
   private budgets(): SearchBudgets {
@@ -423,6 +427,7 @@ export class GlobalSearchService implements IGlobalSearchService {
   private async searchIndex(
     q: NormalizedQuery,
     pageToken: string | undefined,
+    clientKind: VisibilityClientKind | undefined,
   ): Promise<GlobalSearchPage> {
     if (q.mode === 'literal') {
       const literalLength = Array.from(q.literalQuery ?? '').length;
@@ -440,7 +445,6 @@ export class GlobalSearchService implements IGlobalSearchService {
       }
     }
 
-    const clientKind = visibilityClientKind(this.bootstrap.clientKind);
     if (clientKind === undefined || q.container?.sessionId !== undefined) {
       const result = await this.searchBackendPage(q, pageToken);
       if (!('kind' in result)) return result;

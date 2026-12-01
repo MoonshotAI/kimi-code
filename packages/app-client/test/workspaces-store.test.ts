@@ -116,6 +116,27 @@ describe('workspacesView ordering', () => {
     expect(store.visibleWorkspaceIds.has('wd_vscode')).toBe(false);
   });
 
+  it('does not synthesize a ghost workspace from a hidden session opened directly by id', () => {
+    setServerHostProfile('desktop');
+    const store = workspacesStore();
+    store.workspaces = [];
+    sessionsStore().setSessions([
+      {
+        id: 's-hidden',
+        title: 'hidden cli session',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        busy: false,
+        archived: false,
+        cwd: '/cli-only',
+        clientKind: 'cli',
+        visibility: ['cli'],
+      },
+    ]);
+    expect(store.workspacesView).toEqual([]);
+    expect(store.visibleWorkspaceIds.size).toBe(0);
+  });
+
   it('manual mode follows the persisted order, unplaced workspaces first', () => {
     const store = workspacesStore();
     store.workspaces = [

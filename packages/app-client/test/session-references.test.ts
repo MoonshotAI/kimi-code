@@ -8,7 +8,7 @@ vi.stubGlobal('localStorage', {
   clear: () => memStorage.clear(),
 });
 
-import { useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { serializeMention } from '@moonshot-ai/app-composer/model';
 import { initClientApi, resetClientApi } from '../src/client/api';
@@ -96,6 +96,7 @@ describe('session mentions lab switch', () => {
     configStore().resetConfig();
     useSessionMentions().setSessionMentions(false);
     sessionsStore().setSessions([]);
+    setServerHostProfile(null);
     resetClientApi();
     resetKimiClientDeps();
   });
@@ -109,7 +110,7 @@ describe('session mentions lab switch', () => {
       dangerousBypassAuth: false,
       experimentalFlags: { session_mentions: true },
       experimentalBeta: {
-        profile: 'cli' as const,
+        profile: 'desktop' as const,
         enabled: false,
         source: 'default' as const,
         env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
@@ -135,12 +136,16 @@ describe('session mentions lab switch', () => {
     initClientApi({ listSessions, setConfig, getMeta } as never);
     setKimiClientDeps({ t: (key) => key });
     configStore().experimentalBeta = {
-      profile: 'cli',
+      profile: 'desktop',
       enabled: false,
       source: 'default',
       env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
     };
-    sessionsStore().setSessions([session('loaded')]);
+    setServerHostProfile('desktop');
+    sessionsStore().setSessions([
+      session('loaded', { clientKind: 'desktop', visibility: ['desktop', 'cli'] }),
+      session('hidden-cli', { clientKind: 'cli', visibility: ['cli'] }),
+    ]);
     const client = useKimiWebClient();
     const signal = new AbortController().signal;
 
@@ -150,7 +155,7 @@ describe('session mentions lab switch', () => {
 
     expect(await configStore().setExperimentalFlag('session_mentions', true)).toBe(true);
 
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { cli: { session_mentions: true } } });
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { session_mentions: true } } });
     expect(localStorage.getItem('kimi-web.session-mentions')).toBeNull();
     expect(client.sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
     expect((await client.searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);

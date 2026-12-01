@@ -11,6 +11,7 @@ import { useHostProfile } from '@moonshot-ai/app-core/composables';
 import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
+  filterListedSessions,
   isVisibleToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
@@ -263,7 +264,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const mergedWorkspaces = computed<AppWorkspace[]>(() =>
     mergeWorkspaces({
       workspaces: workspaces.value,
-      sessions: sessionsStore().sessions,
+      sessions: filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
       hiddenWorkspaceIds: hiddenWorkspaceIds.value,
       sessionsHasMoreByWorkspace: sessionsHasMoreByWorkspace.value,
     }),
