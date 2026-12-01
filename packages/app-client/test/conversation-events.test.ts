@@ -873,7 +873,7 @@ describe('model availability notices', () => {
   it('opens the model picker from the unavailable-model confirmation dialog', async () => {
     const h = await boot();
     const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
-    const { registerModelPickerOpener } = await import('../src/client/deps');
+    const { registerModelPickerOpener } = await import('../src/contracts');
     const open = vi.fn(async () => {});
     registerModelPickerOpener(open);
     const { current, runAction } = useConfirmDialog();

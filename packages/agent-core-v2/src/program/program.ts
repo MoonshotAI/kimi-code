@@ -83,6 +83,7 @@ interface ProgramGeneration extends ProgramHarness {
   readonly mcp: ProgramMcpSets;
   readonly trust: IProjectTrust;
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
+  readonly managedPluginAgentProfiles: IPluginAgentProfileLoader;
   readonly disposables: readonly { dispose(): void | Promise<void> }[];
   ready: boolean;
   failed: boolean;
@@ -184,8 +185,12 @@ export class Program {
     await generation.userAgentProfiles.reload().catch(() => undefined);
   }
 
-  waitForPluginAgentProfiles(): Promise<void> {
-    return this.requireGeneration().pluginAgentProfiles.ready;
+  async waitForPluginAgentProfiles(): Promise<void> {
+    const generation = this.requireGeneration();
+    await Promise.all([
+      generation.pluginAgentProfiles.ready,
+      generation.managedPluginAgentProfiles.ready,
+    ]);
   }
 
   snapshot(): ProgramSnapshot {
@@ -298,9 +303,11 @@ export class Program {
       const hostFs = environment.fs!;
       const skillDiscovery = new EnvironmentSkillDiscovery(this.dependencies.log, hostFs);
       const pluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins);
+      const managedPluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins, true);
       const userAgentProfiles = own(new UserAgentProfileLoaderService(this.dependencies.bootstrap, hostFs, this.dependencies.log, this.dependencies.builtinAgentProfiles, this.context, this.dependencies.agentProfiles));
       const pluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles));
-      const harness: ProgramHarness = { userAgentProfiles, pluginSkills };
+      const managedPluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles, true));
+      const harness: ProgramHarness = { userAgentProfiles, pluginSkills, managedPluginSkills };
       const workdirs = new ProgramWorkdirs(this.environments, this.context, this.dependencies, harness, own);
       const { dirs, state } = workdirs.project;
       const trust = own(new ProjectTrustService(dirs, this.dependencies.trustStore, state, this.dependencies.config));
@@ -313,6 +320,7 @@ export class Program {
         trust,
         ...harness,
         pluginAgentProfiles,
+        managedPluginAgentProfiles,
         disposables,
         ready: false,
         failed: false,
@@ -341,6 +349,7 @@ export class Program {
       this.dependencies.agentProfiles,
       view.instructions,
       this.dependencies.log,
+      this.dependencies.managedPolicy,
     );
   }
 

@@ -145,6 +145,7 @@ export interface IAgentProfileService extends EffectiveProfileReader {
   ): import('./profileOps').ProfileUpdatePlan;
   afterConfigDispatch(changed: Omit<ProfileUpdateData, 'activeToolNames'>, current?: ProfileBindingSnapshot): void;
   resolveModel(model: string): ProfileSetModelResult;
+  alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string };
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string;
   republishStatus(current?: ProfileBindingSnapshot): void;
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData;

@@ -102,7 +102,7 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       const serverName = mcpItemServerName(chosen);
       if (serverName === undefined) return;
       const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined) return;
+      if (server === undefined || this.opts.info.managed === true) return;
       this.opts.onSelect({
         kind: 'toggle',
         pluginId: this.opts.info.id,
@@ -117,10 +117,14 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
+    const hint =
+      info.managed === true
+        ? ' ↑↓ navigate · Managed by organization (read-only) · Esc cancel'
+        : ' ↑↓ navigate · Enter/Space enable/disable · Esc cancel';
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk.hex(colors.primary).bold(` MCP servers · ${info.displayName}`),
-      mutedHintLine(' ↑↓ navigate · Enter/Space enable/disable · Esc cancel', colors),
+      mutedHintLine(hint, colors),
       '',
       sectionLabel(`MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`, colors),
     ];
@@ -288,6 +292,7 @@ function overviewPluginDescription(plugin: PluginSummary): string {
 
 function pluginStatus(plugin: PluginSummary): string | undefined {
   if (plugin.state !== 'ok') return plugin.state;
+  if (plugin.managed === true) return 'managed';
   return plugin.enabled ? 'enabled' : 'disabled';
 }
 
@@ -547,13 +552,15 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const plugin = plugins[this.selectedIndex];
     const ch = printableChar(data);
     if (matchesKey(data, Key.space) || ch === ' ') {
-      if (plugin !== undefined) {
+      if (plugin !== undefined && plugin.managed !== true) {
         this.opts.onSelect({ kind: 'toggle', id: plugin.id, enabled: !plugin.enabled });
       }
       return;
     }
     if (ch === 'd' || ch === 'D') {
-      if (plugin !== undefined) this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      if (plugin !== undefined && plugin.managed !== true) {
+        this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      }
       return;
     }
     if (ch === 'm' || ch === 'M') {
@@ -714,6 +721,9 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   private installedHint(): string {
     const plugin = this.opts.installed[this.selectedIndex];
+    if (plugin?.managed === true) {
+      return ' Tab switch · ↑↓ navigate · Enter details · M MCP · I details · R reload · Esc cancel';
+    }
     const hasUpdate = plugin !== undefined && this.installedUpdateStatus(plugin) !== undefined;
     const enter = hasUpdate ? 'Enter update' : 'Enter details';
     return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
@@ -722,6 +732,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
+    if (plugin.managed === true) return undefined;
     if (this.market.status !== 'loaded') return undefined;
     const entries = this.marketplaceEntries.filter((entry) => !marketplaceEntryIsCloudOnly(entry));
     const entry = entries.find(
@@ -866,7 +877,7 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
     kind: 'plugin',
     label: server.name,
     status: server.enabled ? 'enabled' : 'disabled',
-    description: mcpServerDescription(server),
+    description: mcpServerDescription(server, info.managed === true),
   }));
   items.push({
     value: 'back',
@@ -877,8 +888,12 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
   return items;
 }
 
-function mcpServerDescription(server: PluginMcpServerInfo): string {
-  const action = server.enabled ? 'Enter/Space disable' : 'Enter/Space enable';
+function mcpServerDescription(server: PluginMcpServerInfo, managed: boolean): string {
+  const action = managed
+    ? 'Managed by organization'
+    : server.enabled
+      ? 'Enter/Space disable'
+      : 'Enter/Space enable';
   if (server.transport === 'http' || server.transport === 'sse') {
     return `${action} · ${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
   }
@@ -945,7 +960,9 @@ function statusStyle(
 ): (text: string) => string {
   if (item.kind === 'action') return chalk.hex(colors.textDim);
   if (item.status === 'enabled' || item.status === 'installed') return chalk.hex(colors.success);
-  if (item.status?.startsWith('install')) return chalk.hex(colors.primary);
+  if (item.status === 'managed' || item.status?.startsWith('install')) {
+    return chalk.hex(colors.primary);
+  }
   if (item.status === 'disabled') return chalk.hex(colors.textDim);
   if (item.status !== undefined && /^\d/.test(item.status)) return chalk.hex(colors.textDim);
   return chalk.hex(colors.warning);

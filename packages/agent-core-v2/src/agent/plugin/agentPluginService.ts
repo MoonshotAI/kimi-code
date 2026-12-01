@@ -12,7 +12,10 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { EnabledPluginSessionStart, PluginMutation } from '#/app/plugin/types';
-import { PLUGIN_SKILL_SOURCE_ID } from '#/features/skill/catalog/skillSource';
+import {
+  MANAGED_PLUGIN_SKILL_SOURCE_ID,
+  PLUGIN_SKILL_SOURCE_ID,
+} from '#/features/skill/catalog/skillSource';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -85,7 +88,9 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     );
     this._register(
       this.skillCatalog.onDidChange((sourceId) => {
-        if (sourceId !== PLUGIN_SKILL_SOURCE_ID) return;
+        if (sourceId !== PLUGIN_SKILL_SOURCE_ID && sourceId !== MANAGED_PLUGIN_SKILL_SOURCE_ID) {
+          return;
+        }
         if (this.pendingMutationCatalogChanges > 0) {
           this.pendingMutationCatalogChanges--;
           return;

@@ -681,12 +681,12 @@ describe('toolMeta', () => {
 
   it('summarizes tool arguments for card headers', () => {
     expect(
-      toolSummary('Read', JSON.stringify({ path: 'src/a.ts', offset: 10, limit: 5 })),
+      toolSummary((key) => key, 'Read', JSON.stringify({ path: 'src/a.ts', offset: 10, limit: 5 })),
     ).toBe('src/a.ts:10-15');
-    expect(toolSummary('Read', '{}')).toBe('');
-    expect(toolSummary('Bash', JSON.stringify({ command: 'pnpm test' }))).toBe('pnpm test');
+    expect(toolSummary((key) => key, 'Read', '{}')).toBe('');
+    expect(toolSummary((key) => key, 'Bash', JSON.stringify({ command: 'pnpm test' }))).toBe('pnpm test');
     expect(
-      toolSummary('WebFetch', JSON.stringify({ url: 'https://example.com/path/to' })),
+      toolSummary((key) => key, 'WebFetch', JSON.stringify({ url: 'https://example.com/path/to' })),
     ).toBe('example.com/path');
   });
 });
