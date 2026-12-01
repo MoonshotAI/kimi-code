@@ -473,26 +473,26 @@ describe('memory tool reference probes', () => {
     let spawned = 0;
     let disposed = 0;
     const probeProcess = {
-      spawn: async () => {
+      spawn: () => {
         spawned += 1;
-        return {
+        return Promise.resolve({
           pid: 1,
           exitCode: null,
           stdin: { end() {} },
           stdout: (async function* () {})(),
           stderr: (async function* () {})(),
-          wait: async () => 1,
+          wait: () => Promise.resolve(1),
           kill: async () => {},
           dispose: () => {
             disposed += 1;
           },
-        };
+        });
       },
     } as unknown as IHostProcessService;
     const tool = new MemoryTool(
       {
-        list: async () => [],
-        get: async () => undefined,
+        list: () => Promise.resolve([]),
+        get: () => Promise.resolve(),
         put: async () => {},
         delete: async () => {},
         reconcile: async () => {},

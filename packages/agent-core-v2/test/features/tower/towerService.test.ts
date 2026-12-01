@@ -199,6 +199,20 @@ function writeHookContext(
   };
 }
 
+function throwOnFirstCall<TArgs extends unknown[], TResult>(
+  original: (...args: TArgs) => TResult,
+  error: Error,
+): (...args: TArgs) => TResult {
+  let first = true;
+  return (...args: TArgs): TResult => {
+    if (first) {
+      first = false;
+      throw error;
+    }
+    return original(...args);
+  };
+}
+
 describe('AgentTowerService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -3482,14 +3496,7 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const notify = loop.notify;
-      let failNext = true;
-      loop.notify = ((note: Parameters<typeof notify>[0]) => {
-        if (failNext) {
-          failNext = false;
-          throw new Error('notify failed');
-        }
-        return notify(note);
-      }) as typeof loop.notify;
+      loop.notify = throwOnFirstCall(notify, new Error('notify failed')) as typeof loop.notify;
 
       publishInbox({ from: 'w1', to: 'tower', subject: 'first' });
       await settleWake();

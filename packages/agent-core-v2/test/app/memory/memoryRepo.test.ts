@@ -122,22 +122,23 @@ describe('memory repo', () => {
     let spawned = 0;
     let disposed = 0;
     const process = {
-      spawn: async () => {
+      spawn: () => {
         spawned += 1;
-        return {
+        return Promise.resolve({
           pid: 1,
           exitCode: null,
           stdin: { end() {} },
           stdout: (async function* () {
             yield Buffer.from('');
+            await Promise.resolve();
           })(),
           stderr: (async function* () {})(),
-          wait: async () => 0,
+          wait: () => Promise.resolve(0),
           kill: async () => {},
           dispose: () => {
             disposed += 1;
           },
-        };
+        });
       },
     } as unknown as IHostProcessService;
     const repo = new MemoryRepo(

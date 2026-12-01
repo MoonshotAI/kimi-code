@@ -160,6 +160,21 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 4; i++) await Promise.resolve();
 }
 
+function countAbortListenerCalls(signal: AbortSignal): { added: number; removed: number } {
+  const realAdd = signal.addEventListener.bind(signal);
+  const realRemove = signal.removeEventListener.bind(signal);
+  const counts = { added: 0, removed: 0 };
+  signal.addEventListener = ((type: string, listener: never, options: never) => {
+    if (type === 'abort') counts.added += 1;
+    realAdd(type, listener, options);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((type: string, listener: never) => {
+    if (type === 'abort') counts.removed += 1;
+    realRemove(type, listener);
+  }) as typeof signal.removeEventListener;
+  return counts;
+}
+
 async function runScriptInWorkspace(script: string, workspaceRoot: string): Promise<unknown> {
   return executeWorkflow({
     script,
@@ -1029,11 +1044,11 @@ describe('workflow wait and abort bookkeeping', () => {
           handleOf: () => ({
             accessor: { get: () => ({ data: () => ({ modelAlias: 'k2' }) }) },
           }),
-          create: async () => ({ id: 'agent-1' }),
+          create: () => Promise.resolve({ id: 'agent-1' }),
           remove: async () => {},
         } as never,
         subagents: {
-          run: async () => ({ completion: Promise.resolve({ summary: 'done' }) }),
+          run: () => Promise.resolve({ completion: Promise.resolve({ summary: 'done' }) }),
         } as never,
         sessionContext: {} as never,
         log: log as unknown as ILogService,
@@ -1041,19 +1056,7 @@ describe('workflow wait and abort bookkeeping', () => {
         workspaceRoot: tmpdir(),
       };
       const entry = makeEntry();
-      const signal = entry.abortController.signal;
-      const realAdd = signal.addEventListener.bind(signal);
-      const realRemove = signal.removeEventListener.bind(signal);
-      let added = 0;
-      let removed = 0;
-      signal.addEventListener = ((type: string, listener: never, options: never) => {
-        if (type === 'abort') added += 1;
-        return realAdd(type, listener, options);
-      }) as typeof signal.addEventListener;
-      signal.removeEventListener = ((type: string, listener: never) => {
-        if (type === 'abort') removed += 1;
-        return realRemove(type, listener);
-      }) as typeof signal.removeEventListener;
+      const counts = countAbortListenerCalls(entry.abortController.signal);
 
       await executeWorkflow({
         script: 'return await agent("hi");',
@@ -1062,8 +1065,8 @@ describe('workflow wait and abort bookkeeping', () => {
         deadlineMs: 30_000,
       });
 
-      expect(added).toBeGreaterThan(1);
-      expect(removed).toBe(added);
+      expect(counts.added).toBeGreaterThan(1);
+      expect(counts.removed).toBe(counts.added);
     },
   );
 });
@@ -1105,11 +1108,9 @@ describe('workflow worker construction', () => {
     'arms no deadline timer and leaves no abort listener when the worker cannot be created',
     { timeout: 30_000 },
     async () => {
-      mock.module('node:worker_threads', () => ({
-        Worker: class {
-          constructor() {
-            throw new Error('worker construction failed');
-          }
+      await mock.module('node:worker_threads', () => ({
+        Worker: function Worker() {
+          throw new Error('worker construction failed');
         },
       }));
       const events: string[] = [];

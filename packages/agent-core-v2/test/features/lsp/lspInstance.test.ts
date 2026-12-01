@@ -191,9 +191,9 @@ describe('LspInstance', () => {
     const kills: string[] = [];
     const failingWaitRunner: ISessionProcessRunner = {
       _serviceBrand: undefined,
-      exec: async (_args, options) => {
+      exec: (_args, options) => {
         const fake = spawnFakeServer(options?.env, (signal) => kills.push(signal));
-        return { ...fake, wait: () => Promise.reject(new Error('wait failed')) };
+        return Promise.resolve({ ...fake, wait: () => Promise.reject(new Error('wait failed')) });
       },
     };
     const instance = await LspInstance.create(SERVER_CONFIG, failingWaitRunner, hostFs, '/ws');
@@ -205,17 +205,22 @@ describe('LspInstance', () => {
   it('keeps the initialize failure when waiting for the process fails during teardown', async () => {
     const failingWaitRunner: ISessionProcessRunner = {
       _serviceBrand: undefined,
-      exec: async (_args, options) => {
+      exec: (_args, options) => {
         const fake = spawnFakeServer({
           ...options?.env,
           FAKE_LSP_POSITION_ENCODING: 'utf-8',
         });
-        return { ...fake, wait: () => Promise.reject(new Error('wait failed')) };
+        return Promise.resolve({ ...fake, wait: () => Promise.reject(new Error('wait failed')) });
       },
     };
-    await expect(LspInstance.create(SERVER_CONFIG, failingWaitRunner, hostFs, '/ws')).rejects.toThrow(
-      /only utf-16 is supported/,
-    );
+    const outcome = await LspInstance.create(
+      SERVER_CONFIG,
+      failingWaitRunner,
+      hostFs,
+      '/ws',
+    ).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toMatch(/only utf-16 is supported/);
   }, 10_000);
 });
 

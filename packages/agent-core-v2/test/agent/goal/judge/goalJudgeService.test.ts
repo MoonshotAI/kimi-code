@@ -22,10 +22,10 @@ function makeService(behaviors: readonly GenerateBehavior[]): {
     request: () => {
       throw new Error('request() is not used by the judge');
     },
-    generate: async () => {
+    generate: () => {
       const next = queue.shift();
       if (next === undefined) throw new Error('unexpected judge request');
-      return next();
+      return Promise.resolve(next());
     },
   } as unknown as FullLoopLlmRequester;
 
