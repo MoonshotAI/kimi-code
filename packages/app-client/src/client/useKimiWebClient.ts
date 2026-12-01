@@ -863,7 +863,10 @@ const quotaAutoResumeController = createQuotaAutoResume({
 });
 
 watch(quotaAutoResumeEnabled, (on) => {
-  if (!on) quotaAutoResumeController.clearAll();
+  if (!on) {
+    quotaAutoResumeController.clearAll();
+    mainConversations.trim();
+  }
 });
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
@@ -901,7 +904,8 @@ const mainConversations = createConversationPool({
   api: getClientApi,
   connection: conversationConnection,
   maxParked: 3,
-  retain: (entry) => hasPendingLocalWork(entry.sessionId),
+  retain: (entry) =>
+    hasPendingLocalWork(entry.sessionId) || (quotaAutoResumeEnabled.value && mainTurnRunning(entry.sessionId)),
   listener: {
     onPage: onMainPage,
     onTurnStarted: onMainTurnStarted,
@@ -2070,7 +2074,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     turn.end_reason !== 'user_cancelled' &&
     turn.end_reason !== 'aborted'
   ) {
-    quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error);
+    quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
   } else {
     quotaAutoResumeController.cancelSession(sessionId);
   }

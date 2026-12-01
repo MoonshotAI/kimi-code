@@ -471,10 +471,17 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
   }
 
-  function handleTurnFailed(sessionId: string, failedTurnId: string, error: ConversationError | undefined): void {
+  function handleTurnFailed(
+    sessionId: string,
+    failedTurnId: string,
+    error: ConversationError | undefined,
+    endedAt?: string,
+  ): void {
     if (!host.enabled() || pending !== undefined || running !== undefined) return;
     if (!isManagedQuotaError(error)) return;
-    const failedAt = now();
+    const currentNow = now();
+    const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
+    const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
     const token = (checkSeq += 1);
     checkingSessions.set(sessionId, token);
     void (async () => {

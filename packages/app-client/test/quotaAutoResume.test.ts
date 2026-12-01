@@ -436,6 +436,39 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume).not.toHaveBeenCalled();
   });
 
+  it('anchors the 24h limit to turn ended_at when a failure is observed after a long disconnect', async () => {
+    const endedAt = new Date(BASE_MS - 20 * 60 * 60 * 1000).toISOString();
+    const resetAt = new Date(BASE_MS + 10 * 60 * 60 * 1000).toISOString();
+    const expired = controllerRig({ usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })] });
+    expired.controller.handleTurnFailed('s1', 't1', QUOTA_403, endedAt);
+    await flushAsync();
+    expect(expired.controller.hasPending()).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 60 * 1000 + 15_000);
+    expect(expired.submitResume).not.toHaveBeenCalled();
+
+    vi.setSystemTime(BASE_MS);
+    const recentEndedAt = new Date(BASE_MS - 2 * 60 * 60 * 1000).toISOString();
+    const recentResetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const recent = controllerRig({ usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt: recentResetAt } })] });
+    recent.controller.handleTurnFailed('s1', 't1', QUOTA_403, recentEndedAt);
+    await flushAsync();
+    expect(recent.controller.hasPending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(recent.submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the observed time when turn ended_at is invalid or in the future', async () => {
+    for (const endedAt of ['not-a-timestamp', new Date(BASE_MS + 5 * 60 * 60 * 1000).toISOString()]) {
+      vi.setSystemTime(BASE_MS);
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const rig = controllerRig({ usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })] });
+      rig.controller.handleTurnFailed('s1', 't1', QUOTA_403, endedAt);
+      await flushAsync();
+      expect(rig.controller.hasPending()).toBe(true);
+      rig.controller.clearAll();
+    }
+  });
+
   it('drops a missed reset after 30 minutes of sleep but fires within the grace window', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const slept = controllerRig({ usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })] });
@@ -723,6 +756,7 @@ async function bootClient(opts: {
   sshBackground?: boolean;
   deferTurns?: boolean;
   failSubmits?: number;
+  sessionCount?: number;
 }) {
   stubStorage();
   let labEnabled = opts.enabled;
@@ -734,7 +768,7 @@ async function bootClient(opts: {
         { ...clientSession('s1'), workspaceId: 'ws-remote', hostId: 'ssh-remote' },
         { ...clientSession('s2', 'local-custom'), workspaceId: 'ws-local' },
       ]
-    : [clientSession('s1'), clientSession('s2')];
+    : Array.from({ length: Math.max(2, opts.sessionCount ?? 2) }, (_, index) => clientSession(`s${index + 1}`));
   let handlers: KimiEventHandlers | undefined;
   const failedHeader: ConversationTurnHeader = {
     turn_id: 't0',
@@ -878,11 +912,14 @@ async function bootClient(opts: {
     getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
     listSessions: vi.fn(async () => ({ items: sessions, hasMore: false, nextPageToken: null, total: sessions.length })),
     listSessionGroups: vi.fn(async () => ({
-      groups: workspaces.map((w) => ({
-        workspaceId: w.id,
-        sessions: sessions.filter((s) => (s.workspaceId ?? 'ws1') === w.id).map((s) => ({ ...s, lastPrompt: 'hi' })),
-        total: sessions.length,
-      })),
+      groups: workspaces.map((w) => {
+        const groupSessions = sessions.filter((s) => (s.workspaceId ?? 'ws1') === w.id);
+        return {
+          workspaceId: w.id,
+          sessions: groupSessions.map((s) => ({ ...s, lastPrompt: 'hi' })),
+          total: groupSessions.length,
+        };
+      }),
       hasMore: false,
       nextPageToken: null,
       total: sessions.length,
@@ -950,11 +987,19 @@ async function bootClient(opts: {
   const deleteSession = (sid: string) => {
     handlers!.onEvent({ type: 'sessionDeleted', sessionId: sid }, { sessionId: sid });
   };
+  const pushTurnsPage = (sid: string, turns: ConversationTurnHeader[]) => {
+    handlers!.onConversation?.(sid, 'main', {
+      type: 'turns',
+      turns: turns.map((turn) => ({ ...turn, items: [] })),
+      has_more: false,
+    });
+  };
 
   return {
     client,
     api,
     sessions,
+    connection,
     getUsage,
     remoteGetUsage,
     remoteListModels,
@@ -968,6 +1013,7 @@ async function bootClient(opts: {
     setAgentStatus,
     removeTurns,
     deleteSession,
+    pushTurnsPage,
     useQuotaAutoResume,
     configStore: configStore(),
     modelsStore: modelsStore(),
@@ -1025,6 +1071,55 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     expect(submission.metadata).toEqual({
       kimi_quota_auto_resume: { turnId: 't-live', resetAt },
     });
+  });
+
+  it('anchors reconnect-replayed quota failures to turn ended_at', async () => {
+    const resetAt = new Date(BASE_MS + 10 * 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-replay');
+    h.setAgentStatus('s1', 'idle');
+    h.pushTurnsPage('s1', [
+      {
+        turn_id: 't-replay',
+        ordinal: 0,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        started_at: new Date(BASE_MS - 20 * 60 * 60 * 1000 - 30_000).toISOString(),
+        ended_at: new Date(BASE_MS - 20 * 60 * 60 * 1000).toISOString(),
+        steps: [],
+        error: QUOTA_403,
+      },
+    ]);
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('retains running background sessions across parked pool trimming while auto-resume is enabled', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sessionCount: 7,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-bg');
+    for (const sid of ['s2', 's3', 's4', 's5', 's6']) {
+      await h.client.selectSession(sid);
+      await flushAsync();
+    }
+    expect(h.connection.unsubscribeConversation).not.toHaveBeenCalledWith('s1', ['main']);
+
+    h.failLiveTurn('s1', 't-bg');
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
   it('cancels when a new turn starts in the failed session or when the lab switch is turned off', async () => {
