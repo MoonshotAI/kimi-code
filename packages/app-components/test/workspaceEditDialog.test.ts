@@ -407,6 +407,81 @@ describe('WorkspaceEditDialog shared behavior', () => {
       projectConfigDirs: ['/a/extra'],
     });
   });
+
+  it('treats a picked directory as listed when it differs only in separators, letter case or a trailing slash', async () => {
+    const pick = vi.fn<() => Promise<string[]>>(() => Promise.resolve(['C:\\repo\\extra', 'c:\\repo\\EXTRA\\', 'C:\\repo\\new']));
+    const { submit } = mountDialog({ mode: 'edit', initialName: 'repo', initialDirs: ['C:/repo', 'C:/repo/extra'], pick });
+    await nextTick();
+
+    document.querySelector<HTMLButtonElement>('.we-add-directory')!.click();
+    await vi.waitFor(() => {
+      expect(pick).toHaveBeenCalledOnce();
+    });
+    await nextTick();
+    expect(dirRows()).toHaveLength(3);
+    submitButton().click();
+    expect(submit).toHaveBeenCalledWith({
+      name: 'repo',
+      dirs: ['C:/repo', 'C:/repo/extra', 'C:\\repo\\new'],
+      projectConfigDirs: [],
+    });
+  });
+
+  it('imports only the project config directories that are not listed under another separator form', async () => {
+    const { submit } = mountDialog({
+      initialDirs: ['C:/repo', 'C:/repo/shared'],
+      importProjectConfig: () => Promise.resolve(['C:\\repo\\shared', 'C:\\repo\\docs']),
+    });
+    await nextTick();
+
+    document.querySelector<HTMLButtonElement>('.we-dirs-actions .ui-button')!.click();
+    await vi.waitFor(() => {
+      expect(dirRows()).toHaveLength(3);
+    });
+    submitButton().click();
+    expect(submit).toHaveBeenCalledWith({
+      name: 'repo',
+      dirs: ['C:/repo', 'C:/repo/shared', 'C:\\repo\\docs'],
+      projectConfigDirs: ['C:\\repo\\docs'],
+    });
+  });
+
+  it('saves a folder the server reported in both separator forms once instead of twice', async () => {
+    const { submit } = mountDialog({
+      mode: 'edit',
+      initialName: 'repo',
+      initialDirs: ['C:/repo', 'C:\\repo'],
+    });
+    await nextTick();
+
+    submitButton().click();
+    await nextTick();
+    expect(submit).toHaveBeenCalledWith({
+      name: 'repo',
+      dirs: ['C:/repo'],
+      projectConfigDirs: [],
+    });
+  });
+
+  it('shows a Windows directory in native form', async () => {
+    mountDialog({ mode: 'edit', initialName: 'repo', initialDirs: ['C:/repo/extra'] });
+    await nextTick();
+
+    const name = document.querySelector<HTMLElement>('.we-dir-name')!;
+    expect(name.getAttribute('aria-label')).toBe('C:\\repo\\extra');
+    vi.useFakeTimers();
+    try {
+      name.focus();
+      vi.advanceTimersByTime(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (let i = 0; i < 6; i++) {
+      await Promise.resolve();
+      await nextTick();
+    }
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('C:\\repo\\extra');
+  });
 });
 
 

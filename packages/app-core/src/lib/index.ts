@@ -41,6 +41,7 @@ export * from './parseCronToolResult';
 export * from './parseSwarmResult';
 export * from './parseTaskToolResult';
 export * from './parseWaitForResult';
+export * from './nativePath';
 export * from './normalizeRelativePath';
 export * from './panelRoots';
 export * from './pathBasename';
