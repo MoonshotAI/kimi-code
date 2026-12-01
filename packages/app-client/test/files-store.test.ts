@@ -6,6 +6,7 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useFileDiffs } from '../src/composables/useFileDiffs';
 import { filesStore } from '../src/stores/files';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
@@ -25,6 +26,7 @@ const {
   searchFiles,
   resetFilesSearch,
 } = useWorkspaceFiles();
+const { readFileContent, loadFileDiff } = useFileDiffs();
 
 const apiMock = {
   listDirectory: vi.fn(),
@@ -165,7 +167,7 @@ describe('filesStore loadFileDiff', () => {
   });
 
   it('passes root to the diff request and full-text fallback', async () => {
-    await filesStore().loadFileDiff('src/a.ts', { root: '/extra' });
+    await loadFileDiff('src/a.ts', { root: '/extra' });
 
     expect(apiMock.getFileDiff).toHaveBeenCalledExactlyOnceWith(
       's1',
@@ -185,9 +187,9 @@ describe('filesStore loadFileDiff', () => {
   });
 
   it('keeps diff reads in the foreground and aborts superseded reads', async () => {
-    await filesStore().loadFileDiff('src/a.ts');
+    await loadFileDiff('src/a.ts');
     const firstOptions = apiMock.getFileDiff.mock.calls[0]?.[3];
-    await filesStore().loadFileDiff('src/b.ts');
+    await loadFileDiff('src/b.ts');
     const secondOptions = apiMock.getFileDiff.mock.calls[1]?.[3];
 
     expect(firstOptions?.background).toBe(false);
@@ -268,7 +270,7 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockResolvedValue(readResult);
 
-    const file = await filesStore().readFileContent('a.txt');
+    const file = await readFileContent('a.txt');
 
     expect(apiMock.readFile).toHaveBeenCalledWith('s1', {
       path: 'a.txt',
@@ -282,7 +284,7 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockResolvedValue({ ...readResult, truncated: true });
 
-    const file = await filesStore().readFileContent('a.txt');
+    const file = await readFileContent('a.txt');
 
     expect(file?.truncated).toBe(true);
   });
@@ -291,16 +293,16 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r' }));
 
-    await expect(filesStore().readFileContent('a.txt')).rejects.toMatchObject({ code: 41302 });
+    await expect(readFileContent('a.txt')).rejects.toMatchObject({ code: 41302 });
   });
 
   it('rethrows path-not-found and swallows other errors as null', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 40409, msg: 'nope', requestId: 'r' }));
-    await expect(filesStore().readFileContent('a.txt')).rejects.toMatchObject({ code: 40409 });
+    await expect(readFileContent('a.txt')).rejects.toMatchObject({ code: 40409 });
 
     apiMock.readFile.mockRejectedValue(new Error('boom'));
-    expect(await filesStore().readFileContent('a.txt')).toBeNull();
+    expect(await readFileContent('a.txt')).toBeNull();
   });
 });
 

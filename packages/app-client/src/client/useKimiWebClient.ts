@@ -111,6 +111,7 @@ import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
+import { useFileDiffs } from '../composables/useFileDiffs';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -533,6 +534,7 @@ const {
   revealWorkspaceFile,
   resolveImageUrl,
 } = useWorkspaceFiles();
+const { readFileContent, loadFileDiff } = useFileDiffs();
 observeSessionMoves();
 const {
   pinSession,
@@ -3832,10 +3834,10 @@ export function useKimiWebClient() {
     reorderQueue: promptPipeline.reorderQueue,
     searchFiles,
     loadGitStatus,
-    loadFileDiff: filesStore().loadFileDiff,
+    loadFileDiff,
     clearFileDiff: filesStore().clearFileDiff,
 
-    readFileContent: filesStore().readFileContent,
+    readFileContent,
     readHostFileContent,
     readWorkspaceFileBlob,
     probeWorkspacePath,
