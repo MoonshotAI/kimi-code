@@ -273,7 +273,7 @@ describe('SessionQueryService', () => {
     expect(records.map((r) => r.id)).toEqual(['a']);
     expect(records[0]?.indexPending).toBe(true);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.message).toMatch(/prepare deadline expired/);
+    expect(warnings[0]?.message).toMatch(/served from authoritative reads/);
     expect(warnings[0]?.payload).toMatchObject({ deadlineMs: 10_000 });
   });
 

@@ -171,7 +171,7 @@ export class SessionQueryService extends Service implements ISessionQueryService
       if (prepared.state === 'preparing') {
         indexPending = true;
         this.logger.warn(
-          'session index prepare deadline expired; serving authoritative reads until the read model is ready',
+          'session query served from authoritative reads; the session index is still rebuilding',
           { deadlineMs: SESSION_INDEX_PREPARE_DEADLINE_MS },
         );
       }
