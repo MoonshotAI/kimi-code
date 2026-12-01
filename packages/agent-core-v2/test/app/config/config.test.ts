@@ -1595,6 +1595,24 @@ describe('invalid config section warnings', () => {
     disposables.dispose();
   });
 
+  it('keeps the last valid section when a reload finds it broken, and uses defaults when it is broken from the start', async () => {
+    const valid = '[[permission.rules]]\ndecision = "deny"\npattern = "Bash(rm *)"\n';
+    const { config, disposables, storage } = await createConfig(valid);
+    const validRules = config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules;
+    expect(validRules).toHaveLength(1);
+
+    await storage.write('', 'config.toml', new TextEncoder().encode('[permission]\nrules = "deny everything"\n'));
+    await config.reload();
+
+    expect(config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toEqual(validRules);
+    expect(config.diagnostics().map((diagnostic) => diagnostic.domain)).toEqual([PERMISSION_SECTION]);
+    disposables.dispose();
+
+    const fresh = await createConfig('[permission]\nrules = "deny everything"\n');
+    expect(fresh.config.get<{ rules?: unknown[] }>(PERMISSION_SECTION)?.rules).toBeUndefined();
+    fresh.disposables.dispose();
+  });
+
   it('clears the warning on reload once the section is fixed', async () => {
     const { config, disposables, storage } = await createConfig(
       '[permission]\nrules = "deny everything"\n',
