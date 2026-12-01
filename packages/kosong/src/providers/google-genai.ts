@@ -246,11 +246,12 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   if (signal === undefined) {
     return promise;
   }
-  if (signal.aborted) {
-    return Promise.reject(createAbortError());
-  }
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
+    if (signal.aborted) {
+      reject(createAbortError());
+      return;
+    }
     onAbort = (): void => {
       reject(createAbortError());
     };

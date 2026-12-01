@@ -47,6 +47,24 @@ function createProvider(
   });
 }
 
+/**
+ * Wrap a promise in a proxy that reports when something reads `then` off it.
+ *
+ * `Promise.race` resolves each entry through `Promise.resolve`, which reads
+ * `then` off a value that is not a promise by internal slot — so a proxy over a
+ * real promise records whether the caller subscribed to it, without changing
+ * what the race settles with.
+ */
+function trackThenAccess<T>(promise: Promise<T>, onAccess: () => void): Promise<T> {
+  return new Proxy(promise, {
+    get: (target, property) => {
+      if (property === 'then') onAccess();
+      const value = Reflect.get(target, property);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 /** Capture the request body by mocking the client's generateContentStream. */
 async function captureRequestBody(
   provider: GoogleGenAIChatProvider,
@@ -1846,6 +1864,48 @@ describe('GoogleGenAIChatProvider', () => {
       }
 
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    });
+
+    it('still subscribes to the SDK promise when the signal aborts before the race starts', async () => {
+      const provider = createProvider({ stream: true });
+      const mockModels = (provider as any)._client.models as Record<string, unknown>;
+
+      // `generate()` reads `signal.aborted` once to short-circuit before the SDK
+      // call; `raceWithAbort` reads it again. Report "not aborted" for the first
+      // read and "aborted" for the second so the race itself observes an
+      // already-aborted signal with the SDK promise already created.
+      let reads = 0;
+      const signal = {
+        get aborted(): boolean {
+          reads += 1;
+          return reads > 1;
+        },
+        addEventListener() {},
+        removeEventListener() {},
+      } as unknown as AbortSignal;
+
+      let subscribed = false;
+      const sdkPromise = Promise.reject(new Error('sdk request failed'));
+      const tracked = trackThenAccess(sdkPromise, () => {
+        subscribed = true;
+      });
+      mockModels['generateContentStream'] = mock().mockImplementation(() => tracked);
+
+      let caught: unknown;
+      try {
+        await provider.generate(
+          '',
+          [],
+          [{ role: 'user', content: [{ type: 'text', text: 'Hi' }], toolCalls: [] }],
+          { signal },
+        );
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(DOMException);
+      expect((caught as DOMException).name).toBe('AbortError');
+      expect(subscribed).toBe(true);
     });
   });
 });

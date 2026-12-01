@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import { log } from '@moonshot-ai/core/utils/log';
+
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import {
   ScopeActivation,
@@ -7,6 +9,7 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
 import {
   IBootstrapOptions,
   IBootstrapService,
@@ -375,6 +378,101 @@ describe('bootstrap() — BootstrapResult', () => {
     try {
       expect(app.accessor.get(IFileSystemStorageService)).toBeInstanceOf(FileStorageService);
       expect(app.accessor.get(IBootstrapService).homeDir).toBe('/tmp/kimi-empty-extra');
+    } finally {
+      app.dispose();
+    }
+  });
+});
+
+describe('bootstrap() — core log seam', () => {
+  function createRecordingLogger(): {
+    readonly logger: ILogService;
+    readonly received: Array<[string, string, unknown]>;
+  } {
+    const received: Array<[string, string, unknown]> = [];
+    const logger: ILogService = {
+      _serviceBrand: undefined,
+      level: 'debug',
+      error: (message, payload) => received.push(['error', message, payload]),
+      warn: (message, payload) => received.push(['warn', message, payload]),
+      info: (message, payload) => received.push(['info', message, payload]),
+      debug: (message, payload) => received.push(['debug', message, payload]),
+      setLevel() {},
+      flush: () => Promise.resolve(),
+      child() {
+        return logger;
+      },
+    };
+    return { logger, received };
+  }
+
+  it('routes core log calls to the app logger and restores the previous impl on dispose', () => {
+    const { logger, received } = createRecordingLogger();
+    const { app } = bootstrap(
+      { homeDir: '/tmp/kimi-core-log', clientIdentity: stubClientIdentity },
+      [[ILogService as ServiceIdentifier<unknown>, logger]],
+    );
+    try {
+      log.warn({ scope: 'core' }, 'core diagnostic');
+      log.error('core failure');
+    } finally {
+      app.dispose();
+    }
+
+    expect(received).toEqual([
+      ['warn', 'core diagnostic', { scope: 'core' }],
+      ['error', 'core failure', undefined],
+    ]);
+
+    log.warn('after dispose');
+    expect(received).toHaveLength(2);
+  });
+
+  it('wires the seam without a caller-seeded log service', () => {
+    const { app } = bootstrap({
+      homeDir: '/tmp/kimi-core-log-default',
+      clientIdentity: stubClientIdentity,
+    });
+    try {
+      expect(app.accessor.get(ILogService)).toBeDefined();
+      expect(() => {
+        log.warn('core diagnostic');
+      }).not.toThrow();
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('keeps core diagnostics working when the logger throws', () => {
+    const throwing: ILogService = {
+      _serviceBrand: undefined,
+      level: 'debug',
+      error() {
+        throw new Error('logger unavailable');
+      },
+      warn() {
+        throw new Error('logger unavailable');
+      },
+      info() {
+        throw new Error('logger unavailable');
+      },
+      debug() {
+        throw new Error('logger unavailable');
+      },
+      setLevel() {},
+      flush: () => Promise.resolve(),
+      child() {
+        return throwing;
+      },
+    };
+    const { app } = bootstrap(
+      { homeDir: '/tmp/kimi-core-log-throwing', clientIdentity: stubClientIdentity },
+      [[ILogService as ServiceIdentifier<unknown>, throwing]],
+    );
+    try {
+      expect(() => {
+        log.warn({ scope: 'core' }, 'core diagnostic');
+      }).not.toThrow();
     } finally {
       app.dispose();
     }

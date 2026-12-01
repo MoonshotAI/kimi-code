@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
-import { log, setLog } from '#/utils/log';
+import { log, setLog, type LogImpl } from '#/utils/log';
+
+const noop = (): void => {};
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -51,5 +53,45 @@ describe('utils log', () => {
     setLog();
     log.warn('after reset');
     expect(received).toEqual([['before reset']]);
+  });
+
+  it('returns the previous implementation so a caller can restore it', () => {
+    setLog();
+    const first: LogImpl = { debug: noop, info: noop, warn: noop, error: noop };
+    const second: LogImpl = { debug: noop, info: noop, warn: noop, error: noop };
+
+    const beforeFirst = setLog(first);
+    expect(beforeFirst).not.toBe(first);
+    expect(setLog(second)).toBe(first);
+    expect(setLog()).toBe(second);
+    expect(setLog()).not.toBe(second);
+  });
+
+  it('restores the implementation a previous setLog returned', () => {
+    const received: unknown[][] = [];
+    const first: LogImpl = {
+      debug: noop,
+      info: noop,
+      warn: (...args) => received.push(['first', ...args]),
+      error: noop,
+    };
+    const second: LogImpl = {
+      debug: noop,
+      info: noop,
+      warn: (...args) => received.push(['second', ...args]),
+      error: noop,
+    };
+
+    const previous = setLog(first);
+    const installed = setLog(second);
+    log.warn('while installed');
+    setLog(installed);
+    log.warn('after restore');
+    setLog(previous);
+
+    expect(received).toEqual([
+      ['second', 'while installed'],
+      ['first', 'after restore'],
+    ]);
   });
 });
