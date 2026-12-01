@@ -168,13 +168,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this._register(
       eventBus.subscribe(TaskTerminatedNotice, (event) => {
         if (this.agentCtx.agentId !== 'main') return;
-        void this.recordTowerAgentDeath(event.info);
+        void this.recordTowerAgentDeath(event.info).catch(onUnexpectedError);
       }),
     );
     this._register(
       eventBus.subscribe(SubagentStarted, (event) => {
         if (this.agentCtx.agentId !== 'main') return;
-        void this.clearTowerAgentDeath(event.subagentId);
+        void this.clearTowerAgentDeath(event.subagentId).catch(onUnexpectedError);
       }),
     );
     if (sessionBus !== undefined) {
@@ -637,7 +637,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       }
       return;
     }
-    void this.exit('foreign-reconcile');
+    void this.exit('foreign-reconcile').catch(onUnexpectedError);
   }
 
   private async resolveTowerOwner(): Promise<string | undefined> {

@@ -160,7 +160,13 @@ export class SessionQueryService extends Service implements ISessionQueryService
   private async listCorpus(): Promise<SessionRecord[]> {
     const status = this.index.status();
     if (status.state !== 'ready') {
-      await this.index.prepare({ deadlineMs: 10_000 });
+      const prepared = await this.index.prepare({ deadlineMs: 10_000 });
+      if (prepared.state === 'preparing') {
+        throw new Error2(
+          SessionQueryErrors.codes.SESSION_QUERY_INDEX_UNAVAILABLE,
+          'session index prepare did not finish before its deadline expired',
+        );
+      }
     }
     const summaries = await this.listAllSummaries();
     const liveIds = new Set<string>();

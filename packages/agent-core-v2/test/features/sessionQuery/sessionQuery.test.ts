@@ -4,6 +4,7 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   PARENT_SESSION_ID_KEY,
   type ISessionIndex,
+  type SessionIndexStatus,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
 import type { IWorkspaceLifecycleService } from '#/app/workspaceLifecycle/workspaceLifecycle';
@@ -155,12 +156,14 @@ describe('SessionQueryService', () => {
     options: {
       readonly records?: (sessionId: string) => readonly unknown[];
       readonly onListRecent?: () => void;
+      readonly status?: SessionIndexStatus;
+      readonly prepare?: () => Promise<SessionIndexStatus>;
     } = {},
   ): SessionQueryService {
     const indexStub = {
       _serviceBrand: undefined,
-      status: () => ({ state: 'ready' as const }),
-      prepare: () => Promise.resolve({ state: 'ready' as const }),
+      status: () => options.status ?? { state: 'ready' as const },
+      prepare: () => options.prepare?.() ?? Promise.resolve({ state: 'ready' as const }),
       listRecent: ({ before }: { before?: string }) => {
         options.onListRecent?.();
         const sorted = [...sessions].toSorted((a, b) => b.createdAt - a.createdAt);
@@ -240,6 +243,26 @@ describe('SessionQueryService', () => {
   it('rejects an unknown session id', async () => {
     const service = makeService([], []);
     await expect(service.getSession('ghost')).rejects.toThrowError(/not found/);
+  });
+
+  it('rejects when a deadline-bounded prepare is still preparing', async () => {
+    const service = makeService([summary('a')], [], {
+      status: { state: 'preparing', degradedCount: 0 },
+      prepare: () => Promise.resolve({ state: 'preparing', degradedCount: 0 }),
+    });
+
+    const failure = await service.listSessions().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/deadline/);
+  });
+
+  it('keeps serving when prepare finishes degraded', async () => {
+    const service = makeService([summary('a', { createdAt: 100 })], [], {
+      status: { state: 'preparing', degradedCount: 1 },
+      prepare: () => Promise.resolve({ state: 'degraded', degradedCount: 1 }),
+    });
+
+    expect((await service.listSessions()).map((r) => r.id)).toEqual(['a']);
   });
 
   it('scans the session corpus once and keeps only the requested page window', async () => {

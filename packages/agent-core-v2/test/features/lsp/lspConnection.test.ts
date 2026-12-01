@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { PassThrough } from 'node:stream';
 
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { MessageDecoder } from '#/features/lsp/framing';
 import { LspConnection, LspTransportClosedError } from '#/features/lsp/lspConnection';
 import { type LspMessage } from '#/features/lsp/protocol';
@@ -105,6 +109,35 @@ describe('LspConnection', () => {
     harness.write({ jsonrpc: '2.0', id: 8, method: 'workspace/applyEdit', params: {} });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(lastRequest(harness)).toMatchObject({ id: 8, error: { code: -32603 } });
+  });
+
+  it('reports a failing response write instead of letting the rejection escape', async () => {
+    const harness = makeFakeProcess();
+    const fakeProcess = {
+      ...harness.process,
+      stdin: {
+        write: () => {
+          throw new Error('stdin closed');
+        },
+      },
+    } as unknown as IProcess;
+    const connection = new LspConnection(fakeProcess, () =>
+      Promise.reject(new Error('handler failed')),
+    );
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      harness.write({ jsonrpc: '2.0', id: 9, method: 'workspace/applyEdit', params: {} });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('stdin closed');
+    } finally {
+      resetUnexpectedErrorHandler();
+      connection.dispose();
+    }
   });
 
   it('rejects pending requests when the transport closes', async () => {

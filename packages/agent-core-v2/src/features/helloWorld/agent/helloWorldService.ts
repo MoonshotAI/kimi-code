@@ -1,4 +1,5 @@
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -125,9 +126,9 @@ export class AgentHelloWorldService extends Service implements IAgentHelloWorldS
 
   enter(trigger: HelloWorldModeTrigger, task?: string): void {
     if (this.agentState.get(helloWorldKey) !== null) return;
-    void this.dispatcher.dispatch(
-      new HelloWorldModeEnter({ agentId: this.agentCtx.agentId, trigger, task }),
-    );
+    void this.dispatcher
+      .dispatch(new HelloWorldModeEnter({ agentId: this.agentCtx.agentId, trigger, task }))
+      .catch(onUnexpectedError);
     this.telemetry.track2('hello_world_mode_entered', { trigger });
   }
 
@@ -135,7 +136,9 @@ export class AgentHelloWorldService extends Service implements IAgentHelloWorldS
     const trigger = this.agentState.get(helloWorldKey);
     if (trigger === null) return;
     const history = this.context.get();
-    void this.dispatcher.dispatch(new HelloWorldModeExit({ agentId: this.agentCtx.agentId }));
+    void this.dispatcher
+      .dispatch(new HelloWorldModeExit({ agentId: this.agentCtx.agentId }))
+      .catch(onUnexpectedError);
     this.telemetry.track2('hello_world_mode_exited', { trigger });
     this.context.publishTrailingRemoval(history);
   }
@@ -184,15 +187,17 @@ export class AgentHelloWorldService extends Service implements IAgentHelloWorldS
   }
 
   private commitRun(run: HelloWorldRunState, previousStage: HelloWorldStage): void {
-    void this.dispatcher.dispatch(
-      new HelloWorldRunUpdated({
-        agentId: this.agentCtx.agentId,
-        stage: run.stage,
-        task: run.task,
-        items: run.items,
-        waivers: run.waivers,
-      }),
-    );
+    void this.dispatcher
+      .dispatch(
+        new HelloWorldRunUpdated({
+          agentId: this.agentCtx.agentId,
+          stage: run.stage,
+          task: run.task,
+          items: run.items,
+          waivers: run.waivers,
+        }),
+      )
+      .catch(onUnexpectedError);
     if (run.stage !== previousStage) {
       const stage: string = run.stage;
       const previous: string = previousStage;

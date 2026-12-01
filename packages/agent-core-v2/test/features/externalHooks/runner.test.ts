@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { runHook } from '#/features/externalHooks/internal/runHook';
 import { renderUserPromptHookResult } from '#/features/externalHooks/internal/userPrompt';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
@@ -73,6 +77,48 @@ function nodeCommand(source: string): string {
 }
 
 describe('runHook process runner', () => {
+  it('reports a failing process dispose instead of letting the rejection escape', async () => {
+    const stdout = new Readable({ read() {} });
+    const stderr = new Readable({ read() {} });
+    queueMicrotask(() => {
+      stdout.push(null);
+      stderr.push(null);
+    });
+    const service = {
+      _serviceBrand: undefined,
+      spawn: () =>
+        Promise.resolve({
+          _serviceBrand: undefined,
+          pid: 4321,
+          exitCode: null,
+          stdin: new Writable({
+            write(_chunk, _encoding, callback) {
+              callback();
+            },
+          }),
+          stdout,
+          stderr,
+          wait: () => Promise.resolve(0),
+          kill: () => Promise.resolve(),
+          dispose: () => Promise.reject(new Error('dispose failed')),
+        }),
+    } as unknown as IHostProcessService;
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      const result = await runHook(service, 'noop', {}, { timeout: 5 });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(result.action).toBe('allow');
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('dispose failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
+  });
+
   it('returns allow when the hook exits 0 and captures stdout', async () => {
     const result = await runHook(
       hostProcess,
@@ -377,10 +423,11 @@ describe('runHook kill failures', () => {
       const hanging = stubProcess(() => new Promise<number>(() => {}));
       const service = {
         _serviceBrand: undefined,
-        spawn: async () => ({
-          ...hanging,
-          kill: () => Promise.reject(new Error('kill failed')),
-        }),
+        spawn: () =>
+          Promise.resolve({
+            ...hanging,
+            kill: () => Promise.reject(new Error('kill failed')),
+          }),
       } as unknown as IHostProcessService;
 
       const result = await runHook(service, 'echo hi', {}, { timeout: 0.01 });

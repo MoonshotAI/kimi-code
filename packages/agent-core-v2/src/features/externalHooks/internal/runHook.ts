@@ -112,11 +112,11 @@ export async function runHook(
     const stderrDone = new Promise<void>((done) => proc.stderr.once('end', done));
     void Promise.all([proc.wait(), stdoutDone, stderrDone]).then(
       ([code]) => {
-        void proc.dispose();
+        void Promise.resolve(proc.dispose()).catch(onUnexpectedError);
         settle(resultFromExitCode(code, stdout, stderr, truncated));
       },
       (error) => {
-        void proc.dispose();
+        void Promise.resolve(proc.dispose()).catch(onUnexpectedError);
         const message = errorMessage(error);
         settle(
           failureResult(options, {

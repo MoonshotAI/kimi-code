@@ -8,6 +8,10 @@ import { join } from 'pathe';
 import { createScopedChildHandle } from '#/_base/di/scope';
 import { _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -36,7 +40,7 @@ import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery'
 import { InMemorySkillDiscovery } from '#/features/skill/catalog/inMemorySkillDiscovery';
 import { type InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { type SkillContribution } from '#/features/skill/catalog/skillSource';
+import { type ISkillSource, type SkillContribution } from '#/features/skill/catalog/skillSource';
 import { type SkillRoot } from '#/features/skill/catalog/types';
 import {
   IUserFileSkillSource,
@@ -1723,6 +1727,59 @@ describe('WorkspaceSkillCatalogService', () => {
 
     host.dispose();
     expect(handles.every((handle) => handle.disposed)).toBe(true);
+  });
+});
+
+function makeSkillSourceConfig(state: { fails: boolean }): IConfigService {
+  return {
+    onDidSectionChange: () => ({ dispose: () => undefined }),
+    get: () => {
+      if (state.fails) throw new Error('config unavailable');
+      return undefined;
+    },
+  } as unknown as IConfigService;
+}
+
+describe('WorkspaceSkillCatalogService source reload', () => {
+  it('reports a failing remerge instead of letting the rejection escape', async () => {
+    const emitter = new Emitter<void>();
+    const source: ISkillSource = {
+      _serviceBrand: undefined,
+      id: 'builtin',
+      priority: 0,
+      onDidChange: emitter.event,
+      load: () => Promise.resolve({ skills: [] }),
+    };
+    const states = new WorkspaceStateService();
+    const configState = { fails: false };
+    const config = makeSkillSourceConfig(configState);
+    const service = new WorkspaceSkillCatalogService(
+      source,
+      source,
+      source,
+      source,
+      source,
+      source,
+      states,
+      config,
+    );
+    await service.ready;
+
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      configState.fails = true;
+      emitter.fire();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('config unavailable');
+    } finally {
+      resetUnexpectedErrorHandler();
+      service.dispose();
+    }
   });
 });
 

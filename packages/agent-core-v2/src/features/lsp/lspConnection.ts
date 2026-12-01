@@ -158,7 +158,7 @@ export class LspConnection {
       return;
     }
     if (isRequest(message)) {
-      void this.handleServerRequest(message);
+      void this.handleServerRequest(message).catch(onUnexpectedError);
       return;
     }
   }
