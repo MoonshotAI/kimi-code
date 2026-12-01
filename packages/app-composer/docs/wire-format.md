@@ -19,21 +19,25 @@ composer 的编辑器文档（ProseMirror document）是**投影**，它的**纯
 
 ## 2. 文档模型
 
-doc 是**平坦的段落列表**，段落内的 inline 内容只有文本和三类 atom：
+doc 是**平坦的段落列表**，段落内的 inline 内容只有文本和 atom pill：
 
 ```
-doc        := paragraph ( "\n" paragraph )*
-paragraph  := ( text | mention | attachment | quote )*
-mention    := 一个 atom 节点 { kind, name, path }   // file | folder | skill | session
-attachment := 一个 atom 节点 { attId, name, kind }  // file | folder | image | video
-quote      := 一个 atom 节点 { text }
+doc          := paragraph ( "\n" paragraph )*
+paragraph    := ( text | mention | attachment | quote | pasted_text | browser_reference | link )*
+mention      := 一个 atom 节点 { kind, name, path }   // file | folder | skill | session
+attachment   := 一个 atom 节点 { attId, name, kind }  // file | folder | image | video
+quote        := 一个 atom 节点 { text }
+pasted_text  := 一个 atom 节点 { text }
+link         := 一个 atom 节点 { href, label, kind, customLabel? }  // kind: 内置站点标识 | web
 ```
 
-三类 atom 对应三种用户可见的「pill」：
+用户可见的「pill」类型：
 
 - **mention**：@ 引用——工作区里的文件 / 文件夹、一个技能，或另一个会话（§3）。
 - **attachment**：附件引用——正文中对文件 / 文件夹 / 图片 / 视频的 inline 引用。附件是否随请求发送由 inventory 决定，doc 中可以没有引用，也可以多次引用同一 attId；路径、大小与上传状态存放在会话级 AttachmentStore（§6）。
 - **quote**：划词引用——在消息记录里选中一段文本后挂到 composer 上的引用，提交时展开为 `> ` 引用块（§6.6）。
+- **pasted_text**：长文本粘贴折叠（§6.6.1）。
+- **link**：粘贴单个 http(s) URL 生成的链接 pill（§6.6.2）。
 
 没有其他 block 类型，没有 mark（粗体/斜体/行内码等都不存在）。两个段落之间的 `\n` 在偏移计算中计 1 个字符（见 §7）。
 
@@ -118,7 +122,9 @@ label / dest 的合法性判定遵循 CommonMark（由 micromark 负责）：lab
 
 ### 5.3 分类（classify）
 
-对**未解码的 raw dest** 按序判定（分类必须在解码前：`%23notes.md` 在 raw 形态不以 `#` 开头，判为 file，解码后还原成 `#notes.md`；若先解码，锚点守卫会误拒自家文本形态）：
+在 mention 分类之前，先判定 composer 私有前缀（`browser-references` / `attachments` / `pasted-text` / `quote`）以及 `http://` / `https://` 目标：合法的 http(s) URL（不含空白与凭据）判为 **link**（§6.6.2）。
+
+mention 对**未解码的 raw dest** 按序判定（分类必须在解码前：`%23notes.md` 在 raw 形态不以 `#` 开头，判为 file，解码后还原成 `#notes.md`；若先解码，锚点守卫会误拒自家文本形态）：
 
 1. 以 `kimi-code://skill/` 开头**且尾部非空**（必须带技能名；空尾部的 `[x](kimi-code://skill/)` 会解码出空名，是死 pill 且无法 round-trip）→ **skill**。
 2. 以 `kimi-code://session/` 开头**且尾部恰为两段非空段**（各段解码后不含 `/`）→ **session**。其它尾部（缺段、多段、空段）不判为 session，继续走下面的 scheme 排除，按字面文本处理。
@@ -224,6 +230,15 @@ quote（划词动作的引用 excerpt）是第三类 inline atom，attrs `{ text
 - 提交时重写（app-client `rewriteInlineLinksForSubmit` = `rewriteQuoteLinks` 之后再 `expandPastedTextLinks`）：链接原样替换为原文，不加分隔、不吃空格。`editText` / `restoreText` / 历史保留链接形态，召回时还原成 pill。
 - 交互：悬停或聚焦显示 tooltip，只含摘要、行数与字符数（按码点计）和操作按钮（不渲染原文，避免超长文本拖垮 tooltip）；点击（transcript 内 Enter / Space 同效）固定 tooltip，直到点击外部、Esc 或失焦。操作：「查看文本」打开对话框展示原文并可复制；消息内只读，composer 内可编辑，内容改动后「关闭」变为「保存」，保存在单个可撤销事务里改写该 pill 的原文（清空则删除 pill），有未保存改动时关闭对话框需确认放弃。
 - 消息表面：带 snapshot 的气泡渲染同款 pill（`data-pasted-text` 携带原文）；无 snapshot 时漏网链接降级为原文。text/plain 复制一律输出原文。
+
+### 6.6.2 Link pill（http(s) 链接，自包含）
+
+粘贴单个 `http(s)://` URL（`text/plain`、`text/uri-list` 单条，或 `text/html` 中唯一的 `<a href>`）时，`handlePaste` / `handleDrop` 在长文本折叠判断之前插入一个 `link` inline atom，attrs `{ href, label, kind, customLabel? }`。包含多个 URL 或普通文字的段落粘贴保持纯文本。
+
+- 文本形态：`[label](href)`。dest 保留原始 URL（不做路径式的百分号编码，避免破坏 query），仅对 `\`、`(`、`)` 做 Markdown 反转义；含空白时用 `<...>` 包裹。
+- 两阶段显示：插入时 GitHub PR / Issue（`github.com/{owner}/{repo}/pull|issues/{n}`）先显示 `#n`，普通网页先显示去 `www.` 的域名；`resolveLinkTitle` 返回后清洗 GitHub `<title>` 的 `by … · Pull Request|Issue #n · owner/repo` 后缀并更新为 `#n 标题`，普通网页更新为页面标题（`og:title` 优先）。失败或超时保留第一阶段文案。更新使用 `addToHistory: false`，不污染撤销栈。
+- 自定义文本：粘贴时选中了文字、从 HTML `<a>` 带入文本，或在「编辑链接」对话框中修改过显示文本时置 `customLabel: true`，不再被异步标题覆盖；仅修改 URL 时重置为 fallback 并重新抓取。从 Markdown 文本还原的 http(s) 链接同样视为 `customLabel: true`。
+- 提交与展示：提交给模型的文本保持 `[label](href)`；消息气泡与 `ComposerText` 渲染同款蓝色 pill（复用 `.mention-pill` 样式；`kind` 按域名后缀安全匹配内置常见站点品牌图标——Kimi、GitHub、GitLab、Jira、Notion、Figma、Stack Overflow、Hugging Face、npm、Docker、Vercel、X、YouTube、Reddit、Medium、知乎、B站、微博、Google、Slack、Discord，未命中为 `web` 通用链接图标），点击在外部浏览器打开；`display_text` 预览取 `label`；text/plain 复制输出 `[label](href)`。移除链接退回为纯文本 URL。
 
 ### 6.7 image / video inventory 与引用
 

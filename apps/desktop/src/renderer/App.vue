@@ -37,7 +37,7 @@ import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { ConfirmDialogHost, LinkEditDialog, PastedTextDialog, WorktreeManageDialogHost, openLinkEditDialog, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
@@ -1257,6 +1257,13 @@ onMounted(() => {
     copyQuoteLabel: () => t('selection.copyQuote'),
     viewPastedTextLabel: () => t('composer.viewPastedText'),
     openPastedText: openPastedTextDialog,
+    openLinkEdit: openLinkEditDialog,
+    linkTextLabel: () => t('composer.linkTextLabel'),
+    linkUrlLabel: () => t('composer.linkUrlLabel'),
+    editLinkLabel: () => t('composer.linkEditTitle'),
+    copyLinkLabel: () => t('composer.linkCopy'),
+    openLinkLabel: () => t('composer.linkOpen'),
+    removeLinkLabel: () => t('composer.linkRemove'),
     pastedTextStats,
     copyCommentLabel: () => t('selection.copyComment'),
     quoteBlockLabel: () => t('selection.quoteLabel'),
@@ -2819,6 +2826,7 @@ function openPr(url: string): void {
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
+    <LinkEditDialog />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
          desktop sidebar) -->

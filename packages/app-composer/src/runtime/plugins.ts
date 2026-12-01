@@ -25,7 +25,7 @@ const trailingPillCaretAnchor = new Plugin({
       const decos: Decoration[] = [];
       state.doc.forEach((para, paraStart) => {
         const last = para.lastChild;
-        if (last && (last.type === composerSchema.nodes.mention || last.type === composerSchema.nodes.attachment || last.type === composerSchema.nodes.quote || last.type === composerSchema.nodes.pasted_text)) {
+        if (last && (last.type === composerSchema.nodes.mention || last.type === composerSchema.nodes.attachment || last.type === composerSchema.nodes.quote || last.type === composerSchema.nodes.pasted_text || last.type === composerSchema.nodes.link)) {
           const pos = paraStart + para.nodeSize - 1;
           decos.push(
             Decoration.widget(

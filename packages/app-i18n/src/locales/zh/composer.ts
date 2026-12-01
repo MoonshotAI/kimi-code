@@ -75,5 +75,14 @@ export default {
   pastedTextDiscardTitle: '放弃修改？',
   pastedTextDiscardMessage: '对这段粘贴文本的修改将会丢失。',
   pastedTextDiscard: '放弃',
-
+  linkEditTitle: '编辑链接',
+  linkTextLabel: '文本：',
+  linkUrlLabel: '链接：',
+  linkEditTextField: '显示文本',
+  linkEditUrlField: '链接地址',
+  linkEditInvalidUrl: '请输入有效的 http(s) 链接',
+  linkEditSave: '保存',
+  linkCopy: '复制链接',
+  linkOpen: '打开链接',
+  linkRemove: '移除链接',
 } as const;

@@ -547,12 +547,15 @@ describe('composerTextDoc — mention revival (textToDoc reviveMentions)', () =>
     expect(doc.firstChild?.firstChild?.attrs).toEqual({ kind: 'file', name: 'a]b.ts', path: 'x(1)' });
   });
 
-  it('leaves malformed or non-local links as literal text', () => {
-    for (const bad of ['[a.ts] (src/a.ts)', '[a.ts](', '[](x)', '[x]()', '[x](https://a.b/c)', '[站点](//example.com/path)', '[server](ftp://host/path)', '[open](vscode://file/x)']) {
+  it('leaves malformed or non-http links as literal text and revives http links', () => {
+    for (const bad of ['[a.ts] (src/a.ts)', '[a.ts](', '[](x)', '[x]()', '[站点](//example.com/path)', '[server](ftp://host/path)', '[open](vscode://file/x)']) {
       const doc = textToDoc(bad, { reviveMentions: true });
       expect(doc.firstChild?.firstChild?.isText).toBe(true);
       expect(docToText(doc)).toBe(bad);
     }
+    const httpDoc = textToDoc('[x](https://a.b/c)', { reviveMentions: true });
+    expect(httpDoc.firstChild?.firstChild?.type.name).toBe('link');
+    expect(docToText(httpDoc)).toBe('[x](https://a.b/c)');
   });
 
   it('revives pills on the paste path too (copy-paste round-trips)', () => {

@@ -16,6 +16,7 @@ import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
 import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
+import { linkIconSvg } from '../features/link/pill';
 
 const props = withDefaults(
   defineProps<{
@@ -153,6 +154,18 @@ function onPillKeydown(segment: InlineSegment, event: KeyboardEvent): void {
   onPillClick(segment, event);
 }
 
+function onLinkClick(href: string, event: Event): void {
+  if (!props.interactive) return;
+  event.preventDefault();
+  event.stopPropagation();
+  window.open(href, '_blank', 'noopener');
+}
+
+function onLinkKeydown(href: string, event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  onLinkClick(href, event);
+}
+
 function onCopy(event: ClipboardEvent): void {
   const selection = window.getSelection();
   const root = event.currentTarget as HTMLElement | null;
@@ -196,6 +209,18 @@ function onCopy(event: ClipboardEvent): void {
     @click="onPillClick(segment, $event)"
     @keydown="onPillKeydown(segment, $event)"
   ><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ truncateMentionName(segment.attrs.name) }}</span></span><span
+    v-else-if="segment.type === 'link'"
+    class="mention-pill link-pill"
+    :data-link-href="segment.attrs.href"
+    :data-link-label="segment.attrs.label"
+    :data-link-kind="segment.attrs.kind"
+    :data-link-custom-label="segment.attrs.customLabel ? 'true' : undefined"
+    :aria-label="`${segment.attrs.label} (${segment.attrs.href})`"
+    :role="interactive ? 'link' : undefined"
+    :tabindex="interactive ? 0 : undefined"
+    @click="onLinkClick(segment.attrs.href, $event)"
+    @keydown="onLinkKeydown(segment.attrs.href, $event)"
+  ><span class="mention-pill-icon" aria-hidden="true" v-html="linkIconSvg(segment.attrs.kind)" /><span class="mention-pill-name">{{ segment.attrs.label }}</span></span><span
     v-else-if="segment.type === 'browser-reference'"
     :ref="(element) => bindBrowserTooltip(element, segment.attrs.refId, segment.attrs.label)"
     class="quote-pill browser-reference-pill"

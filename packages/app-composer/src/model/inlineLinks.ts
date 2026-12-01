@@ -4,6 +4,7 @@ import { ATTACHMENT_LINK_BASE, COMPOSER_LINK_SCHEME, QUOTE_LINK_BASE, classifyMe
 import { BROWSER_REFERENCE_LINK_BASE, PASTED_TEXT_LINK_BASE, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
 import { isBrowserReferenceId } from '@moonshot-ai/app-core/browser-reference';
 import { replaceWithSourceMap, trimSpans, type SourceMappedText, type TextReplacement } from '@moonshot-ai/app-core/lib';
+import { linkKindForUrl, parseHttpUrl, unescapeHttpLinkDest, type LinkAttrs } from '../features/link/url';
 const mentionLinkMicromarkOptions = {
   extensions: [
     {
@@ -133,7 +134,8 @@ type InlineLinkMatch =
   | { type: 'mention'; start: number; end: number; attrs: MentionAttrs; rawDest: string }
   | { type: 'attachment'; start: number; end: number; attrs: AttachmentAttrs; rawDest: string }
   | { type: 'quote'; start: number; end: number; attrs: QuoteAttrs; rawDest: string }
-  | { type: 'pasted-text'; start: number; end: number; attrs: PastedTextAttrs; rawDest: string };
+  | { type: 'pasted-text'; start: number; end: number; attrs: PastedTextAttrs; rawDest: string }
+  | { type: 'link'; start: number; end: number; attrs: LinkAttrs; rawDest: string };
 
 export type AttachmentKindSource = (attId: string) => AttachmentKind | undefined;
 
@@ -171,6 +173,18 @@ function classifyLinkCandidate(candidate: LinkCandidate, attachmentKindFor?: Att
       start,
       end,
       attrs: decodeQuoteAttrs(rawDest.slice(QUOTE_LINK_BASE.length)),
+      rawDest,
+    };
+  }
+  if (rawDest.startsWith('http://') || rawDest.startsWith('https://')) {
+    const href = unescapeHttpLinkDest(rawDest, angle);
+    if (href === null) return null;
+    const url = parseHttpUrl(href)!;
+    return {
+      type: 'link',
+      start,
+      end,
+      attrs: { href, label: unescapeLinkText(rawText), kind: linkKindForUrl(url), customLabel: true },
       rawDest,
     };
   }
@@ -338,7 +352,8 @@ export type InlineSegment =
   | { type: 'mention'; attrs: MentionAttrs; rawDest: string }
   | { type: 'attachment'; attrs: AttachmentAttrs; rawDest: string }
   | { type: 'quote'; attrs: QuoteAttrs; rawDest: string }
-  | { type: 'pasted-text'; attrs: PastedTextAttrs; rawDest: string };
+  | { type: 'pasted-text'; attrs: PastedTextAttrs; rawDest: string }
+  | { type: 'link'; attrs: LinkAttrs; rawDest: string };
 
 export function parseBrowserReferenceLinks(text: string): Array<{ start: number; end: number; attrs: BrowserReferenceAttrs }> {
   if (!text.includes(BROWSER_REFERENCE_LINK_BASE)) return [];
@@ -357,6 +372,7 @@ export function splitInlineSegments(text: string, attachmentKindFor?: Attachment
     else if (match.type === 'browser-reference') segments.push({ type: 'browser-reference', attrs: match.attrs, rawDest: match.rawDest });
     else if (match.type === 'attachment') segments.push({ type: 'attachment', attrs: match.attrs, rawDest: match.rawDest });
     else if (match.type === 'pasted-text') segments.push({ type: 'pasted-text', attrs: match.attrs, rawDest: match.rawDest });
+    else if (match.type === 'link') segments.push({ type: 'link', attrs: match.attrs, rawDest: match.rawDest });
     else segments.push({ type: 'quote', attrs: match.attrs, rawDest: match.rawDest });
     cursor = match.end;
   }

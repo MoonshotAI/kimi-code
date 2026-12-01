@@ -162,6 +162,7 @@ const ROUTES = {
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getUiPreferences: 'local',
+  getUrlMetadata: 'local',
   patchUiPreferences: 'local',
   importUiPreferences: 'local',
 } as const satisfies Record<keyof KimiWebApi, Route>;

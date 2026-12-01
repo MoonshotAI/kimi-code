@@ -3,6 +3,8 @@ import { type EditorView } from 'prosemirror-view';
 import { redo, undo } from 'prosemirror-history';
 import type { ComposerEditorApi } from './contracts';
 import { updatePastedTextPill } from '../features/pasted-text/edit';
+import { updateLinkPill } from '../features/link/edit';
+import type { LinkAttrs } from '../features/link/url';
 
 const viewByDom = new WeakMap<HTMLElement, EditorView>();
 
@@ -76,4 +78,10 @@ export function updateComposerPastedText(pill: HTMLElement, text: string): boole
   const dom = pill.closest<HTMLElement>('.ProseMirror');
   const view = dom === null ? undefined : viewByDom.get(dom);
   return view !== undefined && updatePastedTextPill(view, pill, text);
+}
+
+export function updateComposerLink(pill: HTMLElement, next: LinkAttrs | null): boolean {
+  const dom = pill.closest<HTMLElement>('.ProseMirror');
+  const view = dom === null ? undefined : viewByDom.get(dom);
+  return view !== undefined && updateLinkPill(view, pill, next);
 }

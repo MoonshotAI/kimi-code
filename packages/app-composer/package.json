@@ -11,10 +11,12 @@
     "./features/mention": "./src/features/mention/index.ts",
     "./features/quote": "./src/features/quote/index.ts",
     "./features/pasted-text": "./src/features/pasted-text/index.ts",
+    "./features/link": "./src/features/link/index.ts",
     "./features/browser-reference": "./src/features/browser-reference/index.ts",
     "./transcript": "./src/transcript/index.ts"
   },
   "dependencies": {
+    "@lobehub/icons-static-svg": "^1.95.0",
     "@moonshot-ai/app-core": "workspace:^",
     "immer": "^11.1.0",
     "micromark": "^4.0.2",

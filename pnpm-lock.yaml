@@ -957,6 +957,9 @@ importers:
 
   packages/app-composer:
     dependencies:
+      '@lobehub/icons-static-svg':
+        specifier: ^1.95.0
+        version: 1.103.0
       '@moonshot-ai/app-core':
         specifier: workspace:^
         version: link:../app-core

@@ -1,5 +1,5 @@
 import type { Node as PMNode } from 'prosemirror-model';
-import { attachmentNode, browserReferenceNode, composerSchema, mentionNode, pastedTextNode, quoteNode } from './schema';
+import { attachmentNode, browserReferenceNode, composerSchema, linkNode, mentionNode, pastedTextNode, quoteNode } from './schema';
 import { splitInlineSegments, type AttachmentKindSource } from './inlineLinks';
 import { mentionActionPath } from './wireCodec';
 function lineToInlineNodes(line: string, attachmentKindFor?: AttachmentKindSource): PMNode[] {
@@ -14,6 +14,7 @@ function lineToInlineNodes(line: string, attachmentKindFor?: AttachmentKindSourc
     if (segment.type === 'quote') return quoteNode(segment.attrs);
     if (segment.type === 'browser-reference') return browserReferenceNode(segment.attrs);
     if (segment.type === 'pasted-text') return pastedTextNode(segment.attrs);
+    if (segment.type === 'link') return linkNode(segment.attrs);
     return composerSchema.text(segment.value);
   });
 }

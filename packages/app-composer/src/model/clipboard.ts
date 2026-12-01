@@ -3,6 +3,7 @@ import { textToDoc } from './documentCodec';
 import { buildQuoteWireLines, encodeQuoteSourceHeader } from './quoteBlocks';
 import { composerSchema } from './schema';
 import { serializeMention, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs } from './wireCodec';
+import { serializeLink, type LinkAttrs } from '../features/link/url';
 export function parseClipboardText(text: string, opts?: { reviveMentions?: boolean }): Slice {
   return Slice.maxOpen(textToDoc(text.replace(/\r\n?/g, '\n'), opts).content);
 }
@@ -23,12 +24,13 @@ export function serializeClipboardSlice(slice: Slice, browserText?: (refId: stri
     }
     if (node.type === composerSchema.nodes.quote) return quoteWireText(node.attrs as QuoteAttrs);
     if (node.type === composerSchema.nodes.pasted_text) return (node.attrs as PastedTextAttrs).text;
+    if (node.type === composerSchema.nodes.link) return serializeLink(node.attrs as LinkAttrs);
     if (node.type === composerSchema.nodes.browser_reference) return browserText?.(node.attrs.refId as string, node.attrs.label as string) ?? node.attrs.label as string;
     return node.textBetween(0, node.content.size, '');
   };
   const lines: string[] = [];
   slice.content.forEach((node) => {
-    if (node.type === composerSchema.nodes.mention || node.type === composerSchema.nodes.attachment || node.type === composerSchema.nodes.quote || node.type === composerSchema.nodes.pasted_text || node.type === composerSchema.nodes.browser_reference) {
+    if (node.type === composerSchema.nodes.mention || node.type === composerSchema.nodes.attachment || node.type === composerSchema.nodes.quote || node.type === composerSchema.nodes.pasted_text || node.type === composerSchema.nodes.link || node.type === composerSchema.nodes.browser_reference) {
       lines.push(serializeInline(node));
     } else {
       let line = '';

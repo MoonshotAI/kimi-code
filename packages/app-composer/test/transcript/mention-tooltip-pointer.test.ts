@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
+import { buildLinkPill, linkAttrsFromElement } from '../../src/features/link/pill';
+import { LINK_SITE_KINDS, type LinkAttrs } from '../../src/features/link/url';
 
 const MoveEvent: typeof MouseEvent = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
 
@@ -110,6 +112,85 @@ describe('mention tooltip pointer tracking', () => {
       expect(opened.at(-1)).toBe(expected);
     }
     expect(opened).toHaveLength(3);
+  });
+});
+
+describe('composer link tooltip', () => {
+  it('reads back pill attributes for every built-in site kind', () => {
+    for (const kind of [...LINK_SITE_KINDS, 'web'] as const) {
+      const attrs: LinkAttrs = { href: 'https://example.com/page', label: 'Page title', kind, customLabel: true };
+      expect(linkAttrsFromElement(buildLinkPill(attrs)), kind).toEqual(attrs);
+    }
+  });
+
+  it('shows the edit action for branded links such as Kimi inside the composer', async () => {
+    vi.useFakeTimers();
+    const openLinkEdit = vi.fn();
+    stop?.();
+    stop = startMentionTooltip({ openLinkEdit, editLinkLabel: () => 'Edit link' });
+    const editor = document.createElement('div');
+    editor.className = 'ProseMirror ProseMirror-focused';
+    const pill = buildLinkPill({ href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' });
+    editor.append(pill);
+    document.body.append(editor);
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    const editBtn = [...document.querySelectorAll<HTMLButtonElement>('.mention-tip-link button')]
+      .find((btn) => btn.textContent?.trim() === 'Edit link');
+    expect(editBtn).toBeDefined();
+    editBtn!.click();
+    expect(openLinkEdit).toHaveBeenCalledWith(
+      { href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat' },
+      expect.any(Function),
+    );
+  });
+
+  it('shows display text and URL, and opens the edit dialog on Enter without submitting', async () => {
+    vi.useFakeTimers();
+    const openLinkEdit = vi.fn();
+    stop?.();
+    stop = startMentionTooltip({
+      openLinkEdit,
+      linkTextLabel: () => 'Text:',
+      linkUrlLabel: () => 'URL:',
+      editLinkLabel: () => 'Edit link',
+    });
+    const editor = document.createElement('div');
+    editor.className = 'ProseMirror ProseMirror-focused';
+    editor.tabIndex = 0;
+    const pill = buildLinkPill({ href: 'https://github.com/example-org/example-repo/pull/5501', label: '#5501 Add link pills', kind: 'github' });
+    pill.classList.add('ProseMirror-selectednode');
+    editor.append(pill);
+    document.body.append(editor);
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    const card = document.querySelector<HTMLElement>('.mention-tip-link');
+    expect(card?.textContent).toContain('Text:');
+    expect(card?.textContent).toContain('#5501 Add link pills');
+    expect(card?.textContent).toContain('https://github.com/example-org/example-repo/pull/5501');
+
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    editor.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(openLinkEdit).toHaveBeenCalledTimes(1);
+    const [attrs, save] = openLinkEdit.mock.calls[0] as [{ href: string; label: string }, (next: LinkAttrs | null) => void];
+    expect(attrs).toEqual({ href: 'https://github.com/example-org/example-repo/pull/5501', label: '#5501 Add link pills' });
+    expect(typeof save).toBe('function');
+  });
+
+  it('hides edit and remove actions for links rendered in sent messages', async () => {
+    vi.useFakeTimers();
+    stop?.();
+    stop = startMentionTooltip({ openLinkEdit: vi.fn() });
+    const pill = buildLinkPill({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
+    document.body.append(pill);
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    expect(document.querySelector('.mention-tip-link')).not.toBeNull();
+    expect(document.querySelector('.mention-tip-media-open')).toBeNull();
   });
 });
 
