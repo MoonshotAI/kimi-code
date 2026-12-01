@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composerSchema, buildMentionInsertion, buildTextRangeReplacement, classifyMentionHref, collectSkillMentions, docToText, extendToTextblock, inlineRunStartOffset, mentionActionLine, mentionActionPath, mentionNode, parseClipboardText, parseMentionLinks, posToTextOffset, quoteNode, serializeClipboardSlice, serializeMention, splitMentionSegments, textOffsetToPos, textToDoc, unescapeRenderedLinkText } from '../../src/model';
+import { composerSchema, buildMentionInsertion, buildTextRangeReplacement, classifyMentionHref, collectSkillMentions, docToText, extendToTextblock, inlineRunEndOffset, inlineRunStartOffset, mentionActionLine, mentionActionPath, mentionNode, parseClipboardText, parseMentionLinks, posToTextOffset, quoteNode, serializeClipboardSlice, serializeMention, splitMentionSegments, textOffsetToPos, textToDoc, unescapeRenderedLinkText } from '../../src/model';
 import { mentionHrefToPath } from '../../src/features/mention/linkPath';
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { history, undo, closeHistory } from 'prosemirror-history';
@@ -365,6 +365,38 @@ describe('composerTextDoc — inlineRunStartOffset (token-scan lower bound)', ()
     const doc = docOf(['x', PILL(), 'ab']);
     const end = doc.content.size - 1;
     expect(inlineRunStartOffset(doc, doc.resolve(end))).toBe('x[a.ts](src/a.ts)'.length);
+  });
+});
+
+describe('composerTextDoc — inlineRunEndOffset (token-scan upper bound)', () => {
+  const docOf = (parts: Array<string | ReturnType<typeof mentionNode>>) =>
+    composerSchema.node('doc', null, [
+      composerSchema.node(
+        'paragraph',
+        null,
+        parts.filter((p) => p !== '').map((p) => (typeof p === 'string' ? composerSchema.text(p) : p)),
+      ),
+    ]);
+  const PILL = () => mentionNode({ kind: 'file', name: 'a.ts', path: 'src/a.ts' });
+
+  it('caret inside a text node → end of that text node', () => {
+    const doc = docOf(['/new']);
+    expect(inlineRunEndOffset(doc, doc.resolve(3))).toBe(4);
+  });
+
+  it('caret immediately before a pill → caret offset without crossing the serialized pill', () => {
+    const doc = docOf(['/', PILL(), ' ']);
+    expect(inlineRunEndOffset(doc, doc.resolve(2))).toBe(1);
+  });
+
+  it('caret after a partial token before a pill → end of the text run before the pill', () => {
+    const doc = docOf(['/rev', PILL(), ' ']);
+    expect(inlineRunEndOffset(doc, doc.resolve(5))).toBe(4);
+  });
+
+  it('caret at end of paragraph → paragraph text length', () => {
+    const doc = docOf([PILL(), ' /']);
+    expect(inlineRunEndOffset(doc, doc.resolve(doc.content.size - 1))).toBe(docToText(doc).length);
   });
 });
 
