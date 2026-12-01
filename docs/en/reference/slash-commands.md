@@ -83,7 +83,7 @@ Tower is experimental. For enablement, workflow, safety, and cleanup boundaries,
 | --- | --- | --- |
 | `/goal` or `/goal status` | Display the current goal along with its status, elapsed time, turn count, and token count | Always available |
 | `/goal pause` | Pause an active goal and keep it | Always available |
-| `/goal resume` | Resume a paused or blocked goal; when used during a running turn, the goal continues after the current turn finishes | Always available |
+| `/goal resume` | Resume a paused or blocked goal; when used during a running turn or foreground `!` command, the goal continues after it finishes | Always available |
 | `/goal cancel` | Remove the current goal | Always available |
 | `/goal replace <objective>` | Replace the saved goal with a new objective | Idle only |
 | `/goal next <objective>` | Queue an upcoming goal for this session. If no goal is active, start it immediately. The agent does not see queued goals until the current goal completes | Always available |

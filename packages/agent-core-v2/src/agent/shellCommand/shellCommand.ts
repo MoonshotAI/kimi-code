@@ -17,6 +17,7 @@ export interface IAgentShellCommandService {
 
   run(input: RunShellCommandInput): Promise<RunShellCommandResult>;
   cancel(commandId: string): void;
+  hasForegroundCommand(): boolean;
 }
 
 export const IAgentShellCommandService: ServiceIdentifier<IAgentShellCommandService> =

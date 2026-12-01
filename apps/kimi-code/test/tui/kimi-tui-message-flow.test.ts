@@ -8831,6 +8831,11 @@ capabilities = ["image_in", "video_in"]
       held('normal-turn-2', say('Reviewing the design spec.')),
       held('normal-turn-3', say('Checking the remaining edge cases.')),
       held('continuation-after-idle-resume', say('Making progress after idle resume.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for a shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for final review.'),
+      held('final-user-turn', say('Reviewing the final diff.')),
       call('UpdateGoal', { status: 'complete' }),
       say('Feature shipped, goal complete.'),
     );
@@ -8872,8 +8877,10 @@ max_context_size = 262144
       driver.sessionEventHandler.startSubscription();
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
+      let shellStarts = 0;
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
+        if (event.type === 'shell.started') shellStarts += 1;
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -8890,6 +8897,7 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
         expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked: waiting for an API token.');
       });
       expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 1 });
       expect(model.requests('main')).toHaveLength(2);
@@ -8921,6 +8929,7 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
         expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked again: waiting for the design spec.');
       });
       expect(continuationTurns()).toHaveLength(1);
       expect(userTurns()).toHaveLength(2);
@@ -8994,12 +9003,69 @@ max_context_size = 262144
       driver.handleUserInput('/goal resume');
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
-        expect((await session.getGoal()).goal).toBeNull();
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 5 });
+        expect(transcriptText()).toContain('Blocked for a shell check.');
         expect(model.requests('main')).toHaveLength(10);
       });
       expect(continuationTurns()).toHaveLength(3);
       expect(userTurns()).toHaveLength(4);
       expect(model.requests('main')[7]?.state).toBe('aborted');
+
+      driver.state.editor.inputMode = 'bash';
+      driver.state.appState.inputMode = 'bash';
+      driver.handleUserInput('sleep 0.2');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('shell');
+        expect(shellStarts).toBe(1);
+      });
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(continuationTurns()).toHaveLength(3);
+
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 6 });
+        expect(transcriptText()).toContain('Blocked for final review.');
+        expect(model.requests('main')).toHaveLength(12);
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      expect(model.requests('main')[10]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(model.requests('main')[10]?.texts('user').join('\n')).toContain('<bash-stdout>');
+
+      driver.handleUserInput('Review the final diff.');
+      await model.hold('final-user-turn').reached();
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      const pausedBeforeCancel = new Promise<void>((resolve) => {
+        const unsubscribe = session.onEvent((event) => {
+          if (
+            event.type === 'goal.updated' &&
+            event.change?.kind === 'lifecycle' &&
+            event.change.status === 'paused' &&
+            event.change.actor === 'user'
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      driver.handleUserInput('/goal pause');
+      await pausedBeforeCancel;
+      driver.handleUserInput('/goal resume');
+      await vi.waitFor(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toBeNull();
+        expect(model.requests('main')).toHaveLength(15);
+      });
+      expect(model.requests('main')[12]?.state).toBe('aborted');
+      expect(continuationTurns()).toHaveLength(5);
+      expect(userTurns()).toHaveLength(5);
       expect(transcriptText()).toContain('Feature shipped, goal complete.');
       expect(
         model

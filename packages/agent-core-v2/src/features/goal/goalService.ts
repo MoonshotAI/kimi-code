@@ -29,6 +29,8 @@ import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
+import { ShellCompleted } from '#/agent/shellCommand/shellCommandService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { registerLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
@@ -207,9 +209,10 @@ interface GoalEffectState {
   readonly turnObjectiveRevisions: Map<number, number>;
   objectiveRevision: number;
   readonly exhaustedTurnBudgetGoals: Map<number, string>;
-  readonly cancelledContinuationTurns: Set<number>;
+  readonly pausedGoalTurns: Set<number>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
+  resumeAfterShell?: string;
 }
 
 interface GoalActorContext {
@@ -394,7 +397,13 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
   if (!shouldContinue) return snapshot;
   const budgetBlocked = blockIfBudgetReached(context, requireState(context));
   if (budgetBlocked !== null) return budgetBlocked;
-  if (canLaunchContinuation(context)) {
+  if (
+    context.effects.liveTurnId === undefined &&
+    context.effects.pendingContinuation === undefined &&
+    context.runtime.get(IAgentShellCommandService).hasForegroundCommand()
+  ) {
+    context.effects.resumeAfterShell = state.goalId;
+  } else if (canLaunchContinuation(context)) {
     try {
       await context.runtime.get(IAgentLoopService).start();
       launchContinuationTurn(context, state.goalId);
@@ -405,11 +414,30 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
   } else if (
     continuePaused &&
     context.effects.liveTurnId !== undefined &&
-    context.effects.cancelledContinuationTurns.has(context.effects.liveTurnId)
+    context.effects.pausedGoalTurns.has(context.effects.liveTurnId)
   ) {
     context.effects.resumeContinuation = { turnId: context.effects.liveTurnId, goalId: state.goalId };
   }
   return snapshot;
+}
+
+async function continueAfterShell(context: GoalOperationContext): Promise<void> {
+  const goalId = context.effects.resumeAfterShell;
+  if (goalId === undefined) return;
+  if (context.runtime.get(IAgentShellCommandService).hasForegroundCommand()) return;
+  if (!isActiveGoal(context, goalId)) {
+    context.effects.resumeAfterShell = undefined;
+    return;
+  }
+  if (!canLaunchContinuation(context)) return;
+  context.effects.resumeAfterShell = undefined;
+  if (blockIfBudgetReached(context, requireState(context)) !== null) return;
+  try {
+    await context.runtime.get(IAgentLoopService).start();
+    launchContinuationTurn(context, goalId);
+  } catch (error) {
+    await settleGoalAfterContinuationFailure(context, error, goalId);
+  }
 }
 
 async function setBudgetLimits(context: GoalOperationContext,
@@ -536,6 +564,7 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
 
 function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: TurnStarted['origin']): void {
   context.effects.liveTurnId = turnId;
+  context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
   const pending = context.effects.pendingContinuation;
@@ -707,7 +736,7 @@ function clearTurnTracking(
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
-  context.effects.cancelledContinuationTurns.delete(turnId);
+  context.effects.pausedGoalTurns.delete(turnId);
   return { goalId, lifecycleGoalId, starterTurn };
 }
 
@@ -818,9 +847,6 @@ function cancelPendingContinuation(context: GoalOperationContext,
   const pending = context.effects.pendingContinuation;
   if (preserveLiveContinuation && pending?.turnId === context.effects.liveTurnId) return;
   context.effects.pendingContinuation = undefined;
-  if (pending?.turnId !== undefined) {
-    context.effects.cancelledContinuationTurns.add(pending.turnId);
-  }
   const cancellation = reason ?? abortError('Goal continuation cancelled');
   const cancelled = pending?.turn?.cancel(cancellation) ?? false;
   if (pending !== undefined && !cancelled) {
@@ -869,6 +895,7 @@ function clearInternal(context: GoalOperationContext,
 ): void {
   if (context.runtime.getState().goal === null) return;
   context.effects.resumeContinuation = undefined;
+  context.effects.resumeAfterShell = undefined;
   cancelPendingContinuation(context, opts.preserveLiveContinuation === true);
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
@@ -894,6 +921,16 @@ function applyLifecycle(context: GoalOperationContext,
     context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
   } else if (state.status === 'active') {
     context.effects.resumeContinuation = undefined;
+    context.effects.resumeAfterShell = undefined;
+    const liveTurnId = context.effects.liveTurnId;
+    if (
+      status === 'paused' &&
+      liveTurnId !== undefined &&
+      (context.effects.goalDrivenTurns.has(liveTurnId) ||
+        context.effects.pendingContinuation?.turnId === liveTurnId)
+    ) {
+      context.effects.pausedGoalTurns.add(liveTurnId);
+    }
     cancelPendingContinuation(context,
       opts.preserveLiveContinuation === true,
       opts.cancellationReason,
@@ -1169,6 +1206,10 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
     turnStarted: (event: TurnStarted) => { handleTurnLaunched(context, event.turnId, event.origin); },
+    shellCompleted: () => {
+      if (context.effects.resumeAfterShell === undefined) return;
+      queueMicrotask(() => { void continueAfterShell(context); });
+    },
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
     },
@@ -1261,6 +1302,7 @@ const goalEffects = fromCallback(({
       input.runtime.get(IAgentLoopService),
     ));
     disposables.push(input.runtime.get(IEventBus).subscribe(TurnStarted, handlers.turnStarted));
+    disposables.push(input.runtime.get(IEventBus).subscribe(ShellCompleted, handlers.shellCompleted));
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     disposables.push(loop.hooks.onWillBeginStep.register('goal-count-turn', async (context, next) => {
@@ -1311,7 +1353,7 @@ const goalActorLogic = setup({
       turnObjectiveRevisions: new Map(),
       objectiveRevision: 0,
       exhaustedTurnBudgetGoals: new Map(),
-      cancelledContinuationTurns: new Set(),
+      pausedGoalTurns: new Set(),
     },
     runtime: input,
   }),

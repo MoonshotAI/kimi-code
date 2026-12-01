@@ -241,6 +241,10 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     void this.shellCommandControllers.get(commandId)?.stop(userCancellationReason());
   }
 
+  hasForegroundCommand(): boolean {
+    return this.shellCommandControllers.size > 0;
+  }
+
   private appendShellInput(command: string): void {
     const text = `<bash-input>\n${escapeXml(command)}\n</bash-input>`;
     this.loop.remind(historyEntryFromContext({
