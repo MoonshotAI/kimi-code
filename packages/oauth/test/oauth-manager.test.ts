@@ -778,6 +778,54 @@ describe('OAuthManager.login', () => {
     });
     await expect(mgr.login({ signal: ac.signal })).rejects.toThrow(/abort/i);
   });
+
+  it('settles as soon as the caller aborts during the poll sleep', async () => {
+    const storage = new InMemoryStorage();
+    const ac = new AbortController();
+    // A sleep that never settles on its own: only the caller's abort can end
+    // the wait, so the flow must not sit out the whole poll interval (5 s by
+    // default, +5 s per `slow_down`).
+    const sleep = mock().mockImplementation(() => new Promise<void>(() => {}));
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      requestDeviceImpl: mock().mockResolvedValue({
+        userCode: 'U',
+        deviceCode: 'D',
+        verificationUri: '',
+        verificationUriComplete: 'https://x',
+        expiresIn: 600,
+        interval: 5,
+      }),
+      pollDeviceImpl: mock().mockResolvedValue({
+        kind: 'pending' as const,
+        errorCode: 'authorization_pending',
+        description: '',
+      }),
+      sleep,
+    });
+
+    const outcome = mgr.login({ signal: ac.signal }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // Let the flow reach its poll sleep, then cancel it.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    ac.abort();
+
+    const sentinel = { timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    const stillWaiting = new Promise<string>((resolve) => {
+      sentinel.timer = setTimeout(() => {
+        resolve('still waiting for the poll sleep');
+      }, 1000);
+    });
+    const error = await Promise.race([outcome, stillWaiting]);
+    clearTimeout(sentinel.timer);
+    expect(String(error)).toMatch(/abort/i);
+  });
 });
 
 // ── logout & hasToken ─────────────────────────────────────────────────

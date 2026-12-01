@@ -238,6 +238,12 @@ export class IpcChannel implements KlientChannel {
 
         if (options?.timeoutMs !== undefined) {
           deadlineTimer = setTimeout(() => {
+            // Tell the host to stop before failing the iteration: abandoning
+            // the iterator alone leaves the host pulling the engine stream into
+            // a socket nobody reads (the channel stays open for other calls),
+            // so the server-side work runs to completion for a consumer that
+            // already gave up.
+            if (streamId !== undefined) this.send({ type: 'stream_cancel', id: streamId });
             pending.error(new RPCError(50001, `stream timed out after ${options.timeoutMs}ms`));
           }, options.timeoutMs);
           deadlineTimer.unref?.();
@@ -301,6 +307,7 @@ export class IpcChannel implements KlientChannel {
           },
           return: (): Promise<IteratorResult<unknown>> => {
             cancelled = true;
+            clearDeadline();
             if (!done) {
               done = true;
               if (streamId !== undefined) {

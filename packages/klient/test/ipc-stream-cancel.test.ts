@@ -144,4 +144,39 @@ describe('ipc channel stream lifecycle', () => {
       await peer.close();
     }
   });
+
+  it('cancels the host stream when the caller deadline expires', async () => {
+    const peer = await startPeer('deadline-cancel');
+    const channel = new IpcChannel({ socketPath: peer.path });
+
+    try {
+      const iterator = channel.stream({}, 'svc', 'method', [], {
+        timeoutMs: 500,
+      })[Symbol.asyncIterator]() as StreamIterator;
+      // Attach the rejection handler before awaiting anything: the deadline
+      // rejects while `settle()` below is still pending.
+      const outcome = iterator.next().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      // The deadline is well past `settle()`, so the `stream` frame must
+      // already be on the wire when it is asserted — a loaded runner cannot
+      // turn this into a confusing failure.
+      await settle();
+      expect(peer.frames.some((frame) => frame.type === 'stream')).toBe(true);
+
+      // The deadline must reject the pending `next()` …
+      const error = await outcome;
+      expect(String(error)).toMatch(/stream timed out after 500ms/);
+      expect(streamEntries(channel)).toBe(0);
+
+      // … and must tell the host to stop, or the engine-side stream keeps
+      // running into a socket nobody reads.
+      await settle(100);
+      expect(peer.frames.some((frame) => frame.type === 'stream_cancel')).toBe(true);
+    } finally {
+      await channel.close();
+      await peer.close();
+    }
+  });
 });

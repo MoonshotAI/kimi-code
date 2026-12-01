@@ -272,7 +272,12 @@ export async function startServer({
   // Values are stored as raw bytes: the RESP wire format is binary-safe, and a
   // string codec would rewrite every non-UTF-8 payload on the way in.
   const db = (await MiniDb.open({ dir, valueCodec: 'buffer', fsyncPolicy })) as MiniDb<Buffer>;
+  const connections = new Set<Socket>();
   const server = net.createServer((socket: Socket) => {
+    connections.add(socket);
+    socket.once('close', () => {
+      connections.delete(socket);
+    });
     const parser = new RespParser();
     // Serialize per-connection processing: a new chunk's commands are queued
     // behind the previous chunk's in-flight work, so replies always leave in
@@ -346,6 +351,11 @@ export async function startServer({
   const close = async (): Promise<void> => {
     process.off('SIGINT', onSigint);
     server.close();
+    // `server.close()` only stops accepting NEW connections. An idle client
+    // (redis-cli, a pooled driver) keeps its socket — and the process — alive
+    // and keeps issuing commands against the database closed below.
+    for (const socket of connections) socket.destroy();
+    connections.clear();
     await db.close();
   };
   // Every startServer call adds a SIGINT listener that nothing ever removes, so

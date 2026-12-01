@@ -65,6 +65,24 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * `expires_in` as a positive, finite number of seconds. An absent field keeps
+ * the documented fallback; a present-but-unusable one is rejected instead of
+ * being coerced: `Math.floor(Date.now() / 1000) + NaN` is a NaN `expiresAt`,
+ * and `expiresAt > 0` is false for NaN, so every later refresh check would be
+ * skipped and the already-expired access token served until the user re-logs
+ * in — with no error anywhere.
+ */
+function googleExpiresIn(data: Record<string, unknown>, fallback: number): number {
+  const raw = data['expires_in'];
+  if (raw === undefined || raw === null) return fallback;
+  const expiresIn = Number(raw);
+  if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
+    throw new OAuthError('Google token response has an invalid expires_in');
+  }
+  return expiresIn;
+}
+
 export interface GoogleOAuthOptions {
   readonly clientId?: string;
   readonly clientSecret?: string;
@@ -171,10 +189,16 @@ export class GoogleOAuthManager {
           // the credential that is still valid. Only a token that passes the
           // usability check below is written.
           const synced = await this.importAntigravityCredentials({ persist: false });
+          // Re-read the clock here: the failed refresh above is a network
+          // round-trip that can take minutes, and the 5-minute usability
+          // margin has to be measured against now — measuring it against the
+          // timestamp taken before the refresh accepted a token that was
+          // already about to expire.
+          const currentNow = Math.floor(Date.now() / 1000);
           if (
             synced &&
             synced.accessToken.length > 0 &&
-            (synced.expiresAt === 0 || synced.expiresAt - now >= 300)
+            (synced.expiresAt === 0 || synced.expiresAt - currentNow >= 300)
           ) {
             console.warn(
               '[google-oauth] Falling back to freshly imported Antigravity credentials.',
@@ -218,7 +242,14 @@ export class GoogleOAuthManager {
 
     const data = (await res.json()) as Record<string, unknown>;
     const accessToken = typeof data['access_token'] === 'string' ? data['access_token'] : '';
-    const expiresIn = Number(data['expires_in'] ?? 3600);
+    // A 200 without the load-bearing field must not be persisted: saving an
+    // empty access_token logs the user out silently (`hasToken()` turns false
+    // and the next request sends `Bearer `), which is exactly what the
+    // authorization-code path below already refuses.
+    if (accessToken.length === 0) {
+      throw new OAuthError('Google token refresh response missing access_token');
+    }
+    const expiresIn = googleExpiresIn(data, 3600);
     const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
     const scope = typeof data['scope'] === 'string' ? data['scope'] : this.scopes.join(' ');
     const tokenType = typeof data['token_type'] === 'string' ? data['token_type'] : 'Bearer';
@@ -248,11 +279,18 @@ export class GoogleOAuthManager {
       let server: Server | undefined;
       let cleanupDone = false;
       let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = (): void => {
+        cleanup();
+        reject(new Error('Google login aborted'));
+      };
 
       const cleanup = (): void => {
         if (cleanupDone) return;
         cleanupDone = true;
         if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+        // A caller-owned signal usually outlives this flow (one per session),
+        // so the listener must not stay attached after the flow settled.
+        options.signal?.removeEventListener('abort', onAbort);
         if (server) {
           try {
             server.close();
@@ -275,13 +313,23 @@ export class GoogleOAuthManager {
       timeoutTimer.unref?.();
 
       if (options.signal) {
-        options.signal.addEventListener('abort', () => {
-          cleanup();
-          reject(new Error('Google login aborted'));
-        });
+        if (options.signal.aborted) {
+          onAbort();
+          return;
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true });
       }
 
       const handleCallback = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        // Only a callback carrying the state this instance generated is
+        // authenticated (RFC 6749 §4.1.2.1: `state` is echoed on every
+        // authorization response, error redirects included). Anything else
+        // that reaches the loopback port — a stray tab, a link scanner, a page
+        // probing local ports — may answer its own request but must never end
+        // the flow, or such a request could cancel a login the user is
+        // completing in another tab. The flow still completes only on the
+        // matching state, and the 15-minute deadline still bounds it.
+        let authenticated = false;
         try {
           const reqUrl = new URL(req.url ?? '/', `http://127.0.0.1`);
           if (reqUrl.pathname !== '/oauth2callback') {
@@ -289,6 +337,14 @@ export class GoogleOAuthManager {
             res.end('Not Found');
             return;
           }
+
+          const returnedState = reqUrl.searchParams.get('state');
+          if (returnedState !== state) {
+            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<html><body><h2>CSRF State Mismatch</h2></body></html>');
+            return;
+          }
+          authenticated = true;
 
           const error = reqUrl.searchParams.get('error');
           if (error) {
@@ -298,15 +354,6 @@ export class GoogleOAuthManager {
             );
             cleanup();
             reject(new Error(`Google authorization returned error: ${error}`));
-            return;
-          }
-
-          const returnedState = reqUrl.searchParams.get('state');
-          if (returnedState !== state) {
-            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end('<html><body><h2>CSRF State Mismatch</h2></body></html>');
-            cleanup();
-            reject(new Error('Google authorization state mismatch'));
             return;
           }
 
@@ -365,7 +412,7 @@ export class GoogleOAuthManager {
           }
           const refreshToken =
             typeof tokenData['refresh_token'] === 'string' ? tokenData['refresh_token'] : '';
-          const expiresIn = Number(tokenData['expires_in'] ?? 3600);
+          const expiresIn = googleExpiresIn(tokenData, 3600);
           const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
           const scope =
             typeof tokenData['scope'] === 'string' ? tokenData['scope'] : this.scopes.join(' ');
@@ -413,6 +460,17 @@ export class GoogleOAuthManager {
             providerName: GOOGLE_GEMINI_PROVIDER_ID,
           });
         } catch (error) {
+          if (!authenticated) {
+            // Still an unauthenticated request: answer it and keep the flow
+            // alive. Only the matching state may end a pending login.
+            try {
+              res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end('<html><body><h2>Bad Request</h2></body></html>');
+            } catch {
+              /* the connection is gone; nothing else to answer */
+            }
+            return;
+          }
           cleanup();
           reject(error);
         }

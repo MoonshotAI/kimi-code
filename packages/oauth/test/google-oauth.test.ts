@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,8 +14,39 @@ import {
   OAuthError,
   OAuthUnauthorizedError,
 } from '../src';
-import type { ManagedKimiConfigShape } from '../src';
+import type { GoogleDeviceAuthorization, GoogleLoginResult, ManagedKimiConfigShape } from '../src';
 import { setGlobal, restoreGlobals } from './stubs';
+
+/** Start a browser login flow and resolve once the callback server is up. */
+async function startFlow(manager: GoogleOAuthManager): Promise<{
+  readonly port: number;
+  readonly state: string;
+  readonly login: Promise<GoogleLoginResult>;
+}> {
+  let resolveAuth: (data: GoogleDeviceAuthorization) => void = () => {};
+  const authReady = new Promise<GoogleDeviceAuthorization>((resolve) => {
+    resolveAuth = resolve;
+  });
+  const login = manager.startLoginFlow({
+    onAuthUrl: (data) => {
+      resolveAuth(data);
+    },
+  });
+  const { port, state } = await authReady;
+  return { port, state, login };
+}
+
+/** The token-exchange response the Google token endpoint answers with. */
+function tokenExchangeResponse(): { ok: boolean; json: () => Record<string, unknown> } {
+  return {
+    ok: true,
+    json: () => ({
+      access_token: 'google-access-token',
+      refresh_token: 'google-refresh-token',
+      expires_in: 3600,
+    }),
+  };
+}
 
 describe('Google OAuth & Gemini Module', () => {
   let tmpDir: string;
@@ -239,5 +271,220 @@ describe('Google OAuth & Gemini Module', () => {
         process.env['KIMI_CODE_HOME'] = previous.KIMI_CODE_HOME;
       }
     }
+  });
+
+  it('rejects a refresh response that carries no access_token instead of storing an empty one', async () => {
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockResolvedValue({ ok: true, json: () => ({ expires_in: 3600 }) }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // The working credential must survive: persisting the empty token would
+    // log the user out with no error (`hasToken()` would turn false).
+    expect(String(failure)).toMatch(/access_token/);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+    expect(await manager.hasToken()).toBe(true);
+  });
+
+  it('rejects a refresh response whose expires_in is not a positive number', async () => {
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockResolvedValue({
+        ok: true,
+        json: () => ({ access_token: 'new-token', expires_in: 'soon' }),
+      }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // A NaN `expiresAt` would have made every later refresh check skip
+    // (`expiresAt > 0` is false for NaN), serving an expired token forever.
+    expect(String(failure)).toMatch(/expires_in/);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+    expect(Number.isNaN(stored?.expiresAt)).toBe(false);
+  });
+
+  it('measures the Antigravity fallback margin against the clock after the failed refresh', async () => {
+    const realNow = Date.now();
+    let clock = realNow;
+    spyOn(Date, 'now').mockImplementation(() => clock);
+
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(realNow / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    // The imported file has 400s left at the START of the refresh, so it
+    // clears the 5-minute margin against the pre-refresh clock — but the
+    // failed refresh below burns 300s, leaving it 100s from expiry.
+    const credsPath = join(tmpDir, 'oauth_creds.json');
+    writeFileSync(
+      credsPath,
+      JSON.stringify({ access_token: 'imported-token', expiry_date: realNow + 400_000 }),
+    );
+    spyOn(GoogleOAuthManager, 'detectAntigravityCredentials').mockReturnValue({
+      available: true,
+      credsPath,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockImplementation(() => {
+        clock = realNow + 300_000;
+        return { ok: false, status: 400, text: () => 'invalid_grant' };
+      }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(OAuthUnauthorizedError);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+  });
+
+  it('keeps the login flow alive when a callback arrives with the wrong state', async () => {
+    const realFetch = globalThis.fetch;
+    setGlobal('fetch', mock().mockResolvedValue(tokenExchangeResponse()));
+
+    const { port, state, login } = await startFlow(manager);
+
+    // Anything that can reach the loopback port — a stray tab, a link scanner,
+    // a page probing local ports — must not be able to cancel the login.
+    const wrong = await realFetch(`http://127.0.0.1:${port}/oauth2callback?state=not-the-state`);
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+
+    const right = await realFetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=${state}&code=good-code`,
+    );
+    expect(right.status).toBe(200);
+    await right.text();
+
+    const result = await login;
+    expect(result.token.accessToken).toBe('google-access-token');
+    expect(result.providerName).toBe(GOOGLE_GEMINI_PROVIDER_ID);
+  });
+
+  it('keeps the login flow alive when an unauthenticated callback carries an error', async () => {
+    const realFetch = globalThis.fetch;
+    setGlobal('fetch', mock().mockResolvedValue(tokenExchangeResponse()));
+
+    const { port, state, login } = await startFlow(manager);
+
+    // `error` is only authoritative on a callback carrying the state this
+    // instance generated; without it the request is unauthenticated.
+    const forged = await realFetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=not-the-state&error=access_denied`,
+    );
+    expect(forged.status).toBe(400);
+    await forged.text();
+
+    const right = await realFetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=${state}&code=good-code`,
+    );
+    expect(right.status).toBe(200);
+    await right.text();
+
+    const result = await login;
+    expect(result.token.accessToken).toBe('google-access-token');
+  });
+
+  it('still rejects the flow when the matching state carries an error', async () => {
+    const { port, state, login } = await startFlow(manager);
+    const outcome = login.then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // The user denied consent in the browser: Google's error redirect echoes
+    // the state (RFC 6749 §4.1.2.1), and that must still end the flow.
+    const denied = await fetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=${state}&error=access_denied`,
+    );
+    expect(denied.status).toBe(400);
+    await denied.text();
+
+    expect(String(await outcome)).toMatch(/access_denied/);
+  });
+
+  it('keeps the login flow alive when handling an unauthenticated request throws', async () => {
+    const realFetch = globalThis.fetch;
+    setGlobal('fetch', mock().mockResolvedValue(tokenExchangeResponse()));
+
+    const { port, state, login } = await startFlow(manager);
+
+    // `new URL('http://[', base)` throws, so this request fails before the
+    // state check: the catch-all must answer it without ending the flow.
+    const sock = net.connect(port, '127.0.0.1');
+    await new Promise<void>((resolve, reject) => {
+      sock.once('connect', () => {
+        sock.write('GET http://[ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n');
+        resolve();
+      });
+      sock.once('error', reject);
+    });
+    // Let the server run the handler (and throw) before moving on.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
+    sock.destroy();
+
+    const right = await realFetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=${state}&code=good-code`,
+    );
+    expect(right.status).toBe(200);
+    await right.text();
+
+    const result = await login;
+    expect(result.token.accessToken).toBe('google-access-token');
+  });
+
+  it('rejects an already-aborted login without leaving a callback server listening', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const failure = await manager.startLoginFlow({ signal: controller.signal }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toMatch(/aborted/i);
   });
 });
