@@ -287,6 +287,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.reason !== 'recovery') return;
+    if (event.strategy === 'thinking-binding') {
+      this.log.warn('provider rejected thinking signature prefix; resending with mismatched thinking blocks dropped', {
+        model: request.model.spec.name,
+        ...request.logFields,
+      });
+      this.telemetry.track2('llm_request_projection_fallback', {
+        projection: 'thinking-drop-block',
+        error_type: event.error.kind,
+        model: request.model.id,
+        turn_id: request.source.turnId,
+      });
+      return;
+    }
     if (event.strategy === 'structure') {
       this.log.warn('provider rejected request structure; resending with strict projection', {
         model: request.model.spec.name,

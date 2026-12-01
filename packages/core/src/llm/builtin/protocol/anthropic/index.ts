@@ -34,6 +34,7 @@ export {
 export interface AnthropicOptions {
   readonly betaApi?: boolean;
   readonly extras?: AnthropicExtraParams;
+  readonly thinkingPrefixMismatch?: 'drop_block';
 }
 
 function anthropicCustomHeaderEnvNames(): string[] {

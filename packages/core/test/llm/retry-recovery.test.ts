@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
+import { createThinkingBindingRecovery } from '#/llm/builtin/policy/thinking-binding';
+import {
+  anthropicProtocol,
+  type AnthropicRawChunk,
+  type AnthropicRequest,
+} from '#/llm/builtin/protocol/anthropic/index';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
+import { createLlmRequesterExecution } from '#/llm/policy/policy';
 import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
-import type { LlmCredentialProvider } from '#/llm/request';
-import type { FinishInfo, LlmRemoteErrorMessage } from '#/llm/response';
+import type { LlmCredentialProvider, LlmRequestModel } from '#/llm/request';
+import { createRequester } from '#/llm/requester';
+import type { FinishInfo, LlmRemoteErrorMessage, LlmRunEvent } from '#/llm/response';
 
 import { asyncChunks, doneOutcome, failedOutcome, runGenerate, testModule } from './harness';
 
@@ -429,5 +437,199 @@ describe('LLM streamed blocks', () => {
 
     expect(parts.map((part) => part.type)).toEqual(['text', 'think', 'function', 'text']);
     expect(blocks).toEqual([0, 1, undefined, 2]);
+  });
+});
+
+describe('LLM thinking binding recovery', () => {
+  const adaptiveModel: LlmRequestModel = {
+    spec: { provider: 'anthropic', name: 'claude-fable-5-2', capability: { thinking: true, tool_use: true } },
+    thinking: { effort: 'max' },
+  };
+  const signatureMessage =
+    'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. ' +
+    'Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block". ' +
+    'That setting requires the `thinking-binding-controls-2026-08-01` value in the `anthropic-beta` header.';
+
+  function anthropicChunks(text: string): AsyncIterable<AnthropicRawChunk> {
+    return asyncChunks<AnthropicRawChunk>([
+      {
+        type: 'message_start',
+        message: {
+          id: 'msg-recovered',
+          usage: { input_tokens: 10, output_tokens: 1 },
+        },
+      },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } },
+      { type: 'message_stop' },
+    ]);
+  }
+
+  function rejectingAnthropicProtocol(
+    sendStream: (request: AnthropicRequest) => Promise<{ body: AsyncIterable<AnthropicRawChunk> }>,
+  ) {
+    return anthropicProtocol.with({
+      client: () => null as never,
+      send: (_client, request) => sendStream(request) as never,
+      sendStream: (_client, request) => sendStream(request),
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: signatureMessage,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+  }
+
+  it('retries once with drop_block and reuses it for later requests in the same execution', async () => {
+    const seen: AnthropicRequest[] = [];
+    let rejectNext = true;
+    const protocol = rejectingAnthropicProtocol(async (request) => {
+      seen.push(request);
+      if (rejectNext) {
+        rejectNext = false;
+        throw new Error(signatureMessage);
+      }
+      return { body: anthropicChunks('recovered') };
+    });
+    const requester = createRequester(createLlmRequesterExecution()).with({
+      protocol: { base: protocol, name: 'anthropic', stream: true },
+      model: adaptiveModel,
+      policy: { retry: { maxAttemptsPerStep: 1 }, recoveries: [createThinkingBindingRecovery()] },
+    });
+
+    const firstEvents: Parameters<typeof requester.generate>[1]['onEvent'] = vi.fn();
+    const first = await requester.generate(
+      { content: { messages: [createUserMessage('hi')] } },
+      { signal: new AbortController().signal, onEvent: firstEvents },
+    );
+    expect(doneOutcome(first).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.params.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(seen[0]?.betas).toEqual([]);
+    expect(seen[1]?.params.thinking).toEqual({
+      type: 'adaptive',
+      display: 'summarized',
+      block_binding: { prefix_mismatch_behavior: 'drop_block' },
+    });
+    expect(seen[1]?.betas).toEqual(['thinking-binding-controls-2026-08-01']);
+    expect(firstEvents).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'thinking-binding',
+      action: 'drop_block',
+    }));
+
+    const second = await requester.generate(
+      { content: { messages: [createUserMessage('again')] } },
+      { signal: new AbortController().signal },
+    );
+    expect(second.type).toBe('done');
+    expect(seen).toHaveLength(3);
+    expect(seen[2]?.params.thinking).toEqual(seen[1]?.params.thinking);
+    expect(seen[2]?.betas).toEqual(['thinking-binding-controls-2026-08-01']);
+
+    const disabled = await requester.generate(
+      {
+        model: {
+          spec: { ...adaptiveModel.spec, name: 'claude-opus-4-6' },
+          thinking: { effort: 'off' },
+        },
+        content: { messages: [createUserMessage('off')] },
+      },
+      { signal: new AbortController().signal },
+    );
+    expect(disabled.type).toBe('done');
+    expect(seen).toHaveLength(4);
+    expect(seen[3]?.params.thinking).toEqual({ type: 'disabled' });
+    expect(seen[3]?.betas).toEqual([]);
+  });
+
+  it('stops after one drop_block retry when the upstream still rejects the request', async () => {
+    const seen: AnthropicRequest[] = [];
+    const events: LlmRunEvent[] = [];
+    const protocol = rejectingAnthropicProtocol(async (request) => {
+      seen.push(request);
+      throw new Error(signatureMessage);
+    });
+    const requester = createRequester(createLlmRequesterExecution()).with({
+      protocol: { base: protocol, name: 'anthropic', stream: true },
+      model: adaptiveModel,
+      policy: { retry: { maxAttemptsPerStep: 5 }, recoveries: [createThinkingBindingRecovery()] },
+    });
+    const outcome = await requester.generate(
+      { content: { messages: [createUserMessage('hi')] } },
+      { signal: new AbortController().signal, onEvent: (event) => events.push(event) },
+    );
+
+    expect(outcome.type).toBe('failed');
+    expect(seen).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'llm.retry')).toHaveLength(1);
+  });
+
+  it('does not propose drop_block for non-Anthropic protocols or non-adaptive thinking', async () => {
+    const nonAnthropic = protocolWith({
+      sendStream: async () => {
+        throw new Error(signatureMessage);
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: signatureMessage,
+        statusCode: 400,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+    const other = await runGenerate(nonAnthropic, {
+      module: testModule({ model: adaptiveModel }),
+      recoveries: [createThinkingBindingRecovery()],
+    });
+    expect(other.outcome.type).toBe('failed');
+    expect(other.events.some((event) => event.type === 'llm.retry')).toBe(false);
+
+    const budgetEvents: LlmRunEvent[] = [];
+    const budgetProtocol = rejectingAnthropicProtocol(async () => {
+      throw new Error(signatureMessage);
+    });
+    const budgetRequester = createRequester(createLlmRequesterExecution()).with({
+      protocol: { base: budgetProtocol, name: 'anthropic', stream: true },
+      model: {
+        spec: { provider: 'anthropic', name: 'claude-sonnet-4-5', capability: { thinking: true } },
+        thinking: { effort: 'high' },
+      },
+      policy: { retry: { maxAttemptsPerStep: 1 }, recoveries: [createThinkingBindingRecovery()] },
+    });
+    const budget = await budgetRequester.generate(
+      { content: { messages: [createUserMessage('hi')] } },
+      { signal: new AbortController().signal, onEvent: (event) => budgetEvents.push(event) },
+    );
+    expect(budget.type).toBe('failed');
+    expect(budgetEvents.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('does not retry when drop_block is already set on a non-streaming request', async () => {
+    const seen: AnthropicRequest[] = [];
+    const protocol = rejectingAnthropicProtocol(async (request) => {
+      seen.push(request);
+      throw new Error(signatureMessage);
+    });
+    const requester = createRequester(createLlmRequesterExecution()).with({
+      protocol: {
+        base: protocol,
+        name: 'anthropic',
+        stream: false,
+        options: { thinkingPrefixMismatch: 'drop_block' as const },
+      },
+      model: adaptiveModel,
+      policy: { retry: { maxAttemptsPerStep: 1 }, recoveries: [createThinkingBindingRecovery()] },
+    });
+    const outcome = await requester.generate(
+      { content: { messages: [createUserMessage('hi')] } },
+      { signal: new AbortController().signal },
+    );
+    expect(outcome.type).toBe('failed');
+    expect(seen).toHaveLength(1);
   });
 });

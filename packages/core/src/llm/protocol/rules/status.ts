@@ -89,9 +89,19 @@ const IMAGE_FORMAT_STATUS_MESSAGE_PATTERNS = [
 
 const MEDIA_TYPE_FIELD_PATTERN = /(?:media|mime)_?type/;
 
+const THINKING_PREFIX_MISMATCH_MESSAGE_PATTERNS = [
+  /bound to a different conversation/,
+  /prefix_mismatch_behavior/,
+  /invalid\s+['"`]?signature['"`]?\s+in\s+['"`]?thinking['"`]?\s+block/,
+] as const;
+
 function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
   const lowerMessage = message.toLowerCase();
   return patterns.some((pattern) => pattern.test(lowerMessage));
+}
+
+export function isThinkingPrefixMismatchMessage(message: string): boolean {
+  return matchesAny(message, THINKING_PREFIX_MISMATCH_MESSAGE_PATTERNS);
 }
 
 export function isContextOverflowStatusError(statusCode: number, message: string): boolean {

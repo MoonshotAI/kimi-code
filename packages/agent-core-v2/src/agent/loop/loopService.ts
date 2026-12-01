@@ -81,6 +81,7 @@ import {
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
+import { createThinkingBindingRecovery } from '@moonshot-ai/core/llm/builtin/policy/thinking-binding';
 import { resolveMaxOutputTokens } from '#/provider-catalog/model/completion-budget';
 import type { ModelOverrides } from '#/provider-catalog/model/model.types';
 import { getProviderDefinition } from '#/provider-catalog/provider/provider-definition';
@@ -691,6 +692,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loop = loop;
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
+    loop.policy.addRecovery(createThinkingBindingRecovery());
     loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
     registerAgentMediaTools(loop.policy);
     loop.policy.addResolver(createStructureResolver(this.projector));

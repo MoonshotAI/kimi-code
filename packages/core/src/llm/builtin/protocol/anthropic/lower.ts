@@ -25,6 +25,7 @@ import {
 import type { AnthropicOptions } from './index';
 
 const INTERLEAVED_THINKING_BETA = 'interleaved-thinking-2025-05-14';
+const THINKING_BINDING_CONTROLS_BETA = 'thinking-binding-controls-2026-08-01';
 
 export type NativePart = AnthropicWireContentBlock;
 
@@ -323,6 +324,7 @@ function budgetTokensForEffort(effort: ThinkingEffort): number | undefined {
 function encodeThinkingParams(
   thinking: ThinkingRequestOptions,
   spec: LlmModelSpec,
+  options?: AnthropicOptions,
 ): Partial<AnthropicParams> | undefined {
   const profile = resolveThinkingProfile(spec);
   const effort = thinking.effort;
@@ -339,10 +341,17 @@ function encodeThinkingParams(
     };
   }
   if (profile.mode === 'adaptive') {
+    const dropMismatchedBlock = options?.thinkingPrefixMismatch === 'drop_block';
     return {
-      thinking: { type: 'adaptive', display: 'summarized' },
+      thinking: dropMismatchedBlock
+        ? {
+            type: 'adaptive',
+            display: 'summarized',
+            block_binding: { prefix_mismatch_behavior: 'drop_block' },
+          }
+        : { type: 'adaptive', display: 'summarized' },
       output_config: effort === 'on' ? undefined : { effort },
-      betaFeatures: [],
+      betaFeatures: dropMismatchedBlock ? [THINKING_BINDING_CONTROLS_BETA] : [],
     };
   }
   const budgetTokens = budgetTokensForEffort(effort);
@@ -413,7 +422,7 @@ export const anthropicPipeline: PipelineSpec<
   legality: anthropicModelLegality,
   cacheKey: (key) => ({ metadata: { user_id: key } }),
   thinking: (thinking, module) =>
-    thinking === undefined ? undefined : encodeThinkingParams(thinking, module.model.spec),
+    thinking === undefined ? undefined : encodeThinkingParams(thinking, module.model.spec, module.options),
   responseFormat: applyResponseFormat,
   maxOutputTokens: (cap) => ({ max_tokens: cap }),
   sampling: encodeSampling,

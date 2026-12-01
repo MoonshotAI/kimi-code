@@ -709,7 +709,7 @@ export interface MediaResolveFallbackEvent {
 }
 
 export interface LlmRequestProjectionFallbackEvent {
-  projection: 'media-degraded' | 'media-stripped' | 'strict';
+  projection: 'media-degraded' | 'media-stripped' | 'strict' | 'thinking-drop-block';
   error_type: string;
   model?: string;
   turn_id?: number;
