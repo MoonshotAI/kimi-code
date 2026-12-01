@@ -70,7 +70,9 @@ async function runImport(sessionIds?: string[]): Promise<void> {
 async function refreshCandidateOnly(): Promise<void> {
   try {
     scan.value = await getKimiWebApi().listImportCandidates();
-  } catch {}
+  } catch (error) {
+    errorText.value = formatErrorMessage(error);
+  }
 }
 
 watch(

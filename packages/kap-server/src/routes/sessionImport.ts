@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import {
   IBootstrapService,
   IConfigService,
+  ILogService,
   IModelCatalog,
   IModelService,
   IProjectService,
@@ -222,7 +223,12 @@ async function resolveImportBudget(core: Scope): Promise<{
         caps.max_context_tokens ?? Infinity,
       );
       if (Number.isFinite(limit) && limit > 0) contextWindow = limit;
-    } catch {}
+    } catch (error) {
+      core.accessor.get(ILogService).warn(
+        'session import could not read the default model capabilities; falling back to the default context window',
+        { error, model: defaultModel, contextWindow: FALLBACK_CONTEXT_WINDOW },
+      );
+    }
   }
   const threshold = Math.min(
     contextWindow * COMPACTION_TRIGGER_RATIO,
