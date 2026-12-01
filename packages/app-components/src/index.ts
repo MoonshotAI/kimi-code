@@ -96,6 +96,7 @@ export { default as WebFetchTool } from './chat/tool-calls/WebFetchTool.vue';
 export { default as Composer } from './composer/Composer.vue';
 export { default as MentionMenu } from './composer/MentionMenu.vue';
 export { default as SlashMenu } from './composer/SlashMenu.vue';
+export { default as ContextSummaryBody } from './composer/ContextSummaryBody.vue';
 export { default as AddWorkspaceDialog } from './dialogs/AddWorkspaceDialog.vue';
 export { default as BottomSheet } from './dialogs/BottomSheet.vue';
 export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';

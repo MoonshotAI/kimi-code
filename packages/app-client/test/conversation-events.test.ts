@@ -706,4 +706,28 @@ describe('echoed steer prompt pruning', () => {
     });
     expect(promptStore().optimisticMessagesBySession['s1']).toBeUndefined();
   });
+
+  it('syncs the context inspector override from refreshed server meta', async () => {
+    await boot();
+    const { configStore } = await import('../src/stores/config');
+    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    useContextInspector().setContextInspectorEnabled(false);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+
+    const getMeta = clientApiMock.getMeta as { mockResolvedValueOnce: (value: unknown) => void };
+    getMeta.mockResolvedValueOnce({
+      serverVersion: '0.0.0',
+      serverId: 'server-1',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      capabilities: {},
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { context_inspector: true },
+      backend: 'v2',
+    });
+
+    await configStore().refreshServerMeta();
+    expect(configStore().experimentalFlags['context_inspector']).toBe(true);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+  });
 });

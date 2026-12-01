@@ -2,7 +2,8 @@ import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppConfig, AppExperimentalFeatureState } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
-import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
+import { permissionModeFromConfig, STORAGE_KEYS, safeGetJson, safeSetJson } from '@moonshot-ai/app-core/lib';
+import { setContextInspectorEnabled as applyContextInspectorEnabled } from '@moonshot-ai/app-core';
 import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { getKimiWebApi } from '../client/deps';
 import { clientPinia } from './pinia';
@@ -130,7 +131,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
     serverVersion.value = m.serverVersion;
     availableOpenInApps.value = m.openInApps;
     dangerousBypassAuth.value = m.dangerousBypassAuth;
-    experimentalFlags.value = m.experimentalFlags;
+    experimentalFlags.value = m.experimentalFlags ?? {};
+    syncContextInspectorEnabled();
     backend.value = m.backend;
     webTitle.value = m.webTitle;
     homeDir.value = m.homeDir;
@@ -188,6 +190,23 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return updateConfig({ promptOptimizer: patch });
   }
 
+  function syncContextInspectorEnabled(): void {
+    applyContextInspectorEnabled(
+      experimentalFlags.value['context_inspector'] === true ||
+      safeGetJson<boolean>(STORAGE_KEYS.contextInspector) === true,
+    );
+  }
+
+  async function setContextInspectorEnabled(on: boolean): Promise<boolean> {
+    const saved = await updateConfig({ experimental: { context_inspector: on } });
+    if (saved) {
+      experimentalFlags.value = { ...experimentalFlags.value, context_inspector: on };
+      safeSetJson(STORAGE_KEYS.contextInspector, on);
+      applyContextInspectorEnabled(on);
+    }
+    return saved;
+  }
+
   function resetConfig(): void {
     config.value = null;
     serverVersion.value = '';
@@ -224,6 +243,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     refreshExperiments,
     setExperimentFlag,
     setPromptOptimizerConfig,
+    setContextInspectorEnabled,
     refreshServerMeta,
     resetConfig,
   };

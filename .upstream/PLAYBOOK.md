@@ -108,6 +108,10 @@
 
 | 上游 #5489 回退了 #5351（内置工具设置与模式可用性） | fork 保留该功能；照搬回退会删掉桌面/Web 设置页、`GET /tools/catalog`、四个模式守卫和 22 个工具文件的配置入口 | 有意偏离（用户决定两边都保留）：只采纳回退的引擎侧收敛，把 22 个工具文件里的 `userConfigurable` 收进 `packages/kap-server/src/routes/toolCatalog.ts` 的中心清单；KAP catalog/config/agent-state、模式守卫、桌面/Web UI 全部保留。`#5351` 行随之成为 fork-only；catalog 由 `packages/kap-server/test/tools.test.ts` 的 39 项全量断言钉住（26 核心 + 13 Tower）。上游以后动工具定义文件不再冲突 |
 
+| 上游的 `context_inspector` 开关走 `experimentalFeatures` / `experimentalBeta` / `findExperimentalFeature` 两级体系（Beta 与实验性分组、beta master 开关、env 锁定提示），配置写成嵌套 profile `experimental: { desktop: { context_inspector: true } }`；fork 完全没有这套体系（`SettingsDialog` 直接读 `configStore().experimentalFlags['…']`，config 写平铺 `experimental: { notify_user: on }`） | 照搬会让设置页与 config store 依赖不存在的 API，上下文检查器无法开启；上游的 `lab-settings.test.ts` 与两个 app-client 上下文用例同样驱动这套体系，移植即假移植 | 有意偏离：沿用 fork 现有形态——`configStore().experimentalFlags['context_inspector']` 加 `STORAGE_KEYS.contextInspector` 本地镜像作为等价开关，`setContextInspectorEnabled` 写 daemon `experimental.context_inspector`、同步 `experimentalFlags`、写存储并调用 composable；`refreshServerMeta` 之后从 daemon flag（与存储取或）同步一次。设置页是一行普通 `Switch`，与 `notifyUser` / `promptPrediction` 同形，不引入 Beta 分组、beta master 与 env 锁定。探针 `apps/desktop/tests/renderer/lab-settings.test.ts` 与 `packages/app-client/test/workspace-state.test.ts` 的 `setContextInspectorEnabled` 三例通过 |
+
+| 上游 `SessionInfoPanel` / `App.vue` 从 `@moonshot-ai/app-core/composables` 子路径导入 `useContextInspector`，并用 `preserveDraft` 把面板的 `/compact` 与输入框草稿解耦；fork 的 app-core 没有 `./composables` 子路径（composables 由包根导出），也没有 `preserveDraft` | 照搬子路径会 TS2307；照搬 `@compact` 而不带 `preserveDraft`，在压缩已在进行时会把字面量 `/compact` 灌回输入框 | 改用 fork 的包根导入 `@moonshot-ai/app-core`（与 `useSidebarTabs` / `useSessionMentions` 一致）；把 `preserveDraft?: boolean` 沿 `ConversationPane` 的 `command` 事件、`App.vue` 的 `handleCommand` 与三个 gate（`passAuthGate` / `passWorkspaceGateForCommand` / `passCommandGates`）补齐，`/compact` 分支在 `preserveDraft` 为真时不再 `loadComposerForEdit`。`ContextSummaryBody.vue` 从 fork 已有的 `composer/compactPhase.ts` 导入 `CompactPhase`，不再像上游那样在组件内重复声明类型与 `resolveCompactPhase` |
+
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动
