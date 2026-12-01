@@ -461,6 +461,7 @@ describe('back and forward between sessions', () => {
     await goBack();
     await vi.waitFor(() => expect(ws.historyNavigationPending.value).toBe(true));
     await takeOver(ws);
+    await vi.waitFor(() => expect(ws.historyNavigationPending.value).toBe(false));
     const landed = url.path();
     const finished = stepFinished(ws, '/sessions/s9');
     if (loads) fetch.resolve(pooledSession('s9'));

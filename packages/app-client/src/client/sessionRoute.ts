@@ -63,7 +63,12 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   let listening = false;
   let routeVersion = 0;
   let stepVersion = 0;
-  let pendingFetches = 0;
+  let fetchingStep: number | undefined;
+
+  function setFetchingStep(step: number | undefined): void {
+    fetchingStep = step;
+    deps.setNavigationPending(step !== undefined);
+  }
 
   function sessionRouter(): Router {
     if (router) return router;
@@ -74,6 +79,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     router.beforeEach(() => {
       if (!listening) return;
       stepVersion = ++routeVersion;
+      if (fetchingStep !== undefined) setFetchingStep(undefined);
       deps.cancelPendingSelection();
     });
     router.beforeResolve(async (to) => {
@@ -81,10 +87,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       const id = readSessionIdFromLocation({ pathname: stripRcDevicePrefix(to.path) });
       if (id === undefined || rawState.sessions.some((s) => s.id === id)) return true;
       const step = stepVersion;
-      pendingFetches += 1;
-      deps.setNavigationPending(true);
+      setFetchingStep(step);
       const outcome = await deps.fetchSessionIntoList(id).finally(() => {
-        if (--pendingFetches === 0) deps.setNavigationPending(false);
+        if (fetchingStep === step) setFetchingStep(undefined);
       });
       if (step !== routeVersion || outcome === 'ok') return true;
       warningsStore().pushWarning({
@@ -162,6 +167,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     const sameEntry = routeLocation().pathname === target;
     if (sameEntry && (state === undefined || sameDraftState(state))) return;
     routeVersion += 1;
+    if (fetchingStep !== undefined) setFetchingStep(undefined);
     const history = sessionRouter().options.history;
     const url = withRcQuery(target, window.location.search);
     if (mode === 'push' && !sameEntry) history.push(url, { ...state });
