@@ -962,6 +962,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     event.handle.accessor.get(ITelemetryService).track2('session_started', {
       resumed: event.source !== 'startup',
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
+      experimental_beta: this.flags.betaState().enabled,
     });
   }
 

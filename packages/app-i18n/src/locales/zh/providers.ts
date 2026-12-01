@@ -26,6 +26,9 @@ export default {
   optional: '可选',
   apiKeyRequired: 'API Key 不能为空',
   fieldId: '名称',
+  fieldProviderId: 'ID',
+  editProviderId: '修改',
+  providerIdHint: 'ID 写在 config.toml 里，也是模型键的前缀（如 kimi -m DeepSeek/deepseek-v4-pro），创建后不能修改',
   fieldType: 'API 协议',
   types: {
     kimi: 'Kimi',
@@ -115,7 +118,7 @@ export default {
       'placeholder-base-url': '端点包含环境变量占位符',
     },
     backToList: '返回目录列表',
-    overwriteWarning: '已存在同名供应商，导入将覆盖其配置与模型',
+    overwriteWarning: '供应商「{name}」已使用这个 ID，导入将覆盖其配置与模型',
     importAction: '导入',
   },
   fetchModels: {
@@ -134,8 +137,9 @@ export default {
     },
   },
   error: {
-    idRequired: '名称不能为空',
-    idInvalid: '名称需以字母或数字开头，只能包含字母、数字、"-"、"_" 和空格',
+    nameRequired: '名称不能为空',
+    idRequired: 'ID 不能为空',
+    idInvalid: 'ID 需以字母或数字开头，只能包含字母、数字、"-"、"_" 和空格',
     apiKeyRequired: 'API Key 不能为空',
     baseUrlRequired: 'Base URL 不能为空',
     registryUrlRequired: '注册表 URL 不能为空',

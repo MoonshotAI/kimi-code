@@ -92,16 +92,33 @@ afterEach(() => {
 });
 
 describe('ModelQuickMenu states', () => {
-  it('renders recent models with provider names and additively repeats the current provider group', () => {
+  it('renders recent models as two-line rows and repeats the current provider group as single-line rows', () => {
     mountMenu(initialState());
     const labels = [...host.querySelectorAll('.mqm-body > .mqm-label')].map((el) => el.textContent?.trim());
     expect(labels).toEqual(['最近使用', 'Kimi 订阅']);
     const recentRows = rows('.mqm-recent-scroll .mqm-row');
     expect(recentRows).toHaveLength(3);
-    expect(recentRows[0]?.querySelector('.mqm-name')?.textContent).toBe('Kimi K2.5');
-    expect(recentRows[0]?.querySelector('.mqm-provider')?.textContent).toBe('Kimi 订阅');
-    expect(recentRows[1]?.querySelector('.mqm-provider')?.textContent).toBe('openrouter');
+    expect(recentRows.every((row) => row.classList.contains('mqm-row--two-line'))).toBe(true);
+    expect(recentRows[0]?.querySelector('.mqm-two-line-text > .mqm-name')?.textContent).toBe('Kimi K2.5');
+    expect(recentRows[0]?.querySelector('.mqm-two-line-text > .mqm-provider')?.textContent).toBe('Kimi 订阅');
+    expect(recentRows[1]?.querySelector('.mqm-two-line-text > .mqm-provider')?.textContent).toBe('openrouter');
+    const providerRows = rows('.mqm-provider-scroll .mqm-row');
+    expect(providerRows.every((row) => !row.classList.contains('mqm-row--two-line') && row.querySelector('.mqm-provider') === null)).toBe(true);
     expect(host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] svg')).toHaveLength(1);
+  });
+
+  it('names providers from the supplied labels when the provider catalog is not loaded', async () => {
+    mountMenu(initialState({ providers: [{ id: 'managed:kimi-code', label: 'Kimi 订阅' }, { id: 'openrouter', label: 'My Router' }] }));
+    expect(rows('.mqm-recent-scroll .mqm-row')[1]?.querySelector('.mqm-provider')?.textContent).toBe('My Router');
+    host.querySelector<HTMLElement>('[data-row-key="recent:openrouter/sonnet"]')!.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(501);
+    await nextTick();
+    expect(host.querySelector('.mqm-hover-card .model-cap-info__provider')?.textContent).toBe('My Router');
+    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
+    input.value = 'my router';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(rows().map((row) => row.querySelector('.mqm-name')?.textContent)).toEqual(['Claude Sonnet 4.5', 'GPT-5.1', 'Claude 3.5 Haiku']);
   });
 
   it('hides the recent section entirely when empty', () => {
@@ -217,7 +234,7 @@ describe('ModelQuickMenu states', () => {
     expect(desc()).toBe('强度越高，思考越深入，但耗时更长、Token 消耗更多');
   });
 
-  it('filters search results with highlights and shows the empty state when nothing matches', async () => {
+  it('filters search results into two-line rows with highlights and shows the empty state when nothing matches', async () => {
     mountMenu(initialState());
     const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
     input.value = 'claude';
@@ -225,7 +242,16 @@ describe('ModelQuickMenu states', () => {
     await nextTick();
     const resultRows = rows();
     expect(resultRows).toHaveLength(2);
-    expect(resultRows[0]?.querySelector('.mqm-match')?.textContent).toBe('Claude');
+    expect(resultRows.every((row) => row.classList.contains('mqm-row--two-line'))).toBe(true);
+    expect(resultRows[0]?.querySelector('.mqm-two-line-text > .mqm-name .mqm-match')?.textContent).toBe('Claude');
+
+    input.value = 'openrouter';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    const providerHit = host.querySelector('[data-row-key="search:openrouter/sonnet"]');
+    expect(providerHit?.querySelector('.mqm-two-line-text > .mqm-name .mqm-match')).toBeNull();
+    expect(providerHit?.querySelector('.mqm-two-line-text > .mqm-provider .mqm-match')?.textContent).toBe('openrouter');
+
     input.value = 'nonexistent-model';
     input.dispatchEvent(new Event('input'));
     await nextTick();
@@ -423,14 +449,26 @@ describe('ModelQuickMenu states', () => {
     expect(menuTop + Number.parseFloat(flyout.style.top) + 292).toBeLessThanOrEqual(892);
   });
 
+  it('keeps grouped scrolling without collapsing into fluid mode when three two-line recent rows exceed a tight maxHeight', () => {
+    mountMenu(initialState(), 310);
+    const menu = host.querySelector<HTMLElement>('.mqm')!;
+    expect(menu.style.maxHeight).toBe('310px');
+    expect(menu.querySelector('.mqm-body.is-fluid')).toBeNull();
+    const recentScroll = menu.querySelector<HTMLElement>('.mqm-recent-scroll')!;
+    expect(recentScroll.classList.contains('mqm-section')).toBe(false);
+    expect(recentScroll.querySelectorAll('.mqm-row--two-line')).toHaveLength(3);
+    expect(menu.querySelectorAll('.mqm-provider-scroll .mqm-row')).toHaveLength(3);
+    expect(menu.querySelector(':scope > .mqm-actions')).not.toBeNull();
+    expect(menu.querySelector(':scope > .mqm-search')).not.toBeNull();
+  });
+
   it('falls back to a single scrollable upper body when maxHeight cannot fit the fixed chrome', () => {
-    const fiveRecent = [...kimiModels, ...otherModels].slice(0, 5);
-    mountMenu(initialState({ recentModels: fiveRecent }), 220);
+    mountMenu(initialState(), 220);
     const menu = host.querySelector<HTMLElement>('.mqm')!;
     const body = menu.querySelector<HTMLElement>('.mqm-body.is-fluid')!;
     expect(menu.style.maxHeight).toBe('220px');
     expect(body).not.toBeNull();
-    expect(body.querySelectorAll('[data-row-key^="recent:"]')).toHaveLength(5);
+    expect(body.querySelectorAll('[data-row-key^="recent:"]')).toHaveLength(3);
     expect(body.querySelectorAll('[data-row-key^="provider:"]')).toHaveLength(3);
     expect(menu.querySelector(':scope > .mqm-actions [data-row-key="action:provider"]')).not.toBeNull();
     expect(menu.querySelector(':scope > .mqm-search input')).not.toBeNull();

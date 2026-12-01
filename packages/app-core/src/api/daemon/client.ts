@@ -4,10 +4,13 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
+import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import type {
   AddProviderInput,
+  AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppUiPreferences,
   EditableTextFile,
   AppHost,
   AppHostConnectFailure,
@@ -1798,22 +1801,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.post<WireProvider>('/providers', body);
     return toAppProvider(data);
   }
@@ -1821,23 +1811,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult> {
     const body: WireUpdateProviderRequest = {
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.newId !== undefined) body.new_id = input.newId;
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.put<WireUpdateProviderResult>(
       `/providers/${encodeURIComponent(id)}`,
       body,
@@ -1869,6 +1845,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.apiKey !== undefined) body.api_key = input.apiKey;
     if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
     if (input.id !== undefined) body.id = input.id;
+    if (input.displayName !== undefined) body.display_name = input.displayName;
     const data = await this.http.post<WireImportCatalogProviderResult>(
       '/providers:import_catalog',
       body,
@@ -2073,6 +2050,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.config ?? null;
   }
 
+  getUiPreferences(): Promise<AppUiPreferences> {
+    return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  patchUiPreferences(
+    ops: readonly UiPreferenceOperation[],
+    clientId: string,
+  ): Promise<{ revision: number; changed: Record<string, unknown> }> {
+    return this.http.patch('/ui-preferences', { ops, client_id: clientId });
+  }
+
+  importUiPreferences(
+    values: Readonly<Record<string, unknown>>,
+    clientId: string,
+  ): Promise<{ revision: number; imported: string[]; skipped: string[] }> {
+    return this.http.post('/ui-preferences:import', { values, client_id: clientId });
+  }
+
   async uploadFile(input: { file: Blob; name?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }> {
     const formData = new FormData();
     formData.append('file', input.file, input.name ?? (input.file instanceof File ? input.file.name : 'upload'));
@@ -2252,6 +2247,31 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     };
   }
+}
+
+function toWireProviderFields(
+  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'defaultModel'>,
+): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> {
+  const fields: Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> = {};
+  if (input.displayName !== undefined) fields.display_name = input.displayName;
+  if (input.apiKey !== undefined) fields.api_key = input.apiKey;
+  if (input.baseUrl !== undefined) fields.base_url = input.baseUrl;
+  if (input.defaultModel !== undefined) fields.default_model = input.defaultModel;
+  return fields;
+}
+
+function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderModel {
+  const wire: WireCreateProviderModel = {
+    model: model.model,
+    max_context_size: model.maxContextSize,
+  };
+  if (model.displayName !== undefined) wire.display_name = model.displayName;
+  if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
+  if (model.protocol !== undefined) wire.protocol = model.protocol;
+  if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
+  if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
+  return wire;
 }
 
 function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefreshResult {

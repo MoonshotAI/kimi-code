@@ -737,7 +737,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
 }
 
 const filePreview = useFilePreview({
-  client,
+  client: { ...client, getFsHome: () => client.getFsHome(client.visibleWorkspace.value?.hostId) },
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 
@@ -1504,8 +1504,12 @@ provide(DesktopFeedbackKey, desktopFeedback);
 watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
 
 function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
-  if (globalFeedbackTarget.value !== null || !desktopFeedback.requireLogin()) return;
-  desktopFeedback.closePopover();
+  if (globalFeedbackTarget.value !== null) return;
+  if (!desktopFeedback.requireLogin()) {
+    track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
+    return;
+  }
+  desktopFeedback.closePopover(undefined, 'opened_dialog');
   const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
   globalFeedbackTarget.value = {
     source,
@@ -1516,7 +1520,10 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
 const anyOverlayOpen = computed<boolean>(
   () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value || globalFeedbackTarget.value !== null,
 );
-watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => desktopFeedback.closePopover());
+watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
+  if (!signedIn.value) return;
+  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
+});
 const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
   provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
@@ -2497,7 +2504,7 @@ function openPr(url: string): void {
         @generate-title="(id, done) => void regenerateSessionTitle(id).then(done)"
         @delete-workspace="confirmDeleteWorkspace($event)"
         @open-settings="openSettingsFromButton"
-        @open-feedback="openGlobalFeedback('sidebar')"
+        @open-feedback="openGlobalFeedback('user_menu')"
         @login="openLogin"
         @collapse="runShortcutAction('toggleSidebar', 'button')"
       />

@@ -1245,6 +1245,30 @@ describe('selective merge', () => {
     expect(alias?.['maxContextSize']).toBe(262144);
   });
 
+  it('keeps the provider display name a user set when the managed provider is rewritten', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: {
+        [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi', baseUrl: 'https://api.example.test/coding/v1', apiKey: '', displayName: 'Work Kimi' },
+      },
+      models: {},
+    };
+
+    applyManagedKimiCodeConfig(config, {
+      ...baseOptions,
+      models: [
+        {
+          id: 'kimi-k2',
+          contextLength: 262144,
+          supportsReasoning: true,
+          supportsImageIn: false,
+          supportsVideoIn: false,
+        },
+      ],
+    });
+
+    expect(config.providers[KIMI_CODE_PROVIDER_NAME]).toMatchObject({ type: 'kimi', displayName: 'Work Kimi' });
+  });
+
   it('preserves overrides when upstream declares managed fields', () => {
     const config: ManagedKimiConfigShape = {
       providers: {},
