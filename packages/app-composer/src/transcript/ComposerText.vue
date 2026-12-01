@@ -16,7 +16,7 @@ import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
 import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
-import { linkIconSvg, truncateLinkLabel } from '../features/link/pill';
+import { linkIconSvg } from '../features/link/pill';
 
 const props = withDefaults(
   defineProps<{
@@ -220,7 +220,7 @@ function onCopy(event: ClipboardEvent): void {
     :tabindex="interactive ? 0 : undefined"
     @click="onLinkClick(segment.attrs.href, $event)"
     @keydown="onLinkKeydown(segment.attrs.href, $event)"
-  ><span class="mention-pill-icon" aria-hidden="true" v-html="linkIconSvg(segment.attrs.kind)" /><span class="mention-pill-name">{{ truncateLinkLabel(segment.attrs.label) }}</span></span><span
+  ><span class="mention-pill-icon" aria-hidden="true" v-html="linkIconSvg(segment.attrs.kind)" /><span class="mention-pill-name">{{ segment.attrs.label }}</span></span><span
     v-else-if="segment.type === 'browser-reference'"
     :ref="(element) => bindBrowserTooltip(element, segment.attrs.refId, segment.attrs.label)"
     class="quote-pill browser-reference-pill"

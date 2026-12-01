@@ -53,6 +53,15 @@ describe('pasting links into the composer', () => {
     expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkLabel).toBe('#5501 Support pasted link titles');
   });
 
+  it('renders long titles in full and leaves visual ellipsizing to CSS', async () => {
+    const longTitle = '#5387 fix(desktop): bundle Bash parser and tree-sitter into the CLI binary';
+    const editor = mountEditor({ resolveLinkTitle: async () => longTitle });
+    pasteData(editor, { 'text/plain': 'https://github.com/example-org/example-repo/pull/5387' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(editor.dom.querySelector('.link-pill .mention-pill-name')?.textContent).toBe(longTitle);
+  });
+
   it('uses selected text as a custom label and skips title fetching', () => {
     const resolver = vi.fn(async () => '#5501 should not overwrite');
     const editor = mountEditor({ initialText: 'read this section now', resolveLinkTitle: resolver });

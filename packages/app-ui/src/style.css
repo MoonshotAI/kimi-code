@@ -1163,6 +1163,16 @@ a.mention-folder {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.link-pill {
+  box-sizing: border-box;
+  max-width: min(48em, 65vw);
+}
+.composer-text .link-pill {
+  max-width: 100%;
+}
+.link-pill .mention-pill-name {
+  max-width: none;
+}
 
 .mention-pill-icon,
 .attachment-pill-icon,

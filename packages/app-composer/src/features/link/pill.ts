@@ -1,12 +1,5 @@
-import { truncateGraphemes } from '../../model/graphemes';
 import { iconSvg } from '../../shared/icons';
 import type { LinkAttrs } from './url';
-
-export const LINK_LABEL_MAX = 32;
-
-export function truncateLinkLabel(label: string): string {
-  return truncateGraphemes(label, LINK_LABEL_MAX);
-}
 
 export function linkIconSvg(kind: LinkAttrs['kind']): string {
   return iconSvg(kind === 'github' ? 'github' : 'link', 'sm');
@@ -22,7 +15,7 @@ export function updateLinkPillElement(pill: HTMLElement, attrs: LinkAttrs): void
   const icon = pill.querySelector('.mention-pill-icon');
   if (icon !== null) icon.innerHTML = linkIconSvg(attrs.kind);
   const name = pill.querySelector('.mention-pill-name');
-  if (name !== null) name.textContent = truncateLinkLabel(attrs.label);
+  if (name !== null) name.textContent = attrs.label;
 }
 
 export function buildLinkPill(attrs: LinkAttrs): HTMLElement {
