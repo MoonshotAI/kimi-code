@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -596,5 +596,26 @@ describe('registerImportSessionsCommand', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(process.exitCode).toBe(0);
     process.exitCode = undefined;
+  });
+
+  it('reports a failing run instead of rejecting the action promise', async () => {
+    const program = new Command('kimi');
+    registerImportSessionsCommand(program, () => Promise.reject(new Error('import boom')));
+    const errors: string[] = [];
+    const spy = spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      errors.push(String(chunk));
+      return true;
+    });
+    const previousExitCode = process.exitCode;
+    try {
+      // `program.parse` (the entrypoint's call) does not await the action, so a
+      // rejection here would escape as an unhandled rejection.
+      await program.parseAsync(['import-sessions'], { from: 'user' });
+      expect(errors.join('')).toContain('import boom');
+      expect(process.exitCode).toBe(1);
+    } finally {
+      spy.mockRestore();
+      process.exitCode = previousExitCode;
+    }
   });
 });

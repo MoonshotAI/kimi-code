@@ -172,11 +172,15 @@ export async function promptForInstallChoice(
 
   return new Promise<InstallPromptChoiceValue>((resolve) => {
     let lineCount = 0;
+    let settled = false;
     const hadRawMode = 'isRaw' in input ? input.isRaw : false;
     const canSetRawMode = typeof input.setRawMode === 'function';
 
     const cleanup = (): void => {
       input.off('keypress', onKeypress);
+      input.off('end', onInputClosed);
+      input.off('close', onInputClosed);
+      input.off('error', onInputClosed);
       if (canSetRawMode) {
         input.setRawMode(hadRawMode);
       }
@@ -185,8 +189,18 @@ export async function promptForInstallChoice(
     };
 
     const finish = (choice: InstallPromptChoiceValue): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve(choice);
+    };
+
+    // A prompt only settles on a keypress, so a terminal that goes away under
+    // it (ssh disconnect, closed pty, piped stdin that ends) leaves the command
+    // hanging forever with the cursor hidden. Nothing can answer any more, so
+    // the safe answer is the one that installs nothing.
+    const onInputClosed = (): void => {
+      finish('skip');
     };
 
     const render = (): void => {
@@ -224,6 +238,9 @@ export async function promptForInstallChoice(
     }
     input.resume();
     input.on('keypress', onKeypress);
+    input.on('end', onInputClosed);
+    input.on('close', onInputClosed);
+    input.on('error', onInputClosed);
     output.write(HIDE_CURSOR);
     render();
   });

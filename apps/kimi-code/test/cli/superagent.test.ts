@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -226,6 +226,25 @@ describe('kimi superagent registration', () => {
 
     const logs = superagent?.commands.find((command) => command.name() === 'logs');
     expect(logs?.options.map((option) => option.long)).toContain('--lines');
+  });
+
+  it('rejects a --lines that is not a plain decimal integer', async () => {
+    const program = new Command('kimi').exitOverride();
+    registerSuperAgentCommand(program);
+    const errors: string[] = [];
+    const spy = spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      errors.push(String(chunk));
+      return true;
+    });
+    const previousExitCode = process.exitCode;
+    try {
+      await program.parseAsync(['node', 'kimi', 'superagent', 'logs', '--lines', '20x']);
+      expect(errors.join('')).toContain(t('cli.superagent.linesInvalid', { value: '20x' }));
+      expect(process.exitCode).toBe(1);
+    } finally {
+      spy.mockRestore();
+      process.exitCode = previousExitCode;
+    }
   });
 
   it('prints usage and examples in --help', async () => {

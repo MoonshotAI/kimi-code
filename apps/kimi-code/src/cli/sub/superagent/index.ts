@@ -74,8 +74,11 @@ export function registerSuperAgentCommand(program: Command): void {
     )
     .action(async (options: { lines?: string }) => {
       await run(async () => {
-        const lines = Number.parseInt(options.lines ?? '', 10);
-        if (!Number.isFinite(lines) || lines <= 0) {
+        // `Number.parseInt` stops at the first non-digit, so `--lines 20x`
+        // would silently tail 20 lines. Only a plain decimal integer counts.
+        const raw = (options.lines ?? '').trim();
+        const lines = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+        if (!Number.isSafeInteger(lines) || lines <= 0) {
           throw new Error(t('cli.superagent.linesInvalid', { value: options.lines ?? '' }));
         }
         const { defaultSuperAgentDeps, handleLogs } = await import('./command');

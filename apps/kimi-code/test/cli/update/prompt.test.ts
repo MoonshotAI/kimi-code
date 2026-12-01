@@ -93,6 +93,57 @@ describe('promptForInstallChoice', () => {
     expect(rendered).toContain('2.3.3');
     expect(rendered).toContain('0.0.0-canary.42');
   });
+
+  it('settles as skip when stdin ends before an answer', async () => {
+    const input = Object.assign(new EventEmitter(), {
+      isRaw: false,
+      setRawMode: () => {},
+      resume: () => {},
+    }) as unknown as NodeJS.ReadStream;
+    const output = { write: () => true } as unknown as NodeJS.WriteStream;
+
+    const promptPromise = promptForInstallChoice({
+      currentVersion: '2.3.3',
+      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.4.0' } },
+      installCommand: 'npm install -g @moonshot-ai/kimi-code@2.4.0',
+      installSource: 'npm-global',
+      input,
+      output,
+    });
+
+    input.emit('end');
+    expect(await promptPromise).toBe('skip');
+  });
+
+  it('settles once when a keypress and a closed stdin race', async () => {
+    const input = Object.assign(new EventEmitter(), {
+      isRaw: false,
+      setRawMode: () => {},
+      resume: () => {},
+    }) as unknown as NodeJS.ReadStream;
+    const writes: string[] = [];
+    const output = {
+      write: (chunk: string) => {
+        writes.push(chunk);
+        return true;
+      },
+    } as unknown as NodeJS.WriteStream;
+
+    const promptPromise = promptForInstallChoice({
+      currentVersion: '2.3.3',
+      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.4.0' } },
+      installCommand: 'npm install -g @moonshot-ai/kimi-code@2.4.0',
+      installSource: 'npm-global',
+      input,
+      output,
+    });
+
+    input.emit('keypress', '', { name: 'return' });
+    input.emit('end');
+    expect(await promptPromise).toBe('install');
+    expect(input.listenerCount('keypress')).toBe(0);
+    expect(input.listenerCount('end')).toBe(0);
+  });
 });
 
 describe('promptForForcedUpgradeChoice', () => {
@@ -151,5 +202,22 @@ describe('promptForForcedUpgradeChoice', () => {
     input.emit('keypress', '', { name: 'escape' });
     input.emit('keypress', '', { name: 'c', ctrl: true });
     await expect(promise).resolves.toBe('exit');
+  });
+
+  it('exits instead of hanging when stdin ends before an answer', async () => {
+    const { input, output } = createPromptInputs();
+    const promise = promptForForcedUpgradeChoice({
+      currentVersion: '0.5.0',
+      minimumVersion: '0.6.0',
+      targetVersion: '0.6.0',
+      canInstall: true,
+      skipAvailableAt: 10_000,
+      input,
+      output,
+    });
+
+    input.emit('end');
+    expect(await promise).toBe('exit');
+    expect(input.listenerCount('keypress')).toBe(0);
   });
 });
