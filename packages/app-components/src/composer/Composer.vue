@@ -2112,6 +2112,11 @@ function handleKeydown(e: KeyboardEvent): boolean {
       closePermDropdown();
       return true;
     }
+    if (ctxCardOpen.value) {
+      e.preventDefault();
+      closeCtxCard();
+      return true;
+    }
   }
 
   if (slashOpen.value) {
@@ -3270,6 +3275,16 @@ function removeModelMenuViewportListeners(): void {
 watch([dropdownOpen, permDropdownOpen, ctxCardOpen], ([modelOpen, permOpen, ctxOpen]) => {
   if (modelOpen || permOpen || ctxOpen) addModelMenuViewportListeners();
   else removeModelMenuViewportListeners();
+});
+
+watch(ctxCardOpen, async (open) => {
+  if (!open) return;
+  ctxCardDropDown.value = false;
+  ctxCardLeft.value = '';
+  ctxCardMaxWidth.value = '';
+  ctxCardMaxHeight.value = '';
+  await nextTick();
+  clampCtxCardToViewport();
 });
 
 watch(dropdownOpen, async (open) => {
