@@ -80,5 +80,6 @@ export default {
   collapse: '恢复面板',
   hide: '关闭右侧面板',
   openPanel: '打开右侧面板',
+  backToChat: '返回对话',
   launcherAria: '快速打开',
 };

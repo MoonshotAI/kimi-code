@@ -46,6 +46,7 @@ const props = defineProps<{
   canOpenBrowser: boolean;
   browserOccluded: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
+  chatTitle?: string;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -495,6 +496,7 @@ watch(
         :can-fork-browser="Boolean(client.activeSessionId.value)"
         :browser-states="browserStates"
         :can-open-btw="Boolean(client.activeSessionId.value)"
+        :chat-title="chatTitle"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"

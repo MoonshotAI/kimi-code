@@ -80,5 +80,6 @@ export default {
   collapse: 'Restore panel',
   hide: 'Close right panel',
   openPanel: 'Open right panel',
+  backToChat: 'Back to chat',
   launcherAria: 'Quick open',
 } as const;
