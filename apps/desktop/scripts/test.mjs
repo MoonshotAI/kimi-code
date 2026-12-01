@@ -39,6 +39,7 @@ const uiFiles = [
   ...new Bun.Glob('tests/web/**/*.test.ts').scanSync({ cwd: desktopDir }),
   ...new Bun.Glob('tests/renderer/**/*.test.ts').scanSync({ cwd: desktopDir }),
 ];
+const backendFiles = [...new Bun.Glob('tests/backend/**/*.test.ts').scanSync({ cwd: desktopDir })];
 const vitestOnlyFiles = [];
 const bunFiles = [];
 for (const file of uiFiles) {
@@ -56,6 +57,22 @@ for (const file of uiFiles) {
   (vitestOnly ? vitestOnlyFiles : bunFiles).push(file);
 }
 
+// tests/backend is routed by the runner its own imports name, so every suite
+// there runs on the leg it was written for: one that imports bun:test can only
+// load under `bun test`, and one that imports vitest belongs to the Vitest leg
+// (vitest.config.ts already includes tests/**). A suite that names neither still
+// runs, on the Vitest leg.
+const backendBunFiles = [];
+const backendVitestFiles = [];
+for (const file of backendFiles) {
+  const text = await Bun.file(resolve(desktopDir, file)).text();
+  (text.includes("from 'bun:test'") ? backendBunFiles : backendVitestFiles).push(file);
+}
+// The Bun leg is planned from the files it actually runs, so a backend suite
+// that imports bun:test keeps it alive even if every web/renderer suite moves
+// to Vitest one day.
+const bunLegFiles = [...bunFiles, ...backendBunFiles];
+
 const bunArgs = ['test', '--preload', preload, `--parallel=${parallel}`, '--max-concurrency=1'];
 if (shard !== undefined) bunArgs.push(`--shard=${shard}`);
 bunArgs.push(`--timeout=${timeout}`);
@@ -72,7 +89,7 @@ if (coverage) {
 if (timings !== undefined) bunArgs.push(`--timings=${timings}`);
 for (const pattern of ignorePatterns) bunArgs.push(pattern);
 if (watch) bunArgs.push('--watch');
-bunArgs.push(...bunFiles);
+bunArgs.push(...bunLegFiles);
 
 const vitestArgs = ['--bun', 'vitest', watch ? '--watch' : 'run', '--configLoader', 'native'];
 if (shard !== undefined) vitestArgs.push(`--shard=${shard}`);
@@ -90,9 +107,9 @@ if (coverage) {
   vitestArgs.push(`--coverage.reportsDirectory=${resolve(desktopDir, dir)}`);
 }
 if (shard !== undefined) vitestArgs.push('--passWithNoTests');
-vitestArgs.push(...vitestOnlyFiles, 'tests/main', 'src');
+vitestArgs.push(...vitestOnlyFiles, ...backendVitestFiles, 'tests/main', 'src');
 
-const legs = planTestLegs({ bunFiles, bunArgs, vitestArgs });
+const legs = planTestLegs({ bunFiles: bunLegFiles, bunArgs, vitestArgs });
 
 if (timings !== undefined) {
   console.warn('desktop: --timings covers the Bun web/renderer group only');
