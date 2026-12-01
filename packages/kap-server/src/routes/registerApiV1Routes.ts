@@ -47,6 +47,8 @@ import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferences
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
+import { registerWorktreeRoutes } from './worktrees';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { hostSources } from '../services/hosts/hostFanout';
 
 interface ApiV1AppHost {
@@ -74,6 +76,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly drainIdleSessions: () => Promise<boolean>;
   readonly hostBridges: HostBridgeManager;
   readonly conversations: ConversationService;
+  readonly worktrees: SessionWorktreeService;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
   readonly uiPreferences: UiPreferencesStore;
@@ -169,12 +172,19 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionsRoutes>[0],
         core,
         opts.conversations,
+        opts.worktrees,
         hostSources(opts.hostBridges),
       );
       registerSessionListAndBatchRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
         core,
+        opts.worktrees,
         hostSources(opts.hostBridges),
+      );
+      registerWorktreeRoutes(
+        apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
+        core,
+        opts.worktrees,
       );
       registerContextRoutes(
         apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
