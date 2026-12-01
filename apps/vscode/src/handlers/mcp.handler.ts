@@ -149,28 +149,41 @@ async function readProjectMcpServers(
       warnings.push(`${file}: ${describeError(error)}`);
       continue;
     }
-    let parsed: { mcpServers?: Record<string, any> };
+    let parsed: unknown;
     try {
-      parsed = JSON.parse(content) as { mcpServers?: Record<string, any> };
+      parsed = JSON.parse(content) as unknown;
     } catch (error) {
       warnings.push(`${file}: ${describeError(error)}`);
       continue;
     }
-    if (parsed.mcpServers && typeof parsed.mcpServers === 'object') {
-      for (const [name, cfg] of Object.entries(parsed.mcpServers)) {
-        if (cfg && typeof cfg === 'object') {
-          results.push({
-            name,
-            ...cfg,
-            mutable: false,
-            source: 'project',
-            origin: file,
-          });
-        }
-      }
+    if (!isPlainRecord(parsed)) {
+      warnings.push(`${file}: "mcpServers" is missing or not a JSON object`);
+      continue;
+    }
+    const declared: unknown = parsed['mcpServers'];
+    if (declared === undefined || declared === null) continue;
+    if (!isPlainRecord(declared)) {
+      warnings.push(`${file}: "mcpServers" must be a JSON object`);
+      continue;
+    }
+    for (const [name, cfg] of Object.entries(declared)) {
+      if (!isPlainRecord(cfg)) continue;
+      results.push({
+        name,
+        ...cfg,
+        mutable: false,
+        source: 'project',
+        origin: file,
+      } as unknown as SdkMcpServerConfig);
     }
   }
   return { servers: results, warnings };
+}
+
+/** Values here only ever come from `JSON.parse`, so a non-null, non-array
+ *  object is always a plain record. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFileMissing(error: unknown): boolean {

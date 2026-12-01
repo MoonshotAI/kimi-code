@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { Methods } from '../shared/bridge';
+import { provideBaselineContent } from '../src/extension';
 import { workspaceHandlers } from '../src/handlers/workspace.handler';
 import { getNonce } from '../src/KimiWebviewProvider';
 
@@ -45,6 +46,60 @@ describe('tsdown alias map', () => {
     expect(Object.keys(alias)).toContain('@moonshot-ai/migration-legacy');
     expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-oauth');
     expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-oauth/provider-credential');
+  });
+});
+
+function baselineReader(
+  baselines: Record<string, string>,
+  seen: string[],
+): (sessionId: string, relativePath: string) => Promise<string> {
+  return (_sessionId, relativePath) => {
+    seen.push(relativePath);
+    const hit = baselines[relativePath];
+    return hit === undefined ? Promise.reject(new Error('no baseline')) : Promise.resolve(hit);
+  };
+}
+
+describe('baseline content provider', () => {
+  const uri = (path: string): { path: string; query: string } => ({
+    path,
+    query: 'sessionId=session-1',
+  });
+
+  it('reads a path that contains a stray percent sign', async () => {
+    const seen: string[] = [];
+    const content = await provideBaselineContent(
+      uri('/shots/50%-done.png'),
+      baselineReader({ 'shots/50%-done.png': 'baseline' }, seen),
+      () => undefined,
+    );
+
+    expect(content).toBe('baseline');
+    expect(seen).toEqual(['shots/50%-done.png']);
+  });
+
+  it('tries the literal path before the percent-decoded one', async () => {
+    const seen: string[] = [];
+    const content = await provideBaselineContent(
+      uri('/a%20b.png'),
+      baselineReader({ 'a b.png': 'decoded baseline' }, seen),
+      () => undefined,
+    );
+
+    expect(content).toBe('decoded baseline');
+    expect(seen).toEqual(['a%20b.png', 'a b.png']);
+  });
+
+  it('reports and returns nothing when no candidate resolves', async () => {
+    const logged: unknown[] = [];
+    const content = await provideBaselineContent(
+      uri('/missing.ts'),
+      baselineReader({}, []),
+      (_message, error) => logged.push(error),
+    );
+
+    expect(content).toBe('');
+    expect(logged).toEqual([expect.any(Error)]);
   });
 });
 

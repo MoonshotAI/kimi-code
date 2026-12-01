@@ -40,19 +40,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     logError('Unable to determine login status', error);
   }
 
+  const activeProvider = provider;
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider('kimi-baseline', {
-      provideTextDocumentContent: async (uri) => {
-        const sessionId = new URLSearchParams(uri.query).get('sessionId');
-        if (!sessionId || !provider) return '';
-        const relativePath = decodeURIComponent(uri.path.replace(/^\//, ''));
-        try {
-          return await provider.getBaselineContent(sessionId, relativePath);
-        } catch (error) {
-          logError('Unable to open baseline content', error);
-          return '';
-        }
-      },
+      provideTextDocumentContent: (uri) =>
+        provideBaselineContent(
+          uri,
+          activeProvider === undefined
+            ? undefined
+            : (sessionId, relativePath) =>
+                activeProvider.getBaselineContent(sessionId, relativePath),
+          logError,
+        ),
     }),
   );
 
@@ -155,6 +154,44 @@ export async function deactivate(): Promise<void> {
     provider = undefined;
     await deactivateExtensionTelemetry();
   }
+}
+
+/**
+ * Content of a `kimi-baseline:` document.
+ *
+ * `Uri.path` already arrives decoded, so a real workspace file may carry a
+ * stray `%` (`shots/50%-done.png`) — which `decodeURIComponent` rejects, taking
+ * the whole diff view down — or a literal `%20`, which decoding would silently
+ * turn into a space and read the wrong baseline. The literal path is tried
+ * first and the decoded form only as a fallback.
+ */
+export async function provideBaselineContent(
+  uri: { readonly path: string; readonly query: string },
+  getContent: ((sessionId: string, relativePath: string) => Promise<string>) | undefined,
+  logError: (message: string, error: unknown) => void,
+): Promise<string> {
+  const sessionId = new URLSearchParams(uri.query).get('sessionId');
+  if (!sessionId || getContent === undefined) return '';
+
+  const literal = uri.path.replace(/^\//, '');
+  let decoded: string | undefined;
+  try {
+    decoded = decodeURIComponent(literal);
+  } catch {
+    decoded = undefined;
+  }
+  const candidates = decoded === undefined || decoded === literal ? [literal] : [literal, decoded];
+
+  let lastError: unknown;
+  for (const relativePath of candidates) {
+    try {
+      return await getContent(sessionId, relativePath);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  logError('Unable to open baseline content', lastError);
+  return '';
 }
 
 function log(message: string): void {
