@@ -21,8 +21,10 @@ type NotificationHandler = (params: unknown) => void;
 export class CodexWire {
   private readonly pending = new Map<number | string, PendingRequest>();
   private readonly handlers = new Map<string, Set<NotificationHandler>>();
+  private readonly closeListeners = new Set<() => void>();
   private nextId = 1;
   private closed = false;
+  private closeNotified = false;
 
   constructor(private readonly process: IProcess) {
     const lines = createInterface({ input: process.stdout, crlfDelay: Infinity });
@@ -84,6 +86,14 @@ export class CodexWire {
     };
   }
 
+  onClose(listener: () => void): void {
+    if (this.closeNotified) {
+      listener();
+      return;
+    }
+    this.closeListeners.add(listener);
+  }
+
   dispose(): void {
     this.closed = true;
     this.onTransportClosed();
@@ -123,7 +133,6 @@ export class CodexWire {
   }
 
   private onTransportClosed(): void {
-    if (this.closed && this.pending.size === 0) return;
     this.closed = true;
     for (const [id, pending] of this.pending) {
       if (pending.signal !== undefined) {
@@ -132,6 +141,12 @@ export class CodexWire {
       pending.reject(new CodexWireClosedError());
       this.pending.delete(id);
     }
+    if (this.closeNotified) return;
+    this.closeNotified = true;
+    for (const listener of this.closeListeners) {
+      listener();
+    }
+    this.closeListeners.clear();
   }
 
   private write(message: Record<string, unknown>): void {

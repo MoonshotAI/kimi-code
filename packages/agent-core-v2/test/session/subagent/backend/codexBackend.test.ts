@@ -84,7 +84,17 @@ interface ScriptedServer {
   readonly requests: Array<Record<string, unknown>>;
   readonly runTurnSeen: Promise<void>;
   reply(id: unknown, result: unknown): void;
+  notify(method: string, params: unknown): void;
   exit(): Promise<void>;
+  end(): void;
+}
+
+function nextMacrotask(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      resolve();
+    }, 0);
+  });
 }
 
 function makeScriptedServer(): ScriptedServer {
@@ -131,9 +141,15 @@ function makeScriptedServer(): ScriptedServer {
     reply: (id, result) => {
       stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
     },
+    notify: (method, params) => {
+      stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+    },
     exit: async () => {
       resolveExit?.(0);
       await exited;
+    },
+    end: () => {
+      stdout.end();
     },
   };
 }
@@ -257,8 +273,37 @@ describe('CodexBackend', () => {
     await scripted.runTurnSeen;
     await scripted.exit();
     scripted.reply(scripted.requests.at(-1)?.['id'], { turnId: 'turn-1' });
+    scripted.end();
     const outcome = await Promise.race([run.result, hungAfter(5_000)]);
     expect(stopReasonOf(outcome)).toBe('error');
+    await run.dispose();
+  }, 20_000);
+
+  it('keeps a completed turn when the server exits while its frames are still buffered', async () => {
+    const scripted = makeScriptedServer();
+    const backend = new CodexBackend(
+      { _serviceBrand: undefined, exec: () => Promise.resolve(scripted.proc) },
+      makeConfig(),
+    );
+    const run = await backend.start({
+      prompt: 'do the thing',
+      cwd: '/ws',
+      signal: new AbortController().signal,
+    });
+    await scripted.runTurnSeen;
+    scripted.reply(scripted.requests.at(-1)?.['id'], { turnId: 'turn-1' });
+    await nextMacrotask();
+    await scripted.exit();
+    scripted.notify('turn/updated', { threadId: 'thread-1', turnId: 'turn-1', text: 'hello ' });
+    scripted.notify('turn/updated', { threadId: 'thread-1', turnId: 'turn-1', text: 'world' });
+    scripted.notify('turn/complete', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      status: 'completed',
+    });
+    scripted.end();
+    const outcome = await Promise.race([run.result, hungAfter(5_000)]);
+    expect(outcome).toEqual({ output: 'hello world', stopReason: 'completed' });
     await run.dispose();
   }, 20_000);
 });

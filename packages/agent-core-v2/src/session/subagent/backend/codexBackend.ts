@@ -59,7 +59,7 @@ export class CodexBackend implements ISubagentBackend {
 
     let output = '';
     let turnDispatched = false;
-    let transportGone = false;
+    let transportClosed = false;
     let settleAborted: (() => void) | undefined;
     let settleTransportGone: (() => void) | undefined;
     const result = new Promise<SubagentBackendResult>((resolve, reject) => {
@@ -115,7 +115,7 @@ export class CodexBackend implements ISubagentBackend {
 
           await wire.request('runTurn', { threadId, texts: [request.prompt] }, controller.signal);
           turnDispatched = true;
-          if (transportGone) settleTransportGone?.();
+          if (transportClosed) settleTransportGone?.();
         } catch (error) {
           if (controller.signal.aborted) {
             resolve({ output, stopReason: 'aborted' });
@@ -127,11 +127,10 @@ export class CodexBackend implements ISubagentBackend {
     });
     controller.signal.addEventListener('abort', () => settleAborted?.(), { once: true });
     if (controller.signal.aborted) settleAborted?.();
-    const markTransportGone = (): void => {
-      transportGone = true;
+    wire.onClose(() => {
+      transportClosed = true;
       if (turnDispatched) settleTransportGone?.();
-    };
-    void process.wait().then(markTransportGone, markTransportGone);
+    });
 
     return {
       id: `codex-${randomUUID()}`,

@@ -10,12 +10,14 @@ import type { SubagentBackendResult } from '#/session/subagent/backend/subagentB
 interface FakeAgent {
   readonly proc: IProcess;
   readonly promptSeen: Promise<void>;
+  readonly kills: () => number;
 }
 
 function makeFakeAgent(options: { readonly killClosesStreams?: boolean } = {}): FakeAgent {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
+  let kills = 0;
   let resolvePrompt: (() => void) | undefined;
   const promptSeen = new Promise<void>((resolve) => {
     resolvePrompt = resolve;
@@ -44,6 +46,7 @@ function makeFakeAgent(options: { readonly killClosesStreams?: boolean } = {}): 
     exitCode: null,
     wait: () => new Promise<number>(() => {}),
     kill: () => {
+      kills += 1;
       if (options.killClosesStreams !== false) {
         stdout.destroy();
         stdin.destroy();
@@ -52,7 +55,7 @@ function makeFakeAgent(options: { readonly killClosesStreams?: boolean } = {}): 
     },
     dispose: () => {},
   };
-  return { proc, promptSeen };
+  return { proc, promptSeen, kills: () => kills };
 }
 
 function makeConfig(): IConfigService {
@@ -127,5 +130,17 @@ describe('AcpBackend', () => {
     const outcome = await Promise.race([run.result, hungAfter(5_000)]);
     expect(outcome).toEqual({ output: '', stopReason: 'aborted' });
     await run.dispose();
+  }, 20_000);
+
+  it('terminates the child exactly once when disposed without a prior abort', async () => {
+    const agent = makeFakeAgent();
+    const backend = new AcpBackend(makeRunner(agent.proc), makeConfig());
+    const run = await backend.start({
+      prompt: 'do the thing',
+      cwd: '/ws',
+      signal: new AbortController().signal,
+    });
+    await run.dispose();
+    expect(agent.kills()).toBe(1);
   }, 20_000);
 });

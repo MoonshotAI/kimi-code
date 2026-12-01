@@ -125,9 +125,9 @@ export class AcpBackend implements ISubagentBackend {
       id: `acp-${randomUUID()}`,
       result,
       dispose: async () => {
-        controller.abort();
         controller.signal.removeEventListener('abort', terminateOnAbort);
         request.signal.removeEventListener('abort', abortFromSignal);
+        controller.abort();
         try {
           await process.kill('SIGTERM');
         } catch {}
