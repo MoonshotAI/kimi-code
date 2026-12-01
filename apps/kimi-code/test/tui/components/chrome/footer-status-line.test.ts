@@ -78,6 +78,48 @@ function plain(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
 }
 
+describe('runStatusLineCommand stdin sink', () => {
+  it('settles a rejected stdin write instead of leaving an unhandled rejection', async () => {
+    const originalSpawn = Bun.spawn;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    // A command that exits without reading stdin makes the sink reject; the
+    // exit code decides the outcome, so the rejection must be settled here
+    // rather than escape as an unhandled rejection from the render path.
+    (Bun as unknown as { spawn: unknown }).spawn = (() => ({
+      pid: 4242,
+      stdin: {
+        write: () => Promise.reject(new Error('EPIPE')),
+        flush: () => Promise.reject(new Error('EPIPE')),
+        end: () => Promise.reject(new Error('EPIPE')),
+      },
+      stdout: {
+        getReader: () => ({
+          read: () => Promise.resolve({ done: true, value: undefined }),
+          cancel: () => Promise.resolve(),
+        }),
+      },
+      exited: Promise.resolve(0),
+      kill: () => {},
+    })) as never;
+
+    let line: string | null = null;
+    try {
+      line = await runStatusLineCommand('true', payload, 5_000);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    } finally {
+      (Bun as unknown as { spawn: unknown }).spawn = originalSpawn;
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    expect(line).toBeNull();
+    expect(unhandled).toEqual([]);
+  });
+});
+
 describe('FooterComponent status_line items', () => {
   it('renders only the chosen slots in the given order', () => {
     const state: AppState = {

@@ -112,4 +112,45 @@ describe("SelectList", () => {
 		expect(rendered[0].includes("…")).toBeTruthy();
 		expect(visibleIndexOf(rendered[0], "first")).toBe(visibleIndexOf(rendered[1], "second"));
 	});
+
+	it("keeps the selection in range when a click follows a filter change", () => {
+		const items = Array.from({ length: 5 }, (_, index) => ({
+			value: `item${index}`,
+			label: `item${index}`,
+		}));
+		const list = new SelectList(items, 5, testTheme);
+		const picked: string[] = [];
+		list.onSelect = (item) => picked.push(item.value);
+
+		// A press latches row 4, then the filter shrinks the list to one row.
+		list.handleMouse({ type: "press", button: "left", x: 0, y: 4 } as never);
+		list.setFilter("item0");
+		list.handleMouse({ type: "click", button: "left", x: 0, y: 0 } as never);
+
+		// The selection must name a row that exists: out of range it rendered no
+		// marker, returned null from getSelectedItem and could not be recovered
+		// with the arrow keys.
+		expect(list.getSelectedItem()?.value).toBe("item0");
+		expect(picked).toEqual(["item0"]);
+		expect(list.render(80)[0]?.startsWith("→ ")).toBe(true);
+	});
+
+	it("clamps a click that would select a row the list no longer has", () => {
+		const items = [
+			{ value: "a", label: "a" },
+			{ value: "b", label: "b" },
+		];
+		const list = new SelectList(items, 5, testTheme);
+		const picked: string[] = [];
+		list.onSelect = (item) => picked.push(item.value);
+
+		list.handleMouse({ type: "press", button: "left", x: 0, y: 1 } as never);
+		// Reached through a latched press whose row is gone: the click must not
+		// leave the cursor pointing past the end of the list.
+		(list as unknown as { mousePressedIndex: number }).mousePressedIndex = 9;
+		list.handleMouse({ type: "click", button: "left", x: 0, y: 0 } as never);
+
+		expect(list.getSelectedItem()?.value).toBe("b");
+		expect(picked).toEqual(["b"]);
+	});
 });

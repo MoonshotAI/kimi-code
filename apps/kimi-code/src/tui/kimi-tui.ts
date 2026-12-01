@@ -422,6 +422,9 @@ type EnqueueMessageOptions = SendMessageOptions & {
 /** How long the one-shot "moved to background" footer hint stays visible. */
 const DETACH_HINT_DISPLAY_MS = 4_000;
 
+/** Backoff before a queued compact that lost a race is retried against an idle session. */
+const QUEUED_COMPACT_RETRY_DELAY_MS = 1_000;
+
 /** Whether fullscreen transcript grouping currently turns tool/thinking runs into groups. */
 function transcriptGroupingActiveIn(state: TUIState): boolean {
   return transcriptGroupingActive({
@@ -537,6 +540,11 @@ export class KimiTUI {
 
   /** Timer that auto-clears the one-shot "moved to background" footer hint. */
   private detachHintClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Single in-flight backoff timer for a queued compact that lost a race. */
+  private compactRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Session the pending backoff chain belongs to; a chain for another one is replaced. */
+  private compactRetrySession: Session | undefined;
 
   public onExit?: (exitCode?: number) => Promise<void>;
 
@@ -1462,17 +1470,27 @@ export class KimiTUI {
     // Give the startup provider-model refresh a brief chance to finish before
     // the harness closes (and the process exits): its config writes are each
     // atomic, so draining can only ever leave a complete file behind. Bounded
-    // so a slow network never delays the exit.
+    // so a slow network never delays the exit, and the bound is cleared once
+    // the refresh wins so a finished shutdown does not keep the event loop
+    // alive for the rest of the window.
     if (this.backgroundRefreshPromise !== undefined) {
-      await Promise.race([
-        this.backgroundRefreshPromise,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.backgroundRefreshPromise,
+          new Promise((resolve) => {
+            drainTimer = setTimeout(resolve, 1500);
+          }),
+        ]);
+      } finally {
+        if (drainTimer !== undefined) clearTimeout(drainTimer);
+      }
     }
     this.streamingUI.discardPending();
     // Stop background polling, streaming intervals, and per-component timers
     // before tearing the UI down, so they can't keep firing requestRender after
     // stop() returns (or leak when stop() runs without process.exit).
+    this.clearCompactRetryTimer();
     this.tasksBrowserController.close();
     this.btwPanelController.clear();
     this.stopActivitySpinner();
@@ -2472,8 +2490,21 @@ export class KimiTUI {
       // busy would burn the retry budget on the same race. A session switch
       // (/new) clears the queue — do not resurrect the item into it.
       const retryWhenIdle = (): void => {
-        setTimeout(() => {
-          if (this.session !== session) return;
+        // One chain per session. A drain that ran while the previous timer was
+        // still pending used to arm a second chain, so one queued compact
+        // burned its retry budget twice as fast and two drains could fire in
+        // the same tick. A chain left over from a session that is no longer
+        // current would only bail out when it fires, so it is replaced instead
+        // of being allowed to block this one.
+        if (this.compactRetryTimer !== undefined) {
+          if (this.compactRetrySession === session) return;
+          this.clearCompactRetryTimer();
+        }
+        this.compactRetrySession = session;
+        this.compactRetryTimer = setTimeout(() => {
+          this.compactRetryTimer = undefined;
+          this.compactRetrySession = undefined;
+          if (this.aborted || this.session !== session) return;
           if (
             this.state.appState.streamingPhase !== 'idle' ||
             this.state.appState.isCompacting ||
@@ -2484,7 +2515,7 @@ export class KimiTUI {
             return;
           }
           this.drainOneQueuedMessage();
-        }, 1000);
+        }, QUEUED_COMPACT_RETRY_DELAY_MS);
       };
       // The fire races other clients holding the engine queue
       // (COMPACTION_UNABLE): requeue at the head with a bounded retry.
@@ -2509,7 +2540,10 @@ export class KimiTUI {
       // the fire lands: the engine's begin() then silently no-ops (the SDK
       // returns void, so this is undetectable after the fact), dropping the
       // item. Requeue without firing — no attempt was made, no retry spent.
+      // A stale session must not requeue into the live queue or replace the
+      // live session's pending chain, so it stops here like `retryOrDrop`.
       if (this.state.appState.isCompacting) {
+        if (this.session !== session) return;
         this.state.queuedMessages.unshift(item);
         this.updateQueueDisplay();
         this.state.ui.requestRender();
@@ -3366,6 +3400,15 @@ export class KimiTUI {
     this.staging.releaseQueued(
       queued.filter((message) => !this.steeringQueuedMessages.has(message)),
     );
+    // Nothing queued means nothing for the queued-compact backoff to retry.
+    this.clearCompactRetryTimer();
+  }
+
+  private clearCompactRetryTimer(): void {
+    if (this.compactRetryTimer === undefined) return;
+    clearTimeout(this.compactRetryTimer);
+    this.compactRetryTimer = undefined;
+    this.compactRetrySession = undefined;
   }
 
   shiftQueuedMessage(): QueuedMessage | undefined {

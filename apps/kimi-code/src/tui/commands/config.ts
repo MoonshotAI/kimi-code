@@ -422,7 +422,6 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
       host.authFlow.refreshOAuthProviderModels(),
       MODEL_PICKER_REFRESH_TIMEOUT_MS,
     );
-    if (result === undefined) return;
     for (const f of result.failed) {
       host.showStatus(
         t('tui.messages.configSkippedRefreshing', { provider: f.provider, reason: f.reason }),
@@ -437,14 +436,21 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
   }
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+/**
+ * Deadline for the model refresh that precedes the picker. The deadline is a
+ * request deadline, not a silent fallback: it rejects, so the caller's catch
+ * reports that the picker is showing the cached model list. Resolving
+ * `undefined` here used to make a timed-out refresh indistinguishable from a
+ * successful one and the picker opened with stale models and no message.
+ */
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       promise,
-      new Promise<undefined>((resolve) => {
+      new Promise<never>((_resolve, reject) => {
         timeout = setTimeout(() => {
-          resolve(void 0);
+          reject(new Error('ETIMEDOUT'));
         }, timeoutMs);
       }),
     ]);
@@ -452,6 +458,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
     if (timeout !== undefined) clearTimeout(timeout);
   }
 }
+
+export const __configCommandInternals = { withTimeout };
 
 async function applyEditorChoice(host: SlashCommandHost, value: string): Promise<void> {
   const previous = host.state.appState.editorCommand ?? '';

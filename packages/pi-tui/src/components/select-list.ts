@@ -64,6 +64,8 @@ export class SelectList implements Component {
 		this.filteredItems = this.items.filter((item) => item.value.toLowerCase().startsWith(filter.toLowerCase()));
 		// Reset selection when filter changes
 		this.selectedIndex = 0;
+		// A press latched before the filter no longer names a row of this list.
+		this.mousePressedIndex = undefined;
 	}
 
 	setSelectedIndex(index: number): void {
@@ -132,7 +134,10 @@ export class SelectList implements Component {
 			return { handled: true, focus: true };
 		}
 		if (event.type === "click") {
-			const clickedIndex = this.mousePressedIndex ?? itemIndex;
+			// Clamp like setSelectedIndex and the wheel branch: an index that
+			// outlived the list it was latched against must not leave the
+			// selection pointing at a row that does not exist.
+			const clickedIndex = clamp(this.mousePressedIndex ?? itemIndex, 0, this.filteredItems.length - 1);
 			this.mousePressedIndex = undefined;
 			const changed = this.selectedIndex !== clickedIndex;
 			this.selectedIndex = clickedIndex;

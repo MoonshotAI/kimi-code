@@ -306,6 +306,8 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private readonly timers: StdinBufferTimers;
 	private pasteMode: boolean = false;
 	private pasteBuffer: string = "";
+	/** Tail of an escape sequence that was still arriving when a paste began. */
+	private prePasteRemainder: string = "";
 	private pendingKittyPrintableCodepoint: number | undefined;
 
 	constructor(options: StdinBufferOptions = {}) {
@@ -358,9 +360,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 
 				this.emit("paste", pastedContent);
 
-				if (remaining.length > 0) {
-					this.process(remaining);
-				}
+				this.resumeAfterPaste(remaining);
 			}
 			return;
 		}
@@ -373,6 +373,11 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 				for (const sequence of result.sequences) {
 					this.emitDataSequence(sequence);
 				}
+				// An escape sequence that was still arriving when the paste began is
+				// not dropped: it stays pending and is re-fed once the paste ends,
+				// where it either completes with the next chunk or is released by
+				// the reassembly timeout. Discarding it lost the keypress.
+				this.prePasteRemainder = result.remainder;
 			}
 
 			this.pendingKittyPrintableCodepoint = undefined;
@@ -392,9 +397,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 
 				this.emit("paste", pastedContent);
 
-				if (remaining.length > 0) {
-					this.process(remaining);
-				}
+				this.resumeAfterPaste(remaining);
 			}
 			return;
 		}
@@ -429,6 +432,19 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		this.emit("data", sequence);
 	}
 
+	/**
+	 * Feed whatever followed the paste end marker back through the buffer,
+	 * preceded by the tail of the sequence that was still arriving when the
+	 * paste began. Nothing follows and nothing was pending → no reassembly
+	 * window is armed, exactly as for an empty input chunk.
+	 */
+	private resumeAfterPaste(remaining: string): void {
+		const next = this.prePasteRemainder + remaining;
+		this.prePasteRemainder = "";
+		if (next.length === 0) return;
+		this.process(next);
+	}
+
 	flush(): string[] {
 		if (this.timeout) {
 			this.timers.clearTimeout(this.timeout);
@@ -453,6 +469,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		this.buffer = "";
 		this.pasteMode = false;
 		this.pasteBuffer = "";
+		this.prePasteRemainder = "";
 		this.pendingKittyPrintableCodepoint = undefined;
 	}
 
