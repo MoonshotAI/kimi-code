@@ -1,4 +1,4 @@
-import type { ComputedRef } from 'vue';
+import { ref, type ComputedRef } from 'vue';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import { t } from '../client/deps';
@@ -73,10 +73,15 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
       rawState.sessionLoading = loading;
     },
   });
+  const historyNavigationPending = ref(false);
   const sessionRoute = createSessionRoute(rawState, {
     selectSession: sessionSelection.selectSession,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
+    cancelPendingSelection: sessionSelection.cancelPendingSelection,
+    setNavigationPending: (pending) => {
+      historyNavigationPending.value = pending;
+    },
   });
   const promptPipeline = usePromptPipeline(rawState, {
     sideChat: deps.sideChat,
@@ -155,8 +160,9 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
-    onSessionRoutePopState: sessionRoute.onSessionRoutePopState,
     bindSessionRoute: sessionRoute.bindSessionRoute,
+    sessionRouter: sessionRoute.sessionRouter,
+    historyNavigationPending,
     selectSession: sessionSelection.selectSession,
     submitPromptInternal: promptPipeline.submitPromptInternal,
     maybeGenerateSessionTitle: sessionListStore().maybeGenerateSessionTitle,

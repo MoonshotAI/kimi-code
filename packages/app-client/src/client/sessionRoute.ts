@@ -7,10 +7,43 @@ import {
   withRcQuery,
   type SessionUrlMode,
 } from '@moonshot-ai/app-core/lib';
+import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
+import { filesStore } from '../stores/files';
+import { hostsStore } from '../stores/hosts';
+import { promptStore } from '../stores/prompt';
+import { warningsStore } from '../stores/warnings';
+import { workspacesStore } from '../stores/workspaces';
+import { t } from './deps';
 import type { ExtendedState } from './types';
+
+type DraftEntry = 'newChat' | 'workspace';
+
+interface DraftHistoryState {
+  draftWorkspaceId?: string;
+  draftEntry?: DraftEntry;
+}
+
+function currentDraftState(): DraftHistoryState | undefined {
+  const workspaceId = workspacesStore().activeWorkspaceId;
+  return typeof workspaceId === 'string'
+    ? { draftWorkspaceId: workspaceId, draftEntry: promptStore().draftEntry }
+    : undefined;
+}
+
+function landedDraftState(): DraftHistoryState {
+  const state = window.history.state as DraftHistoryState | null | undefined;
+  return {
+    draftWorkspaceId: typeof state?.draftWorkspaceId === 'string' ? state.draftWorkspaceId : undefined,
+    draftEntry: state?.draftEntry === 'newChat' || state?.draftEntry === 'workspace' ? state.draftEntry : undefined,
+  };
+}
 
 export function routeLocation(): Pick<Location, 'pathname'> {
   return { pathname: stripRcDevicePrefix(window.location.pathname) };
+}
+
+export function onDraftRoute(): boolean {
+  return typeof window !== 'undefined' && routeLocation().pathname === sessionUrl(undefined);
 }
 
 export interface SessionRouteDeps {
@@ -20,24 +53,107 @@ export interface SessionRouteDeps {
   ) => Promise<void>;
   fetchSessionIntoList: (sessionId: string) => Promise<'ok' | 'not-found' | 'error'>;
   setActiveSessionId: (id: string | undefined) => void;
+  cancelPendingSelection: () => void;
+  setNavigationPending: (pending: boolean) => void;
 }
 
 export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDeps) {
-  function writeUrl(target: string, mode: SessionUrlMode): void {
+  let router: Router | undefined;
+  let binding: Promise<void> | undefined;
+  let listening = false;
+  let routeVersion = 0;
+  let stepVersion = 0;
+  let pendingFetches = 0;
+
+  function sessionRouter(): Router {
+    if (router) return router;
+    router = createRouter({
+      history: createWebHistory('/'),
+      routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    });
+    router.beforeEach(() => {
+      if (!listening) return;
+      stepVersion = ++routeVersion;
+      deps.cancelPendingSelection();
+    });
+    router.beforeResolve(async (to) => {
+      if (!listening) return true;
+      const id = readSessionIdFromLocation({ pathname: stripRcDevicePrefix(to.path) });
+      if (id === undefined || rawState.sessions.some((s) => s.id === id)) return true;
+      const step = stepVersion;
+      pendingFetches += 1;
+      deps.setNavigationPending(true);
+      const outcome = await deps.fetchSessionIntoList(id).finally(() => {
+        if (--pendingFetches === 0) deps.setNavigationPending(false);
+      });
+      if (step !== routeVersion || outcome === 'ok') return true;
+      warningsStore().pushWarning({
+        severity: 'warning',
+        title: t(outcome === 'not-found' ? 'sessions.notFound' : 'sessions.openFailed'),
+      });
+      if (outcome === 'error') return false;
+      return {
+        path: sessionUrl(rawState.sessions[0]?.id),
+        query: parseQuery(withRcQuery('', window.location.search).slice(1)),
+        replace: true,
+      };
+    });
+    router.afterEach((to, _from, failure) => {
+      if (!listening || failure || stepVersion !== routeVersion) return;
+      applyLocation(to);
+    });
+    return router;
+  }
+
+  function applyLocation(to: RouteLocationNormalized): void {
+    const location = { pathname: stripRcDevicePrefix(to.path) };
+    if (isSessionAdminLocation(location)) {
+      rawState.mainView = 'sessionAdmin';
+      return;
+    }
+    rawState.mainView = 'chat';
+    const id = readSessionIdFromLocation(location);
+    if (id === undefined) {
+      restoreDraft();
+      deps.setActiveSessionId(undefined);
+      rawState.sessionLoading = false;
+      filesStore().clearFileDiff();
+    } else if (id !== rawState.activeSessionId) {
+      void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
+    }
+  }
+
+  function restoreDraft(): void {
+    const { draftWorkspaceId, draftEntry } = landedDraftState();
+    if (draftWorkspaceId === undefined) return;
+    if (draftWorkspaceId !== workspacesStore().activeWorkspaceId) {
+      const workspace = workspacesStore().mergedWorkspaces.find((candidate) => candidate.id === draftWorkspaceId);
+      if (workspace === undefined || hostsStore().blocked(workspace.hostId)) return;
+      workspacesStore().selectWorkspace(draftWorkspaceId);
+    }
+    if (draftEntry !== undefined && draftEntry !== promptStore().draftEntry) promptStore().setDraftEntry(draftEntry);
+  }
+
+  function writeUrl(target: string, mode: SessionUrlMode, state?: DraftHistoryState): void {
     if (mode === 'none') return;
     if (typeof window === 'undefined' || !window.history) return;
-    if (routeLocation().pathname === target) return;
-    const carried = withRcQuery(target, window.location.search);
-    try {
-      if (mode === 'push') window.history.pushState(null, '', carried);
-      else window.history.replaceState(null, '', carried);
-    } catch {
-    }
+    const sameEntry = routeLocation().pathname === target;
+    if (sameEntry && (state === undefined || sameDraftState(state))) return;
+    routeVersion += 1;
+    const history = sessionRouter().options.history;
+    const url = withRcQuery(target, window.location.search);
+    if (mode === 'push' && !sameEntry) history.push(url, { ...state });
+    else history.replace(url, { ...state });
+  }
+
+  function sameDraftState(state: DraftHistoryState): boolean {
+    const landed = landedDraftState();
+    return landed.draftWorkspaceId === state.draftWorkspaceId && landed.draftEntry === state.draftEntry;
   }
 
   function writeSessionUrl(sessionId: string | undefined, mode: SessionUrlMode): void {
     if (rawState.mainView !== 'chat') return;
-    writeUrl(sessionUrl(sessionId), mode);
+    writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
   function openSessionAdmin(): void {
@@ -52,49 +168,21 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     writeSessionUrl(rawState.activeSessionId, opts?.urlMode ?? 'push');
   }
 
-  function onSessionRoutePopState(): void {
-    if (isSessionAdminLocation(routeLocation())) {
-      rawState.mainView = 'sessionAdmin';
-      return;
-    }
-    rawState.mainView = 'chat';
-    const id = readSessionIdFromLocation(routeLocation());
-    if (id === undefined) {
-      deps.setActiveSessionId(undefined);
-      return;
-    }
-    if (id === rawState.activeSessionId) return;
-    if (rawState.sessions.some((s) => s.id === id)) {
-      void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
-      return;
-    }
-    void (async () => {
-      if ((await deps.fetchSessionIntoList(id)) === 'ok') {
-        await deps.selectSession(id, { urlMode: 'none', skipTrack: true });
-        return;
-      }
-      const next = rawState.sessions[0];
-      if (next) {
-        await deps.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
-      } else {
-        deps.setActiveSessionId(undefined);
-        writeSessionUrl(undefined, 'replace');
-      }
+  function bindSessionRoute(): Promise<void> {
+    if (typeof window === 'undefined' || !window.history) return Promise.resolve();
+    binding ??= (async () => {
+      const r = sessionRouter();
+      await r.replace(r.options.history.location).catch(() => undefined);
+      listening = true;
     })();
-  }
-
-  let sessionRouteBound = false;
-  function bindSessionRoute(): void {
-    if (sessionRouteBound || typeof window === 'undefined') return;
-    sessionRouteBound = true;
-    window.addEventListener('popstate', onSessionRoutePopState);
+    return binding;
   }
 
   return {
     writeSessionUrl,
     openSessionAdmin,
     closeSessionAdmin,
-    onSessionRoutePopState,
     bindSessionRoute,
+    sessionRouter,
   };
 }

@@ -28,6 +28,7 @@ const props = defineProps<{
   turns: ChatTurn[];
   running: boolean;
   sending: boolean;
+  submitDisabled?: boolean;
   agentId: string;
   turnFailed?: boolean;
   turnError?: SideChatTurnError | null;
@@ -126,7 +127,7 @@ function restoreSubmitSnapshot(payload: ComposerSubmitPayload): void {
 }
 
 async function onComposerSubmit(payload: ComposerSubmitPayload): Promise<void> {
-  if (submitting.value || props.running || props.sending) {
+  if (submitting.value || props.running || props.sending || props.submitDisabled === true) {
     restoreSubmitSnapshot(payload);
     return;
   }
@@ -208,7 +209,7 @@ defineExpose({ focusInput });
         :interrupt-armed="escInterruptArmed"
         :draft-scope-key="`sidechat:${agentId}`"
         :placeholder-text="t('sideChat.placeholder')"
-        :submit-disabled="running || sending"
+        :submit-disabled="running || sending || submitDisabled"
         @submit="onComposerSubmit"
         @interrupt="handleInterrupt"
       />

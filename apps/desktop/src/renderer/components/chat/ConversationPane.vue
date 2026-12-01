@@ -131,6 +131,7 @@ const questions = client.questions;
 const turnActive = client.turnActive;
 const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
+const historyNavigationPending = client.historyNavigationPending;
 const compaction = client.compaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, props.queued));
 const hasMoreMessages = client.hasMoreMessages;
@@ -988,6 +989,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               class="empty-composer"
               hide-context
               :session-submit-blocked-reason="trustSubmitBlockedReason"
+              :submit-disabled="historyNavigationPending"
               :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
               :before-submit="gateSubmit"
               :defer-submit-reset="true"
@@ -1084,6 +1086,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :approval-busy="approvalBusy"
         :mobile="mobile"
         :session-submit-blocked-reason="trustSubmitBlockedReason"
+        :submit-disabled="historyNavigationPending"
         :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
         :defer-submit-reset="true"

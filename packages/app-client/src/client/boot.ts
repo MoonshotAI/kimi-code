@@ -91,7 +91,7 @@ async function traceBootStep<T>(
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
-  bindSessionRoute: () => void;
+  bindSessionRoute: () => Promise<void>;
   writeSessionUrl: (sessionId: string | undefined, mode: 'push' | 'replace') => void;
   unpinSessions: (ids: string[]) => void;
   setActiveSessionId: (id: string | undefined) => void;
@@ -253,7 +253,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
-      deps.bindSessionRoute();
+      await deps.bindSessionRoute();
       const sessionAdminDeepLink =
         typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
       if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';

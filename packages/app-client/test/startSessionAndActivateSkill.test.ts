@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { computed, ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
@@ -319,6 +320,19 @@ describe('startSessionAndActivateSkill', () => {
     snapshot.doc.content[0]!.content[0]!.text = 'changed';
     await pending;
     expect(modelProvider.activateSkill).toHaveBeenCalledWith('example-skill', 'args', [], 'session-1', expect.objectContaining({ snapshot: expect.objectContaining({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'original' }] }] } }) }));
+  });
+
+  it('replaces the draft history entry with the session it turns into', async () => {
+    window.history.pushState(null, '', '/');
+    const entries = window.history.length;
+    const { rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+
+    await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries);
   });
 
   it('writes the seeded draft settings before activating the skill', async () => {

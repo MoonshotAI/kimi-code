@@ -174,12 +174,17 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     await selectSession(sessionId, { source });
   }
 
+  function cancelPendingSelection(): void {
+    navigationAttempt += 1;
+  }
+
   return {
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
     openSessionLink,
+    cancelPendingSelection,
   };
 }
 

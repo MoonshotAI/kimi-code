@@ -22,7 +22,8 @@
     "@moonshot-ai/app-ui": "workspace:^",
     "photoswipe": "^5.4.4",
     "pinia": "4.0.3",
-    "uuid": "14.0.1"
+    "uuid": "14.0.1",
+    "vue-router": "4.6.5"
   },
   "peerDependencies": {
     "vue": "^3.5.35"
