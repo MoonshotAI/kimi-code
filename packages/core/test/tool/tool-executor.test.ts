@@ -480,9 +480,9 @@ describe('ToolExecutor', () => {
       taskId: handler.taskId,
       toolCallId: 'policy-detach-failure-1',
     });
-    const ackPart = ack?.content[0];
-    expect(ackPart?.type).toBe('text');
-    expect(ackPart?.type === 'text' ? ackPart.text : '').toContain(`task_id: ${handler.taskId}`);
+    expect(ack?.content).toEqual([
+      { type: 'text', text: expect.stringContaining(`task_id: ${handler.taskId}`) },
+    ]);
     expect(logs).toContainEqual(expect.objectContaining({
       level: 'warn',
       context: expect.objectContaining({

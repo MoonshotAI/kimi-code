@@ -135,8 +135,8 @@ export function textToolContent(text: string): ContentPart[] {
 }
 
 function defaultDetachAcknowledgement(
-  call: ToolCall,
-  snapshot: ToolExecutionSnapshot<any, any>,
+  call: { readonly name: string },
+  snapshot: { readonly taskId: string; readonly phase: ToolPhase },
 ): ToolAcknowledgement {
   return {
     content: [

@@ -23,8 +23,8 @@ describe('Google GenAI client', () => {
   it('releases the abort listener once a send settles', async () => {
     const client = {
       models: {
-        generateContent: async () => ({ ok: true }),
-        generateContentStream: async () => ({ async *[Symbol.asyncIterator]() {} }),
+        generateContent: () => Promise.resolve({ ok: true }),
+        generateContentStream: () => Promise.resolve({ async *[Symbol.asyncIterator]() {} }),
       },
     } as unknown as Parameters<typeof googleGenAIProtocol.send>[0];
     const request = { params: {} } as unknown as Parameters<typeof googleGenAIProtocol.send>[1];
@@ -48,12 +48,12 @@ describe('Google GenAI client', () => {
 
     const pending = googleGenAIProtocol.send(client, request, controller.signal);
     controller.abort();
-    const error = await pending.then(
+    const rejection = await pending.then(
       () => undefined,
-      (thrown: unknown) => thrown,
+      (error: unknown) => error,
     );
-    expect(error).toBeInstanceOf(DOMException);
-    expect((error as DOMException).name).toBe('AbortError');
+    expect(rejection).toBeInstanceOf(DOMException);
+    expect((rejection as DOMException).name).toBe('AbortError');
   });
 
   it('passes Vertex project and location to the SDK when using ADC', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { createLoop } from '#/loop/index';
+import type { LoopEmitted } from '#/loop/index';
 import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import { createAssistantMessage, createUserMessage, extractText } from '#/llm/message';
 import type { LlmRunControl } from '#/llm/policy/policy';
@@ -13,7 +14,7 @@ import {
   type LlmRequester,
   type LlmRequestPart,
 } from '#/llm/requester';
-import type { LlmNotice, LlmOutcome } from '#/llm/response';
+import type { LlmNotice, LlmNoticeEvent, LlmOutcome } from '#/llm/response';
 import { ToolExecutor } from '#/tool/tool-executor';
 import type { FullLoopLlmRequester, LoopLlmRequester } from '#/loop/request';
 
@@ -34,6 +35,12 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
 
 function done(text: string): LlmOutcome {
   return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+}
+
+function noticesOf(events: readonly LoopEmitted[]): LlmNotice[] {
+  return events
+    .filter((event): event is LlmNoticeEvent => event.type === 'llm.notice')
+    .map((event) => event.notice);
 }
 
 const executor: LoopToolExecutor = {
@@ -215,7 +222,7 @@ describe('loop request observation isolation', () => {
   });
 
   it('reports a throwing observation callback as a loop notice', async () => {
-    const notices: LlmNotice[] = [];
+    const events: LoopEmitted[] = [];
     const base = fullRequester((request, control) => {
       control.onAttempt?.(request, { appliedRecoveries: [] });
       return done('observed response');
@@ -235,10 +242,11 @@ describe('loop request observation isolation', () => {
       },
     });
     loop.subscribe((event) => {
-      if (event.type === 'llm.notice') notices.push(event.notice);
+      events.push(event);
     });
 
     expect((await loop.runTurn(createUserMessage('observe'))).type).toBe('done');
+    const notices = noticesOf(events);
     expect(notices.map((notice) => notice.code)).toEqual([
       'observation_failed',
       'observation_failed',
