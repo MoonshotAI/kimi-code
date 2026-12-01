@@ -140,8 +140,8 @@ const mocks = vi.hoisted(() => ({
   sendToRenderer: vi.fn(),
   captureScreenshot: vi.fn(async () => ({ status: 'cancelled' })),
   cancelScreenshotCapture: vi.fn(),
-  getSystemPermissions: vi.fn(async () => ({ supported: true, computerUseInstalled: false, items: [] })),
-  requestSystemPermission: vi.fn(async () => ({ supported: true, computerUseInstalled: false, items: [] })),
+  getSystemPermissions: vi.fn(async () => ({ supported: true, items: [] })),
+  requestSystemPermission: vi.fn(async () => ({ supported: true, items: [] })),
   openSystemPermissionSettings: vi.fn(async () => undefined),
 }));
 
@@ -462,15 +462,16 @@ describe('system permissions IPC', () => {
     expect(() => handler(IPC.systemPermissionsOpenSettings)(strangerEvent, 'localNetwork')).toThrow('invalid request');
     expect(() => handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'invalid' })).toThrow('invalid query');
     expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, 'accessibility', {})).toThrow('invalid request');
+    expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, 'cuScreenRecording', {})).toThrow('invalid request');
     expect(() => handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'fullDiskAccess')).toThrow('invalid request');
     expect(mocks.getSystemPermissions).not.toHaveBeenCalled();
     expect(mocks.requestSystemPermission).not.toHaveBeenCalled();
     expect(mocks.openSystemPermissionSettings).not.toHaveBeenCalled();
 
-    await handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'default', computerUseInstalled: true });
-    expect(mocks.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'default', computerUseInstalled: true });
-    await handler(IPC.systemPermissionsRequest)(mainEvent, 'cuScreenRecording', { notificationPermission: 'granted' });
-    expect(mocks.requestSystemPermission).toHaveBeenCalledWith('cuScreenRecording', { notificationPermission: 'granted' });
+    await handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'default' });
+    expect(mocks.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'default' });
+    await handler(IPC.systemPermissionsRequest)(mainEvent, 'microphone', { notificationPermission: 'granted' });
+    expect(mocks.requestSystemPermission).toHaveBeenCalledWith('microphone', { notificationPermission: 'granted' });
     await handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'folders');
     expect(mocks.openSystemPermissionSettings).toHaveBeenCalledWith('folders');
   });

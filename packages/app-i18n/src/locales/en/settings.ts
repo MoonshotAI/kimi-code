@@ -378,14 +378,11 @@ export default {
     openSettings: 'Open System Settings',
     appGroup: 'Kimi Code permissions',
     appGroupHint: 'Used by the Agent, built-in terminal, and built-in browser',
-    cuGroup: 'Computer Use plugin permissions',
-    cuGroupHint: 'Managed separately by KimiCU and independent of Kimi Code permissions above',
     restrictedHint: 'This permission is restricted by your device management policy',
     screenRecordingRestartHint: 'Restart Kimi Code after allowing it in System Settings',
     localNetworkUnprobedHint: 'Click Request permission to check status or show the system prompt. Takes effect right after you allow it',
     localNetworkDeniedHint: 'Takes effect as soon as you allow it in System Settings',
     notificationsDeniedHint: 'Find Kimi Code in the notification settings list and turn notifications on',
-    cuUnavailableHint: "KimiCU isn't installed yet. Finish setup on the Plugins page first",
     status: {
       granted: 'Allowed',
       denied: 'Denied',
@@ -418,14 +415,6 @@ export default {
       folders: {
         title: 'Folder access',
         description: 'Used when you open a project in Desktop, Documents, or Downloads so the Agent can read and edit files. macOS asks for access the first time you open each folder.',
-      },
-      cuAccessibility: {
-        title: 'Accessibility',
-        description: 'Allows KimiCU to click, type, and scroll interface elements in the background',
-      },
-      cuScreenRecording: {
-        title: 'Screen recording (KimiCU)',
-        description: 'Allows KimiCU to read app interfaces in the background to identify on-screen elements',
       },
     },
   },

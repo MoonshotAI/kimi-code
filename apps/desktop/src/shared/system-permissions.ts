@@ -1,6 +1,5 @@
 import {
   SYSTEM_PERMISSION_IDS,
-  isComputerUsePermission,
   type SystemPermissionAction,
   type SystemPermissionId,
   type SystemPermissionItem,
@@ -11,7 +10,6 @@ import {
 
 export {
   SYSTEM_PERMISSION_IDS,
-  isComputerUsePermission,
   type SystemPermissionAction,
   type SystemPermissionId,
   type SystemPermissionItem,
@@ -40,8 +38,6 @@ function isSystemPermissionItem(value: unknown): value is SystemPermissionItem {
   const candidate = value as Partial<SystemPermissionItem>;
   return (
     isSystemPermissionId(candidate.id) &&
-    (candidate.group === 'app' || candidate.group === 'computerUse') &&
-    isComputerUsePermission(candidate.id) === (candidate.group === 'computerUse') &&
     typeof candidate.status === 'string' &&
     PERMISSION_STATUSES.has(candidate.status as SystemPermissionStatus) &&
     typeof candidate.action === 'string' &&
@@ -53,21 +49,15 @@ function isSystemPermissionItem(value: unknown): value is SystemPermissionItem {
 export function asSystemPermissionsSnapshot(value: unknown): SystemPermissionsSnapshot | null {
   if (typeof value !== 'object' || value === null) return null;
   const candidate = value as Partial<SystemPermissionsSnapshot>;
-  if (typeof candidate.supported !== 'boolean' || typeof candidate.computerUseInstalled !== 'boolean') return null;
+  if (typeof candidate.supported !== 'boolean') return null;
   if (!Array.isArray(candidate.items) || !candidate.items.every(isSystemPermissionItem)) return null;
-  return {
-    supported: candidate.supported,
-    computerUseInstalled: candidate.computerUseInstalled,
-    items: candidate.items,
-  };
+  return { supported: candidate.supported, items: candidate.items };
 }
 
 export function asSystemPermissionsQuery(value: unknown): SystemPermissionsQuery | null {
   if (value === undefined) return {};
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  const notificationPermission = candidate['notificationPermission'];
-  const computerUseInstalled = candidate['computerUseInstalled'];
+  const notificationPermission = (value as Record<string, unknown>)['notificationPermission'];
   if (
     notificationPermission !== undefined &&
     notificationPermission !== 'default' &&
@@ -76,9 +66,5 @@ export function asSystemPermissionsQuery(value: unknown): SystemPermissionsQuery
   ) {
     return null;
   }
-  if (computerUseInstalled !== undefined && typeof computerUseInstalled !== 'boolean') return null;
-  return {
-    ...(notificationPermission !== undefined ? { notificationPermission } : {}),
-    ...(computerUseInstalled !== undefined ? { computerUseInstalled } : {}),
-  };
+  return notificationPermission === undefined ? {} : { notificationPermission };
 }

@@ -286,19 +286,17 @@ describe('kimiDesktop preload bridge', () => {
     const [, exposed] = expose.mock.calls[0]!;
     const snapshot = {
       supported: true,
-      computerUseInstalled: true,
       items: [
-        { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
-        { id: 'cuAccessibility', group: 'computerUse', status: 'denied', action: 'request' },
+        { id: 'localNetwork', status: 'not-determined', action: 'request' },
+        { id: 'camera', status: 'denied', action: 'open-settings' },
       ],
     };
     invoke.mockResolvedValueOnce(snapshot);
     await expect(
-      exposed.getSystemPermissions({ notificationPermission: 'default', computerUseInstalled: true }),
+      exposed.getSystemPermissions({ notificationPermission: 'default' }),
     ).resolves.toEqual(snapshot);
     expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', {
       notificationPermission: 'default',
-      computerUseInstalled: true,
     });
 
     invoke.mockResolvedValueOnce(snapshot);
@@ -315,10 +313,11 @@ describe('kimiDesktop preload bridge', () => {
     invoke.mockClear();
     await expect(exposed.getSystemPermissions({ notificationPermission: 'bad' })).rejects.toThrow('invalid query');
     await expect(exposed.requestSystemPermission('fullDiskAccess', {})).rejects.toThrow('invalid request');
+    await expect(exposed.requestSystemPermission('cuAccessibility', {})).rejects.toThrow('invalid request');
     await expect(exposed.openSystemPermissionSettings('accessibility')).rejects.toThrow('invalid permission');
     expect(invoke).not.toHaveBeenCalled();
 
-    invoke.mockResolvedValueOnce({ supported: true, computerUseInstalled: false, items: [{ id: 'camera', group: 'computerUse', status: 'granted', action: 'none' }] });
+    invoke.mockResolvedValueOnce({ supported: true, items: [{ id: 'cuAccessibility', status: 'granted', action: 'none' }] });
     await expect(exposed.getSystemPermissions()).rejects.toThrow('invalid response');
   });
 

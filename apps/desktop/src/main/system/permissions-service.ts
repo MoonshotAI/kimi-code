@@ -1,25 +1,18 @@
-import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
 import { desktopCapturer, shell, systemPreferences } from 'electron';
-import {
-  isComputerUsePermission,
-  type SystemPermissionAction,
-  type SystemPermissionId,
-  type SystemPermissionItem,
-  type SystemPermissionsQuery,
-  type SystemPermissionsSnapshot,
-  type SystemPermissionStatus,
+import type {
+  SystemPermissionAction,
+  SystemPermissionId,
+  SystemPermissionsQuery,
+  SystemPermissionsSnapshot,
+  SystemPermissionStatus,
 } from '../../shared/system-permissions';
-import { log } from '../diagnostics/log';
 import {
   probeLocalNetworkPermission,
   triggerLocalNetworkPermissionPrompt,
   type LocalNetworkProbeStatus,
 } from './local-network-permission';
 
-export type AppSystemPermissionId = Exclude<SystemPermissionId, 'cuAccessibility' | 'cuScreenRecording'>;
-
-export const MAC_SYSTEM_PERMISSION_SETTINGS_URLS: Record<AppSystemPermissionId, string> = {
+export const MAC_SYSTEM_PERMISSION_SETTINGS_URLS: Record<SystemPermissionId, string> = {
   localNetwork: 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
   screenRecording: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -27,10 +20,6 @@ export const MAC_SYSTEM_PERMISSION_SETTINGS_URLS: Record<AppSystemPermissionId, 
   notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
   folders: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
 };
-
-const KIMI_CU_BIN_PATH = '/Applications/KimiCU.app/Contents/MacOS/kimi-cu';
-const CU_PROBE_TIMEOUT_MS = 3_000;
-const CU_REQUEST_TIMEOUT_MS = 15_000;
 
 interface StatusPresentation {
   status: SystemPermissionStatus;
@@ -72,33 +61,6 @@ export function mapLocalNetworkProbeStatus(raw: LocalNetworkProbeStatus | null):
   }
 }
 
-export function parseKimiCuPermissionStatus(
-  output: string,
-): { accessibility: boolean; screenRecording: boolean } | undefined {
-  const match =
-    /(?:permissions|permissionStatus):\s*accessibility=(true|false)\s+screenRecording=(true|false)/.exec(output);
-  if (match === null) return undefined;
-  return { accessibility: match[1] === 'true', screenRecording: match[2] === 'true' };
-}
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await access(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function runKimiCu(binPath: string, args: readonly string[], timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(binPath, [...args], { timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
-      if (error !== null) reject(new Error(error.message, { cause: error }));
-      else resolve(stdout);
-    });
-  });
-}
-
 let localNetworkArmed = false;
 let localNetworkLast: LocalNetworkProbeStatus | null = null;
 let localNetworkInFlight: Promise<LocalNetworkProbeStatus> | null = null;
@@ -117,78 +79,31 @@ function runLocalNetworkProbe(): Promise<LocalNetworkProbeStatus> {
   return pending;
 }
 
-async function readComputerUseItems(installed: boolean, binPresent: boolean): Promise<SystemPermissionItem[]> {
-  if (!installed) return [];
-  if (!binPresent) {
-    return (['cuAccessibility', 'cuScreenRecording'] as const).map((id) => ({
-      id,
-      group: 'computerUse',
-      status: 'unknown',
-      action: 'none',
-    }));
-  }
-  let parsed: { accessibility: boolean; screenRecording: boolean } | undefined;
-  try {
-    parsed = parseKimiCuPermissionStatus(await runKimiCu(KIMI_CU_BIN_PATH, ['xpc-ping'], CU_PROBE_TIMEOUT_MS));
-  } catch (error) {
-    log.warn(`[permissions] kimi-cu xpc-ping failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  return [
-    {
-      id: 'cuAccessibility',
-      group: 'computerUse',
-      status: parsed === undefined ? 'unknown' : parsed.accessibility ? 'granted' : 'denied',
-      action: parsed !== undefined && parsed.accessibility ? 'none' : 'request',
-    },
-    {
-      id: 'cuScreenRecording',
-      group: 'computerUse',
-      status: parsed === undefined ? 'unknown' : parsed.screenRecording ? 'granted' : 'denied',
-      action: parsed !== undefined && parsed.screenRecording ? 'none' : 'request',
-    },
-  ];
-}
-
 export async function getSystemPermissions(query: SystemPermissionsQuery = {}): Promise<SystemPermissionsSnapshot> {
   if (process.platform !== 'darwin') {
-    return { supported: false, computerUseInstalled: false, items: [] };
+    return { supported: false, items: [] };
   }
   const localNetworkProbe = localNetworkArmed ? await runLocalNetworkProbe() : localNetworkLast;
-  const cuBinPresent = await pathExists(KIMI_CU_BIN_PATH);
-  const computerUseInstalled = query.computerUseInstalled === true || cuBinPresent;
   const screen = mapMediaAccessStatus(systemPreferences.getMediaAccessStatus('screen'));
-  const appItems: SystemPermissionItem[] = [
-    { id: 'localNetwork', group: 'app', ...mapLocalNetworkProbeStatus(localNetworkProbe) },
-    {
-      id: 'screenRecording',
-      group: 'app',
-      ...screen,
-      ...(screen.status !== 'granted' ? { requiresRestart: true } : {}),
-    },
-    { id: 'microphone', group: 'app', ...mapMediaAccessStatus(systemPreferences.getMediaAccessStatus('microphone')) },
-    { id: 'camera', group: 'app', ...mapMediaAccessStatus(systemPreferences.getMediaAccessStatus('camera')) },
-    { id: 'notifications', group: 'app', ...mapNotificationPermission(query.notificationPermission) },
-    { id: 'folders', group: 'app', status: 'on-demand', action: 'open-settings' },
-  ];
-  const cuItems = await readComputerUseItems(computerUseInstalled, cuBinPresent);
-  return { supported: true, computerUseInstalled, items: [...appItems, ...cuItems] };
-}
-
-async function requestKimiCuPermissions(): Promise<void> {
-  try {
-    await runKimiCu(KIMI_CU_BIN_PATH, ['request-permissions', '--ax', '--screen'], CU_REQUEST_TIMEOUT_MS);
-  } catch (error) {
-    log.warn(`[permissions] kimi-cu request-permissions failed: ${error instanceof Error ? error.message : String(error)}`);
-    throw error;
-  }
+  return {
+    supported: true,
+    items: [
+      { id: 'localNetwork', ...mapLocalNetworkProbeStatus(localNetworkProbe) },
+      {
+        id: 'screenRecording',
+        ...screen,
+        ...(screen.status !== 'granted' ? { requiresRestart: true } : {}),
+      },
+      { id: 'microphone', ...mapMediaAccessStatus(systemPreferences.getMediaAccessStatus('microphone')) },
+      { id: 'camera', ...mapMediaAccessStatus(systemPreferences.getMediaAccessStatus('camera')) },
+      { id: 'notifications', ...mapNotificationPermission(query.notificationPermission) },
+      { id: 'folders', status: 'on-demand', action: 'open-settings' },
+    ],
+  };
 }
 
 export async function openSystemPermissionSettings(id: SystemPermissionId): Promise<void> {
   if (process.platform !== 'darwin') return;
-  if (isComputerUsePermission(id)) {
-    await requestKimiCuPermissions();
-    return;
-  }
   if (id === 'localNetwork') localNetworkArmed = true;
   await shell.openExternal(MAC_SYSTEM_PERMISSION_SETTINGS_URLS[id]);
 }
@@ -198,11 +113,7 @@ export async function requestSystemPermission(
   query: SystemPermissionsQuery = {},
 ): Promise<SystemPermissionsSnapshot> {
   if (process.platform !== 'darwin') {
-    return { supported: false, computerUseInstalled: false, items: [] };
-  }
-  if (isComputerUsePermission(id)) {
-    await requestKimiCuPermissions();
-    return getSystemPermissions(query);
+    return { supported: false, items: [] };
   }
   switch (id) {
     case 'localNetwork':

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
 import {
   createSystemPermissionsController,
   type SystemPermissionId,
@@ -10,10 +9,9 @@ import {
 function snapshot(overrides: Partial<SystemPermissionsSnapshot> = {}): SystemPermissionsSnapshot {
   return {
     supported: true,
-    computerUseInstalled: false,
     items: [
-      { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
-      { id: 'notifications', group: 'app', status: 'not-determined', action: 'request' },
+      { id: 'localNetwork', status: 'not-determined', action: 'request' },
+      { id: 'notifications', status: 'not-determined', action: 'request' },
     ],
     ...overrides,
   };
@@ -58,20 +56,18 @@ describe('createSystemPermissionsController', () => {
     const stop = controller.start();
     await vi.waitFor(() => expect(controller.loading.value).toBe(false));
     expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1);
-    expect(controller.appItems.value).toHaveLength(2);
+    expect(controller.items.value).toHaveLength(2);
 
     set(
       snapshot({
-        computerUseInstalled: true,
         items: [
-          { id: 'localNetwork', group: 'app', status: 'granted', action: 'none' },
-          { id: 'cuAccessibility', group: 'computerUse', status: 'denied', action: 'request' },
+          { id: 'localNetwork', status: 'granted', action: 'none' },
+          { id: 'camera', status: 'denied', action: 'open-settings' },
         ],
       }),
     );
     focusTarget.emit();
-    await vi.waitFor(() => expect(controller.computerUseItems.value).toHaveLength(1));
-    expect(controller.appItems.value[0]?.status).toBe('granted');
+    await vi.waitFor(() => expect(controller.items.value[0]?.status).toBe('granted'));
 
     stop();
     expect(focusTarget.count()).toBe(0);
@@ -79,34 +75,12 @@ describe('createSystemPermissionsController', () => {
     expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2);
   });
 
-  it('passes notification permission and installed CU state in queries', async () => {
+  it('passes notification permission in queries', async () => {
     const { bridge } = fakeBridge();
-    const installed = ref(false);
     const notification = { permission: 'denied', requestPermission: vi.fn(async () => 'denied') };
-    const controller = createSystemPermissionsController({
-      bridge,
-      notification,
-      computerUseInstalled: installed,
-    });
+    const controller = createSystemPermissionsController({ bridge, notification });
     await controller.refresh();
     expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'denied' });
-
-    installed.value = true;
-    await controller.refresh();
-    expect(bridge.getSystemPermissions).toHaveBeenLastCalledWith({
-      notificationPermission: 'denied',
-      computerUseInstalled: true,
-    });
-  });
-
-  it('detects installed Computer Use plugin via listPlugins when not overridden', async () => {
-    const { bridge } = fakeBridge();
-    const listPlugins = vi.fn(async () => [{ id: 'other-plugin' }, { id: 'kimi-cu' }]);
-    const controller = createSystemPermissionsController({ bridge, listPlugins });
-    await controller.refresh();
-    expect(listPlugins).toHaveBeenCalledOnce();
-    expect(controller.computerUseInstalled.value).toBe(true);
-    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ computerUseInstalled: true });
   });
 
   it('requests undetermined notifications through Web Notification and re-reads status', async () => {
@@ -115,11 +89,7 @@ describe('createSystemPermissionsController', () => {
       permission: 'default',
       requestPermission: vi.fn(async () => {
         notification.permission = 'granted';
-        set(
-          snapshot({
-            items: [{ id: 'notifications', group: 'app', status: 'granted', action: 'none' }],
-          }),
-        );
+        set(snapshot({ items: [{ id: 'notifications', status: 'granted', action: 'none' }] }));
         return 'granted';
       }),
     };
@@ -127,7 +97,7 @@ describe('createSystemPermissionsController', () => {
     await controller.request('notifications');
     expect(notification.requestPermission).toHaveBeenCalledOnce();
     expect(bridge.requestSystemPermission).not.toHaveBeenCalled();
-    expect(controller.appItems.value[0]?.status).toBe('granted');
+    expect(controller.items.value[0]?.status).toBe('granted');
   });
 
   it('delegates non-notification requests and settings jumps with busy serialization', async () => {
@@ -142,8 +112,8 @@ describe('createSystemPermissionsController', () => {
     await controller.openSettings('camera');
     expect(bridge.openSystemPermissionSettings).not.toHaveBeenCalled();
 
-    set(snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'denied', action: 'open-settings' }] }));
-    finishRequest(snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'denied', action: 'open-settings' }] }));
+    set(snapshot({ items: [{ id: 'localNetwork', status: 'denied', action: 'open-settings' }] }));
+    finishRequest(snapshot({ items: [{ id: 'localNetwork', status: 'denied', action: 'open-settings' }] }));
     await pending;
     expect(controller.busyId.value).toBeNull();
 
@@ -164,22 +134,36 @@ describe('createSystemPermissionsController', () => {
     expect(controller.busyId.value).toBeNull();
   });
 
-  it('clears busyId when window focus triggers a refresh while a permission request is still pending', async () => {
+  it('clears busyId and loading when a focus refresh finishes after the permission request that superseded it', async () => {
     const { bridge } = fakeBridge();
     const focusTarget = fakeFocusTarget();
+    const controller = createSystemPermissionsController({ bridge, focusTarget });
+    const stop = controller.start();
+    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
+
     let finishRequest!: (value: SystemPermissionsSnapshot) => void;
+    let finishFocusRefresh!: (value: SystemPermissionsSnapshot) => void;
     vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
       () => new Promise((resolve) => { finishRequest = resolve; }),
     );
-    const controller = createSystemPermissionsController({ bridge, focusTarget });
+    vi.mocked(bridge.getSystemPermissions).mockImplementationOnce(
+      () => new Promise((resolve) => { finishFocusRefresh = resolve; }),
+    );
     const pending = controller.request('camera');
-    expect(controller.busyId.value).toBe('camera');
     await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(1));
 
     focusTarget.emit();
-    finishRequest(snapshot({ items: [{ id: 'camera', group: 'app', status: 'granted', action: 'none' }] }));
+    await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2));
+    expect(controller.loading.value).toBe(true);
+
+    finishRequest(snapshot({ items: [{ id: 'camera', status: 'granted', action: 'none' }] }));
     await pending;
     expect(controller.busyId.value).toBeNull();
+    expect(controller.loading.value).toBe(true);
+
+    finishFocusRefresh(snapshot({ items: [{ id: 'camera', status: 'not-determined', action: 'request' }] }));
+    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
+    expect(controller.items.value[0]?.status).toBe('granted');
 
     let rejectRequest!: (error: Error) => void;
     vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
@@ -192,6 +176,8 @@ describe('createSystemPermissionsController', () => {
     await failing;
     expect(controller.busyId.value).toBeNull();
     expect(controller.error.value).toBe('action-failed');
+    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
+    stop();
   });
 
   it('syncs the notifications store on every query so the General notification switch stays current', async () => {
@@ -210,14 +196,14 @@ describe('createSystemPermissionsController', () => {
       () => new Promise((resolve) => { finishOld = resolve; }),
     );
     vi.mocked(bridge.requestSystemPermission).mockResolvedValueOnce(
-      snapshot({ items: [{ id: 'localNetwork', group: 'app', status: 'granted', action: 'none' }] }),
+      snapshot({ items: [{ id: 'localNetwork', status: 'granted', action: 'none' }] }),
     );
     const controller = createSystemPermissionsController({ bridge });
     const oldRefresh = controller.refresh();
     await controller.request('localNetwork');
-    expect(controller.appItems.value[0]?.status).toBe('granted');
+    expect(controller.items.value[0]?.status).toBe('granted');
     finishOld(snapshot());
     await oldRefresh;
-    expect(controller.appItems.value[0]?.status).toBe('granted');
+    expect(controller.items.value[0]?.status).toBe('granted');
   });
 });

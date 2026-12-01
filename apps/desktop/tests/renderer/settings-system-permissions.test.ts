@@ -28,16 +28,15 @@ async function mountDialog(platform: 'darwin' | 'linux') {
     getCanaryInfo: vi.fn(async () => ({ enabled: false, isCanaryBuild: false, isRealCanaryBuild: false })),
     getSystemPermissions: vi.fn(async () => ({
       supported: platform === 'darwin',
-      computerUseInstalled: false,
       items:
         platform === 'darwin'
           ? [
-              { id: 'localNetwork', group: 'app', status: 'not-determined', action: 'request' },
-              { id: 'screenRecording', group: 'app', status: 'granted', action: 'none' },
-              { id: 'microphone', group: 'app', status: 'not-determined', action: 'request' },
-              { id: 'camera', group: 'app', status: 'not-determined', action: 'request' },
-              { id: 'notifications', group: 'app', status: 'granted', action: 'none' },
-              { id: 'folders', group: 'app', status: 'on-demand', action: 'open-settings' },
+              { id: 'localNetwork', status: 'not-determined', action: 'request' },
+              { id: 'screenRecording', status: 'granted', action: 'none' },
+              { id: 'microphone', status: 'not-determined', action: 'request' },
+              { id: 'camera', status: 'not-determined', action: 'request' },
+              { id: 'notifications', status: 'granted', action: 'none' },
+              { id: 'folders', status: 'on-demand', action: 'open-settings' },
             ]
           : [],
     })),

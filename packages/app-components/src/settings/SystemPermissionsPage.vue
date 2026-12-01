@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   useSystemPermissions,
@@ -15,8 +14,7 @@ defineProps<{ parentTitle: string }>();
 const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
-const { computerUseInstalled, appItems, computerUseItems, loading, busyId, error, refresh, request, openSettings } =
-  useSystemPermissions();
+const { items, loading, busyId, error, refresh, request, openSettings } = useSystemPermissions();
 
 const PERMISSION_ICONS: Record<SystemPermissionId, IconName> = {
   localNetwork: 'globe',
@@ -25,8 +23,6 @@ const PERMISSION_ICONS: Record<SystemPermissionId, IconName> = {
   camera: 'camera',
   notifications: 'bell',
   folders: 'folder',
-  cuAccessibility: 'hand',
-  cuScreenRecording: 'eye',
 };
 
 const STATUS_LABEL_KEYS: Record<SystemPermissionStatus, string> = {
@@ -57,9 +53,6 @@ function extraHintKey(item: SystemPermissionItem): string | null {
   if (item.id === 'notifications' && item.status === 'denied') {
     return 'settings.systemPermissions.notificationsDeniedHint';
   }
-  if (item.group === 'computerUse' && item.status === 'unknown' && item.action === 'none') {
-    return 'settings.systemPermissions.cuUnavailableHint';
-  }
   return null;
 }
 
@@ -67,32 +60,6 @@ function onAction(item: SystemPermissionItem): void {
   if (item.action === 'request') void request(item.id);
   else if (item.action === 'open-settings') void openSettings(item.id);
 }
-
-interface PermissionSection {
-  id: 'app' | 'computerUse';
-  titleKey: string;
-  hintKey: string;
-  items: SystemPermissionItem[];
-}
-
-const sections = computed<PermissionSection[]>(() => [
-  {
-    id: 'app',
-    titleKey: 'settings.systemPermissions.appGroup',
-    hintKey: 'settings.systemPermissions.appGroupHint',
-    items: appItems.value,
-  },
-  ...(computerUseInstalled.value && computerUseItems.value.length > 0
-    ? [
-        {
-          id: 'computerUse' as const,
-          titleKey: 'settings.systemPermissions.cuGroup',
-          hintKey: 'settings.systemPermissions.cuGroupHint',
-          items: computerUseItems.value,
-        },
-      ]
-    : []),
-]);
 </script>
 
 <template>
@@ -107,14 +74,13 @@ const sections = computed<PermissionSection[]>(() => [
       <p v-if="error !== null" class="sp-error" role="alert">
         {{ t(error === 'load-failed' ? 'settings.systemPermissions.loadFailed' : 'settings.systemPermissions.actionFailed') }}
       </p>
-      <section v-for="section in sections" :key="section.id" class="sp-sec">
+      <section class="sp-sec">
         <div class="sp-sec-head">
           <div class="sp-sec-heading">
-            <h4 class="sec-title">{{ t(section.titleKey) }}</h4>
-            <span class="sp-sec-desc">{{ t(section.hintKey) }}</span>
+            <h4 class="sec-title">{{ t('settings.systemPermissions.appGroup') }}</h4>
+            <span class="sp-sec-desc">{{ t('settings.systemPermissions.appGroupHint') }}</span>
           </div>
           <Button
-            v-if="section.id === 'app'"
             size="xs"
             variant="secondary"
             icon="refresh"
@@ -126,7 +92,7 @@ const sections = computed<PermissionSection[]>(() => [
           </Button>
         </div>
         <div class="settings-group">
-          <div v-for="item in section.items" :key="item.id" class="row sp-row" :data-permission-id="item.id">
+          <div v-for="item in items" :key="item.id" class="row sp-row" :data-permission-id="item.id">
             <span class="sp-icon" aria-hidden="true">
               <Icon :name="PERMISSION_ICONS[item.id]" size="md" />
             </span>

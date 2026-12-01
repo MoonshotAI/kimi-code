@@ -378,14 +378,11 @@ export default {
     openSettings: '打开系统设置',
     appGroup: 'Kimi Code 应用权限',
     appGroupHint: '作用于 Agent、内置终端与内置浏览器',
-    cuGroup: 'Computer Use 插件权限',
-    cuGroupHint: '由独立的 KimiCU 管理，与上方 Kimi Code 自身权限互不影响',
     restrictedHint: '此权限受设备管理策略限制',
     screenRecordingRestartHint: '在系统设置中开启后，需重启 Kimi Code 才能生效',
     localNetworkUnprobedHint: '点击「请求权限」检查状态或唤起系统授权弹窗，授权后立即生效',
     localNetworkDeniedHint: '在系统设置中开启后立即生效',
     notificationsDeniedHint: '在系统通知设置的列表中找到 Kimi Code 并开启通知',
-    cuUnavailableHint: 'KimiCU 组件尚未就绪，请先在「插件」页完成安装',
     status: {
       granted: '已授权',
       denied: '已拒绝',
@@ -418,14 +415,6 @@ export default {
       folders: {
         title: '文件夹访问',
         description: '打开位于桌面、文稿或下载目录中的项目，供 Agent 读写文件时使用。首次访问对应目录时 macOS 会自动请求授权。',
-      },
-      cuAccessibility: {
-        title: '辅助功能',
-        description: '允许 KimiCU 在后台点击、输入和滚动界面元素',
-      },
-      cuScreenRecording: {
-        title: '屏幕录制（KimiCU）',
-        description: '允许 KimiCU 在后台读取应用界面内容，用于识别屏幕上的元素',
       },
     },
   },
