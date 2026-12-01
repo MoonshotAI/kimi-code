@@ -2151,7 +2151,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-      tools: SNAPSHOT_VISIBLE_TOOLS,
+      tools: [...SNAPSHOT_VISIBLE_TOOLS, 'mcp__demo__alpha'],
     });
     await ctx.restorePersisted();
     const registry = ctx.get(IAgentToolRegistryService);

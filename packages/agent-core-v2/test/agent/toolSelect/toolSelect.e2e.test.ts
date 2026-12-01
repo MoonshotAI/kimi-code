@@ -541,7 +541,9 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(historyText(beforeInlineCall.history)).toContain('not applied in this session');
+    expect(historyText(beforeInlineCall.history)).toContain('has an updated description');
+    expect(historyText(beforeInlineCall.history)).toContain(`${inlineName} updated desc`);
+    expect(historyText(beforeInlineCall.history)).not.toContain('not applied in this session');
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
