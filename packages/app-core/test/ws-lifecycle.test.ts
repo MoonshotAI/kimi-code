@@ -552,6 +552,51 @@ describe('DaemonEventSocket task output', () => {
     );
   });
 
+  it('rejects a task command it could not put on the wire instead of waiting for the close', async () => {
+    const { socket, ws } = connectWithTasks();
+    ws.readyState = FakeWebSocket.CLOSING;
+
+    let outcome: unknown = 'pending';
+    void (async () => {
+      try {
+        await socket.sendTaskCommand('task.stop', 'sess_1', 'main', 'bash-1');
+        outcome = 'resolved';
+      } catch (error) {
+        outcome = error;
+      }
+    })();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toMatch(/not connected/);
+    expect(sentFrames(ws, 'task.stop')).toEqual([]);
+  });
+
+  it('rejects a task command whose frame the socket refused', async () => {
+    const { socket, ws } = connectWithTasks();
+    ws.send = () => {
+      throw new Error('send failed');
+    };
+
+    let outcome: unknown = 'pending';
+    void (async () => {
+      try {
+        await socket.sendTaskCommand('task.background', 'sess_1', 'main', 'bash-1');
+        outcome = 'resolved';
+      } catch (error) {
+        outcome = error;
+      }
+    })();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toMatch(/not connected/);
+  });
+
   it('re-watches after reconnect from the UTF-8 byte end it has seen', () => {
     const { socket, ws } = connect(() => {});
     socket.watchTaskOutput('sess_1', 'main', 'task_1');

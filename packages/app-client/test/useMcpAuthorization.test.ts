@@ -124,6 +124,28 @@ describe('useMcpAuthorization', () => {
     expect(auth.states[target.runtimeName]).toMatchObject({ phase: 'idle' });
   });
 
+  it('does not keep the opened marker of a completed flow', async () => {
+    const completion = deferred<null>();
+    apiMock.completeMcpAuth.mockReturnValue(completion.promise);
+    const auth = useMcpAuthorization();
+
+    await auth.authorize(target);
+    expect(popup.location.href).toBe(authorizationUrl);
+
+    completion.resolve(null);
+    await vi.waitFor(() => {
+      expect(auth.states[target.runtimeName]?.status).toBe('oauth-authorized');
+    });
+
+    popup.location.href = '';
+    apiMock.beginMcpAuth.mockResolvedValue(authorizationRequired('flow-1'));
+    apiMock.completeMcpAuth.mockReturnValueOnce(new Promise<null>(() => {}));
+    await auth.authorize(target);
+
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(popup.location.href).toBe(authorizationUrl);
+  });
+
   it('keeps the current flow and manual link when the popup is blocked', async () => {
     open.mockReturnValue(null);
     const auth = useMcpAuthorization();

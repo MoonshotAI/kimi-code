@@ -109,4 +109,31 @@ describe('resolveUpgradeRegion', () => {
       setUpgradeRegion('mainland-cn');
     }
   });
+
+  it('openUpgrade still navigates the placeholder when the probe rejects', async () => {
+    setUpgradeRegion('mainland-cn');
+    const placeholder = { location: { href: '' }, closed: false };
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      open: () => placeholder,
+    };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      setUpgradeRegionProbe(() => Promise.reject(new Error('probe failed')));
+      openUpgrade();
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(placeholder.location.href).toContain('https://www.kimi.com/code');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      setUpgradeRegionProbe(null);
+      (globalThis as { window?: unknown }).window = originalWindow;
+      setUpgradeRegion('mainland-cn');
+    }
+  });
 });

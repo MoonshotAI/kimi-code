@@ -439,6 +439,78 @@ describe('DaemonHttpClient.getBlob error envelopes', () => {
   });
 });
 
+describe('DaemonHttpClient caller aborts outside the JSON request path', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function abortingFetch(): ReturnType<typeof vi.fn> {
+    return vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockImplementation(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener(
+              'abort',
+              () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              },
+              { once: true },
+            );
+          }),
+      );
+  }
+
+  it('rethrows the caller abort of a blob fetch instead of wrapping it as a network error', async () => {
+    vi.stubGlobal('fetch', abortingFetch());
+    const tracer = {
+      restFailure: vi.fn<(info: unknown) => void>(),
+      restAbort: vi.fn<(info: unknown) => void>(),
+    };
+    const client = makeClient({ tracer });
+    const controller = new AbortController();
+    const assertion = rejectionOf(client.getBlob('/blob', undefined, { signal: controller.signal }));
+
+    controller.abort();
+
+    expect(await assertion).toMatchObject({ name: 'AbortError' });
+    expect(tracer.restFailure).not.toHaveBeenCalled();
+    expect(tracer.restAbort).toHaveBeenCalledOnce();
+  });
+
+  it('rethrows the caller abort of a form upload instead of wrapping it as a network error', async () => {
+    vi.stubGlobal('fetch', abortingFetch());
+    const tracer = {
+      restFailure: vi.fn<(info: unknown) => void>(),
+      restAbort: vi.fn<(info: unknown) => void>(),
+    };
+    const client = makeClient({ tracer });
+    const controller = new AbortController();
+    const assertion = rejectionOf(client.postForm('/upload', new FormData(), { signal: controller.signal }));
+
+    controller.abort();
+
+    expect(await assertion).toMatchObject({ name: 'AbortError' });
+    expect(tracer.restFailure).not.toHaveBeenCalled();
+    expect(tracer.restAbort).toHaveBeenCalledOnce();
+  });
+
+  it('reports the deadline it was given when a form upload fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<() => Promise<Response>>().mockResolvedValue(new Response('not JSON')),
+    );
+    const client = makeClient({});
+
+    expect(await rejectionOf(client.postForm('/upload', new FormData(), { timeoutMs: 1234 }))).toMatchObject({
+      name: 'DaemonNetworkError',
+      phase: 'parse',
+      timeoutMs: 1234,
+    });
+  });
+});
+
 function jsonResponse(data: unknown = null): Response {
   return new Response(JSON.stringify({ code: 0, msg: '', data }), {
     headers: { 'content-type': 'application/json' },

@@ -218,6 +218,10 @@ export class DaemonHttpClient {
         signal: opts?.signal ? combinedSignal(REQUEST_TIMEOUT_MS, opts.signal) : timeoutSignal(),
       });
     } catch (err) {
+      if (opts?.signal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method: 'GET', path, requestId, durationMs: Date.now() - startedAt });
+        throw err;
+      }
       this.tracer.restFailure?.({
         method: 'GET',
         path,
@@ -508,6 +512,7 @@ export class DaemonHttpClient {
     const startedAt = Date.now();
     this.tracer.restRequest?.({ method: 'POST', path, url, requestId, headers: traceRequestHeaders(headers), body: opts.sensitive === true ? undefined : describeFormData(formData) });
     const callerSignal = opts.signal;
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const timeout = timeoutSignal(opts.timeoutMs);
     const signal = callerSignal === undefined
       ? timeout
@@ -523,6 +528,10 @@ export class DaemonHttpClient {
         signal,
       });
     } catch (err) {
+      if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method: 'POST', path, requestId, durationMs: Date.now() - startedAt });
+        throw err;
+      }
       this.tracer.restFailure?.({ method: 'POST', path, requestId, phase: 'fetch', durationMs: Date.now() - startedAt, error: err });
       throw new DaemonNetworkError({
         message: `Network error calling POST ${path}`,
@@ -532,7 +541,7 @@ export class DaemonHttpClient {
         url,
         requestId,
         phase: 'fetch',
-        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMs,
         timestamp: Date.now(),
         durationMs: Date.now() - startedAt,
       });
@@ -542,6 +551,10 @@ export class DaemonHttpClient {
     try {
       envelope = (await response.json()) as WireEnvelope<T>;
     } catch (err) {
+      if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method: 'POST', path, requestId, durationMs: Date.now() - startedAt });
+        throw err;
+      }
       const bodyPreview = await readResponsePreview(responseForDiagnostics);
       this.tracer.restFailure?.({
         method: 'POST',
@@ -563,7 +576,7 @@ export class DaemonHttpClient {
         url,
         requestId,
         phase: 'parse',
-        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMs,
         status: response.status,
         statusText: response.statusText,
         contentType: response.headers.get('content-type') ?? undefined,
@@ -630,7 +643,7 @@ export class DaemonHttpClient {
           url,
           requestId,
           phase: 'fetch',
-          timeoutMs: REQUEST_TIMEOUT_MS,
+          timeoutMs,
           timestamp: Date.now(),
           durationMs: Date.now() - startedAt,
         }));
@@ -646,7 +659,7 @@ export class DaemonHttpClient {
           url,
           requestId,
           phase: 'fetch',
-          timeoutMs: REQUEST_TIMEOUT_MS,
+          timeoutMs,
           timestamp: Date.now(),
           durationMs: Date.now() - startedAt,
         }));
@@ -676,7 +689,7 @@ export class DaemonHttpClient {
             url,
             requestId,
             phase: 'parse',
-            timeoutMs: REQUEST_TIMEOUT_MS,
+            timeoutMs,
             status: xhr.status,
             statusText: xhr.statusText,
             bodyPreview: xhr.responseText.slice(0, BODY_PREVIEW_LIMIT),

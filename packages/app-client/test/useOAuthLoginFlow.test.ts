@@ -267,6 +267,34 @@ describe('useOAuthLoginFlow', () => {
     expect(callbacks.onPollOAuthLogin).not.toHaveBeenCalled();
   });
 
+  it('cancels the flow on the daemon when cancelFlow fires while the start request is in flight', async () => {
+    let resolveStart: (value: OAuthLoginStartResult) => void = () => {};
+    const driver = {
+      onGesture: vi.fn<() => void>(),
+      openUrl: vi.fn<(url: string, flowId: string) => boolean>(() => true),
+      settle: vi.fn<(ok: boolean, opts?: { keepNavigated?: boolean }) => void>(),
+    };
+    const callbacks = makeCallbacks({
+      onStartOAuthLogin: vi.fn<() => Promise<OAuthLoginStartResult>>(
+        () => new Promise<OAuthLoginStartResult>((resolve) => { resolveStart = resolve; }),
+      ),
+    });
+    const flow = scope.run(() => useOAuthLoginFlow({ ...callbacks, autoOpen: driver }))!;
+
+    const startPromise = flow.startFlow();
+    expect(flow.step.value).toBe('starting');
+    flow.cancelFlow();
+
+    resolveStart(pendingStart);
+    await startPromise;
+    expect(callbacks.onCancelOAuthLogin).toHaveBeenCalledTimes(1);
+    expect(flow.step.value).toBe('starting');
+    expect(flow.flow.value).toBeNull();
+    expect(driver.openUrl).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(callbacks.onPollOAuthLogin).not.toHaveBeenCalled();
+  });
+
   it('stops scheduling polls when disposed while a poll request is in flight', async () => {
     let resolvePoll: (value: { flowId: string; status: 'pending' }) => void = () => {};
     const callbacks = makeCallbacks({

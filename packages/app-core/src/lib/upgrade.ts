@@ -37,12 +37,13 @@ export function setUpgradeRegionProbe(probe: (() => Promise<OAuthRegion | null>)
 const PROBE_TIMEOUT_MS = 5_000;
 
 function probeWithTimeout(probe: () => Promise<OAuthRegion | null>): Promise<OAuthRegion | null> {
-  return Promise.race([
-    probe(),
-    new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), PROBE_TIMEOUT_MS);
-    }),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), PROBE_TIMEOUT_MS);
+  });
+  return Promise.race([probe(), timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 export function getUpgradeUrl(): string {
@@ -58,9 +59,10 @@ export function openUpgrade(): void {
   }
   const probe = (): Promise<OAuthRegion | null> => probeWithTimeout(registered);
   if (isDesktop) {
-    void resolveUpgradeRegion(probe).then(() => {
+    const open = (): void => {
       window.open(getUpgradeUrl(), '_blank', 'noopener');
-    });
+    };
+    void resolveUpgradeRegion(probe).then(open, open);
     return;
   }
   const placeholder = window.open('', '_blank');
@@ -69,9 +71,10 @@ export function openUpgrade(): void {
     return;
   }
   try { placeholder.opener = null; } catch {}
-  void resolveUpgradeRegion(probe).then(() => {
+  const navigate = (): void => {
     try {
       placeholder.location.href = getUpgradeUrl();
     } catch {}
-  });
+  };
+  void resolveUpgradeRegion(probe).then(navigate, navigate);
 }
