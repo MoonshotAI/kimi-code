@@ -192,10 +192,11 @@ describe('SessionHoverCard', () => {
     expect(textOf(directory(card, '/Users/me/Desktop'))).toBe(`Desktop ${MAIN} ~/Desktop`);
   });
 
-  it('falls back to the listed branch and opens the listed pull request without cached status', async () => {
+  it('falls back to the listed branch and opens the listed pull request externally without cached status', async () => {
     stores.sessions = [{ ...worktreeRecord(), pullRequest: { number: 1312, state: 'merged', url: 'https://example.test/pr/1312' } }];
     stores.roots = [WORKTREE];
     const openInApp = vi.fn();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const card = await mountCard(row(), openInApp);
 
     expect(textOf(card)).toContain('kimi/1104-b8b6');
@@ -203,7 +204,8 @@ describe('SessionHoverCard', () => {
     const pullRequest = within(card).getByRole('button', { name: zh('header.openPr') });
     expect(textOf(pullRequest)).toBe('PR #1312 Merged');
     pullRequest.click();
-    expect(openInApp).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312');
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312', '_blank', 'noopener');
+    expect(openInApp).not.toHaveBeenCalled();
   });
 
   it('is read-only: no buttons, no change counts and no status request', async () => {

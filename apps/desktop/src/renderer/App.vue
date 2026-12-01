@@ -2461,10 +2461,6 @@ function handleSelectSession(selection: {
 
 function openPr(url: string): void {
   if (!url) return;
-  if (canOpenBrowserTab.value && panelTabsRef.value !== null) {
-    void panelTabsRef.value.openBrowserUrl(url);
-    return;
-  }
   window.open(url, '_blank', 'noopener');
 }
 </script>
