@@ -90,4 +90,26 @@ describe('decideUpdate', () => {
       target: { channel: 'stable', version: DEV },
     });
   });
+
+  it('normalizes the pointer version so no whitespace or v prefix reaches the install argv', () => {
+    expect(decideUpdate('2.4.0', { channel: 'stable', latest: ' 2.5.0 ' })).toEqual({
+      kind: 'upgrade',
+      target: { channel: 'stable', version: '2.5.0' },
+    });
+    expect(decideUpdate('2.4.0', { channel: 'stable', latest: '\tv2.5.0\n' })).toEqual({
+      kind: 'upgrade',
+      target: { channel: 'stable', version: '2.5.0' },
+    });
+    expect(decideUpdate('2.5.0', { channel: 'canary', latest: ' v2.4.0 ' })).toEqual({
+      kind: 'switch-channel',
+      sourceChannel: 'stable',
+      target: { channel: 'canary', version: '2.4.0' },
+    });
+  });
+
+  it('never carries a shell metacharacter into the target version', () => {
+    for (const latest of ['=2.5.0', '2.5.0 & calc', '2.5.0;calc', '2.5.0|c', '2.5.0%PATH%']) {
+      expect(decideUpdate('2.4.0', { channel: 'stable', latest })).toEqual({ kind: 'none' });
+    }
+  });
 });
