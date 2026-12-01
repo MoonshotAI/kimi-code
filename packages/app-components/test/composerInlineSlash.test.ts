@@ -18,6 +18,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
       activeWorkspaceId: vue.ref('ws-1'),
+      activeSessionEnvironment: vue.ref('local'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
       isStartingFirstPrompt: vue.ref(false),

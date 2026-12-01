@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { ConfirmDialogHost } from '@moonshot-ai/app-components';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -12,6 +14,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 let app: App | null = null;
 
 afterEach(async () => {
+  useConfirmDialog().settle(false);
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
@@ -25,7 +28,10 @@ afterEach(async () => {
 });
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 6; i++) await nextTick();
+  for (let i = 0; i < 16; i++) {
+    await Promise.resolve();
+    await nextTick();
+  }
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
@@ -155,13 +161,16 @@ describe('SettingsDialog Lab two-tier layout', () => {
     document.body.append(host);
     app = createApp({
       render: () =>
-        h(SettingsDialog, {
-          colorScheme: 'light',
-          fontScale: 'medium',
-          notify: false,
-          notifySound: false,
-          onFetchUsage: async () => ({ kind: 'error' }) as never,
-        }),
+        h('div', [
+          h(SettingsDialog, {
+            colorScheme: 'light',
+            fontScale: 'medium',
+            notify: false,
+            notifySound: false,
+            onFetchUsage: async () => ({ kind: 'error' }) as never,
+          }),
+          h(ConfirmDialogHost),
+        ]),
     });
     app.use(i18n);
     app.use(clientPinia);
@@ -184,9 +193,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     const bodyText = document.body.textContent ?? '';
     expect(bodyText).toContain('Beta 功能');
-    expect(bodyText).toContain('即将推出，欢迎尝鲜');
+    expect(bodyText).toContain('即将推出的新功能，可能不稳定');
     expect(bodyText).toContain('实验性功能');
-    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，建议了解后按需开启');
+    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
     expect(bodyText).not.toContain('抢先体验');
     expect(bodyText).not.toContain('先锋探索');
     expect(bodyText).toContain('重启 Kimi Code 后生效');
@@ -243,30 +252,53 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     betaMasterSwitch.click();
     await flush();
+    document.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
+    await flush();
+    expect(setConfig).not.toHaveBeenCalled();
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
+    const enableAllBeta = async (): Promise<void> => {
+      betaMasterSwitch.click();
+      await flush();
+      const confirmDialog = document.querySelector<HTMLElement>('.confirm-dialog__message');
+      expect(confirmDialog?.textContent).toContain('后续新增的 Beta 功能也会默认开启');
+      expect(confirmDialog?.textContent).toContain('Beta 功能可能不稳定');
+      document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+      await vi.waitFor(() => expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('true'));
+      await flush();
+    };
+    await enableAllBeta();
+
+    expect(setConfig).toHaveBeenLastCalledWith({ experimental: { desktop: { beta: true } } });
     expect(contextSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(contextSwitch.disabled).toBe(true);
+    expect(contextSwitch.disabled).toBe(false);
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(promptPredictionSwitch.disabled).toBe(true);
-    expect(document.body.textContent).not.toContain('已随「开启全部 Beta 功能」开启');
+    expect(promptPredictionSwitch.disabled).toBe(false);
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.disabled).toBe(false);
-    expect(waitForSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(waitForSwitch.disabled).toBe(false);
-    expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(sessionMentionsSwitch.disabled).toBe(false);
-    expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(sidebarTabsSwitch.disabled).toBe(false);
     expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
 
-    betaMasterSwitch.click();
-    await flush();
+    contextSwitch.click();
+    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('false'));
+    expect(setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { beta: false, context_inspector: false, prompt_prediction: true } },
+    });
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
 
+    contextSwitch.click();
+    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
+
+    await enableAllBeta();
+    contextSwitch.click();
+    promptPredictionSwitch.click();
+    await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false'));
+    expect(setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { prompt_prediction: false } },
+    });
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(contextSwitch.disabled).toBe(false);
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(promptPredictionSwitch.disabled).toBe(false);
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
     contextSwitch.click();
     await flush();
@@ -323,6 +355,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_WAIT_FOR');
 
+    configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
+    await flush();
+    expect(betaMasterSwitch.disabled).toBe(true);
+    expect(contextSwitch.disabled).toBe(true);
+
     configStore().experimentalBeta = null;
     await flush();
     expect(
@@ -336,3 +373,4 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(towerSwitch.disabled).toBe(true);
   }, 60_000);
 });
+
