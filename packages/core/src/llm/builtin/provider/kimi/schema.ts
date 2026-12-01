@@ -10,8 +10,15 @@ interface ChildSchemaSlot {
   parentType?: StructuralJsonSchemaType;
 }
 
+interface ResourceScope {
+  readonly root: Record<string, unknown>;
+  readonly baseUri?: string;
+}
+
 interface DerefContext {
-  readonly anchors: Map<string, unknown>;
+  readonly anchorsByRoot: WeakMap<object, Map<string, unknown>>;
+  readonly scopeByNode: WeakMap<object, ResourceScope>;
+  readonly resourcesByUri: Map<string, Record<string, unknown>>;
   readonly memo: Map<unknown, unknown>;
   cutoffVersion: number;
 }
@@ -19,7 +26,6 @@ interface DerefContext {
 const MAX_REF_DEPTH = 8;
 const UNION_KEYS = ['anyOf', 'oneOf'] as const;
 const DEFINITION_BUCKET_KEYS = new Set(['$defs', 'definitions']);
-const LITERAL_DATA_KEYS = new Set(['const', 'enum', 'default', 'examples']);
 const ANNOTATION_KEYS = new Set([
   'title',
   'description',
@@ -75,6 +81,10 @@ const CHILD_SCHEMA_SLOTS = [
   { key: 'prefixItems', kind: 'array', parentType: 'array' },
   { key: 'items', kind: 'schema-or-array', parentType: 'array' },
 ] as const satisfies readonly ChildSchemaSlot[];
+
+const CHILD_SLOT_BY_KEY = new Map<string, SchemaSlotKind>(
+  CHILD_SCHEMA_SLOTS.map((slot) => [slot.key, slot.kind]),
+);
 
 const OBJECT_STRUCTURE_KEYS = new Set([
   ...childSchemaKeysForParentType('object'),
@@ -135,8 +145,19 @@ const CUTOFF_SCALAR_KEYS = [
 ] as const;
 
 export function derefJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  const ctx: DerefContext = { anchors: collectAnchors(schema), memo: new Map(), cutoffVersion: 0 };
-  const result = resolveNode(schema, schema, ctx, new Set(), 0);
+  if (!isRecord(schema)) {
+    throw new SyntaxRequestFormatError('JSON Schema root must normalize to an object.');
+  }
+  const ctx: DerefContext = {
+    anchorsByRoot: new WeakMap(),
+    scopeByNode: new WeakMap(),
+    resourcesByUri: new Map(),
+    memo: new Map(),
+    cutoffVersion: 0,
+  };
+  const scope = enterResourceScope(schema, { root: schema }, ctx);
+  indexSchemaResources(schema, scope, ctx);
+  const result = resolveSchemaNode(schema, scope, ctx, new Set(), 0);
   if (!isRecord(result)) {
     throw new SyntaxRequestFormatError('JSON Schema root must normalize to an object.');
   }
@@ -151,72 +172,143 @@ export function normalizeKimiToolSchema(schema: Record<string, unknown>): Record
   return normalized;
 }
 
-function collectAnchors(root: Record<string, unknown>): Map<string, unknown> {
-  const anchors = new Map<string, unknown>();
-  const walk = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      for (const item of node) walk(item);
-      return;
-    }
-    if (!isRecord(node)) return;
-    if (typeof node['$anchor'] === 'string' && !anchors.has(node['$anchor'])) {
-      anchors.set(node['$anchor'], node);
-    }
-    for (const [key, value] of Object.entries(node)) {
-      if (LITERAL_DATA_KEYS.has(key)) continue;
-      walk(value);
-    }
-  };
-  walk(root);
-  return anchors;
+function enterResourceScope(
+  node: Record<string, unknown>,
+  scope: ResourceScope,
+  ctx?: DerefContext,
+): ResourceScope {
+  const id = node['$id'];
+  if (typeof id !== 'string' || id.length === 0 || id.startsWith('#')) return scope;
+  const baseUri = resolveResourceUri(id, scope.baseUri);
+  if (ctx !== undefined && !ctx.resourcesByUri.has(baseUri)) {
+    ctx.resourcesByUri.set(baseUri, node);
+  }
+  return { root: node, baseUri };
 }
 
-function resolveNode(
+function resolveResourceUri(id: string, parentBaseUri?: string): string {
+  try {
+    const url = parentBaseUri === undefined ? new URL(id) : new URL(id, parentBaseUri);
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return id.split('#', 1)[0] ?? id;
+  }
+}
+
+function indexSchemaResources(node: unknown, scope: ResourceScope, ctx: DerefContext): void {
+  if (!isRecord(node)) return;
+  const nextScope = enterResourceScope(node, scope, ctx);
+  ctx.scopeByNode.set(node, nextScope);
+  let anchors = ctx.anchorsByRoot.get(nextScope.root);
+  if (anchors === undefined) {
+    anchors = new Map();
+    ctx.anchorsByRoot.set(nextScope.root, anchors);
+  }
+  if (typeof node['$anchor'] === 'string' && !anchors.has(node['$anchor'])) {
+    anchors.set(node['$anchor'], node);
+  }
+  const id = node['$id'];
+  if (typeof id === 'string' && id.startsWith('#') && id.length > 1) {
+    const anchorName = decodeUriFragment(id.slice(1));
+    if (!anchors.has(anchorName)) anchors.set(anchorName, node);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    const kind = CHILD_SLOT_BY_KEY.get(key);
+    if (kind === undefined) continue;
+    if (kind === 'single') {
+      indexSchemaResources(value, nextScope, ctx);
+    } else if (kind === 'array') {
+      if (Array.isArray(value)) {
+        for (const item of value) indexSchemaResources(item, nextScope, ctx);
+      }
+    } else if (kind === 'map') {
+      if (isRecord(value)) {
+        for (const item of Object.values(value)) indexSchemaResources(item, nextScope, ctx);
+      }
+    } else if (Array.isArray(value)) {
+      for (const item of value) indexSchemaResources(item, nextScope, ctx);
+    } else {
+      indexSchemaResources(value, nextScope, ctx);
+    }
+  }
+}
+
+function mapChildSlotValue(
+  value: unknown,
+  kind: SchemaSlotKind,
+  resolveChild: (child: unknown) => unknown,
+): unknown {
+  if (kind === 'single') return resolveChild(value);
+  if (kind === 'array') {
+    return Array.isArray(value) ? value.map(resolveChild) : cloneJsonValue(value);
+  }
+  if (kind === 'map') {
+    if (!isRecord(value)) return cloneJsonValue(value);
+    const mapped: Record<string, unknown> = {};
+    for (const [name, child] of Object.entries(value)) {
+      mapped[name] = resolveChild(child);
+    }
+    return mapped;
+  }
+  return Array.isArray(value) ? value.map(resolveChild) : resolveChild(value);
+}
+
+function resolveSchemaKeywords(
+  node: Record<string, unknown>,
+  scope: ResourceScope,
+  ctx: DerefContext,
+  activeTargets: Set<unknown>,
+  depth: number,
+): Record<string, unknown> {
+  const resolved: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (DEFINITION_BUCKET_KEYS.has(key)) continue;
+    const kind = CHILD_SLOT_BY_KEY.get(key);
+    if (kind === undefined) {
+      resolved[key] = cloneJsonValue(value);
+      continue;
+    }
+    resolved[key] = mapChildSlotValue(value, kind, (child) =>
+      resolveSchemaNode(child, scope, ctx, activeTargets, depth),
+    );
+  }
+  return resolved;
+}
+
+function resolveSchemaNode(
   node: unknown,
-  root: Record<string, unknown>,
+  scope: ResourceScope,
   ctx: DerefContext,
   activeTargets: Set<unknown>,
   depth: number,
 ): unknown {
-  if (Array.isArray(node)) {
-    return node.map((item) => resolveNode(item, root, ctx, activeTargets, depth));
-  }
-  if (!isRecord(node)) return node;
-
+  if (!isRecord(node)) return cloneJsonValue(node);
+  const nextScope = enterResourceScope(node, scope);
   if (typeof node['$ref'] === 'string') {
-    return resolveRefNode(node, node['$ref'], root, ctx, activeTargets, depth);
+    return resolveRefNode(node, node['$ref'], nextScope, ctx, activeTargets, depth);
   }
-
-  const resolved: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
-    if (DEFINITION_BUCKET_KEYS.has(key)) continue;
-    resolved[key] = LITERAL_DATA_KEYS.has(key)
-      ? cloneJsonValue(value)
-      : resolveNode(value, root, ctx, activeTargets, depth);
-  }
-  return resolved;
+  return resolveSchemaKeywords(node, nextScope, ctx, activeTargets, depth);
 }
 
 function resolveRefNode(
   node: Record<string, unknown>,
   ref: string,
-  root: Record<string, unknown>,
+  scope: ResourceScope,
   ctx: DerefContext,
   activeTargets: Set<unknown>,
   depth: number,
 ): unknown {
-  const siblings: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
-    if (key === '$ref' || DEFINITION_BUCKET_KEYS.has(key)) continue;
-    siblings[key] = LITERAL_DATA_KEYS.has(key)
-      ? cloneJsonValue(value)
-      : resolveNode(value, root, ctx, activeTargets, depth);
+  const rest = { ...node };
+  delete rest['$ref'];
+  delete rest['$anchor'];
+  delete rest['$id'];
+  const siblings = resolveSchemaKeywords(rest, scope, ctx, activeTargets, depth);
+
+  const target = resolveSchemaRef(scope, ref, ctx);
+  if (!target.found) {
+    return ref.startsWith('#') ? siblings : { ...siblings, $ref: ref };
   }
-
-  if (!isLocalSchemaRef(ref)) return { ...siblings, $ref: ref };
-
-  const target = resolveLocalRef(root, ref, ctx);
-  if (!target.found) return siblings;
 
   const rawTarget = target.value;
   if (activeTargets.has(rawTarget) || depth >= MAX_REF_DEPTH) {
@@ -234,20 +326,20 @@ function resolveRefNode(
   if (ctx.memo.has(rawTarget)) {
     return combineRefWithSiblings(cloneJsonValue(ctx.memo.get(rawTarget)) as Record<string, unknown>, siblings);
   }
-  const resolvedTarget = resolveRefTarget(rawTarget, root, ctx, activeTargets, depth);
+  const resolvedTarget = resolveRefTarget(rawTarget, target.scope, ctx, activeTargets, depth);
   return combineRefWithSiblings(resolvedTarget, siblings);
 }
 
 function resolveRefTarget(
   rawTarget: Record<string, unknown>,
-  root: Record<string, unknown>,
+  scope: ResourceScope,
   ctx: DerefContext,
   activeTargets: Set<unknown>,
   depth: number,
 ): Record<string, unknown> {
   const startCutoffVersion = ctx.cutoffVersion;
   activeTargets.add(rawTarget);
-  const resolved = resolveNode(rawTarget, root, ctx, activeTargets, depth + 1);
+  const resolved = resolveSchemaNode(rawTarget, scope, ctx, activeTargets, depth + 1);
   activeTargets.delete(rawTarget);
   if (!isRecord(resolved)) {
     throw new SyntaxRequestFormatError('JSON Schema $ref target must resolve to an object.');
@@ -322,24 +414,50 @@ function partitionAnnotations(node: Record<string, unknown>): {
   return { annotations, assertions };
 }
 
-function isLocalSchemaRef(ref: string): boolean {
-  return ref.startsWith('#');
-}
-
-function resolveLocalRef(
-  root: Record<string, unknown>,
+function resolveSchemaRef(
+  scope: ResourceScope,
   ref: string,
   ctx: DerefContext,
-): { found: true; value: unknown } | { found: false } {
-  if (ref === '#') return { found: true, value: root };
-  if (!ref.startsWith('#/')) {
-    const anchor = decodeUriFragment(ref.slice(1));
-    const value = ctx.anchors.get(anchor);
-    return value === undefined ? { found: false } : { found: true, value };
+):
+  | { found: true; value: unknown; scope: ResourceScope }
+  | { found: false } {
+  const withScope = (
+    value: unknown,
+  ): { found: true; value: unknown; scope: ResourceScope } => ({
+    found: true,
+    value,
+    scope: (isRecord(value) ? ctx.scopeByNode.get(value) : undefined) ?? scope,
+  });
+
+  const hashIndex = ref.indexOf('#');
+  if (hashIndex < 0) {
+    const resource = ctx.resourcesByUri.get(resolveResourceUri(ref, scope.baseUri));
+    return resource === undefined ? { found: false } : withScope(resource);
   }
 
+  const uriPart = ref.slice(0, hashIndex);
+  const fragment = ref.slice(hashIndex + 1);
+  const resourceRoot =
+    uriPart === ''
+      ? scope.root
+      : ctx.resourcesByUri.get(resolveResourceUri(uriPart, scope.baseUri));
+  if (resourceRoot === undefined) return { found: false };
+  if (fragment === '') return withScope(resourceRoot);
+  if (fragment.startsWith('/')) {
+    const resolved = resolveJsonPointer(resourceRoot, fragment);
+    return resolved.found ? withScope(resolved.value) : resolved;
+  }
+
+  const value = ctx.anchorsByRoot.get(resourceRoot)?.get(decodeUriFragment(fragment));
+  return value === undefined ? { found: false } : withScope(value);
+}
+
+function resolveJsonPointer(
+  root: Record<string, unknown>,
+  pointer: string,
+): { found: true; value: unknown } | { found: false } {
   let current: unknown = root;
-  for (const rawPart of ref.slice(2).split('/')) {
+  for (const rawPart of pointer.slice(1).split('/')) {
     const part = unescapeJsonPointerPart(decodeUriFragment(rawPart));
     if (isRecord(current)) {
       if (!hasOwn(current, part)) return { found: false };
@@ -568,14 +686,15 @@ function narrowBranchToTypes(
   if (!isRecord(branch)) return branch;
 
   if (typeof branch['type'] === 'string') {
-    const branchType = branch['type'] as JsonSchemaType;
-    if (!typeSetAllows(allowedTypes, branchType)) return undefined;
+    const narrowed = intersectTypeSets(allowedTypes, [branch['type'] as JsonSchemaType]);
+    if (narrowed.length === 0) return undefined;
+    branch['type'] = narrowed[0];
     return branch;
   }
   if (Array.isArray(branch['type'])) {
-    const branchTypes = parseTypeArray(branch['type']).filter((t) => typeSetAllows(allowedTypes, t));
-    if (branchTypes.length === 0) return undefined;
-    branch['type'] = branchTypes.length === 1 ? branchTypes[0] : branchTypes;
+    const narrowed = intersectTypeSets(allowedTypes, parseTypeArray(branch['type']));
+    if (narrowed.length === 0) return undefined;
+    branch['type'] = narrowed.length === 1 ? narrowed[0] : narrowed;
     return branch;
   }
   if (hasOwn(branch, 'const')) {
@@ -605,8 +724,19 @@ function narrowBranchToTypes(
   return branch;
 }
 
-function typeSetAllows(allowedTypes: readonly JsonSchemaType[], candidate: JsonSchemaType): boolean {
-  return allowedTypes.includes(candidate) || (candidate === 'integer' && allowedTypes.includes('number'));
+function intersectTypeSets(
+  allowedTypes: readonly JsonSchemaType[],
+  branchTypes: readonly JsonSchemaType[],
+): JsonSchemaType[] {
+  const result = new Set<JsonSchemaType>();
+  for (const allowed of allowedTypes) {
+    for (const branch of branchTypes) {
+      if (allowed === branch) result.add(allowed);
+      else if (allowed === 'integer' && branch === 'number') result.add('integer');
+      else if (allowed === 'number' && branch === 'integer') result.add('integer');
+    }
+  }
+  return normalizeInferredTypes(result);
 }
 
 function valueMatchesSchemaType(value: unknown, type: JsonSchemaType): boolean {
@@ -761,6 +891,7 @@ function inferValueType(value: unknown): JsonSchemaType | undefined {
     case 'string':
       return 'string';
     case 'number':
+      if (!Number.isFinite(value)) return undefined;
       return Number.isInteger(value) ? 'integer' : 'number';
     case 'boolean':
       return 'boolean';

@@ -118,6 +118,15 @@ describe('normalizeKimiToolSchema baseline contracts', () => {
     expect(() =>
       normalizeKimiToolSchema({ type: 'object', properties: { x: { const: 1n } } }),
     ).toThrow(SyntaxRequestFormatError);
+    expect(() =>
+      normalizeKimiToolSchema({ type: 'object', properties: { x: { enum: [Number.NaN, null] } } }),
+    ).toThrow(SyntaxRequestFormatError);
+    expect(() =>
+      normalizeKimiToolSchema({ type: 'object', properties: { x: { enum: [Infinity] } } }),
+    ).toThrow(SyntaxRequestFormatError);
+    expect(() =>
+      normalizeKimiToolSchema({ type: 'object', properties: { x: { const: -Infinity } } }),
+    ).toThrow(SyntaxRequestFormatError);
   });
 });
 
@@ -375,6 +384,110 @@ describe('derefJsonSchema and recursive schemas', () => {
     expect(prop(result, 'first')['description']).toBe('first');
     expect(prop(result, 'second')['description']).toBeUndefined();
     expect(collectRefs(result)).toEqual([]);
+  });
+
+  it('narrows number branches to integer when the parent type is integer', () => {
+    const input = {
+      type: 'object',
+      properties: {
+        count: { type: 'integer', anyOf: [{ type: 'number', minimum: 0 }, { type: 'string' }] },
+        multi: { type: 'integer', oneOf: [{ type: ['number', 'null'], maximum: 10 }] },
+      },
+    };
+    const result = normalizeKimiToolSchema(input);
+    expect(prop(result, 'count')).toEqual({ anyOf: [{ type: 'integer', minimum: 0 }] });
+    expect(prop(result, 'multi')).toEqual({ oneOf: [{ type: 'integer', maximum: 10 }] });
+    const original = compile2020(input);
+    const validate = compile2020(result);
+    for (const count of [0, 3, -1, 2.5, 'a', null]) {
+      expect(validate({ count, multi: 5 })).toBe(original({ count, multi: 5 }));
+    }
+    expect(validate({ count: 3, multi: 5 })).toBe(true);
+    expect(validate({ count: 2.5, multi: 5 })).toBe(false);
+  });
+
+  it('dereferences properties whose names collide with schema keywords', () => {
+    const result = normalizeKimiToolSchema({
+      type: 'object',
+      required: ['default', '$defs'],
+      properties: {
+        default: { $anchor: 'defaultProp', $ref: '#/$defs/Value' },
+        const: { $ref: '#/$defs/Value' },
+        enum: { $ref: '#/$defs/Value' },
+        examples: { $ref: '#defaultProp' },
+        $defs: { type: 'string' },
+        definitions: { type: 'integer' },
+        wrapper: {
+          type: 'object',
+          patternProperties: {
+            '^x-': { $ref: '#/$defs/Value' },
+          },
+          dependencies: {
+            a: ['b'],
+            b: { $ref: '#/$defs/Value' },
+          },
+        },
+      },
+      $defs: {
+        Value: { type: 'number' },
+      },
+    });
+    expect(collectRefs(result)).toEqual([]);
+    expect(result['$defs']).toBeUndefined();
+    expect(result['required']).toEqual(['default', '$defs']);
+    assertRequiredSubsetOfProperties(result);
+    expect(prop(result, 'default')).toEqual({ type: 'number' });
+    expect(prop(result, 'const')).toEqual({ type: 'number' });
+    expect(prop(result, 'enum')).toEqual({ type: 'number' });
+    expect(prop(result, 'examples')).toEqual({ type: 'number' });
+    expect(prop(result, '$defs')).toEqual({ type: 'string' });
+    expect(prop(result, 'definitions')).toEqual({ type: 'integer' });
+    const wrapper = prop(result, 'wrapper');
+    expect((wrapper['patternProperties'] as Record<string, Schema>)['^x-']).toEqual({ type: 'number' });
+    expect((wrapper['dependencies'] as Record<string, unknown>)['a']).toEqual(['b']);
+    expect((wrapper['dependencies'] as Record<string, unknown>)['b']).toEqual({ type: 'number' });
+  });
+
+  it('scopes anchors and fragment pointers to embedded $id resources', () => {
+    const result = normalizeKimiToolSchema({
+      type: 'object',
+      $defs: {
+        Node: { $anchor: 'node', type: 'string' },
+      },
+      properties: {
+        outer: { $ref: '#node' },
+        first: {
+          $id: 'https://example.com/first',
+          type: 'object',
+          $defs: {
+            Node: { $anchor: 'node', type: 'integer' },
+            Leaf: { type: 'number' },
+          },
+          properties: {
+            localAnchor: { $ref: '#node' },
+            localPointer: { $ref: '#/$defs/Leaf' },
+          },
+        },
+        second: {
+          $id: 'https://example.com/second',
+          type: 'object',
+          $defs: {
+            Node: { $anchor: 'node', type: 'boolean' },
+          },
+          properties: {
+            localAnchor: { $ref: '#node' },
+          },
+        },
+        crossResource: { $ref: 'https://example.com/first#node' },
+      },
+    });
+    expect(collectRefs(result)).toEqual([]);
+    expect(result['$defs']).toBeUndefined();
+    expect(prop(result, 'outer')).toEqual({ type: 'string' });
+    expect(prop(prop(result, 'first'), 'localAnchor')).toEqual({ type: 'integer' });
+    expect(prop(prop(result, 'first'), 'localPointer')).toEqual({ type: 'number' });
+    expect(prop(prop(result, 'second'), 'localAnchor')).toEqual({ type: 'boolean' });
+    expect(prop(result, 'crossResource')).toEqual({ type: 'integer' });
   });
 
   it('preserves parent type when union branches contain allOf or not combinators', () => {
