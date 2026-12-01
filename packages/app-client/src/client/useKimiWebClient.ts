@@ -94,6 +94,7 @@ import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
+import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -502,6 +503,7 @@ function setActiveSessionId(id: string | undefined): void {
 
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
+const { refresh: refreshSessionInfo } = useSessionInfo();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -518,7 +520,7 @@ function forgetSession(sessionId: string): void {
   goalStore().$resetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
-  sessionInfoStore().discard(sessionId);
+  sessionInfoStore().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   delete rawState.sessionStatusSettledBySession[sessionId];
   notifiedInteractionIdsBySession.delete(sessionId);
@@ -3297,7 +3299,7 @@ function onMainTurnEnd(
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
   void filesStore().loadGitStatus(sid, readOptions);
-  void sessionInfoStore().refresh(sid, readOptions);
+  void refreshSessionInfo(sid, readOptions);
   warningsStore().refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {

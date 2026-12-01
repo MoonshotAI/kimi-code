@@ -187,6 +187,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       const { agentStatesStore } = await import('../src/stores/agentStates');
       const { goalStore } = await import('../src/stores/goal');
       const { sessionRuntimeStore } = await import('../src/stores/sessionRuntime');
+      const { sessionInfoStore } = await import('../src/stores/sessionInfo');
       const survivorId = 'session-survivor';
 
       approvalsStore().setSessionApprovals(sessionId, [{
@@ -225,6 +226,8 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       });
       goalStore().applyGoalFrame(sessionId, { objective: 'goal-1', status: 'active', turnsUsed: 1, wallClockMs: 100 });
       goalStore().applyGoalFrame(survivorId, { objective: 'goal-2', status: 'active', turnsUsed: 1, wallClockMs: 100 });
+      sessionInfoStore().setObservedFolders(sessionId, [{ path: '/workspace', primary: true }]);
+      sessionInfoStore().setObservedFolders(survivorId, [{ path: '/other', primary: true }]);
       sessionRuntimeStore().runtimeFor(sessionId);
       sessionRuntimeStore().runtimeFor(survivorId);
       sessionRuntimeStore().noteLastTurnReasonChange(sessionId);
@@ -250,6 +253,8 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(goalStore().goalVersionBySession[sessionId]).toBeUndefined();
       expect(goalStore().goalBySession[survivorId]?.objective).toBe('goal-2');
       expect(goalStore().goalVersionBySession[survivorId]).toBe(1);
+      expect(sessionInfoStore().rows(sessionId)).toEqual([]);
+      expect(sessionInfoStore().rows(survivorId)).toHaveLength(1);
       expect(sessionRuntimeStore().peekRuntime(sessionId)).toBeUndefined();
       expect(sessionRuntimeStore().lastTurnReasonChangeBySession[sessionId]).toBeUndefined();
       expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();

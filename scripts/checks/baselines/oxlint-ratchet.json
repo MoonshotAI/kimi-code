@@ -334,9 +334,6 @@
     "apps/desktop/e2e/fixtures/model.ts": 1,
     "apps/vis/server/src/lib/zip-import.ts": 3
   },
-  "promise/no-return-in-finally": {
-    "packages/app-client/src/stores/sessionInfo.ts": 1
-  },
   "react/exhaustive-deps": {
     "apps/vis/web/src/components/logs/LogsTab.tsx": 1,
     "apps/vis/web/src/components/wire/WireTab.tsx": 1,
@@ -525,8 +522,7 @@
     "apps/desktop/tests/perf/layout-jitter/replay.mjs": 1,
     "apps/desktop/tests/perf/layout-jitter/run.cjs": 1,
     "apps/desktop/tests/renderer/browser-annotation-host.test.ts": 2,
-    "apps/desktop/tests/smoke/screenshot-presentation.cjs": 1,
-    "packages/app-client/src/stores/sessionInfo.ts": 1
+    "apps/desktop/tests/smoke/screenshot-presentation.cjs": 1
   },
   "typescript/no-misused-spread": {
     "packages/app-client/src/composables/useMentionMenu.ts": 1,
