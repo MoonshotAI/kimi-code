@@ -758,7 +758,7 @@ The managed root directory depends on the platform:
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\` |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
 This path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. When the directory does not exist, Kimi Code behaves exactly as before.
 

@@ -592,17 +592,18 @@ export function registerSessionsRoutes(
       }
       try {
         const agent = await ensureMainAgent(session);
-        const agentsMdWarning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
-        const warnings =
-          agentsMdWarning === undefined
+        const loop = agent.accessor.get(IAgentLoopService);
+        const agentsMdWarning = loop.getAgentsMdWarning();
+        const warnings = [
+          ...(agentsMdWarning === undefined
             ? []
-            : [
-                {
-                  code: 'agents-md-oversized',
-                  message: agentsMdWarning,
-                  severity: 'warning' as const,
-                },
-              ];
+            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...loop.getManagedFallbackWarnings().map((message) => ({
+            code: 'managed-policy-fallback',
+            message,
+            severity: 'warning' as const,
+          })),
+        ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);

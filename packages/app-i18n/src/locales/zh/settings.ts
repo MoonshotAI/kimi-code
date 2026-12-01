@@ -111,6 +111,8 @@ export default {
     official: '官方',
     curated: '精选',
     custom: '自定义',
+    managed: '企业受管',
+    managedReadonly: '由组织统一管理（只读）',
     installed: '已安装',
     install: '安装',
     installing: '正在安装…',

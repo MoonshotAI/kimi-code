@@ -983,7 +983,8 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
   if (event.type === 'configChanged') {
     configStore().noteConfigWrite();
     modelsStore().setDefaultModel(event.config.defaultModel ?? null);
-    warningsStore().pushConfigWarnings(event.warnings ?? event.config.warnings ?? []);
+    const configWarnings = event.warnings ?? event.config.warnings;
+    if (configWarnings !== undefined) warningsStore().pushConfigWarnings(configWarnings);
     if (event.changedFields.length === 0 || event.changedFields.includes('experimental')) {
       void configStore().refreshServerMeta();
     }

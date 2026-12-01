@@ -1261,6 +1261,7 @@ describe('KimiTUI startup', () => {
       .join('\n');
     expect(rendered).toContain('Blocked by managed policy: permission mode is pinned to "manual"');
     expect(rendered).toContain('Blocked by managed policy: model is pinned to "k2"');
+    expect(driver.state.appState.permissionMode).toBe('manual');
   });
 
   it('applies --plan mode when resuming a session via --continue', async () => {

@@ -241,6 +241,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     private readonly trust: IProjectTrust,
     private readonly acquireWorkdir: (environmentId: string, cwd: string, followsPrimary?: boolean, launchDir?: string) => Promise<ProgramWorkdir>,
     onDispose?: () => void,
+    private readonly managedPluginAgentProfileLoader?: IPluginAgentProfileLoader,
   ) {
     super();
     if (onDispose !== undefined) this._register({ dispose: onDispose });
@@ -876,6 +877,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         workdir.configuredSources.explicitAgentProfiles.ready,
         this.userAgentProfileLoader.ready,
         this.pluginAgentProfileLoader.ready,
+        this.managedPluginAgentProfileLoader?.ready,
       ]);
     } catch (error) {
       void handle.dispose();
