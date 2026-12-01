@@ -44,9 +44,15 @@ export interface ExportSessionManifest {
   readonly desktopVersion?: string;
   readonly installSource?: string | undefined;
   readonly shellEnv?: ShellEnvironment | undefined;
+  readonly skippedFiles?: number;
 }
 
-export interface ExportSessionResult {
+export interface ExportSessionStats {
+  readonly skippedFiles?: number;
+  readonly lockRetries?: number;
+}
+
+export interface ExportSessionResult extends ExportSessionStats {
   readonly zipPath: string;
   readonly entries: readonly string[];
   readonly sessionDir: string;
@@ -56,6 +62,7 @@ export interface ExportSessionResult {
 export interface ExportSessionOptions {
   readonly webLog?: string;
   readonly signal?: AbortSignal;
+  readonly onStats?: (stats: ExportSessionStats) => void;
 }
 
 export interface ISessionExportService {

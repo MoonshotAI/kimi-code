@@ -21,6 +21,9 @@ import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import '#/agent/permissionMode/permissionModeService';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import '#/agent/permissionRules/permissionRulesService';
@@ -237,6 +240,7 @@ describe('AgentLifecycleService', () => {
     _clearAgentToolContributionsForTests();
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(ISessionStateService, new SessionStateService());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentEnvironmentOverlay, {
@@ -669,6 +673,27 @@ describe('AgentLifecycleService', () => {
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
     expect(svc.handleOf('main')).toBeUndefined();
+  });
+
+  it('waits for the kosong config bridge before restoring an agent', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ix.stub(IKosongConfigService, { _serviceBrand: undefined, ready: gate });
+
+    const svc = ix.get(IAgentLifecycleService);
+    const creating = svc.create({ agentId: 'main' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
+    expect(loopStart).not.toHaveBeenCalled();
+
+    release();
+    const main = await creating;
+    expect(main.agentId).toBe('main');
+    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
   });
 
   it('remove flushes the agent wire journal before disposal', async () => {

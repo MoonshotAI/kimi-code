@@ -346,6 +346,23 @@ describe('OAuthService', () => {
     );
   });
 
+  it('keeps the provider display name a user set when login provisions the managed provider again', async () => {
+    providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com', displayName: 'Work Kimi' };
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+    await svc.startLogin(OAUTH_PROVIDER);
+    await flush();
+
+    expect(providerSet).toHaveBeenCalledWith(
+      OAUTH_PROVIDER,
+      expect.objectContaining({ type: 'kimi', apiKey: '', displayName: 'Work Kimi' }),
+    );
+  });
+
   it('startLogin resolves an env-scoped oauth ref for the managed provider without oauth config', async () => {
     providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com' };
     stubManagedModelsFetch();

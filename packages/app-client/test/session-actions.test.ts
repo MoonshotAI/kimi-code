@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError, SESSION_BUSY_CODE } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { setSessionLifecycleHandlers } from '../src/client/sessionLifecycle';
 import { createSessionActions } from '../src/client/sessionActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
@@ -12,6 +14,11 @@ import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
 
 const trackMock = vi.fn();
+
+vi.mock('../src/lib/trace', () => ({
+  traceKeyEvent: vi.fn(),
+  sessionExportTraceToJsonl: vi.fn(() => ''),
+}));
 
 const apiMock = {
   forkSession: vi.fn(async () => ({ id: 'fork-1', cwd: '/workspace' } as AppSession)),
@@ -58,11 +65,14 @@ beforeEach(() => {
   sessionsStore().setActiveSessionId('s1');
   warningsStore().resetWarnings();
   promptStore().queuedBySession = {};
-  setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key, traceKeyEvent: vi.fn() });
+  initClientApi(apiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
   setProductTracker(noopProductTracker);
+  setSessionLifecycleHandlers(null);
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -358,7 +368,8 @@ describe('sessionActions exportSession', () => {
 describe('sessionActions fork', () => {
   it('prepares forked browser tabs before selecting the new session', async () => {
     const onSessionForked = vi.fn(async () => {});
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: key => key, onSessionForked });
+    initClientApi(apiMock as never);
+    setSessionLifecycleHandlers({ onSessionForked });
     await createSessionActions(deps).forkSession(undefined, 7);
     expect(apiMock.forkSession).toHaveBeenCalledWith('s1', { turnIndex: 7 });
     expect(onSessionForked).toHaveBeenCalledWith('s1', 'fork-1');
@@ -367,7 +378,8 @@ describe('sessionActions fork', () => {
   });
 
   it('still selects the created session and reports a tab-copy failure', async () => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: key => key,
+    initClientApi(apiMock as never);
+    setSessionLifecycleHandlers({
       onSessionForked: async () => { throw new Error('tab closed'); },
     });
     await createSessionActions(deps).forkSession();
@@ -377,7 +389,8 @@ describe('sessionActions fork', () => {
 
   it('does not copy tabs when the server fork fails', async () => {
     const onSessionForked = vi.fn();
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: key => key, onSessionForked });
+    initClientApi(apiMock as never);
+    setSessionLifecycleHandlers({ onSessionForked });
     apiMock.forkSession.mockRejectedValueOnce(new Error('fork failed'));
     await createSessionActions(deps).forkSession();
     expect(onSessionForked).not.toHaveBeenCalled();

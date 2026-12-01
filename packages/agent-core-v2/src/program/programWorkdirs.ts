@@ -41,6 +41,7 @@ import type { ProgramDependencies } from './programDependencies';
 export interface ProgramHarness {
   readonly userAgentProfiles: IUserAgentProfileLoader;
   readonly pluginSkills: IPluginSkillSource;
+  readonly managedPluginSkills: IPluginSkillSource;
 }
 
 export interface ProgramConfiguredSources {
@@ -267,6 +268,7 @@ export class ProgramWorkdirs {
         contextKey: workdirContextKey(binding),
         userAgentProfiles: this.harness.userAgentProfiles,
         pluginSkills: this.harness.pluginSkills,
+        managedPluginSkills: this.harness.managedPluginSkills,
       };
     } finally {
       lease.dispose();
@@ -295,7 +297,7 @@ export class ProgramWorkdirs {
       : { _serviceBrand: undefined, ready: Promise.resolve(), reload: () => Promise.resolve() };
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
     const workspaceSkills = own(new ProjectRootSkillSource(new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs), input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch));
-    const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.log));
+    const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.log, input.managedPluginSkills));
     return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
   }
 

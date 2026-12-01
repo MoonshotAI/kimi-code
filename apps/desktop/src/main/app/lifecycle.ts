@@ -1,5 +1,5 @@
 import { flushBrowserRecords } from '../browser/browser-data';
-import { app, nativeTheme } from 'electron';
+import { app, nativeTheme, powerMonitor } from 'electron';
 
 import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
@@ -8,7 +8,7 @@ import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
@@ -184,6 +184,10 @@ export function main(): void {
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
+      () => {
+        powerMonitor.off('resume', recoverServerHosts);
+        powerMonitor.off('unlock-screen', recoverServerHosts);
+      },
       closeServerHandle,
     ]) {
       try {
@@ -227,6 +231,8 @@ export function main(): void {
     logStartup('app-ready');
     nativeTheme.themeSource = getColorScheme();
     installAppDiagnostics();
+    powerMonitor.on('resume', recoverServerHosts);
+    powerMonitor.on('unlock-screen', recoverServerHosts);
     const launch = parseLaunchArgs(process.argv);
     trackDesktopEvent('app_launched', {
       launch_intent: launch.newChat || launch.workspace !== undefined ? 'jump_list' : 'normal',

@@ -485,10 +485,13 @@ async function localityFixture(options: LocalityOptions = {}): Promise<LocalityF
       configStore: { onDidWrite: () => ({ dispose: () => {} }) },
       plugins: {
         enabledMcpServers: async () => ({}),
+        enabledManagedMcpServers: async () => ({}),
         mcpServerEntries: async () => [],
         onDidReload: () => ({ dispose: () => {} }),
         pluginAgentRoots: async () => [],
         pluginSkillRoots: async () => [],
+        managedPluginAgentRoots: async () => [],
+        managedPluginSkillRoots: async () => [],
       },
       sessionManager: { current: undefined, onDidChange: Event.None },
       agentProfiles: {

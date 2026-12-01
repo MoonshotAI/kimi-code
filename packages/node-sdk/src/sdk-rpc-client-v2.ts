@@ -272,7 +272,7 @@ import { KimiAuthFacade } from '#/auth';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
-import type { ExperimentalFeatureState } from '#/flag';
+import type { BetaMasterSwitchState, ExperimentalFeatureState } from '#/flag';
 import { KimiHarness } from '#/kimi-harness';
 import type { BeginGlobalMcpServerAuthResult } from '#/mcp';
 import { noopTelemetryClient } from '#/telemetry';
@@ -560,7 +560,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         return undefined;
       });
     this.klient = createKlient({ scope: app });
-    this.configReady = app.accessor.get(IConfigService).ready;
+    this.configReady = Promise.all([
+      app.accessor.get(IConfigService).ready,
+      app.accessor.get(IFlagService).ready,
+    ]).then(() => {});
     this.installEngineTelemetry(options.telemetry);
     this.modelReady = Promise.all([
       this.configReady,
@@ -666,6 +669,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.engineAccessor.get(IFlagService).exposedIds().toSorted().join(',');
   }
 
+  experimentalBetaEnabled(): boolean {
+    return this.engineAccessor.get(IFlagService).betaState().enabled;
+  }
+
   /**
    * Escape hatch to the in-process engine's app-scope service accessor, for
    * SDK methods whose capability exists in agent-core-v2 but is not (yet)
@@ -685,6 +692,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]> {
     return this.klient.global.flags.list();
+  }
+
+  override async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
+    return this.klient.global.flags.betaState();
   }
 
   /**
@@ -3286,6 +3297,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: () => ({
       experimental_flags: rpc.enabledExperimentalFlags(),
+      experimental_beta: rpc.experimentalBetaEnabled(),
     }),
   });
 }

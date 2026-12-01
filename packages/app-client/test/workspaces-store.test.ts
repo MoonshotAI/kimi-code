@@ -10,7 +10,7 @@ vi.stubGlobal('localStorage', {
   clear: () => memStorage.clear(),
 });
 
-import type { AppSession, AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import {
   loadActiveWorkspace,
@@ -22,6 +22,7 @@ import {
   loadWorkspaceSort,
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { hostsStore } from '../src/stores/hosts';
@@ -443,10 +444,12 @@ describe('projects seen only through their sessions', () => {
 
   beforeEach(() => {
     listWorkspaces.mockReset();
-    setKimiClientDeps({ api: () => ({ listWorkspaces }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi({ listWorkspaces } as never);
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -523,7 +526,8 @@ describe('projects seen only through their sessions', () => {
     const app = makeWorkspace('wd_reloaded', '/app');
     let answerHome!: (home: { home: string; recentRoots: string[] }) => void;
     const getFsHome = () => new Promise((resolve) => { answerHome = resolve; });
-    setKimiClientDeps({ api: () => ({ listWorkspaces, getFsHome }) as unknown as KimiWebApi, t: (key) => key });
+    initClientApi({ listWorkspaces, getFsHome } as never);
+    setKimiClientDeps({ t: (key) => key });
     listWorkspaces.mockResolvedValueOnce([listed]).mockResolvedValue([listed, app]);
     store.workspaces = [listed];
     const reload = store.loadWorkspaces();
@@ -576,18 +580,19 @@ describe('removed projects', () => {
   beforeEach(() => {
     listWorkspaces.mockReset();
     deleteWorkspace.mockReset().mockResolvedValue(undefined);
-    setKimiClientDeps({
-      api: () => ({
+    initClientApi({
         listWorkspaces,
         deleteWorkspace,
         getFsHome: async () => ({ home: '', recentRoots: [] }),
-      }) as unknown as KimiWebApi,
+      } as never);
+    setKimiClientDeps({
       t: (key) => key,
     });
     workspacesStore().workspaces = [app];
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -809,10 +814,12 @@ describe('grouped pagination actions', () => {
 
 describe('loadWorkspaces', () => {
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -827,6 +834,48 @@ describe('loadWorkspaces', () => {
     expect(store.workspaces[0]!.name).toBe('Overridden');
     expect(store.fsHome).toBe('/Users/x');
     expect(store.recentRoots).toEqual(['/a']);
+  });
+
+  it('moves a rename this browser kept locally to the server and forgets the local copy', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockResolvedValue(makeWorkspace('a', '/a', { name: 'Mine' }));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(loadWorkspaceNameOverridesById()).toEqual({}));
+    expect(apiMock.updateWorkspace).toHaveBeenCalledWith('a', { name: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
+  });
+
+  it('keeps a name the server already has and drops the older local rename', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a', { name: 'From desktop' })]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn();
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Old local' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(store.workspaces[0]!.name).toBe('From desktop'));
+    expect(apiMock.updateWorkspace).not.toHaveBeenCalled();
+    expect(loadWorkspaceNameOverridesById()).toEqual({});
+  });
+
+  it('keeps the local rename when the server cannot take it yet', async () => {
+    apiMock.listWorkspaces = vi.fn().mockResolvedValue([makeWorkspace('a', '/a')]);
+    apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
+    apiMock.updateWorkspace = vi.fn().mockRejectedValue(new Error('down'));
+    memStorage.set(STORAGE_KEYS.workspaceNameOverridesById, JSON.stringify({ a: 'Mine' }));
+    const store = workspacesStore();
+
+    await store.loadWorkspaces();
+
+    await vi.waitFor(() => expect(apiMock.updateWorkspace).toHaveBeenCalled());
+    expect(loadWorkspaceNameOverridesById()).toEqual({ a: 'Mine' });
+    expect(store.workspaces[0]!.name).toBe('Mine');
   });
 
   it('clears the registry when the daemon calls fail (derived workspaces still work)', async () => {
@@ -919,11 +968,13 @@ describe('workspaces store session orchestration', () => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     for (const mock of Object.values(hooks)) mock.mockClear();
     setWorkspacesHooks(hooks);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
     setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -1190,12 +1241,14 @@ describe('createWorkspace', () => {
   beforeEach(() => {
     for (const mock of Object.values(hooks)) mock.mockClear();
     setWorkspacesHooks(hooks);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     workspacesStore().resetCreateWorkspaceAttempt();
   });
 
   afterEach(() => {
     setWorkspacesHooks(null);
+    resetClientApi();
     resetKimiClientDeps();
     workspacesStore().resetCreateWorkspaceAttempt();
   });
@@ -1277,7 +1330,8 @@ describe('createWorkspace', () => {
   it('reports duplicate directories with the localized path-aware message', async () => {
     const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     const translate = vi.fn((key: string) => key);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: translate });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: translate });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1299,10 +1353,12 @@ describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
   });
@@ -1460,7 +1516,8 @@ describe('saveWorkspace', () => {
   it('reports duplicate directories with the localized path-aware message', async () => {
     const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     const translate = vi.fn((key: string) => key);
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: translate });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: translate });
     const error = new DaemonApiError({
       code: 40006,
       msg: 'Duplicate source folder: /b',
@@ -1570,7 +1627,8 @@ describe('saveWorkspace', () => {
   });
 
   it('forwards mkdirFs to the daemon API and surfaces rejections', async () => {
-    setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(apiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     apiMock.mkdirFs = vi.fn().mockResolvedValueOnce({ path: '/Users/x/fresh' });
     const store = workspacesStore();
 

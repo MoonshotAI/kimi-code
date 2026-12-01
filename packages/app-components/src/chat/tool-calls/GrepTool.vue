@@ -16,7 +16,7 @@ interface GrepMatch {
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-const { panelApi, status, kind, args, argText } = useToolCard(props);
+const { panelApi, status, kind, args, argText } = useToolCard(props, t);
 const isContentSearch = computed(() => kind.value === 'grep');
 const pattern = computed(() => {
   const d = args.value;

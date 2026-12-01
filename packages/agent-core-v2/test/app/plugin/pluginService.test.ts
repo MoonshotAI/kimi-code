@@ -15,6 +15,7 @@ import {
 import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -39,6 +40,7 @@ import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
@@ -64,6 +66,7 @@ function makeHost(
 ): ScopedTestHost {
   return createScopedTestHost([
     stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
+    stubPair(IManagedPolicyService, stubManagedPolicyService()),
     stubPair(IProviderCatalogService, providers),
     stubPair(IRegionService, {
       _serviceBrand: undefined,

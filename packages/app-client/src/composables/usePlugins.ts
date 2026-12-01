@@ -1,5 +1,5 @@
+import { getClientApi } from '../client/api';
 import { computed, reactive, toValue, type MaybeRefOrGetter } from 'vue';
-import { getKimiWebApi } from '../client/deps';
 import { DaemonNetworkError, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type {
   AppCapabilityInstallProgress,
@@ -132,7 +132,7 @@ function onSettleOnce(id: string): { promise: Promise<void>; dispose: () => void
 async function awaitCapabilitySettle(id: string): Promise<AppCapabilityStatus | undefined> {
   const deadline = Date.now() + settleTimeoutMs;
   for (;;) {
-    const status = await getKimiWebApi()
+    const status = await getClientApi()
       .getCapability(id)
       .catch(() => undefined);
     if (status === undefined || !status.install.running) return status;
@@ -152,7 +152,7 @@ async function awaitCapabilitySettle(id: string): Promise<AppCapabilityStatus | 
 }
 
 async function settleFromServerEvent(id: string): Promise<void> {
-  const status = await getKimiWebApi()
+  const status = await getClientApi()
     .getCapability(id)
     .catch(() => undefined);
   if (status !== undefined) await applySettled(id, status);
@@ -259,7 +259,7 @@ async function refresh(force = false): Promise<void> {
   state.loading = true;
   state.error = null;
   try {
-    const api = getKimiWebApi();
+    const api = getClientApi();
     const [marketplaceResult, installedResult, capabilitiesResult] =
       await Promise.allSettled([
         api.listPluginMarketplace(),
@@ -383,7 +383,7 @@ async function run(
 
 async function probeSupport(): Promise<void> {
   try {
-    await getKimiWebApi().listPlugins();
+    await getClientApi().listPlugins();
     state.unsupported = false;
   } catch (error) {
     if (isMissingRoute(error)) {
@@ -400,7 +400,7 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
   if ((opts?.markStale ?? true) && state.loading) pendingForceRefresh = true;
   const generation = ++installedReadGeneration;
   try {
-    const installed = await getKimiWebApi().listPlugins();
+    const installed = await getClientApi().listPlugins();
     if (generation !== installedReadGeneration) return;
     state.installed = installed;
     if (opts?.errorId !== undefined) clearCapabilityReconcileError(opts.errorId);
@@ -416,7 +416,7 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
 async function reconcileCapabilities(): Promise<void> {
   if (state.capabilitiesUnsupported) return;
   try {
-    state.capabilities = await getKimiWebApi().listCapabilities();
+    state.capabilities = await getClientApi().listCapabilities();
     state.capabilitiesLoadFailed = false;
     syncExtensionHint();
   } catch {
@@ -677,7 +677,7 @@ async function loadPluginCapabilities(
   locale: string,
 ): Promise<AppPluginCapabilities> {
   if (!pluginUsesInstalledCapabilities(row, sourceView) && row.catalogEntry !== undefined) {
-    return getKimiWebApi().previewPlugin({
+    return getClientApi().previewPlugin({
       marketplaceId: row.catalogEntry.id,
       expectedVersion: row.catalogEntry.version,
       expectedSha256: row.catalogEntry.sha256sum,
@@ -685,10 +685,10 @@ async function loadPluginCapabilities(
     });
   }
   if (row.installedPlugin !== undefined) {
-    return getKimiWebApi().getPluginInfo(row.installedPlugin.id, locale);
+    return getClientApi().getPluginInfo(row.installedPlugin.id, locale);
   }
   if (row.catalogEntry !== undefined) {
-    return getKimiWebApi().previewPlugin({
+    return getClientApi().previewPlugin({
       marketplaceId: row.catalogEntry.id,
       expectedVersion: row.catalogEntry.version,
       expectedSha256: row.catalogEntry.sha256sum,
@@ -711,7 +711,7 @@ async function installEntry(entry: AppPluginMarketplaceEntry, options?: PluginIn
   }
   await run(currentEntry.id, 'install', async () => {
     applyInstalledLocally(
-      await getKimiWebApi().installPlugin({
+      await getClientApi().installPlugin({
         marketplaceId: currentEntry.id,
         expectedVersion: currentEntry.version,
         expectedSha256: currentEntry.sha256sum,
@@ -725,7 +725,7 @@ async function setupCapability(id: string, options?: PluginInstallOptions): Prom
     let stopRunningProcesses = false;
     for (;;) {
       try {
-        await getKimiWebApi().installCapability(id, stopRunningProcesses ? { stopRunningProcesses: true } : undefined);
+        await getClientApi().installCapability(id, stopRunningProcesses ? { stopRunningProcesses: true } : undefined);
       } catch (error) {
         if (!(isDaemonApiError(error) && error.code === 40924)) throw error;
       }
@@ -837,7 +837,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     },
     installSource: async (source: string) => {
       await run(CUSTOM_INSTALL_ROW_ID, 'install', async () => {
-        applyInstalledLocally(await getKimiWebApi().installPlugin(source));
+        applyInstalledLocally(await getClientApi().installPlugin(source));
       });
     },
     setupCapability,
@@ -851,7 +851,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       );
       await run(id, 'remove', async () => {
         try {
-          await getKimiWebApi().removePlugin(id);
+          await getClientApi().removePlugin(id);
         } catch (error) {
           if (!isPluginNotFound(error)) throw error;
         }
@@ -866,7 +866,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         'toggle',
         async () => {
           try {
-            await getKimiWebApi().setPluginEnabled(id, enabled);
+            await getClientApi().setPluginEnabled(id, enabled);
           } catch (error) {
             if (isPluginNotFound(error)) {
               applyRemoveLocally(id);

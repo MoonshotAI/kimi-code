@@ -9,6 +9,8 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFeatureManager,
+  IFlagService,
   IMcpOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
@@ -37,6 +39,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-oauth';
+import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -85,12 +88,17 @@ import {
 } from './services/telemetry';
 import { createServerSessionRating } from './services/sessionRating';
 import { ConversationService } from './services/conversation/conversationService';
+import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
+import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
+import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
 import {
   createRemoteControlManager,
@@ -132,6 +140,7 @@ export interface ServerStartOptions {
   readonly webTitle?: string;
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
+  readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -140,6 +149,7 @@ export interface ServerStartOptions {
   readonly socketPath?: string;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export interface RunningServer {
@@ -218,17 +228,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
   let boundPort = port;
   const localOriginHost = host.includes(':') ? `[${host}]` : host;
+  const baseBootstrapEnv =
+    opts.pluginMarketplaceUrl === undefined
+      ? opts.env
+      : {
+          ...(opts.env ?? process.env),
+          KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
+        };
+  const experimentalProfile =
+    opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'cli';
   const { app: core } = bootstrap(
     {
       homeDir,
       configPath,
-      env:
-        opts.pluginMarketplaceUrl === undefined
-          ? opts.env
-          : {
-              ...(opts.env ?? process.env),
-              KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
-            },
+      env: baseBootstrapEnv,
       clientIdentity: opts.hostIdentity,
       args: {
         requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
@@ -236,10 +249,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         displayName: opts.hostIdentity.displayName,
         replyStyleGuide: opts.hostIdentity.replyStyleGuide,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+        surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+        experimentalProfile,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
   );
+  const featureManager = core.accessor.get(IFeatureManager);
+  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
   const environments = core.accessor.get(IEnvironmentService);
   const legacyAcpBindingSubscription = core.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
     const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -311,6 +328,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     idleReclaimMs,
   );
 
+  await core.accessor.get(IFlagService).ready;
+
   try {
     await core.accessor.get(IProjectService).list();
   } catch (error) {
@@ -326,6 +345,16 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
       'session index prepare failed; falling back to on-demand reads',
+    );
+  }
+
+  const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  try {
+    await worktrees.recoverInterrupted();
+  } catch (error) {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'interrupted worktree setups could not be settled',
     );
   }
 
@@ -372,6 +401,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     configChangedPublisher.close();
     await remoteControlManager.close();
+    await worktrees.close();
     await app.close();
     conversations.dispose();
     sessionRating.dispose();
@@ -449,6 +479,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     core,
     logger,
     conversations,
+    worktrees,
   });
   notifyHosts = () => {
     if (hostNotifyTimer !== undefined) clearTimeout(hostNotifyTimer);
@@ -458,6 +489,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }, 10);
     hostNotifyTimer.unref?.();
   };
+
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => broadcaster.publishUiPreferencesChanged(event),
+    onRecovered: (backupPath) =>
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over'),
+  });
 
   const configService = core.accessor.get(IConfigService);
   const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
@@ -509,6 +548,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'providers', description: 'Configured providers' },
           { name: 'sessions', description: 'Session lifecycle' },
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
+          { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
           { name: 'search', description: 'Global message search' },
           { name: 'prompts', description: 'Prompt submission & abort' },
@@ -660,10 +700,13 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       drainIdleSessions,
       hostBridges,
       conversations,
+      worktrees,
       sessionRating,
+      uiPreferences,
       dangerousBypassAuth: opts.disableAuth === true,
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
+      feedbackProxy: opts.feedbackProxy,
     });
 
     registerHostProxyRoutes(app, hostBridges);

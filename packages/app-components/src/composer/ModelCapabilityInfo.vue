@@ -2,18 +2,18 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelCapabilityItems } from '@moonshot-ai/app-client/lib';
 import { Icon } from '@moonshot-ai/app-ui';
 import { modelCapabilityText } from './modelMenuShared';
+import './model-menu-caption.css';
 
 const props = defineProps<{
   model: AppModel;
+  providerName: string;
 }>();
 
 const { t } = useI18n();
 const modelName = computed(() => props.model.displayName ?? props.model.model);
-const providerName = computed(() => providerDisplayName(props.model.provider, t));
 const capabilities = computed(() => modelCapabilityItems(props.model));
 </script>
 
@@ -21,7 +21,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   <div class="model-cap-info">
     <div class="model-cap-info__names">
       <p class="model-cap-info__model" :title="modelName">{{ modelName }}</p>
-      <p class="model-cap-info__provider" :title="providerName">{{ providerName }}</p>
+      <p class="model-cap-info__provider model-menu-caption" :title="props.providerName">{{ props.providerName }}</p>
     </div>
     <div v-if="capabilities.length > 0" class="model-cap-info__divider" />
     <ul v-if="capabilities.length > 0" class="model-cap-info__list">
@@ -44,8 +44,8 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: var(--text-sm);
-  line-height: calc(18px + var(--ui-shift));
+  font-size: var(--text-base);
+  line-height: calc(20px + var(--ui-shift));
 }
 .model-cap-info__model {
   display: -webkit-box;
@@ -59,10 +59,6 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
 }
 .model-cap-info__provider {
   margin: 0;
-  overflow: hidden;
-  color: var(--color-text-faint);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .model-cap-info__divider {
   width: 100%;
@@ -72,7 +68,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
 .model-cap-info__list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -82,7 +78,7 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
   align-items: center;
   gap: 8px;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: calc(18px + var(--ui-shift));
 }
 .model-cap-info__icon {
