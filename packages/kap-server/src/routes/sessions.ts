@@ -21,8 +21,9 @@ import {
   IEventService,
   SessionCreated,
   ISessionManager,
-  IWorkspaceInstanceManager,
-  IWorkspaceService,
+  patchSessionMetadata,
+  IHostFileSystem,
+  IProjectService,
   IWireService,
   closeSessionById,
   drainSessionMetadataWrites,
@@ -32,6 +33,7 @@ import {
   interactions,
   programForSession,
   reloadOnStale,
+  reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
   toDisposable,
@@ -53,9 +55,10 @@ import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder
 import {
   legacySessionMetaScopeOf,
   sessionScopeOf,
-  workspacePersistenceScope,
-} from '@moonshot-ai/agent-core-v2/workspace/sessionLifecycle/internal/addressing';
+  projectPersistenceScope,
+} from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/internal/addressing';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
+import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import {
   CLIENT_IDENTITY_HEADER,
   clientIdentityRequestHeadersSchema,
@@ -65,6 +68,7 @@ import { ErrorCode } from '../protocol/error-codes';
 import { listPendingInteractions } from '../protocol/interaction-wire';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
+import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
 import { findOnDevices, deviceGet, DeviceSourceError, type DeviceSources } from '../services/devices/deviceFanout';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import {
@@ -121,6 +125,15 @@ import {
   creationMainAgentBinding,
 } from './sessionAgentConfig';
 import { customSessionMetadata, updateSessionProfile } from './sessionProfile';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
+import { stateInvalid } from '../services/worktrees/worktreeError';
+import {
+  SESSION_WORKTREE_METADATA_KEY,
+  sessionWorktreeWire,
+  storedSessionWorktree,
+  withStoredSessionWorktree,
+  withoutHeldPrompt,
+} from '../services/worktrees/sessionWorktreeState';
 
 type SessionRouteHost = GetRouteHost & PostRouteHost;
 
@@ -163,6 +176,8 @@ const sessionActionRequestSchema = z.preprocess(
     prediction_id: z.string().min(1).optional(),
     expected_turn_id: z.number().int().nonnegative().optional(),
     reason: cancelPromptPredictionRequestSchema.shape.reason,
+    remove_worktree: z.boolean().optional(),
+    delete_branch: z.boolean().optional(),
   }),
 );
 
@@ -172,6 +187,7 @@ export function registerSessionsRoutes(
   app: SessionRouteHost,
   core: Scope,
   conversations: ConversationService,
+  worktrees: SessionWorktreeService,
   devices?: DeviceSources,
 ): void {
   const createRoute = defineRoute(
@@ -187,9 +203,11 @@ export function registerSessionsRoutes(
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+        [ErrorCode.WORKTREE_UNSUPPORTED]: {},
         ...agentConfigErrors,
       },
-      description: 'Create a new session',
+      description:
+        'Create a new session. With worktree, the session is returned at once at the workspace root with worktree.setup.status "running"; the setup continues in the background and each change is published as a session "updated" event',
       tags: ['sessions'],
     },
     async (req, reply) => {
@@ -214,9 +232,8 @@ export function registerSessionsRoutes(
       const rootPath = requestedRoots[0]?.path ?? 'workspace_root';
       const workspaceId = body.workspace_id;
 
-      const registry = core.accessor.get(IWorkspaceService);
+      const registry = core.accessor.get(IProjectService);
       let workDir: string;
-      let bucket: { readonly id: string; readonly root: string } | undefined;
       if (workspaceId !== undefined) {
         const workspace = await registry.get(workspaceId);
         if (workspace === undefined) {
@@ -229,13 +246,26 @@ export function registerSessionsRoutes(
           );
           return;
         }
-        if (requestedRoot !== undefined && requestedRoot.value !== workspace.root) {
+        if (
+          requestedRoot !== undefined &&
+          requestedRoot.value !== workspace.root &&
+          !(await isDirectory(core, requestedRoot.value))
+        ) {
+          reply.send(
+            buildValidationEnvelope(
+              [{ path: rootPath, message: `${rootPath} (${requestedRoot.value}) is not an existing directory` }],
+              req.id,
+            ),
+          );
+          return;
+        }
+        if (requestedRoot !== undefined && !(await registry.acceptsWorkDir(workspace, requestedRoot.value))) {
           reply.send(
             buildValidationEnvelope(
               [
                 {
                   path: rootPath,
-                  message: `${rootPath} (${requestedRoot.value}) must equal workspace root (${workspace.root})`,
+                  message: `${rootPath} (${requestedRoot.value}) must equal workspace root (${workspace.root}), or be inside it or its counterpart in another checkout of the same git repository`,
                 },
               ],
               req.id,
@@ -243,8 +273,7 @@ export function registerSessionsRoutes(
           );
           return;
         }
-        workDir = workspace.root;
-        bucket = workspace;
+        workDir = requestedRoot?.value ?? workspace.root;
       } else if (requestedRoot !== undefined) {
         workDir = requestedRoot.value;
       } else {
@@ -258,19 +287,24 @@ export function registerSessionsRoutes(
       }
 
       try {
-        const resolved =
-          bucket === undefined
-            ? await registry.createOrTouch(workDir)
-            : ((await registry.touch(bucket.id)) ?? bucket);
-        const custom = customSessionMetadata(body.metadata);
+        const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
+        const planned =
+          body.worktree === undefined
+            ? undefined
+            : await worktrees.planCreate(touched ?? (await registry.resolveImplicit(workDir)), body.worktree);
+        const clientCustom = customSessionMetadata(body.metadata);
+        const custom =
+          planned === undefined
+            ? clientCustom
+            : withStoredSessionWorktree(clientCustom, planned.stored);
         const agentConfig = body.agent_config ?? {};
         const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
         const { profile: _profile, model: _model, thinking: _thinking, ...settings } = agentConfig;
         const appliesSettings = Object.keys(settings).some((key) => key !== 'tower_base');
         const handle = await core.accessor.get(ISessionManager).create({
-          workspaceId: resolved.id,
+          workspaceId: planned?.workspaceId ?? workspaceId,
           workDir,
-          environmentId: body.environment_id,
+          environmentId: planned === undefined ? body.environment_id : LOCAL_ENVIRONMENT_ID,
           environmentCwd: body.environment_cwd,
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
@@ -289,6 +323,7 @@ export function registerSessionsRoutes(
         core.accessor.get(IEventService).publish(
           new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
         );
+        if (planned !== undefined) worktrees.start(session.id, planned);
         reply.send(okEnvelope(session, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -343,9 +378,8 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      const cwd =
-        summary.cwd ?? (await core.accessor.get(IWorkspaceService).get(summary.workspaceId))?.root;
-      if (cwd === undefined) {
+      const session = await readWireSession(core, worktrees, session_id);
+      if (session === undefined) {
         reply.send(
           errEnvelope(
             ErrorCode.SESSION_NOT_FOUND,
@@ -355,13 +389,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
-      reply.send(
-        okEnvelope(
-          toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, session_id)),
-          req.id,
-        ),
-      );
+      reply.send(okEnvelope(session, req.id));
     },
   );
   app.get(
@@ -518,6 +546,7 @@ export function registerSessionsRoutes(
         [ErrorCode.SESSION_UNDO_UNAVAILABLE]: {},
         [ErrorCode.TURN_NOT_FOUND]: {},
         [ErrorCode.TURN_NOT_CONTINUABLE]: {},
+        [ErrorCode.WORKTREE_STATE_INVALID]: {},
       },
       description: 'Run a session action',
       tags: ['sessions'],
@@ -529,7 +558,7 @@ export function registerSessionsRoutes(
           tail: req.params.tail,
           actions: sessionActions,
           resourceLabel: 'session',
-          extra: { core, conversations, req, reply },
+          extra: { core, conversations, worktrees, req, reply },
           body: req.body,
           onUnsupported: (message) => {
             reply.send(buildValidationEnvelope([{ path: 'session_id', message }], req.id));
@@ -571,17 +600,18 @@ export function registerSessionsRoutes(
       }
       try {
         const agent = await ensureMainAgent(session);
-        const agentsMdWarning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
-        const warnings =
-          agentsMdWarning === undefined
+        const loop = agent.accessor.get(IAgentLoopService);
+        const agentsMdWarning = loop.getAgentsMdWarning();
+        const warnings = [
+          ...(agentsMdWarning === undefined
             ? []
-            : [
-                {
-                  code: 'agents-md-oversized',
-                  message: agentsMdWarning,
-                  severity: 'warning' as const,
-                },
-              ];
+            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...loop.getManagedFallbackWarnings().map((message) => ({
+            code: 'managed-policy-fallback',
+            message,
+            severity: 'warning' as const,
+          })),
+        ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -598,6 +628,7 @@ export function registerSessionsRoutes(
 interface SessionActionExtra {
   readonly core: Scope;
   readonly conversations: ConversationService;
+  readonly worktrees: SessionWorktreeService;
   readonly req: {
     readonly id: string;
     readonly raw?: {
@@ -635,7 +666,7 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   },
   restore: { handle: restoreSessionAction },
   archive: { handle: archiveSessionAction },
-  delete: { handle: deleteSessionAction },
+  delete: { body: deleteSessionRequestSchema, handle: deleteSessionAction },
   reload: { handle: reloadSessionAction },
   takeover: { handle: takeoverSessionAction },
 };
@@ -659,8 +690,7 @@ async function readWaitSnapshot(
     if (summary === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
     }
-    const cwd =
-      summary.cwd ?? (await core.accessor.get(IWorkspaceService).get(summary.workspaceId))?.root;
+    const cwd = await sessionCwd(core, summary);
     if (cwd === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} has no recoverable cwd`);
     }
@@ -822,22 +852,32 @@ async function waitSessionAction(
 async function forkSessionAction(
   ctx: SessionActionCtx<z.infer<typeof forkSessionRequestSchema>>,
 ): Promise<void> {
-  const { core, req, reply, id, body } = ctx;
+  const { core, req, reply, id, body, worktrees } = ctx;
   const lease = await programForSession(core.accessor, id);
   if (lease === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
   try {
-    const meta = await core.accessor.get(ISessionManager).fork({
+    if ((await worktrees.read(id))?.setup.status === 'running') {
+      throw stateInvalid('wait for worktree setup to finish before forking this session');
+    }
+    const forked = await core.accessor.get(ISessionManager).fork({
       sourceSessionId: id,
       title: body.title,
       metadata: body.metadata,
       turnIndex: body.turn_index,
     });
+    const inherited = storedSessionWorktree(forked.custom);
+    const meta =
+      inherited?.held_prompt === undefined
+        ? forked
+        : ((await patchSessionMetadata(core.accessor, forked.id, (current) => ({
+            custom: withStoredSessionWorktree(current.custom, withoutHeldPrompt(inherited)),
+          }))) ?? forked);
     const workspaceId = lease.instance.program.workspaceId;
     const session = toWireSession(
       { ...meta, workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
-      meta.cwd ?? '',
+      sessionWorkDir(meta, lease.instance.root),
       resolveSessionFacts(core, meta.id),
     );
     core.accessor
@@ -908,7 +948,7 @@ async function cancelSessionAction(
     if (targetAgentId !== MAIN_AGENT_ID) {
       const docs = core.accessor.get(IAtomicDocumentStore);
       const metaScope = sessionScopeOf(
-        workspacePersistenceScope(
+        projectPersistenceScope(
           core.accessor.get(IBootstrapService).scope('sessions'),
           summary.workspaceId,
         ),
@@ -1166,11 +1206,25 @@ async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ taken_over: true }, req.id));
 }
 
-async function deleteSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
+async function deleteSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof deleteSessionRequestSchema>>,
+): Promise<void> {
+  const { core, worktrees, req, reply, id, body } = ctx;
+  await worktrees.stopSetup(id);
+  const directory =
+    body.remove_worktree === true
+      ? (await core.accessor.get(ISessionIndex).get(id))?.cwd
+      : undefined;
   await core.accessor.get(ISessionManager).delete(id);
-  requestLog(req)?.info({ session_id: id, action: 'delete' }, 'session action completed');
-  reply.send(okEnvelope({ deleted: true }, req.id));
+  const worktree =
+    directory === undefined
+      ? undefined
+      : await worktrees.inventory.removeAfterSessionDeletion(directory, body.delete_branch === true);
+  requestLog(req)?.info(
+    { session_id: id, action: 'delete', worktree: worktree?.outcome },
+    'session action completed',
+  );
+  reply.send(okEnvelope({ deleted: true, worktree }, req.id));
 }
 
 async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
@@ -1201,8 +1255,6 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   } else if (indexEntry === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  const workspaceId =
-    live?.accessor.get(ISessionContext).workspaceId ?? indexEntry?.workspaceId;
   const reloadGuard = live
     ?.accessor.get(IAgentLifecycleService)
     .handleOf(MAIN_AGENT_ID)
@@ -1211,7 +1263,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   try {
     await core.accessor.get(IConfigService).reload();
     await core.accessor.get(IPluginService).reloadPlugins();
-    await refreshWorkspaceCatalogs(core, workspaceId, id);
+    await refreshWorkspaceCatalogs(core, id);
   } catch (error) {
     await reloadGuard?.restoreAfterFailure();
     throw error;
@@ -1236,21 +1288,12 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope(session, req.id));
 }
 
-async function refreshWorkspaceCatalogs(
-  core: Scope,
-  workspaceId: string | undefined,
-  excludedSessionId: string,
-): Promise<void> {
-  if (workspaceId !== undefined) {
-    const target = core.accessor.get(IWorkspaceInstanceManager).get(workspaceId);
-    if (target !== undefined) {
-      await target.program.reload();
-    }
-  }
+async function refreshWorkspaceCatalogs(core: Scope, sessionId: string): Promise<void> {
+  await reloadProgramForSession(core.accessor, sessionId);
   const sessions = core.accessor.get(ISessionManager).list();
   await Promise.all(
     sessions.map(async (session) => {
-      if (session.id === excludedSessionId) return;
+      if (session.id === sessionId) return;
       const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
       if (main === undefined) return;
       await main.accessor.get(IAgentPluginService).refreshSessionStart();
@@ -1260,6 +1303,19 @@ async function refreshWorkspaceCatalogs(
 
 export interface SessionWireFields extends Omit<SessionSummary, 'cwd'> {
   readonly workspaceRoot?: string;
+}
+
+async function isDirectory(core: Scope, path: string): Promise<boolean> {
+  try {
+    return (await core.accessor.get(IHostFileSystem).stat(path)).isDirectory;
+  } catch {
+    return false;
+  }
+}
+
+async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
+  const workspace = await core.accessor.get(IProjectService).get(summary.workspaceId);
+  return sessionWorkDir(summary, workspace?.root);
 }
 
 export function toWireSession(
@@ -1292,16 +1348,32 @@ export function toWireSession(
     last_prompt: fields.lastPrompt,
     metadata: buildWireMetadata(fields.custom),
     git,
+    worktree: sessionWorktreeWire(fields.custom),
   };
 }
 
+export async function readWireSession(
+  core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
+  sessionId: string,
+): Promise<Session | undefined> {
+  const summary = await core.accessor.get(ISessionIndex).get(sessionId);
+  if (summary === undefined) return undefined;
+  const cwd = await sessionCwd(core, summary);
+  if (cwd === undefined) return undefined;
+  await worktrees.refreshFacts([summary]);
+  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  return toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, sessionId));
+}
+
 async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Promise<Session> {
-  const meta = await session.accessor.get(ISessionMetadata).read();
-  const ctx = session.accessor.get(ISessionContext);
-  const workspaceRoot = await workspaceRootOf(core, ctx.workspaceId);
+  const metadata = session.accessor.get(ISessionMetadata);
+  const meta = await metadata.read();
+  const { workspaceId } = session.accessor.get(ISessionContext);
+  const workspaceRoot = await workspaceRootOf(core, workspaceId);
   return toWireSession(
-    { ...meta, workspaceId: ctx.workspaceId, workspaceRoot },
-    ctx.cwd,
+    { ...meta, workspaceId, workspaceRoot },
+    metadata.effectiveCwd,
     resolveSessionFacts(core, meta.id),
   );
 }
@@ -1388,7 +1460,11 @@ function buildWireMetadata(
   custom: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (custom === undefined) return undefined;
-  const { goal: _drop, ...rest } = custom as { goal?: unknown; [key: string]: unknown };
+  const {
+    goal: _goal,
+    [SESSION_WORKTREE_METADATA_KEY]: _worktree,
+    ...rest
+  } = custom as { goal?: unknown; [key: string]: unknown };
   return Object.keys(rest).length === 0 ? undefined : rest;
 }
 

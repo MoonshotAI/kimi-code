@@ -45,6 +45,7 @@ const ROUTES = {
   reloadSession: 'session',
   takeoverSessionLock: 'session',
   deleteSession: 'session',
+  sessionWorktreeAction: 'session',
   archiveSessions: 'custom',
   restoreSessions: 'custom',
   getAgentTurns: 'session',
@@ -111,6 +112,12 @@ const ROUTES = {
   deleteWorkspace: 'custom',
   getWorkspaceTrust: 'workspace',
   trustWorkspace: 'workspace',
+  getWorkspaceGitBranches: 'workspace',
+  listWorktrees: 'local',
+  inspectWorktrees: 'local',
+  removeWorktree: 'local',
+  lookupWorktree: 'local',
+  enclosingRepoRoot: 'local',
   browseFs: 'local',
   mkdirFs: 'local',
   listDevices: 'custom',
@@ -144,7 +151,6 @@ const ROUTES = {
   downloadHostFile: 'local',
   getConfig: 'local',
   setConfig: 'local',
-  listToolCatalog: 'local',
   readHostTextFile: 'local',
   writeHostTextFile: 'local',
   getAuth: 'local',
@@ -157,6 +163,9 @@ const ROUTES = {
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getSystemStats: 'local',
+  getUiPreferences: 'local',
+  patchUiPreferences: 'local',
+  importUiPreferences: 'local',
 } as const satisfies Record<keyof KimiWebApi, Route>;
 
 const IMMEDIATE_CUSTOM: ReadonlySet<string> = new Set([

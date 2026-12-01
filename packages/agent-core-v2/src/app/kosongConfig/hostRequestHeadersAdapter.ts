@@ -5,7 +5,7 @@ import {
   IClientIdentity,
   registerClientIdentityScopedService,
 } from '#/app/clientIdentity/clientIdentity';
-import { IHostRequestHeaders } from '#/llm-adapter/model/host-request-headers';
+import { IHostRequestHeaders } from '#/provider-catalog/model/host-request-headers';
 
 export class HostRequestHeadersAdapter implements IHostRequestHeaders {
   readonly headers: Readonly<Record<string, string>>;

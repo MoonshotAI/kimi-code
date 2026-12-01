@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  feedbackActionUrl,
   fetchSubmitFeedback,
   kimiCodeFeedbackUrl,
   type SubmitFeedbackBody,
@@ -9,6 +10,7 @@ import {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 const SAMPLE_BODY: SubmitFeedbackBody = {
@@ -29,6 +31,12 @@ describe('kimiCodeFeedbackUrl', () => {
   it('honours KIMI_CODE_BASE_URL and trims trailing slashes', () => {
     vi.stubEnv('KIMI_CODE_BASE_URL', 'https://example.test/v9///');
     expect(kimiCodeFeedbackUrl()).toBe('https://example.test/v9/feedback');
+  });
+
+  it('builds stage URLs from the feedback endpoint and trims trailing slashes', () => {
+    expect(feedbackActionUrl('https://example.test/v9/feedback///', 'update')).toBe('https://example.test/v9/feedback/update');
+    expect(feedbackActionUrl('https://example.test/v9/feedback', 'upload_url')).toBe('https://example.test/v9/feedback/upload_url');
+    expect(feedbackActionUrl('https://example.test/v9/feedback/', 'upload_complete')).toBe('https://example.test/v9/feedback/upload_complete');
   });
 });
 
@@ -184,13 +192,37 @@ describe('fetchSubmitFeedback', () => {
     if (result.kind !== 'error') return;
     expect(result.status).toBeUndefined();
     expect(result.message).toMatch(/timed out/);
+    expect(result.cause).toMatchObject({ name: 'AbortError' });
   });
 
-  it('returns a generic error message on network failure', async () => {
+  it('keeps the default submit timeout at 8s', async () => {
+    const realTimeout = AbortSignal.timeout;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')), { once: true });
+          }),
+        ),
+      );
+
+      const result = await fetchSubmitFeedback('https://api.example/feedback', 'access-token', SAMPLE_BODY);
+
+      expect(timeoutSpy).toHaveBeenCalledWith(8_000);
+      expect(result).toMatchObject({ kind: 'error', message: 'Failed to submit feedback: request timed out.' });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('returns a generic error message on network failure and preserves its cause', async () => {
+    const networkError = new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
-        throw new TypeError('network down');
+        throw networkError;
       }),
     );
 
@@ -203,7 +235,8 @@ describe('fetchSubmitFeedback', () => {
     expect(result.kind).toBe('error');
     if (result.kind !== 'error') return;
     expect(result.status).toBeUndefined();
-    expect(result.message).toMatch(/network down/);
+    expect(result.message).toMatch(/fetch failed/);
+    expect(result.cause).toBe(networkError);
   });
 
   it('merges custom headers when provided', async () => {

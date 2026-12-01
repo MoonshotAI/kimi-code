@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type AppDevice, type AppDeviceUpgradeResult } from '@moonshot-ai/app-core/api';
 import type { RcDevice, RcDeviceList } from '@moonshot-ai/app-core/lib';
 
+import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 import { authStore } from '../src/stores/auth';
 import { configStore } from '../src/stores/config';
@@ -35,6 +36,7 @@ const remote = {
   getOAuthRegion: vi.fn(),
   listModels: vi.fn(),
   getConfig: vi.fn(),
+  listProviders: vi.fn(),
 };
 
 function storeHooks(): DevicesHooks {
@@ -87,7 +89,9 @@ beforeEach(() => {
   remote.getAuth.mockResolvedValue(auth(null));
   remote.listModels.mockResolvedValue([]);
   remote.getConfig.mockResolvedValue({});
-  setKimiClientDeps({ api: () => api as never, t: (key) => key });
+  remote.listProviders.mockResolvedValue([]);
+  initClientApi(api as never);
+  setKimiClientDeps({ t: (key) => key });
   setDevicesHooks(storeHooks());
   authStore().managedProviderStatus = null;
   const store = devicesStore();
@@ -267,6 +271,34 @@ describe('devices store', () => {
     expect(devicesStore().displayName('named')).toBe('Build box');
     expect(devicesStore().displayName('devbox')).toBe('devbox');
     expect(devicesStore().displayName('gone')).toBeUndefined();
+  });
+
+  it('names providers from the active device, never borrowing a local name for a remote provider', async () => {
+    const models = modelsStore();
+    models.setProviders([{ id: 'openai', displayName: 'My Gateway', type: 'openai', hasApiKey: true, status: 'connected' }]);
+    remote.listProviders.mockResolvedValue([
+      { id: 'openai', displayName: 'Remote Gateway', type: 'openai', hasApiKey: true, status: 'connected' },
+    ]);
+    expect(models.activeProviders.map((provider) => provider.displayName)).toEqual(['My Gateway']);
+
+    await models.loadDeviceCatalog('ready');
+    models.setActiveDevice('ready');
+    expect(models.activeProviders.map((provider) => provider.displayName)).toEqual(['Remote Gateway']);
+
+    models.setActiveDevice(undefined);
+    expect(models.activeProviders.map((provider) => provider.displayName)).toEqual(['My Gateway']);
+  });
+
+  it('still loads a remote device catalog when its provider list cannot be read', async () => {
+    const models = modelsStore();
+    remote.listModels.mockResolvedValue([{ id: 'remote-m', model: 'remote-m', provider: 'openai' }]);
+    remote.getConfig.mockResolvedValue({ defaultModel: 'remote-m' });
+    remote.listProviders.mockRejectedValue(new Error('not supported'));
+
+    await models.loadDeviceCatalog('ready');
+    models.setActiveDevice('ready');
+    expect(models.activeModels.map((model) => model.id)).toEqual(['remote-m']);
+    expect(models.activeProviders).toEqual([]);
   });
 
   it('reports device lifecycle transitions and notifies registered hooks', async () => {
@@ -561,7 +593,6 @@ describe('devices store remote upgrades', () => {
 
   beforeEach(() => {
     setKimiClientDeps({
-      api: () => api as never,
       t: (key, params) => (typeof params?.['name'] === 'string' ? `${key}(${params['name']})` : key),
     });
   });

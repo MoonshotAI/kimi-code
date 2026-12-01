@@ -429,7 +429,7 @@ async function removeFromAccount(row: MyDevice): Promise<void> {
 .ad-center-title { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .ad-center-detail { overflow: hidden; max-width: 100%; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .ad-empty { padding: var(--space-4); color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); text-align: center; }
-.ad-row { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: 0 var(--space-3) 0 var(--space-4); transition: background var(--duration-fast) var(--ease-out); }
+.ad-row { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); transition: background var(--duration-fast) var(--ease-out); }
 .ad-row + .ad-row, .ad-row + .ad-fold, .ad-empty + .ad-row, .ad-empty + .ad-fold { border-top: var(--p-hairline) solid var(--color-line); }
 .ad-row:hover { background: var(--color-hover); }
 .ad-row--flash { animation: ui-row-flash var(--duration-flash) var(--ease-out); }

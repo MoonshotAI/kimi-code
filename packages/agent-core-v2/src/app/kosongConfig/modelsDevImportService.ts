@@ -14,9 +14,8 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
-import { type ModelsSection } from '#/llm-adapter/model/model';
-import { type ProviderConfig, type ProvidersSection } from '#/llm-adapter/provider/provider';
+import { type ModelsSection } from '#/provider-catalog/model/model';
+import { type ProviderConfig, type ProvidersSection } from '#/provider-catalog/provider/provider';
 import { modelsDevProviderModels, resolveModelsDevImport } from './modelsDev';
 
 import {
@@ -45,6 +44,7 @@ import {
   upstreamFetch,
   UPSTREAM_FETCH_TIMEOUT_MS,
 } from './modelsDevUpstream';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const codes = ModelsDevImportErrors.codes;
 
@@ -56,7 +56,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
   constructor(
     @IConfigService private readonly config: IConfigService,
     @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
-    @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
   ) {}
 
@@ -161,7 +161,20 @@ export class ModelsDevImportService implements IModelsDevImportService {
       );
     }
 
+    const existingRecords = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+    const occupied = models
+      .map((model) => `${targetId}/${model.id}`)
+      .filter((aliasId) => existingRecords[aliasId] !== undefined && existingRecords[aliasId].provider !== targetId);
+    if (occupied.length > 0) {
+      throw new Error2(
+        codes.CATALOG_IMPORT_INVALID,
+        `model alias key already owned by another provider: ${occupied.join(', ')}`,
+      );
+    }
+
     const provider: ProviderConfig = { type: resolution.wire };
+    const displayName = options.displayName ?? existing?.displayName;
+    provider.displayName = displayName === '' ? undefined : displayName;
     provider.baseUrl = resolution.baseUrl;
     const credential = reconcileProviderCredentialUpdate(
       existing ?? {},

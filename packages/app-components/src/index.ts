@@ -109,6 +109,7 @@ export { default as AddWorkspaceDialog } from './dialogs/AddWorkspaceDialog.vue'
 export { default as BottomSheet } from './dialogs/BottomSheet.vue';
 export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';
 export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
+export type { ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone } from './dialogs/confirmDialogRow';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
 export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDialog';
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
@@ -135,16 +136,16 @@ export {
 } from './settings/fontPreviewChrome';
 export { default as ManagedProviderView } from './settings/ManagedProviderView.vue';
 export { ComposerNativeMenuHostKey } from './composer/nativeMenus';
-export { default as ModelPicker } from './settings/ModelPicker.vue';
+export { default as ModelQuickMenu } from './composer/ModelQuickMenu.vue';
+export { default as ModelQuickSheet } from './composer/ModelQuickSheet.vue';
 export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';
 export { default as ProviderBrandIcon } from './settings/ProviderBrandIcon.vue';
 export { default as ProviderForm } from './settings/ProviderForm.vue';
 export { default as ProvidersPanel } from './settings/ProvidersPanel.vue';
 export { default as PluginsPanel } from './settings/PluginsPanel.vue';
 export { default as DevicesPanel } from './settings/DevicesPanel.vue';
-export { default as DefaultToolsPanel } from './settings/DefaultToolsPanel.vue';
-export { default as DefaultToolsRow } from './settings/DefaultToolsRow.vue';
-export { default as DefaultToolsSetting } from './settings/DefaultToolsSetting.vue';
+export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
+export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
 
 export * from './chatTurnRendering';
@@ -188,3 +189,5 @@ export { default as PanelTabLabel } from './panel/PanelTabLabel.vue';
 export { default as FontOptionPreview } from './settings/FontOptionPreview.vue';
 export { default as FontSettingsPreview } from './settings/FontSettingsPreview.vue';
 export { default as InspectorPane } from './panel/InspectorPane.vue';
+export * from './worktree/session';
+export * from './worktree/create';

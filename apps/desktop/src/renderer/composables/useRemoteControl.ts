@@ -1,7 +1,7 @@
 import { getCurrentScope, onScopeDispose, ref } from 'vue';
 
 import { isDaemonApiError, type KimiWebApi, type RemoteControlStatus } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getClientApi } from '@moonshot-ai/app-client/client';
 
 export type RemoteControlApi = Pick<
   KimiWebApi,
@@ -65,7 +65,7 @@ export function remoteControlErrorText(error: unknown, fallback: string): string
   return message.length > 0 ? message : fallback;
 }
 
-export function useRemoteControl(api: RemoteControlApi = getKimiWebApi(), hooks: RemoteControlHooks = {}) {
+export function useRemoteControl(hooks: RemoteControlHooks = {}, api: RemoteControlApi = getClientApi()) {
   const status = ref<RemoteControlStatus | null>(null);
   const statusLoading = ref(false);
   const statusError = ref<string | null>(null);

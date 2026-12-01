@@ -20,11 +20,11 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { legacyToolDurationMs } from '#/tool/executor';
 import type { AgentLoopService, LoopInterruptReason } from './loopService';
 import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
 import {
   MAX_STEPS_REASON,
+  pairedRequestMessages,
   type Loop,
   type LoopEmitted,
   type StepStartingDecision,
@@ -32,7 +32,7 @@ import {
   type StepStoppingEvent,
   type TurnTrigger,
 } from '@moonshot-ai/core/loop/index';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
+import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -158,17 +158,19 @@ export interface TurnProjectionOptions {
 export class AgentTurnProjection {
   private active: ActiveTurn | undefined;
   private lastResultValue: TurnResult | undefined;
-  private activeRequestTrace: LLMRequestTrace | undefined;
+  private activeRequestId: string | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
   private readonly promptOnlyTurnIds = new Set<number>();
   private readonly publishedPromptTurns = new Set<number>();
   private readonly turnTriggers = new Map<number, TurnTrigger>();
-  private readonly entryTurnIds = new WeakMap<Message, number>();
-  private readonly failedTurnIds = new Set<number>();
   private readonly toolDurations = new Map<string, number>();
   private readonly toolNotes = new Map<string, string>();
   private readonly ending = new Set<Promise<void>>();
-  private historyView: { readonly source: readonly Message[]; readonly messages: readonly ContextMessage[] } | undefined;
+  private historyView: {
+    readonly source: readonly Message[];
+    readonly danglingToolCallIds: ReadonlySet<string> | undefined;
+    readonly messages: readonly ContextMessage[];
+  } | undefined;
 
   constructor(private readonly options: TurnProjectionOptions) {}
 
@@ -177,11 +179,7 @@ export class AgentTurnProjection {
   }
 
   get requestTrace(): LLMRequestTrace | undefined {
-    return this.activeRequestTrace;
-  }
-
-  set requestTrace(trace: LLMRequestTrace | undefined) {
-    this.activeRequestTrace = trace;
+    return this.activeRequestId === undefined ? undefined : { requestId: this.activeRequestId };
   }
 
   thinkingEffort: ThinkingEffort | undefined;
@@ -207,32 +205,23 @@ export class AgentTurnProjection {
 
   private turnRequestId(promptOnly: boolean, cancelled: boolean, completed: boolean): string | undefined {
     if (promptOnly || cancelled) return undefined;
-    return completed ? this.lastRequestId : (this.activeRequestTrace?.requestId ?? this.lastRequestId);
+    return completed ? this.lastRequestId : (this.activeRequestId ?? this.lastRequestId);
   }
 
-  history(source: readonly Message[]): readonly ContextMessage[] {
+  history(source: readonly Message[], danglingToolCallIds?: ReadonlySet<string>): readonly ContextMessage[] {
     const previous = this.historyView;
-    if (previous?.source === source) return previous.messages;
-    const answered = new Map<number, Set<string>>();
-    for (const entry of source) {
-      const turnId = this.entryTurnIds.get(entry);
-      if (turnId === undefined || !this.failedTurnIds.has(turnId) || entry.role !== 'tool') continue;
-      const calls = answered.get(turnId) ?? new Set<string>();
-      calls.add(entry.toolCallId);
-      answered.set(turnId, calls);
-    }
-    const messages = source.map((entry, index) => {
-      const turnId = this.entryTurnIds.get(entry);
-      const failed = turnId !== undefined && this.failedTurnIds.has(turnId);
-      if (!failed && previous?.source[index] === entry) return previous.messages[index]!;
-      return this.contextForHistory(entry, failed, turnId === undefined ? undefined : answered.get(turnId));
+    if (previous?.source === source && previous.danglingToolCallIds === danglingToolCallIds) return previous.messages;
+    const paired = pairedRequestMessages(source, danglingToolCallIds);
+    const messages = paired.map((entry, index) => {
+      if (previous?.source[index] === entry) return previous.messages[index]!;
+      return this.contextForHistory(entry);
     });
-    this.historyView = { source, messages };
+    this.historyView = { source, danglingToolCallIds, messages };
     return messages;
   }
 
-  private contextForHistory(entry: Message, failed = false, answered?: ReadonlySet<string>): ContextMessage {
-    const message = liveContextFromHistoryEntry(entry, failed, answered);
+  private contextForHistory(entry: Message): ContextMessage {
+    const message = contextFromHistoryEntry(entry);
     if (message.role !== 'tool') return message;
     let projected = message;
     const note = this.toolNotes.get(message.toolCallId);
@@ -274,16 +263,8 @@ export class AgentTurnProjection {
             activeToolCalls: (loop?.state.calls ?? []).map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
             since: active.startedAt,
           },
-      activeRequestId: this.activeRequestTrace?.requestId,
+      activeRequestId: this.activeRequestId,
     };
-  }
-
-  recordOutcome(outcome: { readonly timing?: LlmTiming }, source: { readonly type: string; readonly turnId?: number; readonly step?: number }): void {
-    if (source.type !== 'turn') return;
-    const active = this.active;
-    const step = active?.current;
-    if (active?.id !== source.turnId || step === undefined || step.number !== source.step) return;
-    step.timing = outcome.timing;
   }
 
   stepStarting(event: StepStartingEvent): StepStartingDecision | Promise<StepStartingDecision | undefined> | undefined {
@@ -293,7 +274,7 @@ export class AgentTurnProjection {
     turn.gatedSteps = event.step;
     if (!this.promptOnlyTurnIds.has(turn.id)) turn.steps = Math.max(turn.steps, event.step);
     turn.retry = undefined;
-    this.activeRequestTrace = undefined;
+    this.activeRequestId = undefined;
     this.options.telemetry.setContext({ request_id: undefined });
     const step = turn.current ?? createStepState(event.step, turn.controller.signal);
     turn.current = step;
@@ -435,7 +416,7 @@ export class AgentTurnProjection {
             output: result?.output ?? toolMessage.content,
             isError: event.outcome.type === 'succeeded' ? result?.isError : true,
             note: result?.note,
-            durationMs: event.detached || snapshot === undefined ? undefined : legacyToolDurationMs(snapshot),
+            durationMs: event.detached ? undefined : prepared?.durationMs,
             stopTurn: stop?.stopTurn,
             stopTurnReason: stop?.stopTurnReason,
           },
@@ -461,11 +442,6 @@ export class AgentTurnProjection {
   project(event: LoopEmitted, loop: Loop): void {
     if (event.type === 'turn.started') this.turnTriggers.set(event.turnId, event.trigger);
     if (event.type === 'turn.started' && event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
-    if (event.type === 'message.appended') this.entryTurnIds.set(event.message, event.turnId);
-    if (event.type === 'turn.ended' && event.outcome.type === 'failed') {
-      this.failedTurnIds.add(event.turnId);
-      this.historyView = undefined;
-    }
     const ending = this.projectNow(event, loop);
     if (ending !== undefined) {
       this.ending.add(ending);
@@ -511,7 +487,7 @@ export class AgentTurnProjection {
         }
         const turn = this.active;
         if (turn === undefined) return;
-        const step = createStepState(event.step, turn.controller.signal);
+        const step = createStepState(event.step, turn.controller.signal, event.stepId);
         turn.current = step;
         turn.stepIds.set(step.number, step.uuid);
         turn.streamPartCount = 0;
@@ -529,7 +505,9 @@ export class AgentTurnProjection {
       }
       case 'llm.requested': {
         const turn = this.active;
-        if (turn === undefined || (turn.retry === undefined && turn.current !== undefined)) return;
+        if (turn === undefined) return;
+        this.activeRequestId = undefined;
+        if (turn.retry === undefined && turn.current !== undefined) return;
         const stepNumber = turn.current?.number ?? turn.gatedSteps;
         const step = createStepState(stepNumber, turn.controller.signal, turn.stepIds.get(stepNumber));
         turn.current = step;
@@ -583,6 +561,18 @@ export class AgentTurnProjection {
           default:
             return;
         }
+      }
+      case 'llm.delta.request_id': {
+        this.activeRequestId = event.requestId;
+        return;
+      }
+      case 'llm.ended': {
+        const outcome = event.outcome;
+        const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
+        this.activeRequestId = outcome.requestId ?? errorRequestId ?? this.activeRequestId;
+        const step = this.active?.current;
+        if (step !== undefined && outcome.type === 'done') step.timing = outcome.timing;
+        return;
       }
       case 'llm.delta.usage': {
         const step = this.active?.current;
@@ -666,7 +656,7 @@ export class AgentTurnProjection {
         step.providerFinishReason = attributes?.finish?.finishReason ?? step.providerFinishReason;
         step.rawFinishReason = attributes?.finish?.rawFinishReason ?? step.rawFinishReason;
         step.messageId = attributes?.messageId ?? step.messageId;
-        const requestId = this.activeRequestTrace?.requestId;
+        const requestId = this.activeRequestId;
         this.lastRequestId = requestId;
         turn.replyModel = attributes?.model === undefined ? undefined : { requestId, model: attributes.model };
         const toolCalls = step.entry.toolCalls;
@@ -965,7 +955,7 @@ export class AgentTurnProjection {
     };
     this.options.telemetry.track2('turn_ended', ended);
     this.options.telemetry.setContext({ turn_id: undefined, request_id: undefined, thinking_effort: undefined });
-    this.activeRequestTrace = undefined;
+    this.activeRequestId = undefined;
     this.lastRequestId = undefined;
     await turnEnded;
     await this.options.dispatcher.flush();
@@ -1056,12 +1046,6 @@ function normalizeFinishReason(reason: FinishReason): string {
   if (reason === 'completed') return 'end_turn';
   if (reason === 'truncated') return 'max_tokens';
   return reason;
-}
-
-function liveContextFromHistoryEntry(entry: Message, failed = false, answered?: ReadonlySet<string>): ContextMessage {
-  const message = contextFromHistoryEntry(entry);
-  if (!failed || message.role !== 'assistant' || message.toolCalls.length === 0) return message;
-  return { ...message, toolCalls: message.toolCalls.filter((call) => answered?.has(call.id) === true) };
 }
 
 function interruptReasonFor(result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' }>): TurnInterruptReason {

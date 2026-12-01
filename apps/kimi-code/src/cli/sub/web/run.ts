@@ -13,6 +13,7 @@ import { shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import chalk from 'chalk';
 import { type Command, Option } from 'commander';
 
+import { drainStdio } from '#/cli/headless-exit';
 import { CLI_SHUTDOWN_TIMEOUT_MS, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
@@ -54,7 +55,7 @@ import {
   type ServerCliOptions,
 } from './shared';
 
-const WEB_ASSETS_DIR = 'dist-web';
+const WEB_ASSETS_DIR = 'web-dist';
 
 interface RoutedServer {
   readonly address: string;
@@ -371,16 +372,20 @@ async function runServerInProcess(
     if (stopping) return;
     stopping = true;
     running?.logger.info({ reason }, 'server shutting down');
+    let failure: string | undefined;
     try {
       await running?.close();
-      await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     } catch (error) {
-      running?.logger.error(
-        { err: error instanceof Error ? error : new Error(String(error)) },
-        'server shutdown error',
-      );
+      const err = error instanceof Error ? error : new Error(String(error));
+      running?.logger.error({ err }, 'server shutdown error');
+      failure = `Kimi web: server shutdown failed: ${err.message}\n`;
     }
-    process.exit(0);
+    await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    if (failure !== undefined) {
+      process.stderr.write(failure);
+      await drainStdio([process.stderr]);
+    }
+    process.exit(failure === undefined ? 0 : 1);
   }
 
   running = await startServerInProcess(options);

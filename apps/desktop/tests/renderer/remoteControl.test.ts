@@ -46,14 +46,14 @@ describe('useRemoteControl', () => {
   it('loads the tunnel status on open without touching the device registry', async () => {
     const onRegistrationChange = vi.fn();
     const offApi = apiStub();
-    const off = useRemoteControl(offApi, { onRegistrationChange });
+    const off = useRemoteControl({ onRegistrationChange }, offApi);
     await off.open();
     expect(off.status.value?.enabled).toBe(false);
 
     const onApi = apiStub({
       getRemoteControlStatus: vi.fn(async () => status(true)),
     });
-    const on = useRemoteControl(onApi, { onRegistrationChange });
+    const on = useRemoteControl({ onRegistrationChange }, onApi);
     await on.open();
     expect(on.status.value?.enabled).toBe(true);
     expect(onRegistrationChange).not.toHaveBeenCalled();
@@ -67,7 +67,7 @@ describe('useRemoteControl', () => {
     (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
       getRemoteControlRestoreState,
     };
-    const control = useRemoteControl(apiStub());
+    const control = useRemoteControl({}, apiStub());
 
     await control.open();
 
@@ -84,7 +84,7 @@ describe('useRemoteControl', () => {
         setRemoteControlRestoreState,
       };
       const api = apiStub();
-      const control = useRemoteControl(api);
+      const control = useRemoteControl({}, api);
       control.status.value = status(currentEnabled);
 
       await control.setRestoreEnabled(true);
@@ -102,7 +102,7 @@ describe('useRemoteControl', () => {
       setRemoteControlRestoreState,
     };
     const api = apiStub();
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     await control.setEnabled(true);
     expect(setRemoteControlRestoreState).toHaveBeenLastCalledWith({ previousEnabled: true });
@@ -125,7 +125,7 @@ describe('useRemoteControl', () => {
       setRemoteControlEnabled: vi.fn(async () => status(false, { state: 'starting' })),
       getRemoteControlStatus: vi.fn(async () => status(false)),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     await control.setEnabled(true);
     expect(setRemoteControlRestoreState).not.toHaveBeenCalled();
@@ -139,7 +139,7 @@ describe('useRemoteControl', () => {
     (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
       setRemoteControlRestoreState,
     };
-    const control = useRemoteControl(apiStub());
+    const control = useRemoteControl({}, apiStub());
 
     await control.setRestoreEnabled(true);
 
@@ -160,7 +160,7 @@ describe('useRemoteControl', () => {
       }),
     };
     const api = apiStub();
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
     await control.open();
     const calls = vi.mocked(api.getRemoteControlStatus).mock.calls.length;
 
@@ -185,7 +185,7 @@ describe('useRemoteControl', () => {
           Promise.resolve(states.length > 1 ? states.shift()! : states[0]!),
         ),
       });
-      const control = useRemoteControl(api);
+      const control = useRemoteControl({}, api);
       await control.loadStatus();
       expect(api.getRemoteControlStatus).toHaveBeenCalledTimes(1);
 
@@ -207,7 +207,7 @@ describe('useRemoteControl', () => {
       getRemoteControlStatus: vi.fn(() => read.promise),
       setRemoteControlEnabled: vi.fn(() => toggle.promise),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     const refreshing = control.loadStatus();
     const enabling = control.setEnabled(true);
@@ -224,7 +224,7 @@ describe('useRemoteControl', () => {
     const api = apiStub({
       setRemoteControlEnabled: vi.fn(() => toggle.promise),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     const enabling = control.setEnabled(true);
     await control.loadStatus();
@@ -248,7 +248,7 @@ describe('useRemoteControl', () => {
             : pending.promise;
         }),
       });
-      const control = useRemoteControl(api);
+      const control = useRemoteControl({}, api);
       await control.loadStatus();
 
       await vi.advanceTimersByTimeAsync(1000);
@@ -270,7 +270,7 @@ describe('useRemoteControl', () => {
     const api = apiStub({
       setRemoteControlEnabled: vi.fn(() => pending.promise),
     });
-    const control = useRemoteControl(api, { onRegistrationChange });
+    const control = useRemoteControl({ onRegistrationChange }, api);
 
     const first = control.setEnabled(true);
     const second = control.setEnabled(true);
@@ -293,7 +293,7 @@ describe('useRemoteControl', () => {
     const api = apiStub({
       setRemoteControlEnabled: vi.fn(() => pending.promise),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     const toggle = control.setEnabled(true);
     expect(control.enabling.value).toBe(true);
@@ -321,7 +321,7 @@ describe('useRemoteControl', () => {
         }),
       ),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
     await control.open();
     expect(control.conflict.value?.pid).toBe(65733);
     expect(control.conflict.value?.url).toBe('https://rc.example.test/devices/device-1/');
@@ -344,7 +344,7 @@ describe('useRemoteControl', () => {
         };
       }),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
 
     await control.setEnabled(true);
 
@@ -380,7 +380,7 @@ describe('useRemoteControl', () => {
         return status(enabled);
       }),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
     await control.open();
     expect(control.conflict.value?.pid).toBe(65733);
 
@@ -410,7 +410,7 @@ describe('useRemoteControl', () => {
         throw new Error('cloud unavailable');
       }),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
     await control.open();
 
     await expect(control.takeover()).rejects.toThrow('cloud unavailable');
@@ -448,7 +448,7 @@ describe('useRemoteControl', () => {
         };
       }),
     });
-    const control = useRemoteControl(api);
+    const control = useRemoteControl({}, api);
     await control.open();
 
     await control.takeover();

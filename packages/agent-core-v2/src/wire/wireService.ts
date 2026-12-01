@@ -18,7 +18,7 @@ import {
   fromLlmMessage,
   toLlmMessage,
   type Message as LegacyContractMessage,
-} from '#/llm-adapter/contract/message';
+} from '#/wire/message';
 import {
   type AppendLogTruncation,
   IAppendLogStore,
@@ -27,7 +27,7 @@ import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persis
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
-import { IWireService, type WireRestoreChains } from './wire';
+import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
 import { WireError, WireErrors } from './errors';
 import { HUMAN_AGENT_DOMAIN, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
 import {
@@ -75,6 +75,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private readonly wireScope: string;
   private lines = 0;
+  private appendCount = 0;
+  private taskAppendCount = 0;
   private lastClearLine: number | undefined;
   private readonly agentId: string;
   private persistQueue: Promise<void> | undefined;
@@ -85,6 +87,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private persistError: Error | undefined;
   private treeSnapshot: WireTree | undefined;
   private writeGeneration = 0;
+  private taskRestoreCache:
+    | { readonly generation: number; readonly taskAppends: number; readonly chains: WireTaskRestore }
+    | undefined;
   private lastReadLineCount = 0;
   private modeTwoEntries: WireLine[] = [];
   private modeTwoProfileEntries: WireLine[] = [];
@@ -223,12 +228,55 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     };
   }
 
+  async readTaskRestore(): Promise<WireTaskRestore> {
+    const cached = this.taskRestoreCache;
+    if (
+      cached !== undefined &&
+      cached.generation === this.writeGeneration &&
+      cached.taskAppends === this.taskAppendCount &&
+      !this.externallyModified()
+    ) {
+      return cached.chains;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const generation = this.writeGeneration;
+      const taskAppends = this.taskAppendCount;
+      const entries: WireLine[] = [];
+      const tolerate = { onTruncate: () => {} };
+      let line = 0;
+      for await (const candidate of this.log.read<WireRecord>(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
+        line++;
+        if (!isWireRecord(candidate)) continue;
+        if (candidate.type !== AGENT_SWITCHED_TYPE && !candidate.type.startsWith('task.')) continue;
+        entries.push({ record: candidate, line });
+      }
+      if (this.writeGeneration !== generation || this.taskAppendCount !== taskAppends) continue;
+      const tree = parseTree(entries, line);
+      const chains: WireTaskRestore = {
+        restorable: restorableChain(entries, tree).map(({ record }) => record),
+        journal: entries.flatMap(({ record }) => (record.type === AGENT_SWITCHED_TYPE ? [] : [record])),
+      };
+      this.taskRestoreCache = { generation, taskAppends, chains };
+      return chains;
+    }
+    throw new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal kept changing while reading task records',
+      { details: { scope: this.wireScope } },
+    );
+  }
+
   async switchBranch(input: SwitchBranchInput): Promise<SwitchedBranch> {
     let entries: WireLine[] | undefined;
     for (let attempt = 0; attempt < 2 && entries === undefined; attempt++) {
       await this.drainPersisted();
+      const appendsBeforeRead = this.appendCount;
       const read = await this.readStableEntries();
-      if (this.lines === this.lastReadLineCount) entries = read;
+      const nothingWrittenMeanwhile =
+        this.persistQueue === undefined &&
+        this.appendCount === appendsBeforeRead &&
+        this.lines === this.lastReadLineCount;
+      if (nothingWrittenMeanwhile) entries = read;
     }
     if (entries === undefined) {
       throw new WireError(
@@ -276,7 +324,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     records: UndoSwitchRecords,
     edgeLine: number,
   ): Promise<void> {
-    const tail: WireRecord[] = [];
+    const expected = [records.switched, records.legacyUndo, records.undone];
+    const placed: WireRecord[] = [];
     let total = 0;
     const tolerate = { onTruncate: () => {} };
     for await (const record of this.log.read<WireRecord>(
@@ -285,14 +334,11 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       tolerate,
     )) {
       total += 1;
-      tail.push(record);
-      if (tail.length > 3) tail.shift();
+      if (total >= edgeLine && total < edgeLine + expected.length) placed.push(record);
     }
-    const expected = [records.switched, records.legacyUndo, records.undone];
     const matches =
-      total === edgeLine + 2 &&
-      tail.length === 3 &&
-      tail.every((record, index) => recordsMatch(record, expected[index]!));
+      placed.length === expected.length &&
+      placed.every((record, index) => recordsMatch(record, expected[index]!));
     if (matches) return;
     throw new WireError(
       WireErrors.codes.RECORDS_WRITE_FAILED,
@@ -688,6 +734,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       onError: onUnexpectedError,
     });
     this.lines += 1;
+    this.appendCount += 1;
+    if (record.type === AGENT_SWITCHED_TYPE || record.type.startsWith('task.')) this.taskAppendCount += 1;
     if (isHumanRecordType(record.type)) {
       this.modeTwoEntries.push({ record, line: this.lines });
     } else if (isLoopProfileRecordType(record.type)) {
@@ -701,7 +749,9 @@ function isLoopProfileRecordType(type: string): boolean {
   return type === 'profile.bind' ||
     type === 'config.update' ||
     type === 'tools.set_active_tools' ||
-    type === 'tools.reset_active_tools';
+    type === 'tools.reset_active_tools' ||
+    type === 'tools.settled' ||
+    type === 'tool_select.initialized';
 }
 
 type UnknownRecord = Record<string, unknown>;

@@ -1,13 +1,13 @@
 
-import { ref } from 'vue';
+import { getClientApi, getDeviceApi } from '../client/api';
+import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
-import type { AppSession, FsEntry, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import type { AppSession, FsEntry, KimiWebApi, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import { isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { parseDiff, type DiffViewLine } from '@moonshot-ai/app-core/client';
 import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import type { GitStatusEntry } from '../client/types';
 import type { FileSearch } from '../composables/useMentionMenu';
 import { track } from '../contracts';
@@ -33,6 +33,9 @@ let filesHooks: FilesHooks | null = null;
 export function setFilesHooks(next: FilesHooks | null): void {
   filesHooks = next;
 }
+
+type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 export interface FileTreeWorkspaceScope {
   workspaceId?: string;
@@ -99,7 +102,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.readFile(sid, {
         path,
         length: WORKSPACE_READ_MAX_BYTES,
@@ -131,7 +134,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   async function readWorkspaceFileBlob(path: string, opts?: { prefixBytes?: number }): Promise<Blob | null> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
-      return getKimiWebApi().downloadSessionFile(sid, path, {
+      return getClientApi().downloadSessionFile(sid, path, {
         prefixBytes: opts?.prefixBytes,
         allowExternalSymlinks: true,
       });
@@ -170,7 +173,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
       requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && selectedDiffRoot.value === root && sessionsStore().activeSessionId === sid;
     const readPath = root === undefined ? path : resolveLocalPath(root, path);
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.getFileDiff(
         sid,
         path,
@@ -233,7 +236,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const requestSeq = requestKey === undefined ? 0 : (gitStatusRequestSeqBySessionRoot.get(requestKey) ?? 0) + 1;
     if (requestKey !== undefined) gitStatusRequestSeqBySessionRoot.set(requestKey, requestSeq);
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await (options === undefined
         ? api.getGitStatus(sessionId)
         : options.root === undefined
@@ -296,7 +299,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     state.loading[path] = true;
     state.failed[path] = false;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       let items: FsEntry[];
       if (workspace === undefined) {
         const result = await api.listDirectory(sessionId, {
@@ -367,6 +370,31 @@ export const useFilesStore = defineStore('kimi.files', () => {
 
   const filePreviewTargetBySession = ref<Record<string, FilePreviewRequest | null>>({});
 
+  function onSessionMoved(sid: string): void {
+    if (sessionsStore().activeSessionId !== sid) {
+      clearSessionFileTree(sid);
+      clearSessionGitStatus(sid);
+      return;
+    }
+    void loadGitStatus(sid);
+    const tree = fileTreeBySession.value[sid];
+    if (tree === undefined) return;
+    for (const [key, seq] of fileTreeSeqs) {
+      if (key.startsWith(`${sid}:`)) fileTreeSeqs.set(key, seq + 1);
+    }
+    for (const path of Object.keys(tree.loading)) delete tree.loading[path];
+    void refreshFileTree(sid);
+  }
+
+  watch(
+    () => new Map(sessionsStore().sessions.map((s) => [s.id, s.cwd] as const)),
+    (next, previous) => {
+      for (const [sid, cwd] of next) {
+        if ((previous.get(sid) ?? cwd) !== cwd) onSessionMoved(sid);
+      }
+    },
+  );
+
   function filePreviewTargetOf(sid: string): FilePreviewRequest | null {
     return filePreviewTargetBySession.value[sid] ?? null;
   }
@@ -397,7 +425,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
         await readHostFileContent(path);
         return true;
       }
-      const api = getKimiWebApi();
+      const api = getClientApi();
       if (kind === 'folder') {
         await api.listDirectory(sid, { path, allowExternalSymlinks: true });
       } else {
@@ -420,14 +448,14 @@ export const useFilesStore = defineStore('kimi.files', () => {
   function getFileDownloadUrl(path: string): string | null {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return null;
-    return getKimiWebApi().getFileDownloadUrl(sid, path, { allowExternalSymlinks: true });
+    return getClientApi().getFileDownloadUrl(sid, path, { allowExternalSymlinks: true });
   }
 
   async function openWorkspaceFile(path: string, line?: number): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     try {
-      await getKimiWebApi().openFile(sid, { path, line });
+      await getClientApi().openFile(sid, { path, line });
       return true;
     } catch (err) {
       filesHooks?.pushOperationFailure('openFile', err, { sessionId: sid });
@@ -439,7 +467,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
     try {
-      await getKimiWebApi().revealFile(sid, { path });
+      await getClientApi().revealFile(sid, { path });
       return true;
     } catch (err) {
       filesHooks?.pushOperationFailure('revealFile', err, { sessionId: sid });
@@ -470,7 +498,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     }
 
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const result = await api.readFile(sid, {
         path,
         length: IMAGE_READ_MAX_BYTES,
@@ -484,6 +512,45 @@ export const useFilesStore = defineStore('kimi.files', () => {
   }
 
   let suggestUnavailable = false;
+
+  async function suggestInWorkspace(workspaceId: string, ...request: SuggestRequest): Promise<SuggestResult> {
+    const api = getClientApi();
+    if (!suggestUnavailable) {
+      try {
+        return await api.suggestFiles(workspaceId, ...request);
+      } catch (err) {
+        if (!isDaemonApiError(err) || err.code !== 404) throw err;
+        suggestUnavailable = true;
+      }
+    }
+    return api.searchFiles(workspaceId, ...request);
+  }
+
+  async function suggestAtRoots(
+    api: KimiWebApi,
+    roots: readonly string[],
+    ...request: SuggestRequest
+  ): Promise<SuggestResult> {
+    try {
+      return await api.suggestFilesAtRoots(roots, ...request);
+    } catch (err) {
+      if (roots.length === 1 || !isDaemonApiError(err)) throw err;
+      const [workDir, ...additional] = roots as [string, ...string[]];
+      const [input, options] = request;
+      const reachable = await Promise.all(
+        additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      );
+      return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
+    }
+  }
+
+  function rootsUnlessInPrimary(session: AppSession): readonly string[] {
+    const { root, roots } = workspacesStore().sessionPanelRoots(session);
+    const workspaceId = workspacesStore().workspaceIdForSession(session);
+    const project = workspacesStore().workspaces.find((w) => w.id === workspaceId);
+    return project !== undefined && workspaceRootKey(project.root) === workspaceRootKey(root) ? [] : roots;
+  }
+
   const searchFiles: FileSearch = async (query, options) => {
     const session = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
     const root = options?.root;
@@ -491,25 +558,15 @@ export const useFilesStore = defineStore('kimi.files', () => {
       session === undefined
         ? workspacesStore().activeWorkspaceId
         : workspacesStore().workspaceIdForSession(session);
-    const ref = root ?? workspaceId;
-    if (!ref) return [];
+    if (!(root ?? workspaceId)) return [];
+    const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
+    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
     try {
-      const api = getKimiWebApi();
-      if (root !== undefined) {
-        const result = await workspaceMachineApi(workspaceId).suggestFilesAtRoots([root], { query, limit: 20 }, { signal: options?.signal });
-        return result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
-      }
-      if (!suggestUnavailable) {
-        try {
-          const result = await api.suggestFiles(ref, { query, limit: 20 }, { signal: options?.signal });
-          return result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
-        } catch (err) {
-          if (!isDaemonApiError(err) || err.code !== 404) throw err;
-          suggestUnavailable = true;
-        }
-      }
-      const result = await api.searchFiles(ref, { query, limit: 20 }, { signal: options?.signal });
-      return result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      const { items } =
+        roots.length > 0
+          ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
+          : await suggestInWorkspace(workspaceId!, ...request);
+      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
     } catch {
       return [];
     }

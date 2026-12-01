@@ -14,6 +14,7 @@ import {
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
+import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
 
 export const HOST_UI_CAPABILITIES = ['update_panel'] as const;
 
@@ -27,6 +28,8 @@ export interface HostArgs {
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
 }
 
 export interface HostArgsInput {
@@ -37,9 +40,35 @@ export interface HostArgsInput {
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
 }
 
-export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
+export function resolveExperimentalSurface(
+  identity?: KimiHostIdentity,
+  explicit?: ExperimentalSurface,
+): ExperimentalSurface {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop') return 'desktop';
+  if (identity?.userAgentSuffix === 'web') return 'web';
+  return 'tui';
+}
+
+export function resolveExperimentalProfile(
+  identity?: KimiHostIdentity,
+  surface?: ExperimentalSurface,
+  explicit?: ExperimentalProfile,
+): ExperimentalProfile {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
+  return 'cli';
+}
+
+export function resolveHostArgs(
+  input: HostArgsInput | undefined,
+  identity?: KimiHostIdentity,
+): HostArgs {
+  const surface = resolveExperimentalSurface(identity, input?.surface);
   return {
     agentFiles: input?.agentFiles,
     skillDirs: input?.skillDirs,
@@ -48,6 +77,12 @@ export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
     replyStyleGuide: input?.replyStyleGuide,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
+    surface,
+    experimentalProfile: resolveExperimentalProfile(
+      identity,
+      surface,
+      input?.experimentalProfile,
+    ),
   };
 }
 
@@ -125,7 +160,7 @@ export function resolveBootstrapOptions(input: BootstrapInput): IBootstrapOption
     cwd: input.cwd ?? process.cwd(),
     env,
     clientIdentity: input.clientIdentity,
-    args: resolveHostArgs(input.args),
+    args: resolveHostArgs(input.args, input.clientIdentity),
   };
 }
 

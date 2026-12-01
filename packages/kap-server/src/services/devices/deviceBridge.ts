@@ -85,6 +85,7 @@ export interface DeviceBridge {
   readonly upgradeState: DeviceUpgradeState | undefined;
   connect(): Promise<DeviceSession>;
   resumeIfIdle?(): Promise<DeviceSession> | undefined;
+  recover?(): void;
   upgrade(): Promise<DeviceUpgradeResult>;
   start(): void;
   dispose(): void;

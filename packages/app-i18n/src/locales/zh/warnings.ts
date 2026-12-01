@@ -3,6 +3,7 @@ export default {
   errorLabel: '错误',
   noteLabel: '提示',
   agentWarningFallback: 'agent 警告',
+  configWarningTitle: '配置告警',
   unhandledEvent: '未处理的事件:{type}',
   agentError: {
     title: '模型请求失败',
@@ -13,6 +14,7 @@ export default {
     filtered: '响应被提供方过滤',
     api: '模型接口返回错误',
     contextOverflow: '上下文超出模型限制',
+    compactionFailed: '上下文压缩失败',
   },
   details: {
     cause: '底层原因',

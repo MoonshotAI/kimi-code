@@ -59,20 +59,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function immediateProcess(exitCode: number, stdoutText = ''): IHostProcess {
-  return {
-    _serviceBrand: undefined,
-    stdin: { write: vi.fn(), end: vi.fn() } as unknown as Writable,
-    stdout: Readable.from(stdoutText ? [stdoutText] : []),
-    stderr: Readable.from([]),
-    pid: 30000 + exitCode,
-    exitCode,
-    wait: vi.fn().mockResolvedValue(exitCode) as IHostProcess['wait'],
-    kill: vi.fn().mockResolvedValue(undefined) as IHostProcess['kill'],
-    dispose: vi.fn().mockResolvedValue(undefined) as IHostProcess['dispose'],
-  };
-}
-
 function controllableProcess() {
   const stdout = new PassThrough();
   let resolveWait!: (code: number) => void;
@@ -357,13 +343,19 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('tracks failed and timed-out terminal statuses', async () => {
-    const failedProcess = immediateProcess(1);
-    const failedCtx = processContext(failedProcess);
+    const failedProcess = controllableProcess();
+    const failedCtx = processContext(failedProcess.proc);
     const { handler: failed } = await startBashTaskInLoop(failedCtx, { command: 'false', description: 'failed', run_in_background: true });
+    failedCtx.mockNextResponse({ type: 'text', text: 'failure acknowledged' });
+    failedProcess.finish(1);
     await failed.wait();
+    await drain(failedCtx, failed.taskId);
     const timedCtx = track(createTestAgent());
-    const timed = await startControlled(timedCtx, { timeoutMs: 0 });
+    const timedStart = startControlled(timedCtx, { timeoutMs: 0 });
+    timedCtx.mockNextResponse({ type: 'text', text: 'timeout acknowledged' });
+    const timed = await timedStart;
     await timed.handler.wait();
+    await drain(timedCtx, timed.handler.taskId);
     expect((await failedCtx.persistedWireRecords()).some((record) => record.type === 'task.terminated' && recordInfo(record, 'status') === 'failed')).toBe(true);
     expect((await timedCtx.persistedWireRecords()).some((record) => record.type === 'task.terminated' && recordInfo(record, 'status') === 'timed_out')).toBe(true);
   });
@@ -371,7 +363,9 @@ describe('AgentTaskService — event emission', () => {
   it('stops a task with one terminal record', async () => {
     const ctx = track(createTestAgent());
     const task = await startControlled(ctx);
+    ctx.mockNextResponse({ type: 'text', text: 'stop acknowledged' });
     await ctx.get(IAgentTaskService).stop(task.handler.taskId, 'stop now');
+    await drain(ctx, task.handler.taskId);
     const records = await ctx.persistedWireRecords();
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === task.handler.taskId)).toHaveLength(1);
   });
@@ -379,9 +373,9 @@ describe('AgentTaskService — event emission', () => {
   it('marks restored running history lost without dispatching task.terminated', async () => {
     const ctx = track(createTestAgent(taskServices()));
     const running = agentInfo({ status: 'running', endedAt: null });
-    ctx.mockNextResponse({ type: 'text', text: 'lost task acknowledged' });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
+    expect(ctx.llmCalls).toEqual([]);
     expect(ctx.get(IAgentTaskService).getTask(running.taskId)?.status).toBe('lost');
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
@@ -588,7 +582,38 @@ describe('AgentTaskService — notification delivery', () => {
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
   });
 
-  it('restores terminal agent task notifications once after a prompt-only crash and session lock retry', async () => {
+  it('starts an occupied loop read-only when a running background task is restored as lost', async () => {
+    const info = agentInfo({ status: 'running', endedAt: null });
+    const records = taskHistoryRecords([info]);
+    const ctx = track(createTestAgent(
+      taskServices(),
+      sessionService(ISessionRunGate, {
+        _serviceBrand: undefined,
+        begin: () => {
+          throw sessionOccupiedError('test-session');
+        },
+        tryAcquire: () => undefined,
+        acquire: () => {
+          throw sessionOccupiedError('test-session');
+        },
+      }),
+      { persistence: new InMemoryWireRecordPersistence(records) },
+    ));
+    const loop = ctx.get(IAgentLoopService);
+    const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
+    await loop.start();
+    await loop.settled();
+    expect(createCompletion).not.toHaveBeenCalled();
+    expect(ctx.llmCalls).toEqual([]);
+    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
+    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+    await expect(loop.submit({
+      input: [{ type: 'text', text: 'continue' }],
+      promptId: 'occupied-prompt',
+    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  });
+
+  it('starts an occupied loop read-only after a prompt-only crash and replays notifications once when reloaded with the lock', async () => {
     const info = agentInfo();
     const notificationId = `task:${info.taskId}:${info.status}`;
     const crashCtx = track(createTestAgent(taskServices()));
@@ -614,58 +639,68 @@ describe('AgentTaskService — notification delivery', () => {
       ...await seeded.persistedWireRecords(),
       ...taskHistoryRecords([info]),
     ];
-    let occupied = true;
-    const release = vi.fn();
-    const begin = () => {
-      if (occupied) throw sessionOccupiedError('test-session');
-    };
-    const ctx = track(createTestAgent(
+    const readOnlyCtx = track(createTestAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
-        begin,
-        tryAcquire: () => {
-          if (occupied) return undefined;
-          return { sessionId: 'test-session', release };
+        begin: () => {
+          throw sessionOccupiedError('test-session');
         },
+        tryAcquire: () => undefined,
         acquire: () => {
-          begin();
-          return { sessionId: 'test-session', release };
+          throw sessionOccupiedError('test-session');
         },
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     ));
-    const loop = ctx.get(IAgentLoopService);
-    const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
+    const readOnlyLoop = readOnlyCtx.get(IAgentLoopService);
+    const readOnlyCreateCompletion = vi.spyOn(readOnlyCtx.get(IAgentTaskOutputService), 'createCompletion');
 
-    await expect(ctx.restorePersisted()).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
-    expect((loop as unknown as { loop?: unknown }).loop).toBeUndefined();
+    await readOnlyCtx.restorePersisted();
+    await readOnlyLoop.settled();
+    expect(readOnlyCreateCompletion).not.toHaveBeenCalled();
+    expect(taskNotifications(readOnlyCtx, info.taskId)).toEqual([]);
+    expect(readOnlyCtx.llmCalls).toEqual([]);
+    expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+    await expect(readOnlyLoop.submit({
+      input: [{ type: 'text', text: 'blocked' }],
+      promptId: 'blocked-prompt',
+    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+
+    const release = vi.fn();
+    const reloadedCtx = track(createTestAgent(
+      taskServices(),
+      sessionService(ISessionRunGate, {
+        _serviceBrand: undefined,
+        begin: () => {},
+        tryAcquire: () => ({ sessionId: 'test-session', release }),
+        acquire: () => ({ sessionId: 'test-session', release }),
+      }),
+      { persistence: new InMemoryWireRecordPersistence(records) },
+    ));
+    const reloadedLoop = reloadedCtx.get(IAgentLoopService);
+    const createCompletion = vi.spyOn(reloadedCtx.get(IAgentTaskOutputService), 'createCompletion');
+
+    await reloadedCtx.restorePersisted();
+    await reloadedLoop.settled();
+    await reloadedLoop.start();
+    await reloadedLoop.settled();
+
     expect(createCompletion).toHaveBeenCalledTimes(1);
-    expect(release).not.toHaveBeenCalled();
-    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
-    expect(ctx.llmCalls).toEqual([]);
-    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-
-    occupied = false;
-    await loop.start();
-    await loop.settled();
-    await loop.start();
-    await loop.settled();
-
-    expect(createCompletion).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledTimes(1);
     expect(release.mock.invocationCallOrder[0]).toBeGreaterThan(createCompletion.mock.invocationCallOrder[0]!);
-    expect(ctx.llmCalls).toEqual([]);
-    expect(taskNotifications(ctx, info.taskId)).toHaveLength(1);
-    expect(JSON.stringify(taskNotifications(ctx, info.taskId))).toContain('<notification');
-    expect((await ctx.persistedWireRecords()).filter((record) =>
+    expect(reloadedCtx.llmCalls).toEqual([]);
+    expect(taskNotifications(reloadedCtx, info.taskId)).toHaveLength(1);
+    expect(JSON.stringify(taskNotifications(reloadedCtx, info.taskId))).toContain('<notification');
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
       record.type === 'turn.prompt' &&
       (record['origin'] as { kind?: string } | undefined)?.kind === 'task'
     )).toHaveLength(1);
-    expect((await ctx.persistedWireRecords()).filter((record) =>
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
       record.type === 'turn.ended' && record['stopReason'] === 'prompt_only'
     )).toHaveLength(1);
-    expect((await ctx.persistedWireRecords()).filter((record) =>
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
       record.type === 'context.append_message' &&
       ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
     )).toHaveLength(1);
@@ -770,7 +805,6 @@ describe('AgentTaskService — notification delivery', () => {
       expect(active.signal.aborted).toBe(false);
 
       ctx.mockNextResponse({ type: 'text', text: 'notification acknowledged' });
-      ctx.mockNextResponse({ type: 'text', text: 'turn completed' });
       release();
       await expect(active.result).resolves.toMatchObject({ type: 'completed' });
       await drain(ctx, task.handler.taskId);

@@ -2,7 +2,8 @@ import { computed, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { isDaemonApiError, type AppDevice, type AppDeviceConnectFailure, type AppDeviceDefinition, type AppDeviceTestResult, type AppDeviceUpgradeStatus, type AppProviderCopyResult, type AppSshConfigHosts, type AppSshDeviceDefinition, type AppWarning, type KimiWebApi, type OAuthLoginStartResult, type OAuthRegion } from '@moonshot-ai/app-core/api';
 import { deviceDisplayName, deviceDisplayState, deviceInstall, isDeviceBlocked, logWarn, type DeviceDisplayState, type DeviceInstall, type RcDevice } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi, t } from '../client/deps';
+import { getClientApi, getDeviceApi } from '../client/api';
+import { t } from '../client/deps';
 import { modelsStore } from './models';
 import { clientPinia } from './pinia';
 
@@ -161,7 +162,7 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
   }
 
   async function load(): Promise<AppDevice[]> {
-    const list = await getKimiWebApi().listDevices();
+    const list = await getClientApi().listDevices();
     applySnapshot(list);
     return list;
   }
@@ -172,7 +173,7 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
     const flight = connectFlights.get(deviceId);
     if (flight !== undefined) return flight;
     connecting.value = { ...connecting.value, [deviceId]: true };
-    const pending = getKimiWebApi().connectDevice(deviceId).finally(() => {
+    const pending = getClientApi().connectDevice(deviceId).finally(() => {
       connectFlights.delete(deviceId);
       const next = { ...connecting.value };
       delete next[deviceId];
@@ -203,12 +204,12 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
   });
 
   async function save(deviceId: string, definition: AppDeviceDefinition): Promise<void> {
-    await getKimiWebApi().putDevice(deviceId, definition);
+    await getClientApi().putDevice(deviceId, definition);
     await load();
   }
 
   async function remove(deviceId: string): Promise<void> {
-    await getKimiWebApi().deleteDevice(deviceId);
+    await getClientApi().deleteDevice(deviceId);
     await load();
   }
 
@@ -221,7 +222,7 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
     const generation = ++registrationsGeneration;
     registrationsLoading.value = true;
     try {
-      const list = await getKimiWebApi().listRemoteControlDevices();
+      const list = await getClientApi().listRemoteControlDevices();
       if (generation !== registrationsGeneration) return;
       registrations.value = list.devices;
       maxDevices.value = list.max_devices;
@@ -235,29 +236,29 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
   }
 
   async function renameRegistration(deviceId: string, alias: string): Promise<void> {
-    await getKimiWebApi().renameRemoteControlDevice(deviceId, alias.trim());
+    await getClientApi().renameRemoteControlDevice(deviceId, alias.trim());
     const device = accountDevice(deviceId);
     if (device?.name !== undefined) await save(deviceId, { connection: 'account', enabled: device.enabled });
     await loadRegistrations();
   }
 
   async function deactivateRegistration(deviceId: string): Promise<void> {
-    await getKimiWebApi().deactivateRemoteControlDevice(deviceId);
+    await getClientApi().deactivateRemoteControlDevice(deviceId);
     await loadRegistrations();
   }
 
   async function deleteRegistration(deviceId: string): Promise<void> {
-    await getKimiWebApi().deleteRemoteControlDevice(deviceId);
+    await getClientApi().deleteRemoteControlDevice(deviceId);
     if (accountDevice(deviceId) !== undefined) await remove(deviceId);
     await loadRegistrations();
   }
 
   function test(definition: AppSshDeviceDefinition, signal?: AbortSignal): Promise<AppDeviceTestResult> {
-    return getKimiWebApi().testDevice(definition, { signal });
+    return getClientApi().testDevice(definition, { signal });
   }
 
   function loadSshConfig(): Promise<AppSshConfigHosts> {
-    return getKimiWebApi().listDeviceSshConfig();
+    return getClientApi().listDeviceSshConfig();
   }
 
   function setProviderCopy(deviceId: string, copy: DeviceProviderCopy | undefined): void {
@@ -272,7 +273,7 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
     const stillCopying = () => providerCopies.value[deviceId]?.status === 'copying';
     setProviderCopy(deviceId, { status: 'copying' });
     try {
-      const result = await getKimiWebApi().copyProvidersToDevice(deviceId);
+      const result = await getClientApi().copyProvidersToDevice(deviceId);
       if (stillCopying()) setProviderCopy(deviceId, { status: 'done', result });
       if (result.providers.length > 0) {
         void modelsStore().loadDeviceCatalog(deviceId).catch((err: unknown) => {
@@ -319,7 +320,7 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
   async function requestUpgrade(deviceId: string): Promise<void> {
     const name = displayName(deviceId) || deviceId;
     try {
-      const result = await getKimiWebApi().upgradeDevice(deviceId);
+      const result = await getClientApi().upgradeDevice(deviceId);
       if (result.status === 'started') {
         await refreshUpgradeProgress(deviceId);
         return;

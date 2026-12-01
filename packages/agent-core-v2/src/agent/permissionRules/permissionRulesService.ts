@@ -5,6 +5,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   IAgentPermissionRulesService,
@@ -32,19 +33,29 @@ export class AgentPermissionRulesService implements IAgentPermissionRulesService
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IConfigService private readonly config: IConfigService,
     @IProjectPermissionRulesService private readonly projectRules: IProjectPermissionRulesService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     this.agentState.contributeState(permissionRulesKey);
   }
 
   get rules(): readonly PermissionRule[] {
-    return dedupePermissionRules([
+    const managed = this.managedPolicy?.managedRules ?? [];
+    const rest = [
       ...this.agentState.get(permissionRulesKey).rules,
       ...this.projectRules.rules,
       ...readUserPermissionRules(this.config),
+    ];
+    if (this.managedPolicy?.policy?.permission?.allowManagedRulesOnly !== true) {
+      return dedupePermissionRules([...managed, ...rest]);
+    }
+    return dedupePermissionRules([
+      ...managed,
+      ...rest.filter((rule) => rule.decision !== 'allow'),
     ]);
   }
 
   get sessionApprovalRulePatterns(): readonly string[] {
+    if (this.managedPolicy?.policy?.permission?.allowManagedRulesOnly === true) return [];
     return [...this.agentState.get(permissionRulesKey).sessionApprovalRulePatterns];
   }
 

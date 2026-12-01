@@ -3,19 +3,20 @@ import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
 import { AuthErrors } from '#/app/auth/errors';
 import { TaskErrors } from '#/agent/task/errors';
-import { ProtocolErrors } from '#/llm-adapter/protocol/errors';
+import { ProtocolErrors } from '#/provider-catalog/protocol/errors';
 import { ConfigErrors } from '#/app/config/errors';
 import { CapabilityErrors } from '#/app/capability/errors';
 import { CronErrors } from '#/features/cron/errors';
 import { DebugErrors } from '#/debug/errors';
 import { EventErrors } from '#/app/event/errors';
 import { FileErrors } from '#/app/file/fileService';
-import { FsErrors } from '#/workspace/workspaceFs/internal/errors';
+import { FsErrors } from '#/project/projectFs/internal/errors';
 import { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { LoopErrors } from '#/agent/loop/errors';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import { McpErrors } from '#/mcpCore/errors';
-import { ModelCatalogErrors } from '#/llm-adapter/model/errors';
+import { ModelCatalogErrors } from '#/provider-catalog/model/errors';
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
 import { OsProcessErrors } from '#/os/interface/hostProcess';
 import { PluginErrors } from '#/app/plugin/errors';
@@ -30,7 +31,8 @@ import { StorageErrors } from '#/persistence/interface/storage';
 import { UsageErrors } from '#/agent/usage/errors';
 import { WebErrors } from '#/app/web/errors';
 import { WireErrors } from '#/wire/errors';
-import { WorkspaceErrors } from '#/app/workspace/errors';
+import { ProjectErrors } from '#/app/project/errors';
+import { WorktreeErrors } from '#/app/worktree/errors';
 
 export * from '#/_base/errors/codes';
 export * from '#/_base/errors/errorMessage';
@@ -40,18 +42,19 @@ export * from '#/_base/errors/unexpectedError';
 export { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
 export { AuthErrors } from '#/app/auth/errors';
 export { TaskErrors } from '#/agent/task/errors';
-export { ProtocolErrors } from '#/llm-adapter/protocol/errors';
+export { ProtocolErrors } from '#/provider-catalog/protocol/errors';
 export { ConfigErrors } from '#/app/config/errors';
 export { CapabilityErrors } from '#/app/capability/errors';
 export { CronErrors } from '#/features/cron/errors';
 export { DebugErrors } from '#/debug/errors';
 export { FileErrors } from '#/app/file/fileService';
-export { FsErrors } from '#/workspace/workspaceFs/internal/errors';
+export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 export { GoalErrors } from '#/features/goal/errors';
 export { LoopErrors } from '#/agent/loop/errors';
+export { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 export { McpErrors } from '#/mcpCore/errors';
-export { ModelCatalogErrors } from '#/llm-adapter/model/errors';
+export { ModelCatalogErrors } from '#/provider-catalog/model/errors';
 export { OsFsErrors } from '#/os/interface/hostFsErrors';
 export { OsProcessErrors } from '#/os/interface/hostProcess';
 export { PluginErrors } from '#/app/plugin/errors';
@@ -65,7 +68,8 @@ export { StorageErrors } from '#/persistence/interface/storage';
 export { UsageErrors } from '#/agent/usage/errors';
 export { WebErrors } from '#/app/web/errors';
 export { WireErrors } from '#/wire/errors';
-export { WorkspaceErrors } from '#/app/workspace/errors';
+export { ProjectErrors } from '#/app/project/errors';
+export { WorktreeErrors } from '#/app/worktree/errors';
 export { EventErrors } from '#/app/event/errors';
 export { StateErrors } from '#/state/errors';
 
@@ -84,6 +88,7 @@ export const ErrorCodes = {
   ...FullCompactionErrors.codes,
   ...GoalErrors.codes,
   ...LoopErrors.codes,
+  ...ManagedPolicyErrors.codes,
   ...McpErrors.codes,
   ...ModelCatalogErrors.codes,
   ...OsFsErrors.codes,
@@ -99,7 +104,8 @@ export const ErrorCodes = {
   ...UsageErrors.codes,
   ...WebErrors.codes,
   ...WireErrors.codes,
-  ...WorkspaceErrors.codes,
+  ...ProjectErrors.codes,
+  ...WorktreeErrors.codes,
   ...EventErrors.codes,
   ...StateErrors.codes,
 } as const;
@@ -165,6 +171,8 @@ export type KimiErrorCode =
   | 'auth.model_not_resolved'
   | 'context.overflow'
   | 'loop.max_steps_exceeded'
+  | 'managed_policy.invalid'
+  | 'managed_policy.blocked'
   | 'provider.api_error'
   | 'provider.filtered'
   | 'provider.rate_limit'
@@ -200,6 +208,18 @@ export type KimiErrorCode =
   | 'session.busy'
   | 'shell.git_bash_not_found'
   | 'workspace.not_found'
+  | 'worktree.not_git_repo'
+  | 'worktree.no_commits'
+  | 'worktree.base_not_found'
+  | 'worktree.invalid_name'
+  | 'worktree.already_exists'
+  | 'worktree.git_failed'
+  | 'worktree.include_failed'
+  | 'worktree.cancelled'
+  | 'worktree.not_found'
+  | 'worktree.has_uncommitted'
+  | 'worktree.has_unique_commits'
+  | 'worktree.in_use'
   | 'file.not_found'
   | 'file.too_large'
   | 'fs.path_not_found'
@@ -212,6 +232,7 @@ export type KimiErrorCode =
   | 'fs.too_many_results'
   | 'fs.grep_timeout'
   | 'fs.git_unavailable'
+  | 'fs.directory_not_found'
   | 'os.fs.not_found'
   | 'os.fs.is_directory'
   | 'os.fs.not_directory'

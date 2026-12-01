@@ -188,6 +188,14 @@ export class DeviceManager {
     });
   }
 
+  recover(): void {
+    if (!this.active) return;
+    for (const info of this.list()) {
+      if (info.entry.enabled === false || info.conflict !== undefined) continue;
+      info.bridge?.recover?.();
+    }
+  }
+
   async copyProviders(id: string): Promise<ProviderCopyResult> {
     if (this.section()[id]?.connection === 'account') {
       throw new Error('Copying model providers is only available for SSH devices');

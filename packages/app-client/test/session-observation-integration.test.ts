@@ -50,6 +50,7 @@ async function setup() {
   vi.resetModules();
   vi.stubGlobal('WebSocket', class {});
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+  const { initClientApi, resetClientApi } = await import('../src/client/api');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { sessionListStore } = await import('../src/stores/sessionList');
   const { configStore } = await import('../src/stores/config');
@@ -76,6 +77,7 @@ async function setup() {
   const remoteApi = {
     listModels: vi.fn(async () => [{ id: 'remote-model', model: 'remote-model', provider: 'managed:kimi-code' }]),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
+    listProviders: vi.fn(async () => []),
   };
   const api = {
     deviceApi: (deviceId: string | undefined) => (deviceId === 'dev' ? remoteApi : api),
@@ -105,7 +107,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: key => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
   workspacesStore().storedActiveWorkspaceId = 'ws1';
@@ -118,6 +121,7 @@ async function setup() {
     sessionsStore().setActiveSessionId(undefined);
     sessionListStore().cancelBackgroundReads();
     sessionViewsStore().stopSessionTimeClock();
+    resetClientApi();
     resetKimiClientDeps();
   });
   const turn = async (
@@ -185,6 +189,35 @@ async function addRemoteWorkspace() {
   ];
   return workspacesStore();
 }
+
+async function connectWithUiPreferences(h: Awaited<ReturnType<typeof setup>>, values: Record<string, unknown>) {
+  const { uiPreferences } = await import('@moonshot-ai/app-core/lib');
+  const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
+  const { connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
+  Object.assign(h.api, { getUiPreferences: vi.fn(async () => ({ revision: 1, values })) });
+  uiPreferences.bind('http://127.0.0.1:58627');
+  await uiPreferencesStore().refresh();
+  connectEventsIfNeeded();
+}
+
+it('shows a session that another client pinned on the same server', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+
+  h.event('', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['a', 'b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a', 'b']);
+});
+
+it('keeps the local pins when an SSH device reports its own UI preferences', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+
+  h.deviceEvent('dev', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+});
 
 it('shows the model catalog of the selected device without reloading local settings', async () => {
   const h = await setup();
@@ -273,6 +306,35 @@ it('lists the projects and sessions of a device again once it is reachable', asy
 
   h.client.selectWorkspace('remote-ws');
   await vi.waitFor(() => expect(h.remoteApi.listModels).toHaveBeenCalledTimes(1));
+});
+
+it('reads trust for the active project when its failed SSH device becomes reachable', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  await h.client.selectSession('a');
+  const store = workspacesStore();
+  const [local] = store.workspaces;
+  const remote = { id: 'remote-ws', root: '/srv/project', name: 'remote', sessionCount: 0, deviceId: 'dev' };
+  const trust = vi.fn(async () => ({ trusted: true }));
+  Object.assign(h.api, {
+    getWorkspaceTrust: trust,
+    listWorkspaces: vi.fn(async () => [local!, remote]),
+    getFsHome: vi.fn(async () => ({ home: '/home', recentRoots: [] })),
+    listSessions: vi.fn(async () => ({ items: [], hasMore: false })),
+  });
+
+  h.event('', { type: 'devicesChanged', devices: [{ id: 'dev', connection: 'ssh', host: 'dev', status: 'disconnected', connectError: 'SSH unavailable' }] });
+  store.workspaces = [local!, remote];
+  store.storedActiveWorkspaceId = remote.id;
+  await nextTick();
+  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(h.client.activeWorkspaceTrust.value).toBeUndefined();
+  expect(trust).not.toHaveBeenCalled();
+
+  h.event('', { type: 'devicesChanged', devices: [{ id: 'dev', connection: 'ssh', host: 'dev', status: 'ready' }] });
+  await vi.waitFor(() => expect(h.client.activeWorkspaceTrust.value).toBe(true));
+  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(trust).toHaveBeenCalledExactlyOnceWith(remote.id, expect.anything());
 });
 
 it('cascades cleanup when an SSH device is removed and restores sessions when re-added with a new device id', async () => {

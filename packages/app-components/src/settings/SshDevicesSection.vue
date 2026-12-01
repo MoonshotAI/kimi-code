@@ -4,10 +4,9 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppDevice, AppDeviceConnectFailure, AppDeviceUpgradeStatus, AppSshConfigHost, AppSshConfigHosts, AppSshDeviceDefinition } from '@moonshot-ai/app-core/api';
 import { deviceDisplayName, deviceDisplayState, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { isImeKeyEvent } from '@moonshot-ai/app-client/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { deviceDefinition, devicesStore, type DeviceAccount, type DeviceProviderCopy } from '@moonshot-ai/app-client/stores';
-import { Banner, Button, Field, Icon, IconButton, Input, Menu, MenuItem, SegmentedControl, StatusDot, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { deviceDefinition, devicesStore, modelsStore, type DeviceAccount, type DeviceProviderCopy } from '@moonshot-ai/app-client/stores';
+import { Banner, Button, Field, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, StatusDot, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useDeviceRowReveal } from '../composables/useDeviceRowReveal';
 import { useDeviceFailureText } from '../composables/useDeviceFailureText';
@@ -24,6 +23,7 @@ const emit = defineEmits<{
 }>();
 
 const { locale, t } = useI18n();
+const providerCatalog = modelsStore();
 const store = devicesStore();
 const { confirm } = useConfirmDialog();
 const failureText = useDeviceFailureText();
@@ -199,7 +199,7 @@ function noticeText(row: AppDevice): string {
   if (notice === 'copying') return t('settings.devices.copyingStatus');
   const copy = copyFeedback(row);
   if (copy?.status !== 'done') return '';
-  const names = copy.result.providers.map((id) => providerDisplayName(id, t));
+  const names = copy.result.providers.map((id) => providerDisplayName(id, t, providerCatalog.providers));
   return names.length === 0
     ? t('settings.devices.localNone')
     : t('settings.devices.localCopied', { names: new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(names) });
@@ -826,7 +826,7 @@ void loadHosts();
 .re-page { gap: var(--space-4); }
 .re-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; }
 .re-head .sec-title { margin: 0; }
-.re-row { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: 0 var(--space-3) 0 var(--space-4); transition: background var(--duration-fast) var(--ease-out); }
+.re-row { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-3) var(--space-4); transition: background var(--duration-fast) var(--ease-out); }
 .re-row + .re-row, .re-item + .re-item { border-top: var(--p-hairline) solid var(--color-line); }
 .re-row:hover { background: var(--color-hover); }
 .re-item:has(> .re-row-setup, > .re-row-failure) > .re-row:hover { background: transparent; }
@@ -851,14 +851,14 @@ void loadHosts();
 .re-row-details :deep(svg) { flex: none; }
 .re-row.disabled .re-row-name { color: var(--color-text-faint); }
 .re-row-upgrade, .re-row-action { flex: none; }
-.re-row-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); }
+.re-row-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-right: calc(-1 * var(--space-1)); }
 .re-row-create-project, .re-row-more { flex: none; color: var(--color-text-faint); }
-.re-row-failure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3) var(--space-4); }
+.re-row-failure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }
 .re-row-failure > :first-child { align-self: stretch; min-width: 0; }
 .re-row-failure :deep(.etr) { max-height: none; padding: 0; overflow: visible; background: none; border-radius: 0; }
 .re-row-failure-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .re-row-more.open { background: var(--color-hover); color: var(--color-text); }
-.re-row-setup { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3) var(--space-4); font-family: var(--font-ui); }
+.re-row-setup { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); font-family: var(--font-ui); }
 .re-row-setup-text { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .re-row-setup-text--danger { color: var(--color-danger); }
 .re-row-setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }

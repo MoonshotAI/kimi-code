@@ -72,13 +72,21 @@ export interface DeviceChangedEvent {
   readonly devices: readonly DeviceSnapshot[];
 }
 
+export interface UiPreferencesGlobalEvent {
+  readonly type: 'ui_preferences';
+  readonly revision: number;
+  readonly changed: Readonly<Record<string, unknown>>;
+  readonly client_id?: string;
+}
+
 export type PushEvent =
   | SessionGlobalEvent
   | WorkspaceGlobalEvent
   | ConfigGlobalEvent
   | InvalidatedGlobalEvent
   | CapabilityChangedEvent
-  | DeviceChangedEvent;
+  | DeviceChangedEvent
+  | UiPreferencesGlobalEvent;
 
 export type Event = PushEvent & {
   readonly agentId?: string;

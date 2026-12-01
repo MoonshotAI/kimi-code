@@ -6,14 +6,9 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
   activity: null as null | { value: string },
   working: null as null | { value: boolean },
+  environment: null as null | { value: string },
   visibleWorkspace: null as null | { value: { deviceId?: string } | null },
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
-  planModeAvailable: null as null | { value: boolean },
-  swarmModeAvailable: null as null | { value: boolean },
-  towerModeAvailable: null as null | { value: boolean },
-  goalModeAvailable: null as null | { value: boolean },
-  experimentalFlags: null as null | { value: Record<string, boolean> },
-  notify: null as null | ReturnType<typeof vi.fn>,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
@@ -22,13 +17,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   clientState.activeSessionId = vue.ref<string | null>('sess-1');
   clientState.activity = vue.ref('idle');
   clientState.working = vue.ref(false);
+  clientState.environment = vue.ref('local');
   clientState.visibleWorkspace = vue.ref<{ deviceId?: string } | null>(null);
-  clientState.planModeAvailable = vue.ref(true);
-  clientState.swarmModeAvailable = vue.ref(true);
-  clientState.towerModeAvailable = vue.ref(true);
-  clientState.goalModeAvailable = vue.ref(true);
-  clientState.experimentalFlags = vue.ref<Record<string, boolean>>({});
-  clientState.notify = vi.fn();
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -37,6 +27,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       visibleWorkspace: clientState.visibleWorkspace!,
       activity: clientState.activity!,
       working: clientState.working!,
+      activeSessionEnvironment: clientState.environment!,
       isStartingFirstPrompt: vue.ref(false),
       queued: vue.ref([]),
       searchFiles: async (query: string) => clientState.searchFiles?.(query) ?? [],
@@ -49,24 +40,20 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
-      planModeAvailable: clientState.planModeAvailable!,
-      swarmModeAvailable: clientState.swarmModeAvailable!,
-      towerModeAvailable: clientState.towerModeAvailable!,
-      goalModeAvailable: clientState.goalModeAvailable!,
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
       models: vue.ref([]),
-      starredModelIds: vue.ref([]),
+      recentModelIds: vue.ref([]),
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
-      experimentalFlags: clientState.experimentalFlags!,
+      experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: clientState.notify!,
+      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
@@ -91,12 +78,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  clientState.planModeAvailable!.value = true;
-  clientState.swarmModeAvailable!.value = true;
-  clientState.towerModeAvailable!.value = true;
-  clientState.goalModeAvailable!.value = true;
-  clientState.experimentalFlags!.value = {};
-  clientState.notify!.mockReset();
   storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -134,6 +115,8 @@ afterEach(() => {
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
+  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  initClientApi({} as never);
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),
@@ -377,6 +360,33 @@ describe('Composer running send mode and first-time steer tip', () => {
     expect(steers).toHaveLength(0);
   });
 
+  it('offers stop while the session worktree is being set up and still submits new messages', async () => {
+    const { setDraft, submits, steers } = await mountFreshComposer('en');
+    clientState.activity!.value = 'idle';
+    clientState.working!.value = false;
+    clientState.environment!.value = 'local';
+    await nextTick();
+    expect(host.querySelector('button.stop')).toBeNull();
+
+    clientState.environment!.value = 'settingUp';
+    await nextTick();
+    expect(host.querySelector('button.stop')?.getAttribute('aria-label')).toBe('Interrupt');
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    setDraft('one more thing');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(0);
+    expect(submits).toHaveLength(1);
+    expect(submits[0]).toMatchObject({ text: 'one more thing' });
+    expect(submits[0]?.forceQueue).toBeUndefined();
+
+    clientState.environment!.value = 'local';
+    await nextTick();
+    expect(host.querySelector('button.stop')).toBeNull();
+  });
+
   it('shows the device model setup pill and gates submit when the ready SSH device has no models', async () => {
     const { devicesStore } = await import('@moonshot-ai/app-client/stores');
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
@@ -445,45 +455,5 @@ describe('Composer mention menu while file results are pending', () => {
     pressKey(input, { key: 'Enter' });
     await nextTick();
     expect(steers).toHaveLength(1);
-  });
-});
-
-describe('Composer mode availability in the shared Web/Desktop composer', () => {
-  it('warns on disabled mode commands without sending them, while keeping exit commands dispatchable', async () => {
-    clientState.planModeAvailable!.value = false;
-    clientState.swarmModeAvailable!.value = false;
-    clientState.towerModeAvailable!.value = false;
-    clientState.experimentalFlags!.value = { tower: true };
-    const { setDraft, submits, commands } = await mountFreshComposer('en');
-    const input = host.querySelector('[aria-label="Message input"]')!;
-
-    setDraft('/plan');
-    await nextTick();
-    pressKey(input, { key: 'Enter' });
-    await nextTick();
-    expect(clientState.notify).toHaveBeenCalledWith({ severity: 'warning', title: '/plan is disabled in tool settings' });
-    expect(submits).toHaveLength(0);
-    expect(commands).toHaveLength(0);
-
-    setDraft('/tower on');
-    await nextTick();
-    pressKey(input, { key: 'Enter' });
-    await nextTick();
-    expect(clientState.notify).toHaveBeenCalledWith({ severity: 'warning', title: '/tower is disabled in tool settings' });
-    expect(submits).toHaveLength(0);
-    expect(commands).toHaveLength(0);
-
-    setDraft('/swarm off');
-    await nextTick();
-    pressKey(input, { key: 'Enter' });
-    await nextTick();
-    expect(commands.at(-1)).toMatchObject({ cmd: '/swarm off' });
-
-    setDraft('/tower off');
-    await nextTick();
-    pressKey(input, { key: 'Enter' });
-    await nextTick();
-    expect(commands.at(-1)).toMatchObject({ cmd: '/tower off' });
-    expect(submits).toHaveLength(0);
   });
 });

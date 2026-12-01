@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import type { AppSystemStats } from '@moonshot-ai/app-core/api';
-import { getDeviceApi } from '../client/deps';
+import { getDeviceApi } from '../client/api';
 import { devicesStore } from '../stores/devices';
 
 export const DEVICE_STATS_CAPABILITY = 'system_stats';

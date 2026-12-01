@@ -10,12 +10,16 @@ import { ErrorCodes, Error2 } from '#/errors';
 
 import {
   openZipSource,
+  type ExportLockRetryOptions,
   type ZipSource,
   type ZipSourceIdentity,
 } from './file-source';
 import type { ExportSessionManifest } from './sessionExport';
 
-export async function collectFilesRecursive(root: string, skipDir?: string): Promise<string[]> {
+export async function collectFilesRecursive(
+  root: string,
+  skipDirs?: ReadonlySet<string>,
+): Promise<string[]> {
   const files: string[] = [];
   async function walk(dir: string): Promise<void> {
     let entries;
@@ -27,7 +31,7 @@ export async function collectFilesRecursive(root: string, skipDir?: string): Pro
     }
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (skipDir !== undefined && entry.name === skipDir) continue;
+        if (skipDirs?.has(entry.name) === true) continue;
         await walk(join(dir, entry.name));
       } else if (entry.isFile()) {
         files.push(join(dir, entry.name));
@@ -51,6 +55,7 @@ export async function writeExportZip(args: {
   readonly sessionFiles: readonly SessionZipEntry[];
   readonly extraEntries?: readonly ExtraZipEntry[];
   readonly signal?: AbortSignal;
+  readonly lockRetry?: ExportLockRetryOptions;
 }): Promise<readonly string[]> {
   const unusedSources = new Set<ZipSource>([
     ...args.sessionFiles.flatMap((entry) => (typeof entry === 'string' ? [] : [entry.source])),
@@ -172,7 +177,7 @@ export async function writeExportZip(args: {
       const sourcePath = sessionEntryPath(entry);
       const target = relative(args.sessionDir, sourcePath).split(/[\\/]/).join('/');
       if (typeof entry === 'string') {
-        addLazySource(target, {}, () => openZipSource(entry, args.signal));
+        addLazySource(target, {}, () => openZipSource(entry, args.signal, args.lockRetry));
       } else {
         addLazySource(
           target,

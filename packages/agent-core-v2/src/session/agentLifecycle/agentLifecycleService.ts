@@ -18,6 +18,8 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
 import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
@@ -51,6 +53,7 @@ import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import '#/agent/environmentBinding/environmentBindingService';
+import '#/agent/workdirMove/workdirMoveService';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
@@ -123,6 +126,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IBlobStore private readonly blobStore: IBlobStore,
     @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
     @ILogService private readonly logger: ILogService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
   ) {
     super();
     this._register(
@@ -329,6 +334,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       }
       stage = 'restore';
       handle.accessor.get(IAgentPermissionRulesService);
+      await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);
       if (binding.current.environmentId.startsWith('acp:') && this.environments.current(binding.current.environmentId) === undefined) {
@@ -385,6 +391,13 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
     }
     const permissionMode = this.config.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION);
+    const hasManagedModeConstraint =
+      this.managedPolicy?.managedConfig?.[DEFAULT_PERMISSION_MODE_SECTION] !== undefined ||
+      this.managedPolicy?.policy?.permission?.allowedModes !== undefined;
+    if (hasManagedModeConstraint) {
+      handle.accessor.get(IAgentPermissionModeService).alignMode?.(permissionMode);
+      return initialProfile;
+    }
     const hasRestoredPermissionMode = handle.accessor
       .get(IAgentStateService)
       .get(permissionModeConfiguredKey);

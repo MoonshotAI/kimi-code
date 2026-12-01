@@ -1,4 +1,4 @@
-import { Text, TuiAltScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { Text, TuiAltScreen, TuiMainScreen, type TUI } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FollowUpBehavior, SubmitKey } from '#/tui/config';
@@ -7,6 +7,7 @@ import {
   EditorKeyboardController,
   type EditorKeyboardHost,
 } from '#/tui/controllers/editor-keyboard';
+import { TuiRendererSession } from '#/tui/tui-renderer';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 
 import { VirtualTerminal } from '../../../../../packages/pi-tui/test/virtual-terminal';
@@ -21,7 +22,7 @@ interface Harness {
   readonly btwCancelRunning: ReturnType<typeof vi.fn>;
   readonly btwCloseOrCancel: ReturnType<typeof vi.fn>;
   readonly footerHint: ReturnType<typeof vi.fn>;
-  readonly stop: ReturnType<typeof vi.fn>;
+  readonly requestExit: ReturnType<typeof vi.fn>;
   readonly survey: {
     readonly handlePreInput: ReturnType<typeof vi.fn<(data: string) => boolean>>;
     readonly handleSubmit: ReturnType<typeof vi.fn<(text: string) => boolean>>;
@@ -34,7 +35,7 @@ interface Harness {
 }
 
 function createHarness(
-  options: { streamingPhase?: string; isCompacting?: boolean; ui?: TuiAltScreen | TuiMainScreen } = {},
+  options: { streamingPhase?: string; isCompacting?: boolean; ui?: TUI } = {},
 ): Harness {
   const editor: Record<string, ((...args: never[]) => unknown) | undefined> = {
     setHistoryFilter: vi.fn() as unknown as (...args: never[]) => unknown,
@@ -49,7 +50,7 @@ function createHarness(
   const btwCancelRunning = vi.fn(() => false);
   const btwCloseOrCancel = vi.fn(() => false);
   const footerHint = vi.fn();
-  const stop = vi.fn();
+  const requestExit = vi.fn(async () => {});
   const survey = {
     handlePreInput: vi.fn<(data: string) => boolean>(() => false),
     handleSubmit: vi.fn<(text: string) => boolean>(() => false),
@@ -73,7 +74,11 @@ function createHarness(
         editorCommand: null,
       },
       footer: { setTransientHint: footerHint },
-      ui: options.ui ?? { requestRender: vi.fn() },
+      ui: options.ui ?? {
+        mode: 'regular' as const,
+        requestRender: vi.fn(),
+        addInputListener: vi.fn(() => () => {}),
+      },
     },
     session,
     btwPanelController: { cancelRunning: btwCancelRunning, closeOrCancel: btwCloseOrCancel },
@@ -87,7 +92,7 @@ function createHarness(
     track: vi.fn(),
     openExternalEditor: vi.fn(),
     showError: vi.fn(),
-    stop,
+    requestExit,
   } as unknown as EditorKeyboardHost;
 
   const controller = new EditorKeyboardController(
@@ -106,7 +111,7 @@ function createHarness(
     btwCancelRunning,
     btwCloseOrCancel,
     footerHint,
-    stop,
+    requestExit,
     survey,
     prediction,
   };
@@ -258,7 +263,7 @@ describe('EditorKeyboardController btw panel priority', () => {
 
 describe('EditorKeyboardController disposal', () => {
   it('consumes every key after dispose so shutdown feedback is not clobbered', () => {
-    const { editor, controller, footerHint, stop } = createHarness();
+    const { editor, controller, footerHint, requestExit } = createHarness();
 
     pressCtrlC(editor);
     expect(footerHint).toHaveBeenCalledWith(CTRL_C_HINT);
@@ -272,8 +277,30 @@ describe('EditorKeyboardController disposal', () => {
     expect((onPreInput as (data: string) => boolean)('\u001B')).toBe(true);
     expect((onPreInput as (data: string) => boolean)('a')).toBe(true);
 
-    expect(stop).not.toHaveBeenCalled();
+    expect(requestExit).not.toHaveBeenCalled();
     expect(footerHint).not.toHaveBeenCalled();
+  });
+});
+
+describe('EditorKeyboardController exit shortcuts', () => {
+  it('asks the host to exit on the second Ctrl+C while idle', () => {
+    const { editor, requestExit } = createHarness();
+
+    pressCtrlC(editor);
+    expect(requestExit).not.toHaveBeenCalled();
+    pressCtrlC(editor);
+
+    expect(requestExit).toHaveBeenCalledOnce();
+  });
+
+  it('asks the host to exit on the second Ctrl+D', () => {
+    const { editor, requestExit } = createHarness();
+
+    pressCtrlD(editor);
+    expect(requestExit).not.toHaveBeenCalled();
+    pressCtrlD(editor);
+
+    expect(requestExit).toHaveBeenCalledOnce();
   });
 });
 
@@ -467,13 +494,16 @@ describe('EditorKeyboardController input changes', () => {
 });
 
 describe('EditorKeyboardController Shift-Tab plan toggle', () => {
-  function createShiftTabHarness(options: { sessionless?: boolean } = {}) {
+  function createShiftTabHarness(
+    options: { sessionless?: boolean; worktreeCreationBusy?: boolean } = {},
+  ) {
     const editor: Record<string, ((...args: never[]) => unknown) | undefined> = {
       setHistoryFilter: vi.fn() as unknown as (...args: never[]) => unknown,
     };
     const handlePlanToggle = vi.fn();
     const track = vi.fn();
     const showError = vi.fn();
+    const showStatus = vi.fn();
     const ensureSession = vi.fn(async (): Promise<{ id: string } | undefined> => ({ id: 'ses-lazy' }));
     const host = {
       state: {
@@ -481,19 +511,26 @@ describe('EditorKeyboardController Shift-Tab plan toggle', () => {
         activeDialog: null,
         appState: { streamingPhase: 'idle', isCompacting: false, planMode: false },
         footer: { setTransientHint: vi.fn() },
-        ui: { requestRender: vi.fn() },
+        ui: {
+          mode: 'regular' as const,
+          requestRender: vi.fn(),
+          addInputListener: vi.fn(() => () => {}),
+        },
       },
       session: options.sessionless ? undefined : { cancel: vi.fn(async () => {}) },
+      worktreeCreation:
+        options.worktreeCreationBusy === true ? { busy: true, cancel: vi.fn() } : undefined,
       ensureSession,
       handlePlanToggle,
       track,
       showError,
+      showStatus,
       btwPanelController: { cancelRunning: vi.fn(), closeOrCancel: vi.fn() },
     } as unknown as EditorKeyboardHost;
 
     new EditorKeyboardController(host, undefined as unknown as ImageAttachmentStore).install();
     const onShiftTab = editor['onShiftTab'] as unknown as () => void;
-    return { onShiftTab, handlePlanToggle, track, showError, ensureSession };
+    return { onShiftTab, handlePlanToggle, track, showError, showStatus, ensureSession };
   }
 
   it('toggles plan mode directly with an active session', () => {
@@ -531,6 +568,19 @@ describe('EditorKeyboardController Shift-Tab plan toggle', () => {
 
     expect(handlePlanToggle).not.toHaveBeenCalled();
   });
+
+  it('ignores Shift+Tab while a worktree is being created', () => {
+    const { onShiftTab, ensureSession, handlePlanToggle, showStatus } = createShiftTabHarness({
+      sessionless: true,
+      worktreeCreationBusy: true,
+    });
+
+    onShiftTab();
+
+    expect(ensureSession).not.toHaveBeenCalled();
+    expect(handlePlanToggle).not.toHaveBeenCalled();
+    expect(showStatus).toHaveBeenCalledWith('Wait for the worktree to finish setting up.');
+  });
 });
 
 describe('EditorKeyboardController Ctrl-S steering', () => {
@@ -559,7 +609,11 @@ describe('EditorKeyboardController Ctrl-S steering', () => {
         queuedMessages: options.queued,
         appState: { streamingPhase: 'waiting', isCompacting: false, model: 'k2' },
         footer: { setTransientHint: vi.fn() },
-        ui: { requestRender: vi.fn() },
+        ui: {
+          mode: 'regular' as const,
+          requestRender: vi.fn(),
+          addInputListener: vi.fn(() => () => {}),
+        },
       },
       session: { id: 's1' },
       skillCommandMap: options.skillCommandMap ?? new Map(),
@@ -762,7 +816,7 @@ describe('EditorKeyboardController survey wiring', () => {
     onPreInput('\u001B');
     pressCtrlD(editor);
 
-    expect(host.stop).not.toHaveBeenCalled();
+    expect(host.requestExit).not.toHaveBeenCalled();
   });
 
   it('routes raw keys to the survey pre-input hook first', () => {
@@ -922,7 +976,7 @@ describe('EditorKeyboardController fullscreen selection copy', () => {
     expect(harness.footerHint).toHaveBeenLastCalledWith(null);
     onCtrlC();
 
-    expect(harness.stop).not.toHaveBeenCalled();
+    expect(harness.requestExit).not.toHaveBeenCalled();
     ui.stop();
   });
 
@@ -960,5 +1014,56 @@ describe('EditorKeyboardController fullscreen selection copy', () => {
 
     expect(copySelection).not.toHaveBeenCalled();
     ui.stop();
+  });
+
+  it('activates selection copy after switching from regular to fullscreen and resets held state on switch', async () => {
+    const copySelection = vi.fn<(text: string) => Promise<boolean | string>>(async () => true);
+    const vt = new VirtualTerminal(20, 6);
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'regular',
+      copyOnSelect: false,
+      createRenderer: ({ mode, terminal }) =>
+        mode === 'fullscreen'
+          ? new TuiAltScreen(terminal, undefined, undefined, {
+              copyOnSelect: false,
+              copySelection,
+            })
+          : new TuiMainScreen(terminal),
+    });
+    const harness = createHarness({ ui: session.ui });
+    const passedThrough = vi.fn(() => undefined);
+    session.ui.addInputListener(passedThrough);
+    session.ui.addChild(new Text('hello world', 0, 0));
+    session.ui.start();
+    await vt.waitForRender();
+
+    vt.sendInput('\u0003');
+    expect(copySelection).not.toHaveBeenCalled();
+    expect(passedThrough).toHaveBeenCalledWith('\u0003');
+    passedThrough.mockClear();
+
+    session.switchMode('fullscreen', {
+      copyOnSelect: false,
+      onBeforeStart: () => {
+        session.ui.addChild(new Text('hello world', 0, 0));
+      },
+    });
+    await vt.waitForRender();
+
+    vt.sendInput('\u001B[<0;1;1M');
+    vt.sendInput('\u001B[<32;5;1M');
+    vt.sendInput('\u001B[<0;5;1m');
+    await vt.waitForRender();
+
+    vt.sendInput('\u001B[99;5u');
+    expect(copySelection).toHaveBeenCalledWith('hello');
+    expect(passedThrough).not.toHaveBeenCalled();
+
+    harness.controller.resetSelectionCopyState();
+    vt.sendInput('\u001B[99;5:2u');
+    expect(passedThrough).toHaveBeenCalledWith('\u001B[99;5:2u');
+
+    session.ui.stop();
   });
 });

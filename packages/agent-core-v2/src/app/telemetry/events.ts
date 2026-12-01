@@ -1,6 +1,7 @@
+import type { DegradedLocation } from '#/app/git/workTree';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
-import type { SessionCloseReason } from '#/workspace/sessionLifecycle/sessionLifecycle';
+import type { SessionCloseReason } from '#/project/sessionLifecycle/sessionLifecycle';
 
 import type { TelemetryPrimitive } from './telemetry';
 
@@ -243,7 +244,7 @@ export interface PlanResolvedEvent {
 
 export interface TowerModeEnterEvent {
   outcome: 'entered' | 'rejected';
-  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'tools-disabled' | 'owned-by-live-session';
+  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session';
 }
 
 export interface TowerModeExitEvent {
@@ -264,6 +265,29 @@ export interface ExternalHookResolvedEvent {
 export interface RemoteControlToggleEvent {
   enabled: boolean;
   outcome: 'ok' | 'already_running' | 'rejected' | 'error';
+}
+
+export interface FeedbackAttachmentUploadEvent {
+  emitter: 'client' | 'server';
+  attachment_kind: 'session' | 'diagnostics' | 'media';
+  stage: 'validation' | 'authorize' | 'collect' | 'export' | 'presign' | 'upload' | 'complete';
+  outcome: 'succeeded' | 'failed' | 'aborted' | 'skipped' | 'validation_rejected';
+  duration_ms: number;
+  feedback_id?: number;
+  upload_id?: number;
+  attempt?: 'initial' | 'retry';
+  host_kind?: 'local' | 'ssh' | 'account';
+  media_kind?: 'image' | 'video';
+  size_bytes?: number;
+  size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
+  part_count?: number;
+  proxy_used?: boolean;
+  part_retries?: number;
+  skipped_files?: number;
+  lock_retries?: number;
+  error_class?: string;
+  error_code?: string;
+  http_status?: number;
 }
 
 export interface PluginToggleEvent {
@@ -601,6 +625,7 @@ export interface VideoUploadEvent {
 export interface SessionStartedEvent {
   resumed: boolean;
   experimental_flags: string;
+  experimental_beta: boolean;
 }
 
 export interface SessionTitleGenerationFinishedEvent {
@@ -707,11 +732,15 @@ export interface SessionIndexMirrorGiveUpEvent {
   consecutive_failures: number;
 }
 
-export interface WorkspaceTrustChangedEvent {
+export interface ProjectLocateDegradedEvent {
+  reason: DegradedLocation['reason'];
+}
+
+export interface ProjectTrustChangedEvent {
   trusted: boolean;
 }
 
-export interface WorkspaceTrustReadFailedEvent {
+export interface ProjectTrustReadFailedEvent {
   error_type: string;
 }
 
@@ -1031,6 +1060,32 @@ export const telemetryEventDefinitions = {
     properties: {
       enabled: 'Whether the request was to enable or disable the tunnel',
       outcome: 'How the request resolved',
+    },
+  }),
+  feedback_attachment_upload: defineTelemetryEvent<FeedbackAttachmentUploadEvent>({
+    owner: 'kimi-code',
+    comment: 'A feedback attachment validation, session archive export, or upload attempt settles.',
+    properties: {
+      emitter: 'Side that observed the outcome: renderer client or kap-server',
+      attachment_kind: 'Kind of feedback attachment',
+      stage: 'Furthest pipeline stage reached when the attempt settled',
+      outcome: 'How the attachment attempt resolved',
+      duration_ms: 'Attempt wall-clock time in milliseconds',
+      feedback_id: 'Feedback record id the attachment belongs to',
+      upload_id: 'Upload id returned by the feedback service when available',
+      attempt: 'Whether the client attempt was the initial upload or a manual retry',
+      host_kind: 'Whether the session archive came from this computer, an SSH device, or a Kimi account device',
+      media_kind: 'Media type for image or video attachments',
+      size_bytes: 'Attachment byte size when known',
+      size_bucket: 'Bucketed attachment byte size reported by kap-server',
+      part_count: 'Number of multipart upload parts returned by the feedback service',
+      proxy_used: 'Whether the upload used an environment or system proxy',
+      part_retries: 'Number of storage part retries attempted before the upload settled',
+      skipped_files: 'Number of locked or vanished non-core files omitted from the session archive',
+      lock_retries: 'Number of transient file-lock retries attempted while exporting the session archive',
+      error_class: 'Bounded failure category; never contains message text or paths',
+      error_code: 'Protocol or OS/network error code such as 41301 or ECONNRESET',
+      http_status: 'Upstream feedback or storage HTTP status code when available',
     },
   }),
   plugin_toggle: defineTelemetryEvent<PluginToggleEvent>({
@@ -1479,6 +1534,8 @@ export const telemetryEventDefinitions = {
       resumed: 'Whether the session was resumed from disk',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
     },
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
@@ -1622,12 +1679,17 @@ export const telemetryEventDefinitions = {
       consecutive_failures: 'Number of consecutive write failures that triggered the give-up',
     },
   }),
-  workspace_trust_changed: defineTelemetryEvent<WorkspaceTrustChangedEvent>({
+  project_locate_degraded: defineTelemetryEvent<ProjectLocateDegradedEvent>({
+    owner: 'kimi-code',
+    comment: 'Resolving the implicit project for a directory found a .git entry it could not verify, so the directory stays its own project.',
+    properties: { reason: 'Why the checkout was not grouped: unreadable git metadata or a pointer that fails verification' },
+  }),
+  workspace_trust_changed: defineTelemetryEvent<ProjectTrustChangedEvent>({
     owner: 'kimi-code',
     comment: 'A workspace is trusted or untrusted.',
     properties: { trusted: 'Whether the workspace is now trusted' },
   }),
-  workspace_trust_read_failed: defineTelemetryEvent<WorkspaceTrustReadFailedEvent>({
+  workspace_trust_read_failed: defineTelemetryEvent<ProjectTrustReadFailedEvent>({
     owner: 'kimi-code',
     comment: 'Reading the workspace trust record fails and the error is propagated to the caller.',
     properties: { error_type: 'Classified error category' },

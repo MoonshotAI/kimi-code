@@ -5,7 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { AppDevice } from '@moonshot-ai/app-core/api';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { setKimiClientDeps, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { setKimiClientDeps, resetKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { useAppDialogs, useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { devicesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import DeviceNotice from '../src/DeviceNotice.vue';
@@ -46,8 +46,8 @@ function registration(clientVersion: string): RcDevice {
 }
 
 beforeEach(() => {
+  initClientApi({} as never);
   setKimiClientDeps({
-    api: () => ({}) as never,
     t: (key) => key,
   });
   host = document.createElement('div');
@@ -67,6 +67,7 @@ afterEach(() => {
   host.remove();
   useConfirmDialog().settle(false);
   vi.restoreAllMocks();
+  resetClientApi();
   resetKimiClientDeps();
   const store = devicesStore();
   store.byId = {};

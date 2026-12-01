@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -17,6 +18,8 @@ afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
   vi.unstubAllGlobals();
+  resetClientApi();
+  resetKimiClientDeps();
 });
 
 async function flush(): Promise<void> {
@@ -31,13 +34,14 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     });
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
     const { clientPinia } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    setKimiClientDeps({ api: () => ({}), t: (key: string) => key } as never);
+    initClientApi({} as never);
+    setKimiClientDeps({ t: (key: string) => key } as never);
 
     const host = document.createElement('div');
     document.body.append(host);
@@ -65,14 +69,15 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
     const { useBrowserTabTitle } = await import('@moonshot-ai/app-client/composables');
     const { clientPinia } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    setKimiClientDeps({ api: () => ({}), t: (key: string) => key } as never);
+    initClientApi({} as never);
+    setKimiClientDeps({ t: (key: string) => key } as never);
     useBrowserTabTitle().reloadBrowserTabTitle();
 
     const host = document.createElement('div');

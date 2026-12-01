@@ -6,7 +6,7 @@ import type { AppModel, ManagedUserInfo, ThinkingLevel } from '../../api/types';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -18,7 +18,7 @@ import {
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
 import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core';
+import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
@@ -31,6 +31,7 @@ const { isConfirmOpen } = useConfirmDialog();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
@@ -49,10 +50,7 @@ const props = withDefaults(
     status: ConversationStatus;
     thinking?: ThinkingLevel;
     planMode?: boolean;
-    planEnabled?: boolean;
-    swarmEnabled?: boolean;
     goalMode?: boolean;
-    goalEnabled?: boolean;
     goalActive?: boolean;
     swarmMode?: boolean;
     /** Tower-mode state for the session (experimental). */
@@ -311,7 +309,7 @@ function toggleAutoSessionTitle(): void {
         >{{ thinkingLevel === 'off' ? t('status.planOff') : effortLabel(thinkingLevel) }}</span>
       </div>
 
-      <button v-if="planOn || planEnabled" type="button" class="srow" role="switch" :aria-checked="planOn" @click="onTogglePlan">
+      <button type="button" class="srow" role="switch" :aria-checked="planOn" @click="onTogglePlan">
         <span class="srow-main">
           <span class="srow-label">{{ t('status.statusPlanMode') }}</span>
           <span class="srow-sub">{{ t('mobile.planModeSub') }}</span>
@@ -319,14 +317,14 @@ function toggleAutoSessionTitle(): void {
         <Switch :model-value="planOn" size="lg" decorative />
       </button>
 
-      <button v-if="!goalActive && goalEnabled" type="button" class="srow" role="switch" :aria-checked="goalOn" @click="onToggleGoal">
+      <button v-if="!goalActive" type="button" class="srow" role="switch" :aria-checked="goalOn" @click="onToggleGoal">
         <span class="srow-main">
           <span class="srow-label">{{ t('status.goalLabel') }}</span>
           <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
         </span>
         <Switch :model-value="goalOn" size="lg" decorative />
       </button>
-      <button v-else-if="goalActive" type="button" class="srow" @click="onToggleGoal">
+      <button v-else type="button" class="srow" @click="onToggleGoal">
         <span class="srow-main">
           <span class="srow-label">{{ t('status.goalLabel') }}</span>
           <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
@@ -334,7 +332,7 @@ function toggleAutoSessionTitle(): void {
         <Icon class="srow-chevron" name="chevron-right" size="sm" aria-hidden="true" />
       </button>
 
-      <button v-if="swarmOn || swarmEnabled" type="button" class="srow" role="switch" :aria-checked="swarmOn" @click="emit('toggleSwarm')">
+      <button type="button" class="srow" role="switch" :aria-checked="swarmOn" @click="emit('toggleSwarm')">
         <span class="srow-main">
           <span class="srow-label">{{ t('status.statusSwarmMode') }}</span>
           <span class="srow-sub">{{ t('mobile.swarmModeSub') }}</span>
@@ -342,7 +340,7 @@ function toggleAutoSessionTitle(): void {
         <Switch :model-value="swarmOn" size="lg" decorative />
       </button>
 
-      <button v-if="towerOn || towerEnabled" type="button" class="srow" role="switch" :aria-checked="towerOn" @click="emit('toggleTower')">
+      <button v-if="towerEnabled" type="button" class="srow" role="switch" :aria-checked="towerOn" @click="emit('toggleTower')">
         <span class="srow-main">
           <span class="srow-label">{{ t('status.statusTowerMode') }}</span>
           <span class="srow-sub">{{ t('mobile.towerModeSub') }}</span>
@@ -445,6 +443,13 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
         </span>
         <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
+      </button>
+      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
+          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
+        </span>
+        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
         <span class="srow-main">

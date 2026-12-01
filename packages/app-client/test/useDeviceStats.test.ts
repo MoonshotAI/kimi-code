@@ -2,7 +2,7 @@ import { effectScope, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppDevice, AppSystemStats } from '@moonshot-ai/app-core/api';
 
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { useDeviceStats, type DeviceStatsTarget } from '../src/composables/useDeviceStats';
 import { devicesStore, setDevicesHooks } from '../src/stores/devices';
 
@@ -42,7 +42,7 @@ beforeEach(() => {
   api.deviceApi.mockReturnValue(remote);
   remote.getMeta.mockResolvedValue({ capabilities: { system_stats: true } });
   remote.getAuth.mockResolvedValue({ modelsReady: true, providersCount: 1, managedProvider: null });
-  setKimiClientDeps({ api: () => api as never, t: (key) => key });
+  initClientApi(api as never);
   setDevicesHooks(null);
   devicesStore().applySnapshot([]);
 });
@@ -50,7 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   devicesStore().applySnapshot([]);
-  resetKimiClientDeps();
+  resetClientApi();
 });
 
 describe('useDeviceStats', () => {

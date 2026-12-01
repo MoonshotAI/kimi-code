@@ -4,9 +4,13 @@ import { appendContext } from '../../../agent/contextMemory/stubs';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { type HostUiCapability, IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { IClientIdentity } from '#/app/clientIdentity/clientIdentity';
+import { IClientIdentity } from '#/app/clientIdentity/clientIdentity';
 import { IFlagService } from '#/app/flag/flag';
-import { NOTIFY_USER_FLAG_ENV, NOTIFY_USER_FLAG_ID, notifyUserFlag } from '#/features/notify/flag';
+import {
+  NOTIFY_USER_FLAG_ENV,
+  NOTIFY_USER_FLAG_ID,
+  notifyUserFlag,
+} from '#/features/notify/flag';
 import {
   NOTIFY_USER_UI_CAPABILITY,
   notifyUserAvailable,
@@ -40,7 +44,10 @@ describe('NotifyUserTool', () => {
     telemetry = [];
     ctx = createTestAgent({ telemetry: recordingTelemetry(telemetry) });
     ctx.get(IFlagService).setConfigOverrides({ notify_user: true });
-    Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities: [NOTIFY_USER_UI_CAPABILITY] });
+    Object.assign(ctx.get(IBootstrapService).args, {
+      uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+      surface: 'desktop',
+    });
     await ctx.restorePersisted();
   });
 
@@ -81,19 +88,29 @@ describe('NotifyUserTool', () => {
     ]);
   });
 
-  it('is off by default, can be turned on, and the default profile allows it', () => {
+  it('is Experimental across tui, desktop, and web using canonical notify_user flag', () => {
     expect(ctx.get(IAgentToolPolicyService).isToolActive(NOTIFY_USER_TOOL_NAME)).toBe(true);
     expect(notifyUserFlag.id).toBe(NOTIFY_USER_FLAG_ID);
     expect(notifyUserFlag.env).toBe(NOTIFY_USER_FLAG_ENV);
-    expect(notifyUserFlag.default).toBe(false);
+    expect(notifyUserFlag.stages).toEqual({
+      tui: 'experimental',
+      desktop: 'experimental',
+      web: 'experimental',
+    });
 
+    const client = ctx.get(IClientIdentity);
     const flags = ctx.get(IFlagService);
     flags.setConfigOverrides({});
-    expect(flags.enabled(NOTIFY_USER_FLAG_ID)).toBe(false);
+    expect(notifyUserAvailable(flags, client)).toBe(false);
+
+    flags.setConfigOverrides({ beta: true });
+    expect(notifyUserAvailable(flags, client)).toBe(false);
+
     flags.setConfigOverrides({ notify_user: true });
-    expect(flags.enabled(NOTIFY_USER_FLAG_ID)).toBe(true);
-    flags.setConfigOverrides({ notify_user: false });
-    expect(flags.enabled(NOTIFY_USER_FLAG_ID)).toBe(false);
+    expect(notifyUserAvailable(flags, client)).toBe(true);
+
+    Object.assign(ctx.get(IBootstrapService).args, { surface: 'tui' });
+    expect(notifyUserAvailable(flags, client)).toBe(true);
   });
 
   it('is offered only when the flag is on and the host renders the update panel', () => {

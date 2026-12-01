@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
@@ -13,7 +14,6 @@ import { promptStore } from '../src/stores/prompt';
 import { workspacesStore } from '../src/stores/workspaces';
 import { ackThinkingPending, foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 
-const getKimiWebApiMock = vi.fn();
 
 function resetStores(): void {
   const store = workspacesStore();
@@ -159,7 +159,7 @@ function createWorkspaceState() {
     updateSession: vi.fn(async (..._args: unknown[]) => ({})),
     submitPrompt: vi.fn(async (_sid: string, input: { promptId?: string }) => ({ promptId: input.promptId!, userMessageId: input.promptId! })),
   };
-  getKimiWebApiMock.mockReturnValue(api);
+  initClientApi(api as never);
 
   const setActiveSessionId = vi.fn((id: string | undefined) => {
     if (id !== undefined) seedAtSelection.thinking = rawState.thinkingBySession[id];
@@ -253,8 +253,7 @@ function createWorkspaceState() {
 describe('startSessionAndActivateSkill', () => {
   beforeEach(() => {
     resetStores();
-    getKimiWebApiMock.mockReset();
-    setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+    setKimiClientDeps({ t: (key) => key });
     modelsStore().setModels([
       { id: 'kimi-k3', provider: 'managed:kimi-code', model: 'kimi-k3', maxContextSize: 0 },
     ]);
@@ -265,6 +264,7 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
@@ -291,7 +291,7 @@ describe('startSessionAndActivateSkill', () => {
     expect(store.workspaces).toEqual([singleRoot, multiRoot]);
   });
 
-  it('keeps the session-only project id without registering it again', async () => {
+  it('creates in a project known only from its sessions by id, leaving the directory to the server', async () => {
     const { api, ws } = createWorkspaceState();
     const store = workspacesStore();
     const id = 'wd_legacy_123456789abc';
@@ -309,7 +309,7 @@ describe('startSessionAndActivateSkill', () => {
 
     expect(started).toEqual({ sessionId: 'session-1', promptRejected: false });
     expect(api.addWorkspace).not.toHaveBeenCalled();
-    expect(api.createSession.mock.calls[0]?.[0]).toEqual({ workspaceId: id, cwd: '/repo/legacy' });
+    expect(api.createSession.mock.calls[0]?.[0]).toEqual({ workspaceId: id });
   });
 
   it('passes an immutable composer snapshot through new-session skill activation', async () => {

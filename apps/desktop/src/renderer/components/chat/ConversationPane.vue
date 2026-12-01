@@ -4,7 +4,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
+import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { DeviceNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { devicesStore } from '@moonshot-ai/app-client/stores';
@@ -24,6 +24,7 @@ import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
+import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
@@ -85,7 +86,6 @@ const emit = defineEmits<{
   interrupt: [];
   continue: [];
   steerQueued: [index: number];
-  pickModel: [];
   login: [];
   configureModel: [];
   openMedia: [payload: OpenMediaRequest];
@@ -141,13 +141,11 @@ const draftEntry = client.draftEntry;
 const workspaceName = computed(() => client.visibleWorkspace.value?.name);
 const activeDeviceId = computed(() => client.visibleWorkspace.value?.deviceId);
 const deviceBlocked = computed(() => devicesStore().blocked(activeDeviceId.value));
-const workspaceRoot = computed(() => client.visibleWorkspace.value?.root ?? client.status.value.cwd);
-const workspaceDirs = computed(() => {
-  const root = workspaceRoot.value;
-  if (!root) return [];
-  const registered = workspacesStore().workspaces.find((ws) => ws.id === activeWorkspaceId.value);
-  return [root, ...(registered?.additionalDirs ?? [])];
-});
+const panelRoots = computed(() => workspacesStore().activePanelRoots);
+const sessionWorktree = client.activeSessionWorktree;
+const interruptible = computed(
+  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+);
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
@@ -155,6 +153,7 @@ const recentSessions = computed(() => client.recentSessionsForWorkspace(client.a
 
 const {
   trustDenied,
+  trustReadPending,
   trustRejected,
   trustGateOpen,
   busy: trustBusy,
@@ -162,6 +161,13 @@ const {
   rejectTrust,
   gateSubmitForTrust,
 } = useWorkspaceTrust();
+
+const trustSubmitBlockedReason = computed(() =>
+  trustReadPending.value && !deviceBlocked.value ? t('workspace.trust.checking') : undefined,
+);
+const trustSubmitBlockedTooltip = computed(() =>
+  trustReadPending.value && !deviceBlocked.value ? t('workspace.trust.checkingHint') : undefined,
+);
 
 function gateSubmit(): boolean {
   return !deviceBlocked.value && gateSubmitForTrust();
@@ -576,6 +582,7 @@ type ComposerHandle = {
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
   restoreDraftEntries?: (entries: AttachmentEntry[]) => void;
   focus: () => void;
+  openModelMenu?: (targetSid?: string) => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
@@ -621,6 +628,10 @@ function bindChatDock(el: RefArg): void {
           ? el.restoreDraftEntries.bind(el)
           : undefined,
       focus: el.focus.bind(el),
+      openModelMenu:
+        'openModelMenu' in el && typeof el.openModelMenu === 'function'
+          ? el.openModelMenu.bind(el)
+          : undefined,
       clearAfterDispatch:
         'clearAfterDispatch' in el && typeof el.clearAfterDispatch === 'function'
           ? el.clearAfterDispatch.bind(el)
@@ -722,7 +733,7 @@ const forkPending = computed(
 
 const { armed: escInterruptArmed, press: pressEscInterrupt, reset: resetEscInterrupt } = useEscInterrupt({
   sessionId: () => props.sessionId,
-  working: () => props.working,
+  working: () => interruptible.value,
   interrupt: handleInterrupt,
 });
 
@@ -751,7 +762,7 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
   const attended = target instanceof Element && target !== document.body ? target : lastPointerTarget;
   const panel = closestRegion(attended, '.global-preview');
   if (panel) {
-    selectContentsOf(panel);
+    selectContentsOf(panel.querySelector('[data-panel-content]') ?? panel);
     return;
   }
   historySelection.value = true;
@@ -773,7 +784,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !event.repeat &&
     !isComposingKeyEvent(event)
   ) {
-    if (props.working) {
+    if (interruptible.value) {
       event.preventDefault();
       pressEscInterrupt();
     }
@@ -832,7 +843,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
@@ -885,8 +896,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
             <WorkspaceHome
               v-if="showWorkspaceHome"
               :workspace-name="activeWorkspaceLabel"
-              :workspace-root="workspaceRoot"
-              :workspace-dirs="workspaceDirs"
+              :workspace-root="panelRoots.root"
+              :workspace-dirs="panelRoots.roots"
               :workspace-device-id="activeDeviceId"
             />
             <div v-else class="empty-hint">
@@ -902,7 +913,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                   <button
                     ref="wsChipRef"
                     type="button"
-                    class="ws-chip"
+                    class="chip-trigger ws-chip"
                     :class="{ open: wsPickOpen }"
                     aria-haspopup="dialog"
                     :aria-expanded="wsPickOpen"
@@ -910,7 +921,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                   >
                     <WorkspaceIcon :device-id="activeDeviceId" status="all" />
                     <span class="ws-chip-name">{{ activeWorkspaceLabel }}</span>
-                    <Icon class="ws-chip-chev" name="chevron-down" size="sm" />
+                    <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
                 <Menu
@@ -959,10 +970,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                   </MenuItem>
                 </Menu>
               </div>
-              <button v-else type="button" class="ws-chip ws-ghost" @click="emit('addWorkspace')">
+              <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
                 <span>{{ t('conversation.addWorkspace') }}</span>
               </button>
+              <template v-if="hasWorkspaces">
+                <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
+                <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
+              </template>
               <DeviceNotice class="empty-device-notice" :device-id="activeDeviceId" @login="emit('login')" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
@@ -971,6 +986,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :interrupt-armed="escInterruptArmed"
               class="empty-composer"
               hide-context
+              :session-submit-blocked-reason="trustSubmitBlockedReason"
+              :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
               :before-submit="gateSubmit"
               :defer-submit-reset="true"
               :extra-builtin-commands="feedbackCommands"
@@ -981,7 +998,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               @command="handleComposerCommand"
               @interrupt="handleInterrupt"
               @focus-goal="focusGoal"
-              @pick-model="emit('pickModel')"
               @login="emit('login')"
               @configure-model="emit('configureModel')"
             />
@@ -1010,6 +1026,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :history-state="historyState"
               :render-all-history="transcriptSearchOpen || historySelection"
               :cwd="status.cwd"
+              :worktree="sessionWorktree"
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
@@ -1065,6 +1082,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
         :mobile="mobile"
+        :session-submit-blocked-reason="trustSubmitBlockedReason"
+        :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
         :defer-submit-reset="true"
         :extra-builtin-commands="feedbackCommands"
@@ -1079,7 +1098,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @command="handleComposerCommand"
         @interrupt="handleInterrupt"
         @focus-goal="focusGoal"
-        @pick-model="emit('pickModel')"
         @login="emit('login')"
         @configure-model="emit('configureModel')"
       >
@@ -1139,6 +1157,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   </section>
 </template>
 
+<style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;
@@ -1306,6 +1325,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
+  gap: var(--space-1);
   height: 36px;
   padding: 0 var(--dock-inline-right, 16px) 0 calc(var(--dock-inline-left, 16px) + var(--space-4));
   font-family: var(--font-ui);
@@ -1324,30 +1344,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   min-width: 0;
 }
 
-.ws-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 28px;
-  margin-bottom: 4px;
-  padding: 0 var(--space-2);
-  background: var(--color-selected);
-  -webkit-backdrop-filter: blur(30px);
-  backdrop-filter: blur(30px);
-  border: none;
-  border-radius: 10px;
-  color: var(--color-text);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: color var(--duration-base) var(--ease-out);
-}
-.ws-chip:hover,
-.ws-chip.open {
-  color: var(--color-text-strong);
-}
-.ws-chip:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .ws-chip > .kw-icon { flex: none; }
 .ws-chip-name {
   min-width: 0;
@@ -1356,11 +1352,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   white-space: nowrap;
   font-weight: var(--weight-option-label);
 }
-.ws-chip-chev {
-  flex: none;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.ws-chip.open .ws-chip-chev { transform: rotate(180deg); }
 
 .ws-backdrop {
   position: fixed;

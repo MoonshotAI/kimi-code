@@ -161,6 +161,6 @@ export class StdioDeviceSession implements DeviceSession {
     this.pendingHttp.clear();
     for (const handlers of this.wsChannels.values()) handlers.onClose(1001, 'device connection closed');
     this.wsChannels.clear();
-    this.rpc.dispose();
+    this.rpc.close(error);
   }
 }

@@ -7,6 +7,8 @@ export const RPC_BACKPRESSURE_TIMEOUT_MS = 5_000;
 
 const WRITE_CHUNK_BYTES = 64 * 1024;
 
+function swallowError(): void {}
+
 export class RpcBackpressureError extends Error {
   constructor(message: string) {
     super(message);
@@ -28,6 +30,7 @@ export class JsonlRpcStream<Frame extends { type: string }> {
     private readonly backpressureTimeoutMs = RPC_BACKPRESSURE_TIMEOUT_MS,
   ) {
     this.lines = createInterface({ input: stream, crlfDelay: Infinity });
+    this.lines.on('error', swallowError);
     this.lines.on('line', (line) => {
       const trimmed = line.trim();
       if (trimmed.length === 0) return;
@@ -78,8 +81,6 @@ export class JsonlRpcStream<Frame extends { type: string }> {
     this.lines.close();
     this.stream.off('drain', this.handleDrain);
     this.stream.off('end', this.handleEnd);
-    this.stream.off('close', this.handleClose);
-    this.stream.off('error', this.handleError);
   }
 
   private watchStall(delayMs: number): void {
@@ -109,10 +110,12 @@ export class JsonlRpcStream<Frame extends { type: string }> {
   };
 
   private readonly handleError = (error: Error): void => {
+    if (this.cleaned) return;
     this.finish(error);
   };
 
   private readonly handleClose = (): void => {
+    this.stream.off('error', this.handleError);
     this.finish();
   };
 

@@ -5,7 +5,8 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
-import { IAgentPermissionRulesService, type PermissionApprovalResultRecord, type PermissionRule } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService, type ConfiguredPermissionRule, type PermissionApprovalResultRecord, type PermissionRule } from '#/agent/permissionRules/permissionRules';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { ProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRulesService';
@@ -162,6 +163,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     expect(startup.rules).toEqual([projectRule, configRule]);
     expect(new UserConfiguredDenyPermissionPolicyService(startup).evaluate({
@@ -169,8 +171,8 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       execution: {},
     } as never)).toMatchObject({ kind: 'deny' });
 
-    const userRule: PermissionRule = { decision: 'allow', scope: 'user', pattern: 'Write(**)' };
-    const otherUserRule: PermissionRule = { decision: 'ask', scope: 'user', pattern: 'Glob(**)' };
+    const userRule: ConfiguredPermissionRule = { decision: 'allow', scope: 'user', pattern: 'Write(**)' };
+    const otherUserRule: ConfiguredPermissionRule = { decision: 'ask', scope: 'user', pattern: 'Glob(**)' };
     const newProjectRule: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash(rm -rf *)' };
     await svc.addRules([allowRule, userRule, newProjectRule, configRule]);
 
@@ -184,17 +186,18 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     await other.addRules([otherUserRule]);
     await svc.addRules([]);
     expect(config.permission?.rules).toEqual([configRule, userRule, otherUserRule]);
 
-    const memoryRule: PermissionRule = { decision: 'allow', scope: 'user', pattern: 'Read(**)' };
-    const durableRule: PermissionRule = { decision: 'deny', scope: 'user', pattern: 'Bash(curl *)' };
+    const memoryRule: ConfiguredPermissionRule = { decision: 'allow', scope: 'user', pattern: 'Read(**)' };
+    const durableRule: ConfiguredPermissionRule = { decision: 'deny', scope: 'user', pattern: 'Bash(curl *)' };
     config.memoryPermission = { rules: [memoryRule] };
     await svc.addRules([durableRule]);
     expect(config.permission?.rules).toEqual([configRule, userRule, otherUserRule, durableRule]);
-    expect(config.memoryPermission.rules).toEqual([memoryRule]);
+    expect(config.memoryPermission?.rules).toEqual([memoryRule]);
     config.memoryPermission = undefined;
 
     config.replaceError = new Error('write failed');
@@ -209,6 +212,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       new AgentStateService(),
       config.asService(),
       project.service,
+      stubManagedPolicyService(),
     );
     expect(restarted.rules).toEqual([
       projectRule,
@@ -237,10 +241,50 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
     expect(svc.sessionApprovalRulePatterns).toEqual(['Bash(rm *)']);
   });
 
+  it.each([
+    { name: 'pinned session', workdirCwd: '/other/shared', sessionCwd: '/main' },
+    { name: 'session that follows the project primary', workdirCwd: undefined, sessionCwd: '/other/shared' },
+  ])('reads and writes the project rules of a $name in its own working directory', async ({ workdirCwd, sessionCwd }) => {
+    const atMain: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash(main)' };
+    const atOther: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash(other)' };
+    const approved: PermissionRule = { decision: 'allow', scope: 'project', pattern: 'Read' };
+    const files = new Map<string, unknown[]>([
+      ['/main', [atMain]],
+      ['/other/shared', [atOther]],
+    ]);
+    const reads: string[] = [];
+    const localConfig = {
+      readPermissionRules: async (dir: string) => {
+        reads.push(dir);
+        return { projectRoot: dir, configPath: `${dir}/.kimi-code/local.toml`, rules: files.get(dir) ?? [] };
+      },
+      appendPermissionRules: async (dir: string, rules: readonly unknown[]) => {
+        const next = [...(files.get(dir) ?? []), ...rules];
+        files.set(dir, next);
+        return { projectRoot: dir, configPath: `${dir}/.kimi-code/local.toml`, rules: next };
+      },
+    } as never;
+    const service = new ProjectPermissionRulesService(
+      { cwd: sessionCwd } as never,
+      { environmentId: 'local', cwd: workdirCwd } as never,
+      localConfig,
+      { get: async () => true } as never,
+    );
+    await service.ready;
+    expect(service.rules).toEqual([atOther]);
+
+    await service.appendRules([approved]);
+
+    expect(service.rules).toEqual([atOther, approved]);
+    expect(files.get('/other/shared')).toEqual([atOther, approved]);
+    expect(files.get('/main')).toEqual([atMain]);
+    expect(reads).toEqual(['/other/shared']);
+  });
+
   it('loads local trusted rules, ignores legacy user runtime scopes, and rejects remote project IO', async () => {
     const projectRule: PermissionRule = { decision: 'deny', scope: 'project', pattern: 'Bash' };
     const appendedRule: PermissionRule = { decision: 'allow', scope: 'project', pattern: 'Write' };
-    const runtimeRule: PermissionRule = { decision: 'deny', scope: 'session-runtime', pattern: 'Bash' };
+    const runtimeRule: ConfiguredPermissionRule = { decision: 'deny', scope: 'session-runtime', pattern: 'Bash' };
     const calls: string[] = [];
     let rawRules: unknown[] = [runtimeRule];
     let trusted = false;
@@ -319,7 +363,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
       '/local/project',
     ]);
 
-    const userRule: PermissionRule = { ...runtimeRule, scope: 'user' };
+    const userRule: ConfiguredPermissionRule = { ...runtimeRule, scope: 'user' };
     config.permission = {
       rules: [runtimeRule, { ...runtimeRule, scope: 'turn-override' }, userRule],
     };

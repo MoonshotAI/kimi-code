@@ -1,12 +1,15 @@
 import { browserReferenceNode, composerSchema, createComposerSnapshot } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { computed, nextTick, reactive, watch } from 'vue';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type AppModel, type AppSession, type KimiWebApi, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import {
   useModelProviderState,
   type UseModelProviderStateDeps,
 } from '../src/client/useModelProviderState';
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { devicesStore } from '../src/stores/devices';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
 import { promptStore } from '../src/stores/prompt';
@@ -349,6 +352,7 @@ describe('useModelProviderState thinking on model selection', () => {
     apiMock.activateSkill.mockResolvedValue({});
     persistSessionProfileMock.mockReset();
     persistSessionProfileMock.mockResolvedValue(true);
+    modelsStore().$patch({ recentModelIds: [] });
     permissionsStore().$reset();
     permissionsStore().pickInSession('session-1', 'auto');
     const prompt = promptStore();
@@ -381,7 +385,7 @@ describe('useModelProviderState thinking on model selection', () => {
 
   function createModelProvider(state: ExtendedState, depOverrides: Partial<UseModelProviderStateDeps> = {}) {
     const deps: UseModelProviderStateDeps = {
-      api,
+      api: () => api,
       pushOperationFailure: vi.fn(),
       persistSessionProfile: persistSessionProfileMock,
       whenSessionProfileSettled: vi.fn(async () => true),
@@ -473,6 +477,27 @@ describe('useModelProviderState thinking on model selection', () => {
     await provider.setModel(effortAppModel.id);
 
     expect(state.thinking).toBe('high');
+  });
+
+  it('records the selected model before the previous model after a successful draft switch', async () => {
+    const state = createState({ defaultModel: booleanAppModel.id });
+    const provider = createModelProvider(state);
+
+    await provider.setModel(effortAppModel.id);
+
+    expect(provider.recentModelIds.value).toEqual([effortAppModel.id, booleanAppModel.id]);
+  });
+
+  it('records a successful model selection for a specified session', async () => {
+    const state = createState({
+      activeSession: { id: 'session-1', model: booleanAppModel.id },
+      defaultModel: booleanAppModel.id,
+    });
+    const provider = createModelProvider(state);
+
+    await provider.setSessionModel('session-1', effortAppModel.id);
+
+    expect(provider.recentModelIds.value).toEqual([effortAppModel.id, booleanAppModel.id]);
   });
 
   it('preserves the draft thinking level when normalizing a bare model name to its catalog id', async () => {
@@ -988,6 +1013,7 @@ describe('useModelProviderState thinking on model selection', () => {
 
     expect(switched).toBe(false);
     expect(apiMock.setConfig).not.toHaveBeenCalled();
+    expect(provider.recentModelIds.value).toEqual([]);
   });
 
   it('sends no thinking level for a session whose level has not landed yet', () => {
@@ -1034,6 +1060,13 @@ describe('useModelProviderState provider refresh failures', () => {
     apiMock.refreshAllProviders.mockReset();
   });
 
+  afterEach(() => {
+    modelsStore().setActiveDevice(undefined);
+    devicesStore().applySnapshot([]);
+    resetClientApi();
+    resetKimiClientDeps();
+  });
+
   function createRefreshHarness() {
     const state = {
       activeSessionId: null,
@@ -1050,7 +1083,7 @@ describe('useModelProviderState provider refresh failures', () => {
     } as unknown as ExtendedState;
     const pushOperationFailure = vi.fn();
     const provider = useModelProviderState(state, {
-      api,
+      api: () => api,
       pushOperationFailure,
       refreshSessionStatus: vi.fn().mockResolvedValue(undefined),
       persistSessionProfile: vi.fn().mockResolvedValue(true),
@@ -1170,5 +1203,96 @@ describe('useModelProviderState provider refresh failures', () => {
     await provider.refreshAllProviders();
 
     expect(pushOperationFailure).toHaveBeenCalledTimes(6);
+  });
+
+  it('refreshes the active SSH device catalog and account instead of the local catalog', async () => {
+    const remoteModel: AppModel = {
+      id: 'managed:kimi-code/remote-model',
+      provider: 'managed:kimi-code',
+      model: 'remote-model',
+      maxContextSize: 262144,
+      capabilities: ['thinking'],
+    };
+    const remoteApi = {
+      refreshAllProviders: vi.fn(async () => refreshResult([], ['managed:kimi-code'])),
+      listModels: vi.fn(async () => [remoteModel]),
+      listProviders: vi.fn(async () => []),
+      getConfig: vi.fn(async () => ({ defaultModel: remoteModel.id })),
+      getAuth: vi.fn(async () => ({
+        modelsReady: true,
+        providersCount: 1,
+        managedProvider: { status: 'authenticated' },
+      })),
+    };
+    const deviceApi = vi.fn(() => remoteApi);
+    initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
+    devicesStore().applySnapshot([{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'ready' }]);
+    modelsStore().setActiveDevice('dev');
+    const { provider } = createRefreshHarness();
+
+    await provider.refreshAllProviders();
+
+    expect(deviceApi).toHaveBeenCalledWith('dev');
+    expect(remoteApi.refreshAllProviders).toHaveBeenCalledTimes(1);
+    expect(apiMock.refreshAllProviders).not.toHaveBeenCalled();
+    expect(apiMock.listModels).not.toHaveBeenCalled();
+    expect(modelsStore().activeModels).toEqual([remoteModel]);
+    expect(devicesStore().accounts['dev']).toEqual({ status: 'signedIn', modelsReady: true });
+  });
+
+  it('skips refreshing either catalog while the active SSH device is not ready', async () => {
+    const deviceApi = vi.fn();
+    initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
+    devicesStore().applySnapshot([{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'failed' }]);
+    modelsStore().setActiveDevice('dev');
+    const { provider } = createRefreshHarness();
+
+    await provider.refreshAllProviders();
+
+    expect(deviceApi).not.toHaveBeenCalled();
+    expect(apiMock.refreshAllProviders).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates refresh failures per device without suppressing or clearing other devices', async () => {
+    const failure = refreshResult([{ provider: 'managed:kimi-code', reason: 'HTTP 401' }]);
+    const makeDeviceApi = () => ({
+      refreshAllProviders: vi.fn(async () => failure),
+      listModels: vi.fn(async () => []),
+      listProviders: vi.fn(async () => []),
+      getConfig: vi.fn(async () => ({})),
+      getAuth: vi.fn(async () => ({
+        modelsReady: true,
+        providersCount: 1,
+        managedProvider: { status: 'authenticated' },
+      })),
+    });
+    const deviceA = makeDeviceApi();
+    const deviceB = makeDeviceApi();
+    const deviceApi = vi.fn((id: string) => (id === 'device-a' ? deviceA : deviceB));
+    initClientApi({ deviceApi } as never);
+    setKimiClientDeps({ t: (key) => key });
+    devicesStore().applySnapshot([
+      { id: 'device-a', connection: 'ssh', host: 'a.example.test', status: 'ready' },
+      { id: 'device-b', connection: 'ssh', host: 'b.example.test', status: 'ready' },
+    ]);
+    apiMock.refreshAllProviders.mockResolvedValue(failure);
+    const { provider, pushOperationFailure } = createRefreshHarness();
+
+    await provider.refreshAllProviders();
+    modelsStore().setActiveDevice('device-a');
+    await provider.refreshAllProviders();
+    await provider.refreshAllProviders();
+    modelsStore().setActiveDevice('device-b');
+    await provider.refreshAllProviders();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(3);
+
+    deviceA.refreshAllProviders.mockResolvedValue(refreshResult([], ['managed:kimi-code']));
+    modelsStore().setActiveDevice('device-a');
+    await provider.refreshAllProviders();
+    modelsStore().setActiveDevice('device-b');
+    await provider.refreshAllProviders();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(3);
   });
 });
