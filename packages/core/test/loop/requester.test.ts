@@ -13,7 +13,7 @@ import {
   type LlmRequester,
   type LlmRequestPart,
 } from '#/llm/requester';
-import type { LlmOutcome } from '#/llm/response';
+import type { LlmNotice, LlmOutcome } from '#/llm/response';
 import { ToolExecutor } from '#/tool/tool-executor';
 import type { FullLoopLlmRequester, LoopLlmRequester } from '#/loop/request';
 
@@ -211,6 +211,42 @@ describe('loop request observation isolation', () => {
       'observe',
       'observed response',
     ]);
+    await loop.close();
+  });
+
+  it('reports a throwing observation callback as a loop notice', async () => {
+    const notices: LlmNotice[] = [];
+    const base = fullRequester((request, control) => {
+      control.onAttempt?.(request, { appliedRecoveries: [] });
+      return done('observed response');
+    });
+    const loop = createLoop({
+      requester: base,
+      executor,
+      llmObserver: {
+        start: () => ({
+          attempt: () => {
+            throw new Error('attempt observation failed');
+          },
+          settle: () => {
+            throw new Error('settle observation failed');
+          },
+        }),
+      },
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'llm.notice') notices.push(event.notice);
+    });
+
+    expect((await loop.runTurn(createUserMessage('observe'))).type).toBe('done');
+    expect(notices.map((notice) => notice.code)).toEqual([
+      'observation_failed',
+      'observation_failed',
+    ]);
+    expect(notices.map((notice) => notice.data?.['callback'])).toEqual(['attempt', 'settle']);
+    expect(notices.every((notice) => notice.source === 'loop.request')).toBe(true);
+    expect(notices[0]?.message).toContain('attempt observation failed');
+    expect(notices[1]?.message).toContain('settle observation failed');
     await loop.close();
   });
 });
