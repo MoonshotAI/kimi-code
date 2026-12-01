@@ -106,13 +106,23 @@ async function withTestkitMcpAgent(
   mcp: { readonly ready: Promise<void>; readonly onWait: () => void },
   body: (agent: TestkitAgentFixtures['agent'], model: TestkitAgentFixtures['model']) => Promise<void>,
 ): Promise<void> {
+  const startedAt = Date.now();
+  let settledAt: number | undefined;
+  void mcp.ready.then(
+    () => { settledAt = Date.now(); },
+    () => { settledAt = Date.now(); },
+  );
+  const connectionManager = new McpConnectionManager();
+  vi.spyOn(connectionManager, 'initialLoadDurationMs').mockImplementation(
+    () => Math.max(0, (settledAt ?? Date.now()) - startedAt),
+  );
   const fixtures = testkitAgentFixtures(sessionService(ISessionMcpHandle, {
     _serviceBrand: undefined,
     get ready() {
       mcp.onWait();
       return mcp.ready;
     },
-    connectionManager: new McpConnectionManager(),
+    connectionManager,
     isBaselineServer: () => true,
   }));
   await fixtures.model(context, async (model) => {
@@ -301,14 +311,14 @@ describe('progressive tool disclosure end-to-end', () => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
     await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
-      agent.get(IAgentToolSelectService);
-      agent.get(IAgentToolSelectAnnouncementsService);
-      agent.get(IAgentToolExecutorService);
-      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
-
       vi.useFakeTimers();
-      let restoredSettled = false;
       try {
+        agent.get(IAgentToolSelectService);
+        agent.get(IAgentToolSelectAnnouncementsService);
+        agent.get(IAgentToolExecutorService);
+        agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+
+        let restoredSettled = false;
         const restored = agent.restorePersisted().then(() => {
           restoredSettled = true;
         });
@@ -316,45 +326,46 @@ describe('progressive tool disclosure end-to-end', () => {
         await vi.advanceTimersByTimeAsync(1_999);
         expect(restoredSettled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
+        expect(restoredSettled).toBe(true);
         await restored;
+
+        await agent.rpc.setPermission({ mode: 'yolo' });
+        model.script(say('first reply'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'start while the server is still booting' }] });
+        await agent.untilTurnEnd();
+        expect(toolNames(model.requests('main')[0]!.view.tools)).not.toContain(MCP_ALPHA);
+
+        registration = agent.get(IAgentToolRegistryService)
+          .register(alpha, { source: 'mcp', disclosure: 'deferred' });
+        ready.resolve();
+
+        model.script(
+          call('select_tools', { names: [MCP_ALPHA] }, { id: 'call_select_late' }),
+          call(MCP_ALPHA, { query: 'moon' }, { id: 'call_alpha_late', invalid: true }),
+          say('done'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the late server tool' }] });
+        await agent.untilTurnEnd();
+
+        const requests = model.requests('main');
+        expect(viewText(requests[1]!)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+        expect(viewText(requests[2]!)).toContain(`Loaded: ${MCP_ALPHA}`);
+        const body = requests[2]!.body as {
+          readonly messages?: readonly {
+            readonly tools?: readonly {
+              readonly function?: { readonly name?: string; readonly parameters?: unknown };
+            }[];
+          }[];
+        };
+        const loadedSchema = (body.messages ?? [])
+          .flatMap((message) => message.tools ?? [])
+          .find((tool) => tool.function?.name === MCP_ALPHA);
+        expect(loadedSchema?.function?.parameters).toEqual(alpha.parameters);
+        expect(alpha.calls).toBe(1);
+        expect(agent.get(IAgentLoopService).baselineTools().map((tool) => tool.name)).not.toContain(MCP_ALPHA);
       } finally {
         vi.useRealTimers();
       }
-
-      await agent.rpc.setPermission({ mode: 'yolo' });
-      model.script(say('first reply'));
-      await agent.rpc.prompt({ input: [{ type: 'text', text: 'start while the server is still booting' }] });
-      await agent.untilTurnEnd();
-      expect(toolNames(model.requests('main')[0]!.view.tools)).not.toContain(MCP_ALPHA);
-
-      registration = agent.get(IAgentToolRegistryService)
-        .register(alpha, { source: 'mcp', disclosure: 'deferred' });
-      ready.resolve();
-
-      model.script(
-        call('select_tools', { names: [MCP_ALPHA] }, { id: 'call_select_late' }),
-        call(MCP_ALPHA, { query: 'moon' }, { id: 'call_alpha_late', invalid: true }),
-        say('done'),
-      );
-      await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the late server tool' }] });
-      await agent.untilTurnEnd();
-
-      const requests = model.requests('main');
-      expect(viewText(requests[1]!)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
-      expect(viewText(requests[2]!)).toContain(`Loaded: ${MCP_ALPHA}`);
-      const body = requests[2]!.body as {
-        readonly messages?: readonly {
-          readonly tools?: readonly {
-            readonly function?: { readonly name?: string; readonly parameters?: unknown };
-          }[];
-        }[];
-      };
-      const loadedSchema = (body.messages ?? [])
-        .flatMap((message) => message.tools ?? [])
-        .find((tool) => tool.function?.name === MCP_ALPHA);
-      expect(loadedSchema?.function?.parameters).toEqual(alpha.parameters);
-      expect(alpha.calls).toBe(1);
-      expect(agent.get(IAgentLoopService).baselineTools().map((tool) => tool.name)).not.toContain(MCP_ALPHA);
     });
   });
 
@@ -364,42 +375,42 @@ describe('progressive tool disclosure end-to-end', () => {
       const ready = createControlledPromise<void>();
       const waiting = createControlledPromise<void>();
       await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
-        agent.get(IAgentToolSelectService);
-        agent.get(IAgentToolSelectAnnouncementsService);
-        agent.get(IAgentToolExecutorService);
-        agent.configure({ modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false } });
-
         vi.useFakeTimers();
         try {
+          agent.get(IAgentToolSelectService);
+          agent.get(IAgentToolSelectAnnouncementsService);
+          agent.get(IAgentToolExecutorService);
+          agent.configure({ modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false } });
+
           const restored = agent.restorePersisted();
           await waiting;
           await vi.advanceTimersByTimeAsync(2_000);
           await restored;
+
+          await agent.rpc.setPermission({ mode: 'yolo' });
+          model.script(say('first reply'));
+          await agent.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+          await agent.untilTurnEnd();
+          const firstTools = model.requests('main')[0]!.view.tools;
+          expect(toolNames(firstTools)).not.toContain(MCP_ALPHA);
+
+          registration = agent.get(IAgentToolRegistryService)
+            .register(alpha, { source: 'mcp', disclosure });
+          ready.resolve();
+
+          model.script(say('done'));
+          await agent.rpc.prompt({ input: [{ type: 'text', text: 'check the late server tool' }] });
+          await agent.untilTurnEnd();
+
+          const secondWire = model.requests('main')[1]!;
+          expect(secondWire.view.tools).toEqual(firstTools);
+          expect(toolNames(secondWire.view.tools)).not.toContain('select_tools');
+          expect(viewText(secondWire)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+          expect(viewText(secondWire)).toContain('The available tools changed during this session.');
+          expect(viewText(secondWire)).not.toContain('Use the select_tools tool');
         } finally {
           vi.useRealTimers();
         }
-
-        await agent.rpc.setPermission({ mode: 'yolo' });
-        model.script(say('first reply'));
-        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
-        await agent.untilTurnEnd();
-        const firstTools = model.requests('main')[0]!.view.tools;
-        expect(toolNames(firstTools)).not.toContain(MCP_ALPHA);
-
-        registration = agent.get(IAgentToolRegistryService)
-          .register(alpha, { source: 'mcp', disclosure });
-        ready.resolve();
-
-        model.script(say('done'));
-        await agent.rpc.prompt({ input: [{ type: 'text', text: 'check the late server tool' }] });
-        await agent.untilTurnEnd();
-
-        const secondWire = model.requests('main')[1]!;
-        expect(secondWire.view.tools).toEqual(firstTools);
-        expect(toolNames(secondWire.view.tools)).not.toContain('select_tools');
-        expect(viewText(secondWire)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
-        expect(viewText(secondWire)).toContain('The available tools changed during this session.');
-        expect(viewText(secondWire)).not.toContain('Use the select_tools tool');
       });
     },
   );
