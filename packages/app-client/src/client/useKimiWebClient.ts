@@ -2695,7 +2695,11 @@ function reorderWorkspaces(ids: string[]): void {
 
 async function deleteWorkspace(id: string): Promise<void> {
   unpinWorkspace(id);
-  await workspacesStore().deleteWorkspace(id);
+  try {
+    await workspacesStore().deleteWorkspace(id);
+  } finally {
+    unpinWorkspace(id);
+  }
 }
 
 watch(
