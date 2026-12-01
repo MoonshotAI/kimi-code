@@ -22,6 +22,7 @@ import { useI18n } from 'vue-i18n';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
+import GoalQueueManagerDialog from './components/chat/GoalQueueManagerDialog.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
 import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
@@ -211,6 +212,52 @@ provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
   modelDisplayName(alias, client.models.value),
 );
 const { t, locale } = useI18n();
+
+function ignoreEngineLocaleFailure(): void {}
+
+const goalQueueManagerOpen = ref(false);
+const goalQueueBusy = ref(false);
+
+function openGoalQueueManager(): void {
+  const sid = client.activeSessionId.value;
+  if (!sid) {
+    client.notify({ severity: 'warning', title: t('commands.goal.queue.requiresSession') });
+    return;
+  }
+  goalQueueManagerOpen.value = true;
+  void client.loadGoalQueue(sid);
+}
+
+async function runGoalQueueAction(action: (sessionId: string) => Promise<boolean>): Promise<void> {
+  const sid = client.activeSessionId.value;
+  if (!sid || goalQueueBusy.value) return;
+  goalQueueBusy.value = true;
+  try {
+    await action(sid);
+  } finally {
+    goalQueueBusy.value = false;
+  }
+}
+
+function onGoalQueueMove(goalId: string, direction: 'up' | 'down'): void {
+  void runGoalQueueAction((sid) => client.moveGoalQueueItem(sid, goalId, direction));
+}
+
+function onGoalQueueRemove(goalId: string): void {
+  void runGoalQueueAction((sid) => client.removeGoalQueueItem(sid, goalId));
+}
+
+function onGoalQueueEdit(goalId: string, objective: string): void {
+  void runGoalQueueAction((sid) => client.updateGoalQueueItem(sid, goalId, objective));
+}
+
+watch(
+  locale,
+  (next) => {
+    void client.setEngineLocale(next === 'zh' ? 'zh' : 'en').catch(ignoreEngineLocaleFailure);
+  },
+  { immediate: true },
+);
 onUnmounted(observeDesktopFailureToasts(client.notify, t));
 provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
@@ -2236,15 +2283,24 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       }
     } else if (lowerArg === 'next' || lowerArg.startsWith('next ')) {
       const nextObjective = arg.slice('next'.length).trim();
-      if (!nextObjective) {
+      if (nextObjective.toLowerCase() === 'manage') {
+        openGoalQueueManager();
+      } else if (!nextObjective) {
         client.notify({ severity: 'warning', title: t('commands.goal.nextUsage') });
       } else {
-        if (client.goal.value) {
-          client.enqueue(client.createPromptEnvelope({ text: `/goal ${nextObjective}` }));
+        const sid = client.activeSessionId.value;
+        if (!sid) {
+          client.notify({ severity: 'warning', title: t('commands.goal.queue.requiresSession') });
         } else {
-          void client.createGoal({ text: nextObjective });
+          const startsNow = !client.goal.value && !client.working.value;
+          void client.queueNextGoal(sid, nextObjective);
+          client.notify({
+            severity: 'info',
+            title: startsNow
+              ? t('commands.goal.nextStartingNow', { objective: nextObjective })
+              : t('commands.goal.nextQueued', { objective: nextObjective }),
+          });
         }
-        client.notify({ severity: 'info', title: t('commands.goal.nextQueued', { objective: nextObjective }) });
       }
     } else if (arg) {
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
@@ -3320,6 +3376,14 @@ function openPr(url: string): void {
     />
     <!-- Login Dialog overlay. It is outside `.app` so `/login` can open it too. -->
     <ScreenshotGuidanceDialog />
+    <GoalQueueManagerDialog
+      v-model:open="goalQueueManagerOpen"
+      :goals="client.goalQueue.value"
+      :busy="goalQueueBusy"
+      @move="onGoalQueueMove"
+      @remove="onGoalQueueRemove"
+      @edit="onGoalQueueEdit"
+    />
     <LoginDialog
       v-if="showLogin || hostLoginId !== null"
       :key="hostLoginId ?? 'local'"

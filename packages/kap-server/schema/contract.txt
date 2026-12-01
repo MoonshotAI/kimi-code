@@ -63,6 +63,16 @@ DELETE /api/v1/sessions/{session_id}/cron/{task_id} response 200<code=40406>.msg
 DELETE /api/v1/sessions/{session_id}/cron/{task_id} response 200<code=40406>.request_id: string
 DELETE /api/v1/sessions/{session_id}/cron/{task_id} response 200<code=40406>: object closed
 DELETE /api/v1/sessions/{session_id}/cron/{task_id}: operation
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} param path:goal_id: string minLength=1
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} param path:session_id: string minLength=1
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200: oneOf
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=0>: shape 07259842
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40001>: shape d4845858
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40401>: shape 2bda561c
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40914>: shape f9ea33cd
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40917>: shape 462e6c4f
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40918>: shape a291653c
+DELETE /api/v1/sessions/{session_id}/goal-queue/{goal_id}: operation
 DELETE /api/v1/workspaces/{workspace_id} param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 DELETE /api/v1/workspaces/{workspace_id} response 200: oneOf
 DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>: shape 66b4a738
@@ -364,6 +374,14 @@ GET /api/v1/hosts:ssh-hosts response 200: object closed
 GET /api/v1/hosts:ssh-hosts: operation
 GET /api/v1/kap.md response 200: any
 GET /api/v1/kap.md: operation
+GET /api/v1/locale response 200.code: enum 0
+GET /api/v1/locale response 200.data.locale: enum "en"|"zh"
+GET /api/v1/locale response 200.data: object closed
+GET /api/v1/locale response 200.details: any optional
+GET /api/v1/locale response 200.msg: string
+GET /api/v1/locale response 200.request_id: string
+GET /api/v1/locale response 200: object closed
+GET /api/v1/locale: operation
 GET /api/v1/mcp/auth-statuses param query:cwd: string minLength=1 optional
 GET /api/v1/mcp/auth-statuses param query:verify: enum "false"|"true" optional
 GET /api/v1/mcp/auth-statuses response 200: oneOf
@@ -1366,6 +1384,15 @@ GET /api/v1/sessions/{session_id}/goal response 200<code=0>.request_id: string
 GET /api/v1/sessions/{session_id}/goal response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/goal response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id}/goal response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/goal-queue param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/goal-queue response 200: oneOf
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=0>: shape 07259842
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=40914>: shape f9ea33cd
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=40917>: shape 462e6c4f
+GET /api/v1/sessions/{session_id}/goal-queue response 200<code=40918>: shape a291653c
+GET /api/v1/sessions/{session_id}/goal-queue: operation
 GET /api/v1/sessions/{session_id}/goal: operation
 GET /api/v1/sessions/{session_id}/hello-world param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/hello-world response 200: oneOf
@@ -2477,6 +2504,18 @@ PATCH /api/v1/sessions/{session_id}/goal response 200<code=40914>: shape f9ea33c
 PATCH /api/v1/sessions/{session_id}/goal response 200<code=40915>: shape c073cb9a
 PATCH /api/v1/sessions/{session_id}/goal response 200<code=40917>: shape 462e6c4f
 PATCH /api/v1/sessions/{session_id}/goal response 200<code=40918>: shape a291653c
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} param path:goal_id: string minLength=1
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} param path:session_id: string minLength=1
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} request.objective: string minLength=1
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} request: object closed
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200: oneOf
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=0>: shape 07259842
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40001>: shape d4845858
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40401>: shape 2bda561c
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40914>: shape f9ea33cd
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40917>: shape 462e6c4f
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id} response 200<code=40918>: shape a291653c
+PATCH /api/v1/sessions/{session_id}/goal-queue/{goal_id}: operation
 PATCH /api/v1/sessions/{session_id}/goal: operation
 PATCH /api/v1/superagent/policy request.accept_mode: enum "auto"|"observe"|"off" optional
 PATCH /api/v1/superagent/policy request.rules: array optional
@@ -2927,6 +2966,18 @@ POST /api/v1/hosts:test response 200<code=0>.request_id: string
 POST /api/v1/hosts:test response 200<code=0>: object closed
 POST /api/v1/hosts:test response 200<code=40001>: shape a642160a
 POST /api/v1/hosts:test: operation
+POST /api/v1/locale request.locale: enum "en"|"zh"
+POST /api/v1/locale request: object closed
+POST /api/v1/locale response 200: oneOf
+POST /api/v1/locale response 200<code=0>.code: enum 0
+POST /api/v1/locale response 200<code=0>.data.locale: enum "en"|"zh"
+POST /api/v1/locale response 200<code=0>.data: object closed
+POST /api/v1/locale response 200<code=0>.details: any optional
+POST /api/v1/locale response 200<code=0>.msg: string
+POST /api/v1/locale response 200<code=0>.request_id: string
+POST /api/v1/locale response 200<code=0>: object closed
+POST /api/v1/locale response 200<code=40001>: shape d4845858
+POST /api/v1/locale: operation
 POST /api/v1/mcp/auth:begin param query:cwd: string minLength=1 optional
 POST /api/v1/mcp/auth:begin request: oneOf
 POST /api/v1/mcp/auth:begin request<#0>.name: string minLength=1
@@ -3646,6 +3697,43 @@ POST /api/v1/sessions/{session_id}/export-md response 200<code=40401>: shape 2bd
 POST /api/v1/sessions/{session_id}/export-md response 200<code=50001>: shape c8fef53e
 POST /api/v1/sessions/{session_id}/export-md: operation
 POST /api/v1/sessions/{session_id}/export: operation
+POST /api/v1/sessions/{session_id}/goal-queue param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue request.objective: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue request: object closed
+POST /api/v1/sessions/{session_id}/goal-queue response 200: oneOf
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=0>: shape 07259842
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=40914>: shape f9ea33cd
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=40917>: shape 462e6c4f
+POST /api/v1/sessions/{session_id}/goal-queue response 200<code=40918>: shape a291653c
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move param path:goal_id: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move request.direction: enum "down"|"up"
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move request: object closed
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200: oneOf
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=0>: shape 07259842
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=40914>: shape f9ea33cd
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=40917>: shape 462e6c4f
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move response 200<code=40918>: shape a291653c
+POST /api/v1/sessions/{session_id}/goal-queue/{goal_id}:move: operation
+POST /api/v1/sessions/{session_id}/goal-queue: operation
+POST /api/v1/sessions/{session_id}/goal-queue:restore param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue:restore request.created_at: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue:restore request.id: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue:restore request.objective: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue:restore request.updated_at: string minLength=1
+POST /api/v1/sessions/{session_id}/goal-queue:restore request: object closed
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200: oneOf
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=0>: shape 07259842
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=40001>: shape d4845858
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=40914>: shape f9ea33cd
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=40917>: shape 462e6c4f
+POST /api/v1/sessions/{session_id}/goal-queue:restore response 200<code=40918>: shape a291653c
+POST /api/v1/sessions/{session_id}/goal-queue:restore: operation
 POST /api/v1/sessions/{session_id}/hello-world:stage param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/hello-world:stage request.stage: anyOf
 POST /api/v1/sessions/{session_id}/hello-world:stage request.stage<#0>: enum "deliver"|"design"|"docs"|"implement"|"requirements"|"review"|"test"
@@ -5727,6 +5815,13 @@ shape 06ee8a4f.source<#1>: object closed
 shape 06ee8a4f.source<#2>.fileId: string
 shape 06ee8a4f.source<#2>.kind: enum "session_media"
 shape 06ee8a4f.source<#2>: object closed
+shape 07259842.code: enum 0
+shape 07259842.data.goals: array
+shape 07259842.data.goals[]: shape 5c6177fe
+shape 07259842.data: object closed
+shape 07259842.details: any optional
+shape 07259842.msg: string
+shape 07259842.request_id: string
 shape 0c4a3ae1.goal_control: enum "cancel"|"pause"|"resume" optional
 shape 0c4a3ae1.goal_objective: string optional
 shape 0c4a3ae1.hello_world_mode: boolean optional
@@ -6039,6 +6134,10 @@ shape 58732f86.request_id: string
 shape 5aeb7752.frameId: string minLength=1
 shape 5aeb7752.kind: enum "thinking"
 shape 5aeb7752.text: string
+shape 5c6177fe.created_at: string
+shape 5c6177fe.id: string
+shape 5c6177fe.objective: string
+shape 5c6177fe.updated_at: string
 shape 5cd46836.signature: string optional
 shape 5cd46836.thinking: string
 shape 5cd46836.type: enum "thinking"

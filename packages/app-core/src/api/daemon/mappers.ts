@@ -8,6 +8,7 @@ import type {
   AppHost,
   AppAgentState,
   AppGoal,
+  AppUpcomingGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
   AppMcpServerLocator,
@@ -412,6 +413,27 @@ export function toAppGoal(snapshot: unknown): AppGoal | null {
       overBudget: budget['overBudget'] === true || budget['over_budget'] === true,
     },
   };
+}
+
+export function toAppUpcomingGoals(queue: unknown): AppUpcomingGoal[] {
+  if (!queue || typeof queue !== 'object') return [];
+  const goals = (queue as Record<string, unknown>)['goals'];
+  if (!Array.isArray(goals)) return [];
+  const mapped: AppUpcomingGoal[] = [];
+  for (const entry of goals) {
+    if (!entry || typeof entry !== 'object') continue;
+    const source = entry as Record<string, unknown>;
+    const id = recordString(source, 'id');
+    const objective = recordString(source, 'objective');
+    if (id === undefined || objective === undefined) continue;
+    mapped.push({
+      id,
+      objective,
+      createdAt: recordString(source, 'createdAt') ?? recordString(source, 'created_at') ?? '',
+      updatedAt: recordString(source, 'updatedAt') ?? recordString(source, 'updated_at') ?? '',
+    });
+  }
+  return mapped;
 }
 
 export function toAppCapabilityInstallProgress(

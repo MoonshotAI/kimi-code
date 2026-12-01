@@ -32,6 +32,7 @@ import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerFeedbackRoutes } from './feedback';
 import { registerFeishuRoutes } from './feishu';
+import { registerGoalQueueRoutes } from './goalQueue';
 import { registerGuiStoreRoutes } from './guiStore';
 import { registerInteractionsRoutes } from './interactions';
 import { registerMcpRoutes } from './mcp';
@@ -39,6 +40,7 @@ import { registerMcpManagementRoutes } from './mcpManagement';
 import { registerHostsRoutes } from './hosts';
 import type { HostBridgeManager } from '../services/hosts/hostBridgeManager';
 import { hostSources } from '../services/hosts/hostFanout';
+import { registerLocaleRoutes } from './locale';
 import { registerMessagesRoutes } from './messages';
 import { registerMetaRoute } from './meta';
 import { registerModelCatalogRoutes } from './modelCatalog';
@@ -152,6 +154,7 @@ export async function registerApiV1Routes(
       );
       registerCronRoutes(apiV1 as unknown as Parameters<typeof registerCronRoutes>[0], core);
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
+      registerLocaleRoutes(apiV1 as unknown as Parameters<typeof registerLocaleRoutes>[0]);
       registerClientConfigsRoutes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
         core,
@@ -165,6 +168,10 @@ export async function registerApiV1Routes(
         core,
         opts.conversations,
         hostSources(opts.hosts),
+      );
+      registerGoalQueueRoutes(
+        apiV1 as unknown as Parameters<typeof registerGoalQueueRoutes>[0],
+        core,
       );
       registerSessionListAndBatchRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],

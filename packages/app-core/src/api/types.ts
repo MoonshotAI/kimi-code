@@ -493,6 +493,17 @@ export type AppGoalStatus = 'active' | 'paused' | 'blocked' | 'complete';
 
 export const GOAL_OBJECTIVE_MAX_LENGTH = 4000;
 
+export type AppLocale = 'en' | 'zh';
+
+export type AppGoalQueueMoveDirection = 'up' | 'down';
+
+export interface AppUpcomingGoal {
+  id: string;
+  objective: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AppGoal {
   goalId: string;
   objective: string;
@@ -1267,6 +1278,25 @@ export interface KimiWebApi {
 
   listExperiments(): Promise<AppExperimentalFeatureState[]>;
   getSessionSpec(sessionId: string): Promise<AppSpecStatus>;
+  getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
+  appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
+  updateSessionGoalQueueItem(
+    sessionId: string,
+    goalId: string,
+    objective: string,
+  ): Promise<AppUpcomingGoal[]>;
+  removeSessionGoalQueueItem(sessionId: string, goalId: string): Promise<AppUpcomingGoal[]>;
+  moveSessionGoalQueueItem(
+    sessionId: string,
+    goalId: string,
+    direction: AppGoalQueueMoveDirection,
+  ): Promise<AppUpcomingGoal[]>;
+  restoreSessionGoalQueueItem(
+    sessionId: string,
+    goal: AppUpcomingGoal,
+  ): Promise<AppUpcomingGoal[]>;
+  getEngineLocale(): Promise<AppLocale>;
+  setEngineLocale(locale: AppLocale): Promise<AppLocale>;
   getSessionHelloWorld(sessionId: string): Promise<AppHelloWorldStatus>;
   advanceSessionHelloWorld(
     sessionId: string,

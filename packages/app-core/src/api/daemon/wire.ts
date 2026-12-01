@@ -345,6 +345,21 @@ export interface WireGoalFrame extends WireAgentFrameBase {
   goal?: WireGoalState;
 }
 
+export interface WireUpcomingGoal {
+  id: string;
+  objective: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WireGoalQueue {
+  goals: WireUpcomingGoal[];
+}
+
+export interface WireLocale {
+  locale: 'en' | 'zh';
+}
+
 export interface WireTodoFrame extends WireAgentFrameBase {
   type: 'todo';
   items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
