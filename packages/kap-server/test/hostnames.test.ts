@@ -52,9 +52,9 @@ describe('isAllowedHost (default allow set)', () => {
     '[::1]',
     '[::1]:58628',
     '::1',
-    '[2409:893d:7a39:2564::1]',
-    '[2409:893d:7a39:2564::1]:58628',
-    '2409:893d:7a39:2564::1',
+    '[2001:db8::1]',
+    '[2001:db8::1]:58628',
+    '2001:db8::1',
     '8.8.8.8',
   ];
 
@@ -72,6 +72,8 @@ describe('isAllowedHost (default allow set)', () => {
     '[127.0.0.1]:58628',
     '[not-an-ip]',
     '[not-an-ip]:58628',
+    '[2001:db8::1].evil.example',
+    '[2001:db8::1]:bad',
   ];
 
   for (const host of deny) {

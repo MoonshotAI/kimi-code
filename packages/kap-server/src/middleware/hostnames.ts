@@ -73,7 +73,10 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
     return true;
   }
   if (h.startsWith('[') && h.endsWith(']')) {
-    if (net.isIPv6(h.slice(1, -1))) {
+    const closeIdx = host.indexOf(']');
+    const suffix = closeIdx === -1 ? '' : host.slice(closeIdx + 1);
+    const validSuffix = suffix === '' || /^:\d+$/.test(suffix);
+    if (validSuffix && net.isIPv6(h.slice(1, -1))) {
       return true;
     }
   } else if (net.isIP(h) !== 0) {
