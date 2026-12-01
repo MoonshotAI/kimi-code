@@ -366,6 +366,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.profileAdapter.getAgentsMdWarning();
   }
 
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profileAdapter.getManagedFallbackWarnings();
+  }
+
   getModel(): string {
     return this.profileAdapter.getModel();
   }

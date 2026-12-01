@@ -12,9 +12,9 @@ The managed root directory is a local system directory that holds all organizati
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\` (falls back to `C:\ProgramData\Kimi\Code\` when `ProgramData` is unset) |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
-The managed root path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. Managed directories and files must still pass [administrator trust checks](#trust-checks-and-failure-semantics). Even when a session binds to a [remote environment](../guides/remote-environment.md), the managed directory is always read from the **local** filesystem running the Kimi Code engine.
+The managed root path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. On Windows, `C:\Program Files` is writable only by Administrators by default, so regular users cannot pre-create or modify the managed directory, and no environment-variable lookup or subprocess ACL check is needed. Managed directories and files must still pass [trust checks](#trust-checks-and-failure-semantics). Even when a session binds to a [remote environment](../guides/remote-environment.md), the managed directory is always read from the **local** filesystem running the Kimi Code engine.
 
 When the managed root directory does not exist, the managed layer stays inactive and Kimi Code behaves exactly as an unmanaged installation.
 
@@ -53,7 +53,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 ```
 
 - **Deep merge**: nested tables (such as `[thinking]` and `[providers]`) merge recursively by key, and later files override only the fields they explicitly set.
-- **Array replacement**: except for `[[hooks]]` and `[[permission.rules]]`, ordinary arrays (such as `extra_skill_dirs`) are replaced as a whole rather than concatenated.
+- **Array merging**: `[[hooks]]` and `[[permission.rules]]` **accumulate in file order** across `config.toml` and `config.d/*.toml`, so later fragments never replace earlier managed hooks or permission rules. Ordinary arrays (such as `extra_skill_dirs`) are replaced as a whole rather than concatenated.
 - **Two additive sections**: `[[hooks]]` and `[[permission.rules]]` are extracted from the configuration overlay and run before user configuration instead of replacing the user's hooks or permission rules.
 
 ### What can be configured
@@ -148,7 +148,7 @@ Restricts available permission modes and non-managed permission rules.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | Allowed permission modes; if it conflicts with a pinned `default_permission_mode` in `config.toml`, resuming a session falls back to the first entry in this list |
+| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | Allowed permission modes (must contain at least one entry; an empty array is invalid and blocks startup). If it conflicts with a pinned `default_permission_mode` in `config.toml`, new and resumed sessions fall back to the first entry in this list and emit a configuration-conflict diagnostic warning |
 | `allow_managed_rules_only` | `boolean` | `false` | When `true`, ignores `allow` rules from all non-managed sources (user, project, session runtime) and clears remembered session approvals; non-managed `deny` / `ask` rules still apply |
 
 ### `[hooks]`
@@ -207,8 +207,8 @@ Organization instructions deliver company security red lines, coding standards, 
 ```
 
 - **Size limit**: leading and trailing whitespace is trimmed per file and empty files are skipped. The combined UTF-8 size (including headings and separators) must not exceed **64 KB** (`65536` bytes); exceeding the limit blocks startup.
-- **Dynamic request-time injection**: appended to the end of the system prompt on every real conversation turn (`turn`) of the main agent and every built-in or custom subagent. Internal operations (`operation`) such as context compaction, session-title generation, and prompt prediction do not receive managed instructions.
-- **Never snapshotted or watched as project files**: managed instructions are not written to the session snapshot (`wire.jsonl`); resuming an older session strips stale remnants and injects the current instructions. Managed `AGENTS.md` is not treated as a project `AGENTS.md` and does not trigger project instruction reload reminders.
+- **Dynamic request-time injection**: appended to the end of the system prompt for conversation turns of the main agent and every built-in or custom subagent, as well as internal calls that reuse the agent profile such as context compaction and prompt prediction. Compaction shares the same system-prompt prefix as normal turns, preserving the model prompt cache.
+- **Never snapshotted, never truncates user prompts**: managed instructions are not written to the session snapshot (`wire.jsonl`); resuming an older session appends the current instructions on outbound requests. Injection never truncates or rewrites user-authored custom agent or `SYSTEM.md` content by heading. Managed `AGENTS.md` is not treated as a project `AGENTS.md` and does not trigger project instruction reload reminders.
 
 ## Managed MCP source: `mcp.json`
 
@@ -314,7 +314,7 @@ The managed root, `config.d/`, `rules/`, `plugins/`, and every managed file must
 | Platform | Trust requirements |
 | --- | --- |
 | macOS / Linux | Owned by `root` (`uid = 0`); not a symbolic link; must be a regular file or directory; no group/other write bits (`mode & 0o022 == 0`, recommended `755` for directories and `644` for files) |
-| Windows | Owned by `SYSTEM` or `Administrators`; not a symbolic link or reparse point; ACL must not grant `Write`, `Modify`, `FullControl`, `Delete`, `ChangePermissions`, or `TakeOwnership` to non-administrator principals |
+| Windows | Protected by the `C:\Program Files` system ACL (only Administrators can create or modify entries by default); must be a regular file or directory and not a symbolic link or reparse point (including junctions), checked directly via filesystem metadata without spawning subprocesses |
 
 ### Tiered failure behavior
 

@@ -757,7 +757,7 @@ additional_dir = ["/absolute/path/to/shared"]
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\` |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
 该路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。目录不存在时，Kimi Code 的行为与之前完全一致。
 

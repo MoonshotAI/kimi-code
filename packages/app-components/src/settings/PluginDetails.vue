@@ -142,6 +142,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           <Badge size="sm" variant="neutral" :class="{ 'plugin-details__badge--official': officialBadge }">
             {{ originLabel }}
           </Badge>
+          <Badge
+            v-if="row.installedPlugin?.managed"
+            size="sm"
+            variant="info"
+            :title="t('settings.plugins.managedReadonly')"
+          >
+            {{ t('settings.plugins.managed') }}
+          </Badge>
           <span v-if="versionLabel" class="plugin-details__version">{{ versionLabel }}</span>
           <span
             v-if="updateVersionLabel"
