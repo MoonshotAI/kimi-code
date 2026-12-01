@@ -120,13 +120,16 @@ function buildCopyButton(value: string, label?: string): HTMLButtonElement {
   copy.setAttribute('aria-label', label ?? 'Copy path');
   const copyIcon = iconSvg('copy', 'sm');
   copy.innerHTML = copyIcon;
+  let feedbackTimer: number | undefined;
   copy.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
     void (async () => {
       if (!(await copyTextToClipboard(value))) return;
       copy.innerHTML = iconSvg('check', 'sm');
-      window.setTimeout(() => {
+      window.clearTimeout(feedbackTimer);
+      feedbackTimer = window.setTimeout(() => {
+        feedbackTimer = undefined;
         copy.innerHTML = copyIcon;
       }, COPY_FEEDBACK_MS());
     })();
@@ -310,6 +313,7 @@ export function buildAttachmentMediaPopover(
     const copyIcon = iconSvg('copy', 'sm');
     copy.innerHTML = `${copyIcon}<span></span>`;
     copy.lastChild!.textContent = copyLabel;
+    let feedbackTimer: number | undefined;
     copy.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -317,7 +321,9 @@ export function buildAttachmentMediaPopover(
         if (!(await copyTextToClipboard(info.copyValue!))) return;
         copy.innerHTML = `${iconSvg('check', 'sm')}<span></span>`;
         copy.lastChild!.textContent = copyLabel;
-        window.setTimeout(() => {
+        window.clearTimeout(feedbackTimer);
+        feedbackTimer = window.setTimeout(() => {
+          feedbackTimer = undefined;
           copy.innerHTML = `${copyIcon}<span></span>`;
           copy.lastChild!.textContent = copyLabel;
         }, COPY_FEEDBACK_MS());

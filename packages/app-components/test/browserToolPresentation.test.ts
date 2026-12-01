@@ -125,6 +125,13 @@ describe('browser tool presentation', () => {
     expect(browserToolPresentation(tool('page.element.click', { protocol: 'other' }), {}, translate()).label).toBe('浏览器操作已完成');
   });
 
+  it('labels a cancelled tool call instead of falling back to a raw key', () => {
+    const cancelled = { ...tool('page.element.click'), status: 'cancelled' as const };
+    expect(browserToolPresentation(cancelled, {}, translate()).label).toBe('浏览器操作已取消');
+    expect(browserToolPresentation(cancelled, {}, translate(en)).label).toBe('Browser action cancelled');
+    expect(browserToolPresentation(cancelled, {}, translate()).status).toBe('cancelled');
+  });
+
   it('provides matching translations for each operation state', () => {
     expect(Object.keys(en.browser.actions)).toEqual(Object.keys(zh.browser.actions));
     for (const locale of [zh, en]) {

@@ -125,6 +125,8 @@ function closeMenu(): void {
 }
 
 onUnmounted(() => {
+  if (copiedPathTimer !== null) clearTimeout(copiedPathTimer);
+  copiedPathTimer = null;
   document.removeEventListener('mousedown', onDocClick);
   window.removeEventListener('keydown', onDocKeydown, true);
   window.removeEventListener('resize', onResize);
@@ -132,13 +134,18 @@ onUnmounted(() => {
 });
 
 const copiedPath = ref(false);
+let copiedPathTimer: ReturnType<typeof setTimeout> | null = null;
 async function copyPath(): Promise<void> {
   const path = openTargetPath.value;
   if (!path) return;
   const ok = await copyTextToClipboard(path);
   if (!ok) return;
   copiedPath.value = true;
-  setTimeout(() => { copiedPath.value = false; }, 1200);
+  if (copiedPathTimer !== null) clearTimeout(copiedPathTimer);
+  copiedPathTimer = setTimeout(() => {
+    copiedPathTimer = null;
+    copiedPath.value = false;
+  }, 1200);
 }
 </script>
 

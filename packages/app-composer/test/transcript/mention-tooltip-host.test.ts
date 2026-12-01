@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
+import { buildMentionPathTooltip, startMentionTooltip } from '../../src/transcript/mentionTooltip';
 
 let stop: (() => void) | undefined;
 let pills: HTMLElement[] = [];
@@ -106,5 +106,38 @@ describe('mention tooltip probe cache', () => {
     await settle();
 
     expect(probed).toEqual(['/repo/f0.ts']);
+  });
+});
+
+describe('mention path tooltip copy feedback', () => {
+  it('keeps the feedback of the second copy when the path is copied twice in a row', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
+    try {
+      const tooltip = buildMentionPathTooltip('/repo/a.ts');
+      const button = tooltip.querySelector<HTMLButtonElement>('button.mention-tip-copy')!;
+      const copyIcon = button.innerHTML;
+      document.body.append(tooltip);
+
+      button.click();
+      await vi.advanceTimersByTimeAsync(0);
+      const checkIcon = button.innerHTML;
+      expect(checkIcon).not.toBe(copyIcon);
+
+      vi.advanceTimersByTime(400);
+      button.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button.innerHTML).toBe(checkIcon);
+
+      // 1000 ms after the first copy: its timer must not clear the second copy's feedback.
+      vi.advanceTimersByTime(600);
+      expect(button.innerHTML).toBe(checkIcon);
+
+      vi.advanceTimersByTime(500);
+      expect(button.innerHTML).toBe(copyIcon);
+
+      tooltip.remove();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 });

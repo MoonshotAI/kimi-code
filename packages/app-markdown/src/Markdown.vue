@@ -727,6 +727,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   fileLinkProcessingPending = false;
+  if (copiedDiffTimer !== null) clearTimeout(copiedDiffTimer);
+  copiedDiffTimer = null;
   if (historyState) {
     saveWindowState();
     historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
@@ -788,11 +790,14 @@ function diffLines(code: string): DiffRow[] {
 }
 
 const copiedDiff = ref<number | null>(null);
+let copiedDiffTimer: ReturnType<typeof setTimeout> | null = null;
 function copyDiff(code: string, idx: number) {
   void copyTextToClipboard(code).then((ok) => {
     if (!ok) return;
     copiedDiff.value = idx;
-    setTimeout(() => {
+    if (copiedDiffTimer !== null) clearTimeout(copiedDiffTimer);
+    copiedDiffTimer = setTimeout(() => {
+      copiedDiffTimer = null;
       copiedDiff.value = null;
     }, 1400);
   });
