@@ -3,10 +3,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createControlledPromise } from '@antfu/utils';
 import { basename } from 'pathe';
 
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
+import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IEventService } from '#/app/event/event';
+import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { summarizeSkill } from '#/features/skill/catalog/types';
-import { IAgentSkillService } from '#/features/skill/skillService';
+import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { AgentSkillService, IAgentSkillService } from '#/features/skill/skillService';
 import {
   ISkillTool,
   MAX_SKILL_QUERY_DEPTH,
@@ -16,6 +24,8 @@ import {
 import { SkillTool } from '#/features/skill/tools/skillTool';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { DEFAULT_TOOL_RESULT_MAX_CHARS } from '#/tool/toolContract';
 import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';
@@ -391,5 +401,93 @@ describe('AgentSkillService busy delivery (harness)', () => {
     gate.resolve();
     await promptPromise;
     await ctx.untilTurnEnd();
+  });
+});
+
+describe('AgentSkillService fire-and-forget', () => {
+  function makeService(
+    dispatcher: { dispatch: () => Promise<void> },
+    loop: { snapshot: () => unknown; submit: () => { id: string }; promptHandle: () => unknown },
+  ): AgentSkillService {
+    return new AgentSkillService(
+      {
+        _serviceBrand: undefined,
+        catalog: catalogWithCommit(),
+        ready: Promise.resolve(),
+      } as unknown as ISessionSkillCatalog,
+      loop as unknown as IAgentLoopService,
+      {} as unknown as ISessionMetadata,
+      {} as unknown as IEventService,
+      { sessionId: 'session-test' } as unknown as ISessionContext,
+      { track2: () => undefined } as unknown as ITelemetryService,
+      dispatcher as unknown as IEventDispatcher,
+      { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
+    );
+  }
+
+  const idleLoop = {
+    snapshot: () => ({ state: 'idle', activeTurnId: undefined, queue: [] }),
+    submit: () => ({ id: 'prompt-1' }),
+    promptHandle: () => undefined,
+  };
+
+  it('reports a failing activation dispatch instead of letting the rejection escape', async () => {
+    const service = makeService(
+      { dispatch: () => Promise.reject(new Error('dispatch failed')) },
+      idleLoop,
+    );
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      service.recordModelToolActivation({
+        kind: 'skill_activation',
+        activationId: 'activation-1',
+        skillName: 'commit',
+        trigger: 'model-tool',
+        skillPath: COMMIT_SKILL.path,
+        skillSource: 'user',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('dispatch failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
+  });
+
+  it('reports a failing queued launch instead of letting the rejection escape', async () => {
+    const service = makeService(
+      { dispatch: () => Promise.resolve() },
+      {
+        snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
+        submit: () => ({ id: 'prompt-1' }),
+        promptHandle: () => ({
+          launched: Promise.reject(new Error('launch failed')),
+          completion: new Promise(() => undefined),
+          createdAt: '2026-01-01T00:00:00.000Z',
+          state: 'queued',
+        }),
+      },
+    );
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      const result = await service.promptWithSkills({
+        input: [{ type: 'text', text: 'go' }],
+        skills: [{ name: 'commit' }],
+      });
+      expect(result.state).toBe('queued');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('launch failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
   });
 });

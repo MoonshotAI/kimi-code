@@ -3,6 +3,10 @@ import { Readable, Writable } from 'node:stream';
 
 import { getLocale, setLocale } from '@moonshot-ai/kimi-i18n';
 
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { buildIndex } from '#/features/gitMemory/cache';
 import { GitMemoryIndexLoader } from '#/features/gitMemory/gitMemoryIndexLoader';
@@ -117,6 +121,7 @@ function harness(
     readonly headResults?: readonly RepoHeadResult[];
     readonly tree?: readonly string[];
     readonly memoryStoreFails?: boolean;
+    readonly dispatchRejects?: boolean;
   } = {},
 ): Harness {
   const state = {
@@ -235,7 +240,9 @@ function harness(
         {
           dispatch: (event: WarningIssued) => {
             state.events.push(event);
-            return Promise.resolve();
+            return options.dispatchRejects === true
+              ? Promise.reject(new Error('dispatch failed'))
+              : Promise.resolve();
           },
         } as never,
         { agentId: 'main' } as never,
@@ -305,6 +312,24 @@ function harness(
 }
 
 describe('git memory service', () => {
+  it('reports a failing warning dispatch instead of letting the rejection escape', async () => {
+    const h = harness({ flagOn: true, dispatchRejects: true });
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      expect(await h.service.repoBlock()).toBe('');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(h.events).toHaveLength(1);
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('dispatch failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
+  });
+
   it('does nothing and spawns nothing when the flag is off', async () => {
     const h = harness({ flagOn: false });
     expect(await h.service.repoBlock()).toBe('');

@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { basename, dirname, join, parse, relative } from 'node:path';
 
 import { Disposable, DisposableMap } from '#/_base/di/lifecycle';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type { ILogService } from '#/_base/log/log';
 import { subtreeWatchFilter } from '#/_base/utils/paths';
 import { TimeoutTimer } from '#/_base/utils/timer';
@@ -102,13 +103,13 @@ export class ConfiguredSkillRootWatcher extends Disposable {
               });
         this.watches.set(key, handle);
         handle.onDidChange(() => {
-          if (entry !== undefined) void this.updateWatches(candidates);
+          if (entry !== undefined) void this.updateWatches(candidates).catch(onUnexpectedError);
           this.invalidate();
         });
         void handle.ready.then(() => {
           if (this.watches.get(key) !== handle) return;
           if (entry === undefined) this.invalidate();
-          else void this.updateWatches(candidates);
+          else void this.updateWatches(candidates).catch(onUnexpectedError);
         }, logFailure);
       } catch (error) {
         this.watches.deleteAndDispose(key);

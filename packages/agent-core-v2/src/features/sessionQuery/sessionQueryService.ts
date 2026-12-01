@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
+import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   ISessionIndex,
@@ -57,6 +58,8 @@ export interface ISessionQueryService {
 export const ISessionQueryService: ServiceIdentifier<ISessionQueryService> =
   createDecorator<ISessionQueryService>('sessionQueryService');
 
+const SESSION_INDEX_PREPARE_DEADLINE_MS = 10_000;
+
 export class SessionQueryService extends Service implements ISessionQueryService {
   declare readonly _serviceBrand: undefined;
 
@@ -68,6 +71,7 @@ export class SessionQueryService extends Service implements ISessionQueryService
     @IBootstrapService bootstrap: IBootstrapService,
     @IAppendLogStore log: IAppendLogStore,
     @IFileSystemStorageService storage: IFileSystemStorageService,
+    @ILogService private readonly logger: ILogService,
   ) {
     super();
     this.events = new SessionEventIndex(bootstrap, log, storage);
@@ -159,8 +163,18 @@ export class SessionQueryService extends Service implements ISessionQueryService
 
   private async listCorpus(): Promise<SessionRecord[]> {
     const status = this.index.status();
+    let indexPending = false;
     if (status.state !== 'ready') {
-      await this.index.prepare({ deadlineMs: 10_000 });
+      const prepared = await this.index.prepare({
+        deadlineMs: SESSION_INDEX_PREPARE_DEADLINE_MS,
+      });
+      if (prepared.state === 'preparing') {
+        indexPending = true;
+        this.logger.warn(
+          'session query served from authoritative reads; the session index is still rebuilding',
+          { deadlineMs: SESSION_INDEX_PREPARE_DEADLINE_MS },
+        );
+      }
     }
     const summaries = await this.listAllSummaries();
     const liveIds = new Set<string>();
@@ -172,7 +186,7 @@ export class SessionQueryService extends Service implements ISessionQueryService
     const byId = new Map<string, SessionSummary>();
     for (const summary of summaries) byId.set(summary.id, summary);
     return [...byId.values()]
-      .map((summary) => toSessionRecord(summary, liveIds.has(summary.id)))
+      .map((summary) => toSessionRecord(summary, liveIds.has(summary.id), indexPending))
       .toSorted(compareRecords);
   }
 
@@ -188,8 +202,12 @@ export class SessionQueryService extends Service implements ISessionQueryService
   }
 }
 
-function toSessionRecord(summary: SessionSummary, live: boolean): SessionRecord {
-  return {
+function toSessionRecord(
+  summary: SessionSummary,
+  live: boolean,
+  indexPending: boolean,
+): SessionRecord {
+  const record: SessionRecord = {
     id: summary.id,
     workspaceId: summary.workspaceId,
     cwd: summary.cwd,
@@ -198,6 +216,7 @@ function toSessionRecord(summary: SessionSummary, live: boolean): SessionRecord 
     live,
     persisted: true,
   };
+  return indexPending ? { ...record, indexPending: true } : record;
 }
 
 function parentSessionIdOf(summary: SessionSummary): string | undefined {

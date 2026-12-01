@@ -5,6 +5,10 @@ import { setLocale } from '@moonshot-ai/kimi-i18n';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -263,6 +267,25 @@ describe('AgentHelloWorldService', () => {
     helloWorld.exit();
 
     expect(helloWorld.run).toBeNull();
+  });
+
+  it('reports a failing dispatch instead of letting the rejection escape', async () => {
+    ix.stub(IEventDispatcher, {
+      dispatch: () => Promise.reject(new Error('dispatch failed')),
+    } as unknown as IEventDispatcher);
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      ix.get(IAgentHelloWorldService).enter('manual');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('dispatch failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
   });
 
   it('renders the run opening and the requirements stage script on entry', () => {

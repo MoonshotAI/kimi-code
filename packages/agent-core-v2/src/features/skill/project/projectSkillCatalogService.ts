@@ -1,4 +1,5 @@
 import { Disposable } from '#/_base/di/lifecycle';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IConfigService } from '#/app/config/config';
 import {
   hiddenFromModelPatterns,
@@ -122,7 +123,9 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
   }
 
   private queueSourceChange(source: ISkillSource): void {
-    if (this.changedSources.length === 0) queueMicrotask(() => void this.reloadChangedSources());
+    if (this.changedSources.length === 0) {
+      queueMicrotask(() => void this.reloadChangedSources().catch(onUnexpectedError));
+    }
     this.changedSources.push(source);
   }
 

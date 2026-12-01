@@ -7,6 +7,11 @@ import { join } from 'node:path';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
+import type { IInstantiationService } from '#/_base/di/instantiation';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import {
   createServices,
@@ -28,6 +33,7 @@ import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentTaskService } from '#/agent/task/task';
 import { type AgentTaskInfo } from '#/agent/task/task';
 import { TaskStarted } from '#/agent/task/taskOps';
@@ -46,6 +52,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { AgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooksService';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
+import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import {
   HookDefSchema,
@@ -62,6 +69,7 @@ import { IHostProcessService } from '#/os/interface/hostProcess';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import {
   type AgentTaskHooks,
@@ -1683,6 +1691,58 @@ describe('IExternalHooksRunnerService integration', () => {
     } finally {
       ix?.dispose();
       disposables.dispose();
+    }
+  });
+});
+
+describe('AgentExternalHooksService fire-and-forget', () => {
+  it('reports a failing hook-failure dispatch instead of letting the rejection escape', async () => {
+    const hookErrorEmitter = new Emitter<HookExecutionError>();
+    const runner = stubHookRunner({ onDidHookError: hookErrorEmitter.event } as unknown);
+    const hookSlot = { register: () => ({ dispose: () => undefined }) };
+    const unit = {
+      onBeforeExecuteTool: () => ({ dispose: () => undefined }),
+      hooks: {
+        onDidExecuteTool: hookSlot,
+        onBeforeSubmitPrompt: hookSlot,
+        onDidFinishStep: hookSlot,
+        onWillCompact: hookSlot,
+      },
+    };
+    const service = new AgentExternalHooksService(
+      runner,
+      stubContextMemory(),
+      { subscribe: () => ({ dispose: () => undefined }) } as unknown as IEventBus,
+      {
+        invokeFunction: (fn: (accessor: { get: (id: unknown) => unknown }) => unknown) =>
+          fn({ get: () => unit }),
+      } as unknown as IInstantiationService,
+      { sessionId: 'session-1' } as unknown as ISessionContext,
+      stubSessionMetadata(),
+      {
+        contributeState: () => undefined,
+        get: () => false,
+        set: () => undefined,
+      } as unknown as IAgentStateService,
+      { agentId: MAIN_AGENT_ID } as unknown as IAgentScopeContext,
+      {
+        dispatch: () => Promise.reject(new Error('dispatch failed')),
+      } as unknown as IEventDispatcher,
+    );
+
+    const reported: unknown[] = [];
+    setUnexpectedErrorHandler((error) => {
+      reported.push(error);
+    });
+    try {
+      hookErrorEmitter.fire({ event: 'Stop', sessionId: 'session-1', message: 'boom' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(reported).toHaveLength(1);
+      expect((reported[0] as Error).message).toBe('dispatch failed');
+    } finally {
+      resetUnexpectedErrorHandler();
+      service.dispose();
     }
   });
 });

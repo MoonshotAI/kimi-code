@@ -105,6 +105,14 @@ async function readTextFile(path: string): Promise<string | undefined> {
   }
 }
 
+async function readLockToken(path: string): Promise<string | undefined> {
+  try {
+    return await readTextFile(path);
+  } catch {
+    return;
+  }
+}
+
 async function readDirectoryIdentity(directory: string): Promise<string | undefined> {
   try {
     const info = await stat(directory);
@@ -499,12 +507,16 @@ export class RepositoryViewService {
         const code = errorCode(error);
         if (code !== 'EEXIST' && code !== 'EPERM') throw error;
         if (code === 'EPERM' && !(await pathExists(path))) throw error;
+        const observed = await readLockToken(path);
         const age = await stat(path)
           .then((info) => Date.now() - info.mtimeMs)
           .catch(() => 0);
         if (age > CAPTURE_LOCK_STALE_MS) {
-          await rm(path, { force: true });
-          continue;
+          const current = await readLockToken(path);
+          if (observed !== undefined && current === observed) {
+            await rm(path, { force: true });
+            continue;
+          }
         }
         if (Date.now() > deadline) {
           throw new OperationLogError('busy', 'Repository view capture is locked by another process');

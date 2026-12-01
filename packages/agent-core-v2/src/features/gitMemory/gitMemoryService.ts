@@ -3,6 +3,7 @@ import { t } from '@moonshot-ai/kimi-i18n';
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
@@ -281,13 +282,15 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
         message = t('gitMemory.unavailable.timeout', { cwd });
         break;
     }
-    void this.dispatcher.dispatch(
-      new WarningIssued({
-        agentId: this.scopeContext.agentId,
-        code: 'git-memory-unavailable',
-        message,
-      }),
-    );
+    void this.dispatcher
+      .dispatch(
+        new WarningIssued({
+          agentId: this.scopeContext.agentId,
+          code: 'git-memory-unavailable',
+          message,
+        }),
+      )
+      .catch(onUnexpectedError);
   }
 
   protected now(): number {

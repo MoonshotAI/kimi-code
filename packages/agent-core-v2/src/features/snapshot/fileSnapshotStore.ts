@@ -41,6 +41,14 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
+async function readLockToken(path: string): Promise<string | undefined> {
+  try {
+    return await Bun.file(path).text();
+  } catch {
+    return;
+  }
+}
+
 function normalizedPath(path: string): string {
   const slashed = path.replaceAll('\\', '/');
   return /^[a-zA-Z]:\//.test(slashed) ? slashed.toLowerCase() : slashed;
@@ -487,12 +495,16 @@ export class FileSnapshotStore implements ISnapshotStore {
         const code = errorCode(error);
         if (code !== 'EEXIST' && code !== 'EPERM') throw error;
         if (code === 'EPERM' && !(await Bun.file(path).exists())) throw error;
+        const observed = await readLockToken(path);
         const age = await stat(path)
           .then((info) => Date.now() - info.mtimeMs)
           .catch(() => 0);
         if (age > LOCK_STALE_MS) {
-          await rm(path, { force: true });
-          continue;
+          const current = await readLockToken(path);
+          if (observed !== undefined && current === observed) {
+            await rm(path, { force: true });
+            continue;
+          }
         }
         if (Date.now() > deadline)
           throw new Error(`Timed out waiting for the snapshot lock: ${path}`);

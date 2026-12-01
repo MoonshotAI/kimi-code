@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
@@ -174,13 +175,15 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }
     if (this.hookFailureWarned) return;
     this.hookFailureWarned = true;
-    void this.dispatcher.dispatch(
-      new HookResult({
-        agentId: this.scopeContext.agentId,
-        hookEvent: failure.event,
-        content: `A ${failure.event} hook failed to execute: ${failure.message}. Hooks always run on this local machine; check that the hook command works locally. Later hook failures in this session are logged without another warning.`,
-      }),
-    );
+    void this.dispatcher
+      .dispatch(
+        new HookResult({
+          agentId: this.scopeContext.agentId,
+          hookEvent: failure.event,
+          content: `A ${failure.event} hook failed to execute: ${failure.message}. Hooks always run on this local machine; check that the hook command works locally. Later hook failures in this session are logged without another warning.`,
+        }),
+      )
+      .catch(onUnexpectedError);
   }
 
   private registerListeners(): void {
@@ -396,14 +399,16 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         toolCalls: [],
         origin: { kind: 'hook_result', event: block.event, blocked: true },
       });
-      void this.dispatcher.dispatch(
-        new HookResult({
-          agentId: this.scopeContext.agentId,
-          hookEvent: block.event,
-          content: block.message,
-          blocked: true,
-        }),
-      );
+      void this.dispatcher
+        .dispatch(
+          new HookResult({
+            agentId: this.scopeContext.agentId,
+            hookEvent: block.event,
+            content: block.message,
+            blocked: true,
+          }),
+        )
+        .catch(onUnexpectedError);
       return true;
     }
 
@@ -411,13 +416,15 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     if (append !== undefined) {
       ctx.hookParts.push(...append.parts);
       for (const message of append.messages) {
-        void this.dispatcher.dispatch(
-          new HookResult({
-            agentId: this.scopeContext.agentId,
-            hookEvent: append.event,
-            content: message,
-          }),
-        );
+        void this.dispatcher
+          .dispatch(
+            new HookResult({
+              agentId: this.scopeContext.agentId,
+              hookEvent: append.event,
+              content: message,
+            }),
+          )
+          .catch(onUnexpectedError);
       }
     }
     return false;

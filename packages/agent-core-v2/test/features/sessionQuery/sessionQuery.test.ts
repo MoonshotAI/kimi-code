@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 
+import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   PARENT_SESSION_ID_KEY,
   type ISessionIndex,
+  type SessionIndexStatus,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
 import type { IWorkspaceLifecycleService } from '#/app/workspaceLifecycle/workspaceLifecycle';
@@ -149,18 +151,22 @@ describe('traceLineage', () => {
 });
 
 describe('SessionQueryService', () => {
+  const warnings: { message: string; payload?: unknown }[] = [];
+
   function makeService(
     sessions: SessionSummary[],
     liveIds: string[],
     options: {
       readonly records?: (sessionId: string) => readonly unknown[];
       readonly onListRecent?: () => void;
+      readonly status?: SessionIndexStatus;
+      readonly prepare?: () => Promise<SessionIndexStatus>;
     } = {},
   ): SessionQueryService {
     const indexStub = {
       _serviceBrand: undefined,
-      status: () => ({ state: 'ready' as const }),
-      prepare: () => Promise.resolve({ state: 'ready' as const }),
+      status: () => options.status ?? { state: 'ready' as const },
+      prepare: () => options.prepare?.() ?? Promise.resolve({ state: 'ready' as const }),
       listRecent: ({ before }: { before?: string }) => {
         options.onListRecent?.();
         const sorted = [...sessions].toSorted((a, b) => b.createdAt - a.createdAt);
@@ -185,9 +191,22 @@ describe('SessionQueryService', () => {
           for (const record of options.records?.(sessionId) ?? []) yield record;
         })(),
     } as unknown as IAppendLogStore;
+    const loggerStub = {
+      _serviceBrand: undefined,
+      level: 'off',
+      error: () => undefined,
+      warn: (message: string, payload?: unknown) => {
+        warnings.push({ message, payload });
+      },
+      info: () => undefined,
+      debug: () => undefined,
+      setLevel: () => undefined,
+      flush: () => Promise.resolve(),
+      child: () => loggerStub,
+    } as unknown as ILogService;
     return new SessionQueryService(indexStub, lifecycleStub, bootstrapStub, logStub, {
       size: () => 0,
-    } as never);
+    } as never, loggerStub);
   }
 
   it('lists the corpus newest-first with live/persisted availability', async () => {
@@ -240,6 +259,36 @@ describe('SessionQueryService', () => {
   it('rejects an unknown session id', async () => {
     const service = makeService([], []);
     await expect(service.getSession('ghost')).rejects.toThrowError(/not found/);
+  });
+
+  it('warns and keeps serving authoritative reads when a deadline-bounded prepare is still preparing', async () => {
+    warnings.length = 0;
+    const service = makeService([summary('a', { createdAt: 100 })], [], {
+      status: { state: 'preparing', degradedCount: 0 },
+      prepare: () => Promise.resolve({ state: 'preparing', degradedCount: 0 }),
+    });
+
+    const records = await service.listSessions();
+
+    expect(records.map((r) => r.id)).toEqual(['a']);
+    expect(records[0]?.indexPending).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toMatch(/served from authoritative reads/);
+    expect(warnings[0]?.payload).toMatchObject({ deadlineMs: 10_000 });
+  });
+
+  it('keeps serving when prepare finishes degraded', async () => {
+    warnings.length = 0;
+    const service = makeService([summary('a', { createdAt: 100 })], [], {
+      status: { state: 'preparing', degradedCount: 1 },
+      prepare: () => Promise.resolve({ state: 'degraded', degradedCount: 1 }),
+    });
+
+    const records = await service.listSessions();
+
+    expect(records.map((r) => r.id)).toEqual(['a']);
+    expect(records[0]?.indexPending).toBeUndefined();
+    expect(warnings).toEqual([]);
   });
 
   it('scans the session corpus once and keeps only the requested page window', async () => {

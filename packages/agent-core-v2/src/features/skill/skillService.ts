@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type {
   BundledSkillActivation,
   PromptOrigin,
@@ -160,7 +161,7 @@ export class AgentSkillService implements IAgentSkillService {
       );
     }
     for (const activation of prepared) {
-      void this.recordActivation(activation.origin);
+      void this.recordActivation(activation.origin).catch(onUnexpectedError);
     }
     const status = this.loop.snapshot();
     const steerable = input.steerIfActive === true && status.activeTurnId !== undefined;
@@ -186,9 +187,11 @@ export class AgentSkillService implements IAgentSkillService {
     const handle = this.loop.promptHandle(id)!;
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
       if (prepared.length === 1) {
-        void handle.launched.then((turn) => {
-          if (turn?.id !== undefined) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
-        });
+        void handle.launched
+          .then((turn) => {
+            if (turn?.id !== undefined) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
+          })
+          .catch(onUnexpectedError);
       }
       return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
     }
@@ -215,7 +218,7 @@ export class AgentSkillService implements IAgentSkillService {
   recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void {
     const turnId = this.loop.snapshot().activeTurnId;
     if (turnId !== undefined) this.rememberModelToolParent(origin, turnId, queryDepth);
-    void this.recordActivation(origin);
+    void this.recordActivation(origin).catch(onUnexpectedError);
   }
 
   modelToolContext(): ModelToolSkillContext {

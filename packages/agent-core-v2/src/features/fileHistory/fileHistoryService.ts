@@ -431,7 +431,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       workspaceId: this.sessionCtx.workspaceId,
       sessionDir: this.sessionCtx.sessionDir,
       sessionId: this.sessionCtx.sessionId,
-    });
+    }).catch(onUnexpectedError);
 
     const entries: Record<string, FileBackupEntry> = Object.create(null) as Record<
       string,
