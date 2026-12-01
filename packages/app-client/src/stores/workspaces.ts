@@ -223,8 +223,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       trustErrorByWorkspaceId.value = { ...trustErrorByWorkspaceId.value, [workspaceId]: error };
       const signature = trustErrorSignature(error);
       const notified = trustErrorNotificationSignatures.get(workspaceId);
-      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true) return;
-      workspacesHooks?.pushOperationFailure?.(
+      const report = workspacesHooks?.pushOperationFailure;
+      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true || report === undefined) return;
+      report(
         error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
         error.originalError,
         {
