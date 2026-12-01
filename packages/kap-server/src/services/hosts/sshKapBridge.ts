@@ -61,6 +61,7 @@ const SSH_OPTIONS = [
 const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+const KILL_GRACE_MS = 2_000;
 export const SSH_BOOTSTRAP_MAX_BYTES = 1024 * 1024;
 export const SSH_STDERR_TAIL_CHARS = 64 * 1024;
 const RETRYABLE: ReadonlySet<HostConnectFailure> = new Set([
@@ -79,6 +80,20 @@ const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
 
 function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function escalateKill(child: ChildProcess): void {
+  let exited = false;
+  child.once('exit', () => {
+    exited = true;
+  });
+  const grace = setTimeout(() => {
+    if (exited) return;
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+  }, KILL_GRACE_MS);
+  grace.unref?.();
 }
 
 export function appendStderrTail(current: string, chunk: string): string {
@@ -401,6 +416,7 @@ export class SshKapBridge {
             stderr.trim() || `ssh bootstrap timed out after ${String(bootstrapTimeoutMs)}ms`,
           ),
         );
+        escalateKill(child);
       }, bootstrapTimeoutMs);
 
       const onStdout = (chunk: Buffer): void => {
@@ -519,24 +535,28 @@ export class SshKapBridge {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onStdout = (chunk: string): void => {
+        stdout += chunk;
+      };
+      const onStderr = (chunk: string): void => {
+        stderr += chunk;
+      };
       const settle = (code: number | null): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        child.stdout?.off('data', onStdout);
+        child.stderr?.off('data', onStderr);
         resolve({ code, stdout, stderr });
       };
-      timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         stderr = appendStderrTail(stderr, '\nssh timed out');
         child.kill();
         settle(null);
+        escalateKill(child);
       }, timeoutMs);
-      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
-        stdout += chunk;
-      });
-      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-        stderr += chunk;
-      });
+      child.stdout?.setEncoding('utf8').on('data', onStdout);
+      child.stderr?.setEncoding('utf8').on('data', onStderr);
       child.on('error', (error) => {
         stderr += error.message;
       });
