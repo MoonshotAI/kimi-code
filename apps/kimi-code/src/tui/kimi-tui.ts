@@ -422,6 +422,9 @@ type EnqueueMessageOptions = SendMessageOptions & {
 /** How long the one-shot "moved to background" footer hint stays visible. */
 const DETACH_HINT_DISPLAY_MS = 4_000;
 
+/** Backoff before a queued compact that lost a race is retried against an idle session. */
+const QUEUED_COMPACT_RETRY_DELAY_MS = 1_000;
+
 /** Whether fullscreen transcript grouping currently turns tool/thinking runs into groups. */
 function transcriptGroupingActiveIn(state: TUIState): boolean {
   return transcriptGroupingActive({
@@ -537,6 +540,9 @@ export class KimiTUI {
 
   /** Timer that auto-clears the one-shot "moved to background" footer hint. */
   private detachHintClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Single in-flight backoff timer for a queued compact that lost a race. */
+  private compactRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
   public onExit?: (exitCode?: number) => Promise<void>;
 
@@ -1473,6 +1479,10 @@ export class KimiTUI {
     // Stop background polling, streaming intervals, and per-component timers
     // before tearing the UI down, so they can't keep firing requestRender after
     // stop() returns (or leak when stop() runs without process.exit).
+    if (this.compactRetryTimer !== undefined) {
+      clearTimeout(this.compactRetryTimer);
+      this.compactRetryTimer = undefined;
+    }
     this.tasksBrowserController.close();
     this.btwPanelController.clear();
     this.stopActivitySpinner();
@@ -2472,8 +2482,14 @@ export class KimiTUI {
       // busy would burn the retry budget on the same race. A session switch
       // (/new) clears the queue — do not resurrect the item into it.
       const retryWhenIdle = (): void => {
-        setTimeout(() => {
-          if (this.session !== session) return;
+        // One chain at a time. A drain that ran while the previous timer was
+        // still pending used to arm a second chain, so one queued compact
+        // burned its retry budget twice as fast and two drains could fire in
+        // the same tick.
+        if (this.compactRetryTimer !== undefined) return;
+        this.compactRetryTimer = setTimeout(() => {
+          this.compactRetryTimer = undefined;
+          if (this.aborted || this.session !== session) return;
           if (
             this.state.appState.streamingPhase !== 'idle' ||
             this.state.appState.isCompacting ||
@@ -2484,7 +2500,7 @@ export class KimiTUI {
             return;
           }
           this.drainOneQueuedMessage();
-        }, 1000);
+        }, QUEUED_COMPACT_RETRY_DELAY_MS);
       };
       // The fire races other clients holding the engine queue
       // (COMPACTION_UNABLE): requeue at the head with a bounded retry.

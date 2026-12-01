@@ -29,6 +29,15 @@ export interface StatusLinePayload {
   version: string;
 }
 
+/**
+ * Settle a FileSink call whose result is a promise so a rejected one never
+ * reaches the host's unhandled-rejection handler. A non-promise result (the
+ * sink answers synchronously when the pipe takes the chunk) is left alone.
+ */
+function ignoreSinkRejection(result: unknown): void {
+  if (result instanceof Promise) result.catch(() => {});
+}
+
 export function runStatusLineCommand(
   command: string,
   payload: StatusLinePayload,
@@ -94,12 +103,14 @@ export function runStatusLineCommand(
     // A command that exits without reading it (`true`) makes the write fail;
     // that is not an error, its exit code decides.
     try {
-      // Bun's FileSink returns promises for write/flush; a command that exits
-      // without reading stdin (`true`) rejects them. Its exit code decides the
-      // outcome, so they are settled as ignored.
-      void proc.stdin.write(JSON.stringify(payload));
-      void proc.stdin.flush();
-      void proc.stdin.end();
+      // Bun's FileSink returns a promise for write/flush/end under backpressure
+      // and rejects it when the command closed stdin early. Its exit code
+      // decides the outcome, so the rejection is dropped explicitly: `void`
+      // leaves it unhandled, and an unhandled rejection from the footer's
+      // render path takes the whole process down.
+      ignoreSinkRejection(proc.stdin.write(JSON.stringify(payload)));
+      ignoreSinkRejection(proc.stdin.flush());
+      ignoreSinkRejection(proc.stdin.end());
     } catch {
       // The command closed stdin early; nothing more to send.
     }

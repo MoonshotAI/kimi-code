@@ -458,6 +458,25 @@ function renderTranscript(driver: MessageDriver): string {
   return driver.state.transcriptContainer.render(120).join('\n');
 }
 
+/**
+ * Replace the global timer with one that only records the callbacks scheduled
+ * at `delayMs`, so a backoff chain can be driven without waiting for it.
+ */
+function captureTimersAt(delayMs: number): { scheduled: Array<() => void>; restore: () => void } {
+  const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+  const scheduled: Array<() => void> = [];
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    if (delay === delayMs) scheduled.push(callback);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  return {
+    scheduled,
+    restore: () => {
+      globalThis.setTimeout = realSetTimeout;
+    },
+  };
+}
+
 function requestRenderSpy(driver: MessageDriver): Mock<TUIState['ui']['requestRender']> {
   return driver.state.ui.requestRender as Mock<TUIState['ui']['requestRender']>;
 }
@@ -7174,6 +7193,48 @@ command = "vim"
       expect(session.prompt).toHaveBeenCalledWith('second', { promptId: undefined });
     });
     expect(driver.state.queuedMessages).toEqual([]);
+  });
+
+  it('keeps one queued-compact retry chain when a drain races the pending backoff', async () => {
+    const session = makeSession({
+      compact: mock(() => Promise.reject(new Error('compaction unable'))),
+    });
+    const { driver } = await makeDriver(session);
+    const internals = driver as unknown as { autoCompactionSerial: number };
+    const item = (): QueuedMessage =>
+      ({
+        mode: 'compact',
+        text: '/compact',
+        queuedAfterAutoSerial: internals.autoCompactionSerial,
+      }) as QueuedMessage;
+
+    // Capture the backoff timers instead of waiting a real second for them.
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const { scheduled, restore } = captureTimersAt(1_000);
+
+    try {
+      // The first attempt loses to a compaction another client started: the
+      // item goes back to the head of the queue and a backoff chain is armed.
+      driver.state.appState.isCompacting = true;
+      driver.sendQueuedMessage(session, item());
+      driver.state.appState.isCompacting = false;
+
+      // A second queued compact fires and is refused, re-arming while the first
+      // chain is still pending.
+      driver.sendQueuedMessage(session, item());
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+
+      // Two losing attempts, one chain: a second chain used to drain the queue
+      // twice in the same tick and burn the retry budget at double rate.
+      expect(scheduled).toHaveLength(1);
+
+      for (const callback of [...scheduled]) callback();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    } finally {
+      restore();
+    }
+
+    expect(session.compact).toHaveBeenCalledTimes(2);
   });
 
   it('rejects a second /compact while one is already queued', async () => {

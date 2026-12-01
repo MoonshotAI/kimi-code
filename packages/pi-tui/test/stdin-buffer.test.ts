@@ -522,4 +522,64 @@ describe("StdinBuffer", () => {
 			expect(emittedSequences).toStrictEqual([]);
 		});
 	});
+
+	describe("Paste after a partial sequence", () => {
+		it("keeps the sequence that was still arriving when the paste began", () => {
+			const pending = new Map<object, () => void>();
+			const injected = new StdinBuffer({
+				timers: {
+					setTimeout: (callback: () => void) => {
+						const handle = {};
+						pending.set(handle, callback);
+						return handle;
+					},
+					clearTimeout: (handle: object) => {
+						pending.delete(handle);
+					},
+				} as ConstructorParameters<typeof StdinBuffer>[0]["timers"],
+			});
+			const sequences: string[] = [];
+			const pastes: string[] = [];
+			injected.on("data", (sequence) => sequences.push(sequence));
+			injected.on("paste", (content) => pastes.push(content));
+
+			// A lone ESC is still waiting for the rest of its sequence when the
+			// paste markers arrive in the next chunk.
+			injected.process("\x1b");
+			injected.process("\x1b[200~hello\x1b[201~");
+
+			expect(pastes).toStrictEqual(["hello"]);
+			expect(sequences).toStrictEqual([]);
+			// The ESC is still buffered with its reassembly window armed; dropping
+			// it here lost the keypress entirely.
+			expect(pending.size).toBe(1);
+			for (const callback of [...pending.values()]) callback();
+			expect(sequences).toStrictEqual(["\x1b"]);
+		});
+
+		it("emits the pending sequence before what followed the paste", () => {
+			const pending = new Map<object, () => void>();
+			const injected = new StdinBuffer({
+				timers: {
+					setTimeout: (callback: () => void) => {
+						const handle = {};
+						pending.set(handle, callback);
+						return handle;
+					},
+					clearTimeout: (handle: object) => {
+						pending.delete(handle);
+					},
+				} as ConstructorParameters<typeof StdinBuffer>[0]["timers"],
+			});
+			const sequences: string[] = [];
+			injected.on("data", (sequence) => sequences.push(sequence));
+
+			injected.process("\x1b[<35");
+			injected.process("\x1b[200~hello\x1b[201~;20;5m");
+
+			// The split mouse sequence reassembles across the paste instead of
+			// being dropped, and the trailing `;20;5m` is not typed as text.
+			expect(sequences).toStrictEqual(["\x1b[<35;20;5m"]);
+		});
+	});
 });
