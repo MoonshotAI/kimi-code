@@ -106,7 +106,8 @@ class AcpTerminalProcess implements IHostProcess {
   private _exitCode: number | null = null;
   private emitted = 0;
   private windowTail = '';
-  private lastWindow: string | undefined;
+  private accountedWindow: string | undefined;
+  private unprovenBytes = 0;
   private truncatedNotified = false;
   private lastPumpError: unknown;
   private pumpChain: Promise<void> = Promise.resolve();
@@ -194,25 +195,24 @@ class AcpTerminalProcess implements IHostProcess {
   private async pumpOnce(): Promise<boolean> {
     try {
       const { output, truncated } = await this.handle.currentOutput();
-      const previous = this.lastWindow;
+      const previous = this.accountedWindow;
       if (truncated === true || output.length < this.emitted) {
         // The client dropped earlier bytes to stay inside `outputByteLimit`, so
         // `output` is now a sliding window whose length stops growing. A window
-        // that is byte-identical to the previous one is the idle case: nothing
-        // is new, and searching for a seam would only re-forward what was
-        // already sent.
+        // that is byte-identical to the one already accounted for is the idle
+        // case: nothing is new and no seam work is needed.
         if (output === previous) return true;
-        this.lastWindow = output;
         this.notifyTruncated();
-        this.forward(output.slice(this.resumeOffset(output, previous)));
+        this.forwardSlidWindow(output, previous);
+        this.accountedWindow = output;
         this.emitted = output.length;
         return true;
       }
-      this.lastWindow = output;
-      if (output.length > this.emitted) {
-        this.forward(output.slice(this.emitted));
-        this.emitted = output.length;
-      }
+      const fresh = output.length - this.emitted;
+      if (fresh > 0) this.forward(output.slice(this.emitted));
+      this.unprovenBytes = 0;
+      this.accountedWindow = output;
+      this.emitted = output.length;
       return true;
     } catch (error) {
       this.lastPumpError = error;
@@ -221,27 +221,50 @@ class AcpTerminalProcess implements IHostProcess {
   }
 
   /**
-   * Where a slid window starts being new. The forwarded bytes end with
-   * `windowTail`, and in the previous window that tail sat at
-   * `previous.length - tail.length`, so the seam cannot start later than that
-   * offset in the new window. A candidate is only trusted when the bytes in
-   * front of it are the very bytes that stood in front of the tail in the
-   * previous window: anything else is a coincidental repeat of the tail, and
-   * anchoring there would drop output that was never forwarded. When the
-   * candidate cannot be proven the whole window is forwarded instead —
-   * duplicated bytes are recoverable, dropped bytes are not. Content alone can
-   * never prove the seam (a repeating stream repeats its own tail), so this
-   * keeps the worst case at "some bytes are forwarded twice".
+   * Forward what a slid window adds. The forwarded bytes end with `windowTail`,
+   * and in the previous window that tail sat at `previous.length - tail.length`,
+   * so the seam cannot start later than that offset in the new window. A
+   * candidate is only trusted when the bytes in front of it are the very bytes
+   * that stood in front of the tail in the previous window: everything a proven
+   * anchor skips is then byte-equal to output that was already forwarded, so it
+   * never drops content that was never forwarded. Already-forwarded repeated
+   * content may still be dropped — by the anchor, by the unchanged-window
+   * short-circuit and by the unproven path below; that is the deliberate trade
+   * for not re-emitting megabytes of duplicates.
+   *
+   * Content alone can never prove the seam (a repeating stream repeats its own
+   * tail), so a candidate that fails the check cannot be told apart from a
+   * coincidental repeat, and re-emitting the whole window is then mostly
+   * duplicate volume. It is spent from a budget of one window per proven seam:
+   * once that is used up the window's new bytes are dropped, because nothing
+   * can tell them apart from repeats. When no candidate exists at all the tail
+   * has left the window, everything in it may be unseen, and it is forwarded.
    */
-  private resumeOffset(output: string, previous: string | undefined): number {
+  private forwardSlidWindow(output: string, previous: string | undefined): void {
     const tail = this.windowTail;
-    if (previous === undefined || tail.length === 0) return 0;
+    if (previous === undefined || tail.length === 0) {
+      this.forward(output);
+      return;
+    }
     const maxStart = previous.length - tail.length;
-    if (maxStart < 0) return 0;
-    const at = output.lastIndexOf(tail, maxStart);
-    if (at < 0) return 0;
+    const at = maxStart < 0 ? -1 : output.lastIndexOf(tail, maxStart);
+    if (at < 0) {
+      this.forward(output);
+      return;
+    }
     const context = previous.slice(maxStart - at, maxStart);
-    return output.startsWith(context) ? at + tail.length : 0;
+    if (output.startsWith(context)) {
+      this.forward(output.slice(at + tail.length));
+      this.unprovenBytes = 0;
+      return;
+    }
+    if (this.unprovenBytes < output.length) {
+      this.forward(output);
+      this.unprovenBytes += output.length;
+      return;
+    }
+    // Unproven and out of budget: advance the frontier without re-emitting.
+    this.windowTail = output.slice(-RESYNC_TAIL_CHARS);
   }
 
   private forward(chunk: string): void {

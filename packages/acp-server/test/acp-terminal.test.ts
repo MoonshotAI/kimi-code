@@ -262,6 +262,42 @@ describe('AcpTerminalProcess truncated output', () => {
     expect(stdout).toBe(`${NOTICE}${window}`);
   });
 
+  it('stops re-emitting the window for a running repetitive producer', async () => {
+    const { timers, advance } = createFakeTimers();
+    const line = 'y\n';
+    let full = line.repeat(FOUR_MIB);
+    const handle: IAcpTerminalHandle = {
+      id: 'term-phase',
+      // 4001 bytes per poll: an odd slide, so the pinned window changes by a
+      // phase shift that is not a multiple of the period and the seam cannot be
+      // proven from content.
+      currentOutput: () => {
+        full += line.repeat(2000) + 'x';
+        return Promise.resolve({ output: full.slice(full.length - FOUR_MIB), truncated: true });
+      },
+      waitForExit: () => new Promise<never>(() => {}),
+      kill: () => Promise.resolve({}),
+      release: () => Promise.resolve({}),
+    };
+    const connection = makeConnection({ terminalEnabled: true, createTerminal: () => handle });
+    const local = { _serviceBrand: undefined, spawn: () => Promise.resolve({} as IHostProcess) };
+    const decorated = new AcpEnvironmentOverlay(session, connection, timers).decorate(
+      lease('local', local),
+    );
+    const proc = await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], {
+      env: bashEnv,
+    });
+    let forwarded = 0;
+    proc.stdout.on('data', (chunk: Buffer) => {
+      forwarded += chunk.length;
+    });
+
+    for (let tick = 0; tick < 20; tick += 1) await advance(250);
+
+    // Re-emitting the whole window on every poll would be ~80 MiB here.
+    expect(forwarded).toBeLessThan(3 * FOUR_MIB);
+  });
+
   it('never skips output that was not forwarded when the tail repeats later', async () => {
     const limit = 4096;
     const { timers, advance } = createFakeTimers();
