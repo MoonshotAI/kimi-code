@@ -283,7 +283,7 @@ export class CloudTransport {
     endpoint: string,
   ): Promise<Response> {
     try {
-      return await fetchWithTimeout(
+      const response = await fetchWithTimeout(
         this.fetchImpl,
         endpoint,
         {
@@ -294,6 +294,8 @@ export class CloudTransport {
         this.requestTimeoutMs,
         signal,
       );
+      await response.body?.cancel().catch(() => undefined);
+      return response;
     } catch (error) {
       if (signal?.aborted === true || isAbortError(error)) throw error;
       throw new TransientCloudError(String(error));

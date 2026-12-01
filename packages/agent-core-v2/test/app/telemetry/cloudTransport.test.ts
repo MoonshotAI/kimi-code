@@ -66,6 +66,35 @@ describe('CloudTransport disk caps', () => {
     }
   });
 
+  it('releases the response body of every telemetry post', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'cloud-transport-body-'));
+    try {
+      const response = new Response('ok', { status: 200 });
+      const transport = new CloudTransport({
+        storage: new FileStorageService(home),
+        deviceId: 'dev',
+        endpoint: 'https://telemetry.example.test/v1/events',
+        fetchImpl: (async () => response) as never,
+      });
+
+      await transport.send([
+        {
+          event_id: 'e1',
+          device_id: 'dev',
+          session_id: null,
+          event: 'kfc_test',
+          timestamp: 1,
+          properties: {},
+          context: {},
+        },
+      ]);
+
+      expect(response.bodyUsed).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the built-in caps when no option is given', () => {
     const transport = new CloudTransport({
       storage: new FileStorageService(mkdtempSync(join(tmpdir(), 'cloud-transport-default-'))),

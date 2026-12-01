@@ -471,8 +471,13 @@ export class WorktreeService implements IWorktreeService {
     worktreeAdded: boolean,
   ): Promise<void> {
     const failures: string[] = [];
-    const removeRegistration = (): Promise<RunResult> =>
-      this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
+    const removeRegistration = async (): Promise<RunResult> => {
+      const removed = await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
+      if (worktreeAdded && removed.exitCode !== 0) {
+        failures.push(`could not deregister ${plan.path}: ${removed.stderr.trim()}`);
+      }
+      return removed;
+    };
     const deleteBranch = (): Promise<RunResult> =>
       this.git(['update-ref', '-d', `refs/heads/${plan.branch}`, plan.commit], plan.sourceRoot);
     const needsBranchDelete = branchCreated && plan.branch !== undefined;
@@ -865,7 +870,6 @@ export class WorktreeService implements IWorktreeService {
 }
 
 async function waitForProcess(proc: IHostProcess, options: RunOptions): Promise<RunResult> {
-  const startedAt = Date.now();
   let stdout = '';
   let stderr = '';
   const emitOutput = (text: string): void => {
@@ -895,18 +899,14 @@ async function waitForProcess(proc: IHostProcess, options: RunOptions): Promise<
   if (outcome !== 'exit') await terminate(proc, exit);
   const exitCode = await exit;
   if (outcome === 'exit' && capture) {
-    const drainMs =
-      options.timeoutMs === undefined
-        ? undefined
-        : Math.max(OUTPUT_GRACE_MS, options.timeoutMs - (Date.now() - startedAt));
     const drainOutcome = await firstOutcome(
       output.then(() => 0),
-      drainMs,
+      OUTPUT_GRACE_MS,
       options.signal,
     );
     if (drainOutcome === 'abort') throw cancelledError();
     if (drainOutcome === 'timeout') {
-      const note = `output stream did not close within ${(options.timeoutMs ?? 0) / 1000}s`;
+      const note = `output stream did not close within ${OUTPUT_GRACE_MS / 1000}s`;
       return { exitCode: -1, stdout, stderr: stderr === '' ? note : `${stderr.trimEnd()}\n${note}` };
     }
     if (streamError !== undefined) {

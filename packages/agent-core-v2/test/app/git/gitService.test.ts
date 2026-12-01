@@ -242,6 +242,43 @@ describe('GitService', () => {
     }, 15000);
   });
 
+  describe('process leases', () => {
+    it('releases the environment lease when spawning the program fails', async () => {
+      let acquired = 0;
+      let released = 0;
+      const environment = {
+        process: {
+          spawn: async () => {
+            throw new Error('spawn failed');
+          },
+        },
+      } as unknown as Environment;
+      const resolver = {
+        _serviceBrand: undefined,
+        acquire: () => {
+          acquired += 1;
+          return {
+            environment,
+            track: (resource: unknown) => resource,
+            dispose: () => {
+              released += 1;
+            },
+          };
+        },
+      } as unknown as EnvironmentResolver;
+      const leaking = new GitService(resolver, new HostFileSystem());
+
+      const outcome = await leaking.status(repo).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect((outcome as { code?: string } | undefined)?.code).toBe(ErrorCodes.FS_GIT_UNAVAILABLE);
+      expect(acquired).toBe(1);
+      expect(released).toBe(1);
+    });
+  });
+
   describe('findWorkTree', () => {
     it('finds the repo root from a nested subdirectory', async () => {
       mkdirSync(join(repo, 'a', 'b'), { recursive: true });

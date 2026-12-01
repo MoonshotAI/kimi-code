@@ -57,47 +57,51 @@ export class MemoryRepo extends Disposable implements IMemoryRepo {
     try {
       const child = await this.process.spawn('git', args, { cwd: this.dir });
       try {
-        child.stdin.end();
-      } catch (error) {
-        onUnexpectedError(error);
-      }
-      const chunks: Buffer[] = [];
-      const drainStdout = (async () => {
-        for await (const chunk of child.stdout) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+        try {
+          child.stdin.end();
+        } catch (error) {
+          onUnexpectedError(error);
         }
-      })();
-      const drainStderr = (async () => {
-        for await (const chunk of child.stderr) {
-          void chunk;
-        }
-      })();
-      drainStdout.catch(() => {});
-      drainStderr.catch(() => {});
+        const chunks: Buffer[] = [];
+        const drainStdout = (async () => {
+          for await (const chunk of child.stdout) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+          }
+        })();
+        const drainStderr = (async () => {
+          for await (const chunk of child.stderr) {
+            void chunk;
+          }
+        })();
+        drainStdout.catch(() => {});
+        drainStderr.catch(() => {});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => {
-          resolve('timeout');
-        }, this.options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS);
-        timer.unref?.();
-      });
-      try {
-        const outcome = await Promise.race([
-          (async () => {
-            await Promise.all([drainStdout, drainStderr]);
-            return { kind: 'done' as const, code: await child.wait() };
-          })(),
-          timeout,
-        ]);
-        if (outcome === 'timeout') {
-          await child.kill('SIGKILL').catch(() => {});
-          this.log.warn('memory repo command timed out', { dir: this.dir, args });
-          return { ok: false, stdout: '' };
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => {
+            resolve('timeout');
+          }, this.options.commandTimeoutMs ?? COMMAND_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        try {
+          const outcome = await Promise.race([
+            (async () => {
+              await Promise.all([drainStdout, drainStderr]);
+              return { kind: 'done' as const, code: await child.wait() };
+            })(),
+            timeout,
+          ]);
+          if (outcome === 'timeout') {
+            await child.kill('SIGKILL').catch(() => {});
+            this.log.warn('memory repo command timed out', { dir: this.dir, args });
+            return { ok: false, stdout: '' };
+          }
+          return { ok: outcome.code === 0, stdout: Buffer.concat(chunks).toString('utf-8') };
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
         }
-        return { ok: outcome.code === 0, stdout: Buffer.concat(chunks).toString('utf-8') };
       } finally {
-        if (timer !== undefined) clearTimeout(timer);
+        void child.dispose();
       }
     } catch (error) {
       this.log.warn('memory repo command failed', { error });

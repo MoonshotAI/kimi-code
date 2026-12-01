@@ -990,6 +990,145 @@ describe('FileSessionIndex (read model)', () => {
     expect(page.items.map((s) => s.id)).toEqual(['a']);
   });
 
+  it('clears the prepare deadline timer once the projection settles', async () => {
+    await seedSession('a', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const armed = new Set<unknown>();
+    const cleared = new Set<unknown>();
+    globalThis.setTimeout = ((
+      callback: (...args: unknown[]) => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      const handle = realSetTimeout(callback, ms, ...rest);
+      if (ms === 60_000) armed.add(handle);
+      return handle;
+    }) as typeof globalThis.setTimeout;
+    globalThis.clearTimeout = ((handle: unknown) => {
+      cleared.add(handle);
+      return realClearTimeout(handle as Parameters<typeof realClearTimeout>[0]);
+    }) as typeof globalThis.clearTimeout;
+
+    try {
+      const status = await store.prepare({ deadlineMs: 60_000 });
+      expect(status.state).toBe('ready');
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    }
+
+    expect(armed.size).toBeGreaterThan(0);
+    for (const handle of armed) expect(cleared.has(handle)).toBe(true);
+  });
+
+  it('logs and reports a preparing read model when the prepare deadline expires', async () => {
+    await seedSession('a', { createdAt: 1, updatedAt: 2 });
+    const warnings: string[] = [];
+    const log = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let gated = false;
+    class GatedQueryStore extends MiniDbQueryStore {
+      override async batch(ops: readonly WriteOp[]): Promise<void> {
+        if (gated) await gate;
+        return super.batch(ops);
+      }
+    }
+    overrideScopedService(
+      LifecycleScope.App,
+      IQueryStore,
+      GatedQueryStore,
+      ScopeActivation.OnDemand,
+      'storage',
+    );
+    const fileStorage = new FileStorageService(homeDir);
+    const host = createScopedTestHost([
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, log),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, noopTelemetryService),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    gated = true;
+    const status = await store.prepare({ deadlineMs: 50 });
+    gated = false;
+    release();
+
+    expect(status.state).not.toBe('ready');
+    expect(warnings.some((message) => message.includes('prepare deadline expired'))).toBe(true);
+  }, 20_000);
+
+  it('bounds a caller deadline that joins an in-flight prepare', async () => {
+    await seedSession('a', { createdAt: 1, updatedAt: 2 });
+    const warnings: string[] = [];
+    const log = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let gated = false;
+    class GatedQueryStore extends MiniDbQueryStore {
+      override async batch(ops: readonly WriteOp[]): Promise<void> {
+        if (gated) await gate;
+        return super.batch(ops);
+      }
+    }
+    overrideScopedService(
+      LifecycleScope.App,
+      IQueryStore,
+      GatedQueryStore,
+      ScopeActivation.OnDemand,
+      'storage',
+    );
+    const fileStorage = new FileStorageService(homeDir);
+    const host = createScopedTestHost([
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, log),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, noopTelemetryService),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    gated = true;
+    const first = store.prepare();
+    const joined = await Promise.race([
+      store.prepare({ deadlineMs: 50 }),
+      Bun.sleep(3_000).then(() => 'still-blocked' as const),
+    ]);
+    gated = false;
+    release();
+
+    expect(joined).not.toBe('still-blocked');
+    expect((joined as { state: string }).state).toBe('preparing');
+    expect(warnings.some((message) => message.includes('prepare deadline expired'))).toBe(true);
+    expect((await first).state).toBe('ready');
+  }, 20_000);
+
   it('count folds the mirror queue in before the flush lands', async () => {
     await seedSession('a', { createdAt: 1, updatedAt: 2 });
     await seedSession('b', { createdAt: 2, updatedAt: 3 });

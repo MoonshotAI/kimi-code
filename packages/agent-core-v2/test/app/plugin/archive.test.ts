@@ -54,6 +54,37 @@ describe('plugin archive extraction', () => {
     );
   });
 
+  it('keeps the download deadline armed when the caller passes its own signal', async () => {
+    const caller = new AbortController();
+    const stalled = mock(async (_url: string, init?: RequestInit) => {
+      const signal = init?.signal as AbortSignal | undefined;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull: () =>
+            new Promise<void>((_resolve, reject) => {
+              signal?.addEventListener('abort', () => {
+                reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+              });
+            }),
+        }),
+        { status: 200 },
+      );
+    });
+
+    const outcome = await downloadZip(
+      'https://example.com/plugin.zip',
+      caller.signal,
+      stalled as unknown as typeof fetch,
+      50,
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(outcome).toBeInstanceOf(Error);
+    expect(caller.signal.aborted).toBe(false);
+  }, 10_000);
+
   it('aborts extraction when a single entry exceeds the size cap and cleans up', async () => {
     const source = join(dir, 'source');
     const nested = join(source, 'plugin');

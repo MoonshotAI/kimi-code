@@ -466,3 +466,55 @@ describe('memory tool audit loop', () => {
     expect(result.output).toContain('not committed');
   });
 });
+
+describe('memory tool reference probes', () => {
+  it('disposes every git process spawned to probe a commit reference', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'memorytool-probe-'));
+    let spawned = 0;
+    let disposed = 0;
+    const probeProcess = {
+      spawn: async () => {
+        spawned += 1;
+        return {
+          pid: 1,
+          exitCode: null,
+          stdin: { end() {} },
+          stdout: (async function* () {})(),
+          stderr: (async function* () {})(),
+          wait: async () => 1,
+          kill: async () => {},
+          dispose: () => {
+            disposed += 1;
+          },
+        };
+      },
+    } as unknown as IHostProcessService;
+    const tool = new MemoryTool(
+      {
+        list: async () => [],
+        get: async () => undefined,
+        put: async () => {},
+        delete: async () => {},
+        reconcile: async () => {},
+      } as never,
+      { cwd: homeDir } as never,
+      { agentId: 'main' } as never,
+      { homeDir } as never,
+      makeRepo(homeDir),
+      { enabled: () => true } as never,
+      probeProcess,
+      logStub,
+    );
+
+    const result = await run(tool, {
+      action: 'write',
+      path: 'note.md',
+      scope: 'global',
+      content: 'derived from abcdef1',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(spawned).toBeGreaterThan(0);
+    expect(disposed).toBe(spawned);
+  });
+});
