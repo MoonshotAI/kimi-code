@@ -677,7 +677,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       webTitle: opts.webTitle,
     });
 
-    registerHostProxyRoutes(app, hostBridges);
+    registerHostProxyRoutes(app, hostBridges, opts.clientKind);
 
     app.get('/asyncapi.json', async (_req, reply) => {
       return reply

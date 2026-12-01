@@ -356,16 +356,20 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[]): Promise<Project | undefined> {
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[] | undefined): Promise<Project | undefined> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
       let updated: Project | undefined;
       await this.store.update((catalog) => {
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined || existing.visibility === undefined) return catalog;
-        const merged = [...new Set([...existing.visibility, ...clientKinds])];
-        if (merged.length === existing.visibility.length) return catalog;
-        updated = { ...existing, visibility: merged };
+        if (clientKinds === undefined) {
+          updated = { ...existing, visibility: undefined };
+        } else {
+          const merged = [...new Set([...existing.visibility, ...clientKinds])];
+          if (merged.length === existing.visibility.length) return catalog;
+          updated = { ...existing, visibility: merged };
+        }
         return {
           workspaces: catalog.workspaces.map((ws) => (ws.id === id ? updated! : ws)),
           deletedIds: catalog.deletedIds,
@@ -523,14 +527,12 @@ export class ProjectService implements IProjectService {
       );
       if (root === undefined) continue;
       const existing = roots.get(bucket) ?? { root };
-      if (entry.clientKind !== undefined) {
-        existing.clientKind ??= entry.clientKind;
-        if (entry.visibility === undefined) {
-          existing.unrestricted = true;
-          existing.visibility = undefined;
-        } else if (existing.unrestricted !== true) {
-          existing.visibility = [...new Set([...(existing.visibility ?? []), ...entry.visibility])];
-        }
+      existing.clientKind ??= entry.clientKind;
+      if (entry.visibility === undefined) {
+        existing.unrestricted = true;
+        existing.visibility = undefined;
+      } else if (existing.unrestricted !== true) {
+        existing.visibility = [...new Set([...(existing.visibility ?? []), ...entry.visibility])];
       }
       roots.set(bucket, existing);
     }

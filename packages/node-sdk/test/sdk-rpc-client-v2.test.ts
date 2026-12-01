@@ -373,6 +373,38 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         await sdkReader.close();
       }
     });
+
+    it('widens a restricted implicit project to unrestricted when an uninstrumented SDK creates or forks in it', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-home-'));
+      const createDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-create-'));
+      const forkDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-fork-'));
+      tempDirs.push(homeDir, createDir, forkDir);
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      const cliSession = await cliClient.createSession({ workDir: forkDir });
+      const createProject = await cliClient.engineAccessor.get(IProjectService).resolveImplicit(createDir);
+      const forkProject = await cliClient.engineAccessor.get(IProjectService).resolveImplicit(forkDir);
+      expect(createProject.visibility).toEqual(['cli']);
+      expect(forkProject.visibility).toEqual(['cli']);
+      await cliClient.close();
+
+      const sdkClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      try {
+        await sdkClient.createSession({ workDir: createDir });
+        await sdkClient.forkSession({ id: cliSession.id });
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(createProject.id))?.visibility,
+        ).toBeUndefined();
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(forkProject.id))?.visibility,
+        ).toBeUndefined();
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(forkProject.id))?.clientKind,
+        ).toBe('cli');
+      } finally {
+        await sdkClient.close();
+      }
+    });
   });
 
   it('forwards process-stop authorization through harness and session capability installs', async () => {

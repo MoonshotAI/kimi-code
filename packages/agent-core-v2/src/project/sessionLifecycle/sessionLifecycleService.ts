@@ -961,9 +961,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   }
 
   private async addProjectVisibleClient(clientKind: ClientKind | undefined): Promise<void> {
-    const visibility = initialVisibility(clientKind);
-    if (visibility === undefined) return;
-    await this.projects.addVisibleClients(this.workspaceId, visibility);
+    await this.projects.addVisibleClients(this.workspaceId, initialVisibility(clientKind));
   }
 
   private async appendSessionIndexEntry(

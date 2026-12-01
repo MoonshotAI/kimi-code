@@ -4141,6 +4141,22 @@ describe('server-v2 request clientKind tagging', () => {
       clientKind: 'cli/rc',
       visibility: ['desktop', 'cli'],
     });
+
+    const res = await fetch(`http://127.0.0.1:${server.port}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server, {
+        'content-type': 'application/json',
+        'x-kimi-caller-client-kind': 'desktop',
+        [REMOTE_CONTROL_ACCESS_HEADER]: 'rc',
+      }),
+      body: JSON.stringify({ cwd: workDir }),
+    } as never);
+    const envelope = (await res.json()) as Envelope<{ id: string }>;
+    expect(envelope.code).toBe(0);
+    expect(await server.core.accessor.get(ISessionIndex).get(envelope.data.id)).toMatchObject({
+      clientKind: 'desktop/rc',
+      visibility: ['desktop', 'cli'],
+    });
   });
 
   it('tags desktop-hosted sessions and forks as desktop or desktop/rc', async () => {

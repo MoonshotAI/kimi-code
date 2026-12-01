@@ -44,7 +44,7 @@ export interface IProjectService {
   touch(id: string): Promise<Project | undefined>;
   update(id: string, patch: ProjectUpdate): Promise<Project | undefined>;
   setPrimary(id: string, path: string): Promise<Project | undefined>;
-  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[]): Promise<Project | undefined>;
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[] | undefined): Promise<Project | undefined>;
   readProjectConfigDirs(root: string): Promise<readonly string[]>;
   delete(id: string): Promise<void>;
 }
