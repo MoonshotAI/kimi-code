@@ -91,7 +91,9 @@ import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
+import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useTaskActions } from '../composables/useTaskActions';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
@@ -104,7 +106,7 @@ import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
 import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
-import { approvalsStore, setApprovalsHooks } from '../stores/approvals';
+import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
@@ -113,7 +115,7 @@ import { goalStore } from '../stores/goal';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
 import { hostsStore, setHostsHooks } from '../stores/hosts';
-import { tasksStore, setTasksHooks } from '../stores/tasks';
+import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { setFilesHooks } from '../stores/files';
 import { authStore, setAuthHooks } from '../stores/auth';
@@ -497,6 +499,9 @@ function setActiveSessionId(id: string | undefined): void {
   rawState.activeSessionId = id;
 }
 
+const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
+const { cancelTask, detachTask } = useTaskActions();
+
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
   composerAttachmentStore.clear(sessionId);
@@ -505,11 +510,10 @@ function forgetSession(sessionId: string): void {
   mainConversations.forget(sessionId);
   sideChat.clearSideChatForSession(sessionId);
   removeSession(sessionId);
-  sessionRuntimeStore().dispose(sessionId);
-  approvalsStore().clearSessionApprovals(sessionId);
-  approvalsStore().clearSessionQuestions(sessionId);
-  tasksStore().forgetSessionTasks(sessionId);
-  agentStatesStore().forgetSession(sessionId);
+  sessionRuntimeStore().$resetSession(sessionId);
+  approvalsStore().$resetSession(sessionId);
+  tasksStore().$resetSession(sessionId);
+  agentStatesStore().$resetSession(sessionId);
   delete rawState.goalBySession[sessionId];
   delete rawState.goalVersionBySession[sessionId];
   filesStore().clearSessionGitStatus(sessionId);
@@ -3001,8 +3005,6 @@ setConfigHooks({
   pushOperationFailure: warningsStore().pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
 });
-setApprovalsHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setTasksHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load() });
 setHostsHooks({
@@ -3641,14 +3643,14 @@ export function useKimiWebClient() {
     uploadImage: promptPipeline.uploadImage,
     abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
     continueSession: promptPipeline.continueSession,
-    respondApproval: approvalsStore().respondApproval,
-    respondQuestion: approvalsStore().respondQuestion,
-    dismissQuestion: approvalsStore().dismissQuestion,
+    respondApproval,
+    respondQuestion,
+    dismissQuestion,
     pendingQuestionActions: approvalsStore().pendingQuestionActions,
     pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask: tasksStore().cancelTask,
+    cancelTask,
     pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask: tasksStore().detachTask,
+    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
