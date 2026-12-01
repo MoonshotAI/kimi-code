@@ -33,3 +33,20 @@ export const sidebarMultiTabFlag: FlagDefinitionInput = {
 
 registerFlagDefinition(sessionMentionsFlag);
 registerFlagDefinition(sidebarMultiTabFlag);
+
+export const MCP_MANAGEMENT_FLAG_ID = 'mcp_management';
+export const MCP_MANAGEMENT_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_MCP_MANAGEMENT';
+
+export const mcpManagementFlag: FlagDefinitionInput = {
+  id: MCP_MANAGEMENT_FLAG_ID,
+  title: 'MCP server management',
+  description: 'Show an MCP Servers page in Settings to inspect status, toggle servers, and edit mcp.json.',
+  env: MCP_MANAGEMENT_FLAG_ENV,
+  stages: {
+    desktop: 'experimental',
+    web: 'experimental',
+  },
+  effectTiming: 'immediate',
+};
+
+registerFlagDefinition(mcpManagementFlag);

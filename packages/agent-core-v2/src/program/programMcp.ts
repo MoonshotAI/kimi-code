@@ -56,6 +56,11 @@ export class ProgramMcp {
     return this.current?.config.servers() ?? {};
   }
 
+  /** Live MCP service while at least one session holds a lease; never spawns connections. */
+  peek(): IProjectMcpService | undefined {
+    return this.current?.service;
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     if (this.current !== undefined) this.closing = this.close(this.current);

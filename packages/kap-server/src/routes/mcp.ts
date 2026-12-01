@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http';
 import {
   ErrorCodes,
   IMcpManagementService,
+  IProjectInstanceManager,
   isError2,
   type GlobalMcpServerConfig,
   type McpManagedServer,
@@ -10,15 +11,18 @@ import {
   type McpServerAuthStatus,
   type McpServerInspection,
   type McpServerLocator,
+  type McpServerTestResult,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import type { McpServerConfig } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
 import { MAX_MCP_TIMEOUT_MS, McpTimeoutMsSchema } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
+import type { McpServerEntry, McpConnectionView } from '@moonshot-ai/agent-core-v2/mcpCore/connection-manager';
 import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/configView';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
+import { parseActionSuffix } from './action-suffix';
 import { ErrorCode } from '../protocol/error-codes';
 
 interface McpRouteHost {
@@ -107,9 +111,9 @@ const mcpServerSseWireSchema = z.object({
 });
 
 const globalMcpServerConfigSchema = z.discriminatedUnion('transport', [
-  mcpServerStdioWireSchema.extend({ name: serverNameSchema }),
-  mcpServerHttpWireSchema.extend({ name: serverNameSchema }),
-  mcpServerSseWireSchema.extend({ name: serverNameSchema }),
+  mcpServerStdioWireSchema.extend({ name: serverNameSchema, scope: z.enum(['user', 'workspace']).optional() }),
+  mcpServerHttpWireSchema.extend({ name: serverNameSchema, scope: z.enum(['user', 'workspace']).optional() }),
+  mcpServerSseWireSchema.extend({ name: serverNameSchema, scope: z.enum(['user', 'workspace']).optional() }),
 ]);
 
 const mcpServerConfigBodySchema = z.discriminatedUnion('transport', [
@@ -164,19 +168,61 @@ const mcpServerConfigDataSchema = z.union([
 ]);
 type McpServerConfigDataWire = z.infer<typeof mcpServerConfigDataSchema>;
 
+const mcpDefinitionLayerSchema = z.enum([
+  'user',
+  'project-root',
+  'workspace',
+  'managed',
+  'plugin',
+]);
+
 const mcpManagedServerSchema = z.object({
   name: z.string(),
   config: mcpServerConfigDataSchema,
   source: mcpServerSourceSchema,
   origin: z.string(),
   mutable: z.boolean(),
+  definition_layer: mcpDefinitionLayerSchema.optional(),
   plugin: z.object({ id: z.string(), name: z.string() }).optional(),
 });
 type McpManagedServerWire = z.infer<typeof mcpManagedServerSchema>;
 
+const mcpRuntimeStatusSchema = z.enum([
+  'pending',
+  'connected',
+  'failed',
+  'disabled',
+  'needs-auth',
+  'removed',
+]);
+
+const mcpToolSummarySchema = z.object({
+  name: z.string(),
+  description: z.string(),
+});
+
 const mcpServerTestResultSchema = z.object({
   success: z.boolean(),
   output: z.string(),
+  status: mcpRuntimeStatusSchema.optional(),
+  tools: z.array(mcpToolSummarySchema).optional(),
+});
+
+const mcpRuntimeEntrySchema = z.object({
+  name: z.string(),
+  transport: z.enum(['stdio', 'http', 'sse']),
+  status: mcpRuntimeStatusSchema,
+  tool_count: z.number().int().min(0),
+  error: z.string().optional(),
+  next_retry_at: z.number().optional(),
+  tools: z.array(mcpToolSummarySchema),
+});
+
+const serverActionParamSchema = z.object({ tail: z.string().min(1) });
+
+const serverActionBodySchema = z.object({
+  enabled: z.boolean().optional(),
+  cwd: z.string().min(1).optional(),
 });
 
 const mcpServerAuthStatusSchema = z.object({
@@ -303,8 +349,30 @@ function toManagedServerWire(server: McpManagedServer): McpManagedServerWire {
     source: server.source,
     origin: server.origin,
     mutable: server.mutable,
+    definition_layer: server.definitionLayer,
     plugin: server.plugin,
   };
+}
+
+function toRuntimeEntryWire(view: McpConnectionView, entry: McpServerEntry) {
+  const rawTools = entry.status === 'connected' ? view.resolved(entry.name)?.rawTools ?? [] : [];
+  return {
+    name: entry.name,
+    transport: entry.transport,
+    status: entry.status,
+    tool_count: entry.toolCount,
+    error: entry.error,
+    next_retry_at: entry.nextRetryAt,
+    tools: rawTools.map((tool) => ({ name: tool.name, description: tool.description ?? '' })),
+  };
+}
+
+async function liveMcpView(core: Scope, cwd: string | undefined): Promise<McpConnectionView | undefined> {
+  if (cwd === undefined) return undefined;
+  const project = core.accessor.get(IProjectInstanceManager).findContaining(cwd);
+  if (project === undefined) return undefined;
+  const service = await project.program.peekMcp(cwd);
+  return service?.connectionManager();
 }
 
 function toAuthStatusWire(item: McpServerAuthStatus): McpServerAuthStatusWire {
@@ -369,6 +437,7 @@ function sendMappedError(
         return;
       case ErrorCodes.REQUEST_INVALID:
       case ErrorCodes.CONFIG_INVALID:
+      case ErrorCodes.MCP_SERVER_DISABLED:
         reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId));
         return;
       case ErrorCodes.MCP_OAUTH_FAILED:
@@ -450,6 +519,7 @@ export function registerMcpRoutes(app: McpRouteHost, core: Scope): void {
       try {
         const servers = await management().addServer(fromGlobalMcpServerConfigWire(req.body), {
           cwd: req.query.cwd,
+          scope: req.body.scope,
         });
         reply.send(okEnvelope(servers.map(toManagedServerWire), req.id));
       } catch (error) {
@@ -519,6 +589,96 @@ export function registerMcpRoutes(app: McpRouteHost, core: Scope): void {
     removeServerRoute.path,
     removeServerRoute.options,
     removeServerRoute.handler as Parameters<McpRouteHost['delete']>[2],
+  );
+
+  const runtimeRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/mcp/runtime',
+      querystring: serverScopedQuerySchema,
+      success: { data: z.array(mcpRuntimeEntrySchema) },
+      errors: baseErrorSchemas,
+      hide: true,
+      description:
+        'Live MCP runtime entries for a workspace while a session holds connections; never spawns new processes.',
+      tags: ['mcp'],
+    },
+    async (req, reply) => {
+      const view = await liveMcpView(core, req.query.cwd);
+      reply.send(okEnvelope(view === undefined ? [] : view.list().map((entry) => toRuntimeEntryWire(view, entry)), req.id));
+    },
+  );
+  app.get(
+    runtimeRoute.path,
+    runtimeRoute.options,
+    runtimeRoute.handler as Parameters<McpRouteHost['get']>[2],
+  );
+
+  const serverActionRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/mcp/servers/{tail}',
+      params: serverActionParamSchema,
+      body: serverActionBodySchema,
+      success: { data: z.union([z.array(mcpManagedServerSchema), mcpServerTestResultSchema]) },
+      errors: namedServerErrorSchemas,
+      hide: true,
+      description:
+        'Run a first-party MCP server action (`{name}:set-enabled` or `{name}:reconnect`). Toggling writes user mcp.json or a .kimi-code/mcp.json override without touching shared .mcp.json; reconnect joins live connections or probes once.',
+      tags: ['mcp'],
+    },
+    async (req, reply) => {
+      const parsed = parseActionSuffix({
+        tail: req.params.tail,
+        allowedActions: ['set-enabled', 'reconnect'] as const,
+        resourceLabel: 'mcp_server',
+      });
+      if (parsed.kind !== 'action') {
+        const message =
+          parsed.kind === 'invalid' ? parsed.reason : `unsupported action: ${req.params.tail}`;
+        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
+        return;
+      }
+      try {
+        if (parsed.action === 'set-enabled') {
+          if (typeof req.body.enabled !== 'boolean') {
+            reply.send(
+              errEnvelope(ErrorCode.VALIDATION_FAILED, '`enabled` must be a boolean', req.id),
+            );
+            return;
+          }
+          const servers = await management().setServerEnabled(parsed.id, req.body.enabled, {
+            cwd: req.body.cwd,
+          });
+          reply.send(okEnvelope(servers.map(toManagedServerWire), req.id));
+          return;
+        }
+        const view = await liveMcpView(core, req.body.cwd);
+        const existing = view?.get(parsed.id);
+        if (view !== undefined && existing !== undefined) {
+          await view.reconnectAndJoin(parsed.id).catch(() => undefined);
+          const entry = view.get(parsed.id) ?? existing;
+          const wire = toRuntimeEntryWire(view, entry);
+          const result: McpServerTestResult = {
+            success: wire.status === 'connected',
+            status: wire.status,
+            output: wire.error ?? `MCP server "${wire.name}" is ${wire.status}`,
+            tools: wire.tools,
+          };
+          reply.send(okEnvelope(result, req.id));
+          return;
+        }
+        const result = await management().testServer({ name: parsed.id, cwd: req.body.cwd });
+        reply.send(okEnvelope(result, req.id));
+      } catch (error) {
+        sendMappedError(reply, req.id, error);
+      }
+    },
+  );
+  app.post(
+    serverActionRoute.path,
+    serverActionRoute.options,
+    serverActionRoute.handler as Parameters<McpRouteHost['post']>[2],
   );
 
   const testServerRoute = defineRoute(

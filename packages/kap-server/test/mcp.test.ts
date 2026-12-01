@@ -97,6 +97,18 @@ function makeMcpStub(): McpStub {
       servers.set(server.name, server);
       return list();
     },
+    setServerEnabled: async (name, enabled, query) => {
+      calls.push(`setServerEnabled:${name}:${enabled}`);
+      state.mutationCwds.push(query?.cwd);
+      const current = servers.get(name);
+      if (current === undefined) {
+        throw new Error2(ErrorCodes.MCP_SERVER_NOT_FOUND, `MCP server "${name}" was not found`);
+      }
+      const next = { ...current, enabled };
+      state.lastUpdate = next;
+      servers.set(name, next);
+      return list();
+    },
     removeServer: async (name, query) => {
       calls.push(`removeServer:${name}`);
       state.mutationCwds.push(query?.cwd);
@@ -270,6 +282,32 @@ describe('server /api/v1/mcp', () => {
         '/workspace/project',
         '/workspace/project',
       ]);
+    });
+
+    it('routes :set-enabled and :reconnect with the server name param and workspace cwd', async () => {
+      const stub = makeMcpStub();
+      await boot(stub);
+      await call('POST', '/api/v1/mcp/servers', STDIO_A);
+
+      const toggled = await call<McpManagedServer[]>(
+        'POST',
+        '/api/v1/mcp/servers/a:set-enabled',
+        { enabled: false, cwd: '/workspace/project' },
+      );
+      expect(toggled.body.code).toBe(0);
+      expect(toggled.body.data?.[0]?.config).toMatchObject({ enabled: false, command: 'run-a' });
+      expect(stub.calls).toContain('setServerEnabled:a:false');
+
+      const reconnected = await call<{ success: boolean; output: string }>(
+        'POST',
+        '/api/v1/mcp/servers/a:reconnect',
+        { cwd: '/workspace/project' },
+      );
+      expect(reconnected.body).toMatchObject({ code: 0, data: { success: true, output: 'probe ok' } });
+      expect(stub.state.lastTestTarget).toEqual({ name: 'a', cwd: '/workspace/project' });
+
+      const runtime = await call<unknown[]>('GET', '/api/v1/mcp/runtime?cwd=%2Fworkspace%2Fproject');
+      expect(runtime.body).toMatchObject({ code: 0, data: [] });
     });
 
     it('maps an unknown server name to 40408', async () => {

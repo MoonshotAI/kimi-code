@@ -7,6 +7,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
+  MANAGED_MCP_SOURCE_ID,
 } from '#/app/managedPolicy/managedPolicy';
 import { loadMcpServersDetailed, mergeMcpServerEntries } from '#/app/mcpConfig/configLoader';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
@@ -71,6 +72,7 @@ export class McpRegistryService implements IMcpRegistryService {
           source: 'global',
           origin,
           mutable: origin === this.store.path,
+          definitionLayer: origin === this.store.path ? 'user' : MANAGED_MCP_SOURCE_ID,
         });
       }
     } else {
@@ -92,6 +94,7 @@ export class McpRegistryService implements IMcpRegistryService {
           source: 'global',
           origin,
           mutable: origin === this.store.path,
+          definitionLayer: detailed.definitionSources[name] ?? 'user',
         });
       }
     }
@@ -104,6 +107,7 @@ export class McpRegistryService implements IMcpRegistryService {
         source: 'plugin',
         origin: entry.pluginId,
         mutable: false,
+        definitionLayer: 'plugin',
         plugin: { id: entry.pluginId, name: entry.serverName },
       });
     }

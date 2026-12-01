@@ -7,6 +7,7 @@ import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErr
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import type { IProjectTrust, ProjectTrustChange } from '#/project/projectTrust/projectTrust';
+import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 
 import type { ProgramDependencies } from './programDependencies';
 import { ProgramMcp, type ProgramMcpLease } from './programMcp';
@@ -61,6 +62,20 @@ export class ProgramMcpSets {
   async effectiveWorkDir(workDir?: string): Promise<string> {
     const own = await this.ownDirOf(workDir);
     return own.kind === 'primary' ? this.dirs.primary : own.dir;
+  }
+
+  /** Live MCP service if a session has already acquired one; never starts new connections. */
+  async peek(workDir?: string): Promise<IProjectMcpService | undefined> {
+    if (this.disposed) return undefined;
+    const own = await this.ownDirOf(workDir);
+    switch (own.kind) {
+      case 'primary':
+        return this.primary.peek();
+      case 'checkout':
+        return this.others.get(workspaceRootKey(own.dir))?.peek();
+      case 'missing':
+        return this.missing.get(workspaceRootKey(own.dir))?.peek();
+    }
   }
 
   servers(): Readonly<Record<string, McpServerConfig>> {

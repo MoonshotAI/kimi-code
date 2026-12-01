@@ -73,6 +73,16 @@ Plugins 也可以在 manifest 中声明 MCP servers，默认启用，详见 [Plu
 项目级 `.kimi-code/mcp.json` 中的 stdio 条目会在会话启动时执行命令，只在你信任的仓库里启用。
 :::
 
+### 在桌面端管理 MCP 服务器（实验性）
+
+Kimi Code 桌面端提供实验性的图形化管理页。打开「设置 → 实验室 → 实验性功能 → MCP 服务器管理」（对应实验开关 `mcp_management`，也可设置环境变量 `KIMI_CODE_EXPERIMENTAL_MCP_MANAGEMENT=1`），设置左侧边栏「插件」下方会出现「MCP 服务器」。
+
+页面按「当前项目」和「全局」分组展示已配置的 server，可查看连接状态、展开查看工具列表，并添加、编辑、删除、测试连接、重新连接或一键启停：
+
+- **全局启停**：更新 `~/.kimi-code/mcp.json` 中的 `enabled`，并清除当前项目 `.kimi-code/mcp.json` 中冲突的局部 `enabled` 覆盖。
+- **项目内启停**：写入当前项目的 `.kimi-code/mcp.json`；对仓库根目录 `.mcp.json` 中定义的条目只写入 `{ "enabled": false }` 等局部覆盖，不修改随 Git 共享的 `.mcp.json`。
+- **生效范围**：配置修改只对新会话生效；插件或组织策略提供的条目为只读。项目级条目的读取与写入要求工作区已受信任。
+
 ### 认证与 OAuth 授权
 
 静态凭证用 `headers` 或 `bearerTokenEnvVar` 传入；需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。

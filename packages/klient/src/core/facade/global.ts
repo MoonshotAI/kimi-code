@@ -218,6 +218,11 @@ export interface GlobalMcpFacade {
     server: GlobalMcpServerConfig;
     cwd?: string;
   }): Promise<readonly McpManagedServer[]>;
+  setEnabled(input: {
+    name: string;
+    enabled: boolean;
+    cwd?: string;
+  }): Promise<readonly McpManagedServer[]>;
   remove(input: { name: string; cwd?: string }): Promise<readonly McpManagedServer[]>;
   test(input: McpServerTestTarget): Promise<McpServerTestResult>;
   inspect(input?: {
@@ -538,6 +543,12 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
         ]) as Promise<
           readonly McpManagedServer[]
         >,
+      setEnabled: ({ name, enabled, cwd }) =>
+        call('mcpManagementService', 'setServerEnabled', [
+          name,
+          enabled,
+          cwd === undefined ? undefined : { cwd },
+        ]) as Promise<readonly McpManagedServer[]>,
       remove: ({ name, cwd }) =>
         call('mcpManagementService', 'removeServer', [
           name,

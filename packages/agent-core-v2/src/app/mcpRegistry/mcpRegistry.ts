@@ -1,8 +1,10 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpFileSourceId } from '#/app/mcpConfig/configLoader';
 
 export type McpServerSource = 'global' | 'plugin' | 'caller';
+export type McpDefinitionLayer = McpFileSourceId | 'plugin';
 
 export interface McpRegistryPluginOrigin {
   readonly id: string;
@@ -15,11 +17,13 @@ export interface McpRegistryEntry {
   readonly source: McpServerSource;
   readonly origin: string;
   readonly mutable: boolean;
+  readonly definitionLayer?: McpDefinitionLayer;
   readonly plugin?: McpRegistryPluginOrigin;
 }
 
 export interface McpRegistryQuery {
   readonly cwd?: string;
+  readonly scope?: 'user' | 'workspace';
 }
 
 export interface IMcpRegistryService {

@@ -166,6 +166,7 @@ describe('McpRegistryService', () => {
         source: 'global',
         origin: join(home, 'mcp.json'),
         mutable: true,
+        definitionLayer: 'user',
         plugin: undefined,
       });
       expect(entries[1]).toMatchObject({
@@ -206,6 +207,7 @@ describe('McpRegistryService', () => {
       expect(byName.get('shared')).toMatchObject({
         source: 'global',
         mutable: false,
+        definitionLayer: 'project-root',
         origin: join(project, '.mcp.json'),
       });
       expect(byName.get('shared')?.config).toEqual({
@@ -215,15 +217,36 @@ describe('McpRegistryService', () => {
       });
       expect(byName.get('userOnly')).toMatchObject({
         mutable: true,
+        definitionLayer: 'user',
         origin: join(home, 'mcp.json'),
       });
       expect(byName.get('repoOnly')).toMatchObject({
         mutable: false,
+        definitionLayer: 'project-root',
         origin: join(project, '.mcp.json'),
       });
       expect(byName.get('localOnly')).toMatchObject({
         mutable: false,
+        definitionLayer: 'workspace',
         origin: join(sub, '.kimi-code', 'mcp.json'),
+      });
+    });
+
+    it('keeps the defining layer when a workspace partial override only flips enabled', async () => {
+      const { project, sub } = await makeProject();
+      await writeJson(join(project, '.mcp.json'), {
+        mcpServers: { shared: { command: 'repo-version', args: ['--serve'] } },
+      });
+      await writeJson(join(sub, '.kimi-code', 'mcp.json'), {
+        mcpServers: { shared: { enabled: false } },
+      });
+
+      const entries = await registry.list({ cwd: sub });
+      const shared = entries.find((entry) => entry.name === 'shared');
+      expect(shared).toMatchObject({
+        definitionLayer: 'project-root',
+        origin: join(sub, '.kimi-code', 'mcp.json'),
+        config: { transport: 'stdio', command: 'repo-version', args: ['--serve'], enabled: false },
       });
     });
 
@@ -413,6 +436,7 @@ describe('McpRegistryService', () => {
         source: 'plugin',
         origin: 'demo',
         mutable: false,
+        definitionLayer: 'plugin',
         plugin: { id: 'demo', name: 'finance' },
       });
       expect(entries[1]).toMatchObject({

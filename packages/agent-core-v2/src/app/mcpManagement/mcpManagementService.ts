@@ -19,22 +19,36 @@ import {
   type McpOAuthTokenState,
 } from '#/mcpCore/oauth/service';
 import { canonicalMcpOAuthResource, mcpOAuthStoreKey } from '#/mcpCore/oauth/store';
+import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import {
   blockedErrorMessage,
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
+  MANAGED_MCP_SOURCE_ID,
 } from '#/app/managedPolicy/managedPolicy';
+import { resolveMcpJsonPaths, type McpJsonPaths } from '#/app/mcpConfig/configLoader';
 import { MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IMcpConfigStore, normalizeServerName } from '#/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import {
+  readRawMcpConfigFile,
+  withoutWorkspaceEnabledOverride,
+  withWorkspaceEnabledOverride,
+  writeRawMcpConfigFileAtomic,
+  type RawMcpConfigFile,
+} from '#/app/mcpConfig/projectMcpConfigWriter';
 import {
   IMcpRegistryService,
   type McpRegistryEntry,
   type McpRegistryQuery,
 } from '#/app/mcpRegistry/mcpRegistry';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IProjectService } from '#/app/project/project';
+import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import {
   IMcpManagementService,
@@ -72,6 +86,10 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @ILogService private readonly log: ILogService,
+    @IHostFileSystem private readonly fs: IHostFileSystem,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IProjectTrustStore private readonly trust: IProjectTrustStore,
+    @IProjectService private readonly projects: IProjectService,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
@@ -91,6 +109,25 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
   ): Promise<readonly McpManagedServer[]> {
     const name = normalizeServerName(server.name);
     await this.guardMutation(name, query);
+    if (query.scope === 'workspace') {
+      if (query.cwd === undefined) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, 'A workspace directory is required to add a project MCP server');
+      }
+      const { paths, file } = await this.readWorkspaceMcpConfig(query.cwd);
+      if (Object.hasOwn(file.rawServers, name)) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, `MCP server "${name}" already exists in ${paths.project}`);
+      }
+      const parsed = McpServerConfigSchema.safeParse({ ...server, name: undefined });
+      if (!parsed.success) {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, `Invalid MCP server "${name}": ${parsed.error.message}`);
+      }
+      const config = parsed.data;
+      await writeRawMcpConfigFileAtomic(this.fs, paths.project, {
+        ...file.raw,
+        mcpServers: { ...file.rawServers, [name]: config },
+      });
+      return this.listServers(query);
+    }
     await this.store.add({ ...server, name });
     return this.listServers(query);
   }
@@ -106,6 +143,79 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     await this.store.update(next);
     await this.reconcileOAuthIdentity(previous, next);
     return this.listServers(query);
+  }
+
+  async setServerEnabled(
+    name: string,
+    enabled: boolean,
+    query: McpRegistryQuery = {},
+  ): Promise<readonly McpManagedServer[]> {
+    const normalized = normalizeServerName(name);
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined && !isMcpServerAllowedByPolicy(policy, normalized, false)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`MCP server "${normalized}" cannot be modified`),
+      );
+    }
+    const entry = (await this.registry.list(query)).find((candidate) => candidate.name === normalized);
+    if (entry === undefined) {
+      throw new Error2(ErrorCodes.MCP_SERVER_NOT_FOUND, `MCP server "${normalized}" was not found`);
+    }
+    if (entry.source === 'plugin' || entry.definitionLayer === 'plugin') {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        `MCP server "${normalized}" is provided by a plugin; manage it in Plugins instead`,
+      );
+    }
+    if (entry.definitionLayer === MANAGED_MCP_SOURCE_ID) {
+      throwReadOnlyMcpServer(entry);
+    }
+
+    if (entry.definitionLayer === 'user' || query.cwd === undefined) {
+      const existing = await this.store.get(normalized);
+      await this.store.update({ ...existing, name: normalized, enabled });
+      if (query.cwd !== undefined) {
+        const dir = await this.trustedProjectDir(query.cwd);
+        if (dir !== undefined) {
+          const paths = await resolveMcpJsonPaths({ fs: this.fs, cwd: dir, homeDir: this.bootstrap.homeDir });
+          const file = await readRawMcpConfigFile(this.fs, paths.project);
+          const next = withoutWorkspaceEnabledOverride(file, normalized);
+          if (next !== undefined) await writeRawMcpConfigFileAtomic(this.fs, paths.project, next);
+        }
+      }
+      return this.listServers(query);
+    }
+
+    const { paths, file } = await this.readWorkspaceMcpConfig(query.cwd);
+    await writeRawMcpConfigFileAtomic(
+      this.fs,
+      paths.project,
+      withWorkspaceEnabledOverride(file, normalized, enabled),
+    );
+    return this.listServers(query);
+  }
+
+  private async readWorkspaceMcpConfig(
+    cwd: string,
+  ): Promise<{ paths: McpJsonPaths; file: RawMcpConfigFile }> {
+    const dir = await this.trustedProjectDir(cwd);
+    if (dir === undefined) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `Project workspace is not trusted: ${cwd}`);
+    }
+    const paths = await resolveMcpJsonPaths({ fs: this.fs, cwd: dir, homeDir: this.bootstrap.homeDir });
+    const file = await readRawMcpConfigFile(this.fs, paths.project);
+    return { paths, file };
+  }
+
+  private async trustedProjectDir(cwd: string): Promise<string | undefined> {
+    const root = canonicalProjectRoot(cwd);
+    const own = this.trust.forRoot(root);
+    await own.refresh();
+    if (own.isPersistedTrusted()) return root;
+    const project = await this.projects.peekImplicit(root);
+    if (!(await this.trust.forRoot(project.root).refresh())) return undefined;
+    return (await this.projects.projectDirAt({ root: project.root }, root)) ?? project.root;
   }
 
   async removeServer(
@@ -521,6 +631,7 @@ function toManagedServer(entry: McpRegistryEntry): McpManagedServer {
     source: entry.source,
     origin: entry.origin,
     mutable: entry.mutable,
+    definitionLayer: entry.definitionLayer,
     plugin: entry.plugin,
   };
 }
@@ -628,19 +739,22 @@ function standaloneTestResult(
   manager: McpConnectionManager,
 ): McpServerTestResult {
   const entry = manager.get(name);
+  const tools = manager.resolved(name)?.rawTools ?? [];
+  const summaries = tools.map((tool) => ({ name: tool.name, description: tool.description ?? '' }));
   if (entry?.status !== 'connected') {
     return {
       success: false,
+      status: entry?.status,
       output: entry?.error ?? `MCP server "${name}" finished with status ${entry?.status ?? 'unknown'}`,
+      tools: summaries,
     };
   }
-  const tools = manager.resolved(name)?.rawTools ?? [];
   const lines = [
     `Connected to MCP server "${name}".`,
     `Available tools: ${tools.length}`,
     ...tools.map((tool) => `- ${tool.name}${tool.description ? `: ${tool.description}` : ''}`),
   ];
-  return { success: true, output: lines.join('\n') };
+  return { success: true, status: entry.status, output: lines.join('\n'), tools: summaries };
 }
 
 registerScopedService(

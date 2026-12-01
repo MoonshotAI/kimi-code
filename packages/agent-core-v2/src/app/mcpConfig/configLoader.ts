@@ -58,6 +58,8 @@ export interface LoadMcpServersInput {
 export interface LoadMcpServersDetailedResult {
   readonly servers: Record<string, McpServerConfig>;
   readonly origins: Record<string, string>;
+  /** Layer that supplied the full connection definition (partial overrides do not change it). */
+  readonly definitionSources: Record<string, McpFileSourceId>;
 }
 
 export async function loadMcpServers(
@@ -139,17 +141,20 @@ export async function loadMcpServersDetailed(
   });
   const servers: Record<string, McpServerConfig> = Object.create(null);
   const origins: Record<string, string> = Object.create(null);
+  const definitionSources = Object.create(null) as Record<string, McpFileSourceId>;
   for (const layer of layers) {
-    for (const name of Object.keys(layer.servers)) {
+    for (const [name, entry] of Object.entries(layer.servers)) {
       origins[name] = layer.origin;
+      if (isMcpServerConfig(entry)) definitionSources[name] = layer.sourceId;
     }
   }
   const merged = mergeMcpServerEntries(layers.map((layer) => layer.servers));
   for (const [name, config] of Object.entries(merged)) {
     servers[name] = config;
     origins[name] ??= layers[0]?.origin ?? '';
+    definitionSources[name] ??= layers[0]?.sourceId ?? 'user';
   }
-  return { servers, origins };
+  return { servers, origins, definitionSources };
 }
 
 interface ReadMcpJsonOptions {

@@ -10,6 +10,7 @@ export type SettingsTab =
   | 'remoteControl'
   | 'worktrees'
   | 'plugins'
+  | 'mcp'
   | 'advanced'
   | 'lab'
   | 'archived'
@@ -31,6 +32,7 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
   { id: 'browser', labelKey: 'settings.tabs.browser', icon: 'browser' },
   { id: 'worktrees', labelKey: 'worktreeManage.tabLabel', icon: 'git-fork' },
   { id: 'plugins', labelKey: 'settings.tabs.plugins', icon: 'plugin' },
+  { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: 'mcp' },
   { id: 'shortcuts', labelKey: 'settings.tabs.shortcuts', icon: 'keyboard' },
   { id: 'advanced', labelKey: 'settings.tabs.advanced', icon: 'info' },
   { id: 'lab', labelKey: 'settings.tabs.lab', icon: 'flask' },
@@ -40,10 +42,12 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
 export function visibleSettingsTabs(
   desktopBridge: boolean,
   pluginsUnsupported: boolean,
+  mcpManagementEnabled = false,
 ): SettingsTabDef[] {
   return SETTINGS_TABS.filter(
     (tab) =>
       (tab.id !== 'plugins' || !pluginsUnsupported) &&
+      (tab.id !== 'mcp' || mcpManagementEnabled) &&
       (desktopBridge ||
         (tab.id !== 'browser' && tab.id !== 'shortcuts' && tab.id !== 'remoteControl')),
   );

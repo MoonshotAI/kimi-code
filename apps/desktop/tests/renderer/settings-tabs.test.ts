@@ -3,10 +3,16 @@ import { SETTINGS_TABS, visibleSettingsTabs } from '../../src/renderer/lib/setti
 
 describe('visibleSettingsTabs', () => {
   it('lists every tab in the desktop shell', () => {
-    expect(visibleSettingsTabs(true, false).map((tab) => tab.id)).toEqual(
+    expect(visibleSettingsTabs(true, false, true).map((tab) => tab.id)).toEqual(
       SETTINGS_TABS.map((tab) => tab.id),
     );
     expect(SETTINGS_TABS.find((tab) => tab.id === 'plugins')?.icon).toBe('plugin');
+  });
+
+  it('keeps the MCP tab hidden unless the experimental flag is enabled', () => {
+    expect(visibleSettingsTabs(true, false).map((tab) => tab.id)).not.toContain('mcp');
+    const ids = visibleSettingsTabs(true, false, true).map((tab) => tab.id);
+    expect(ids.indexOf('mcp')).toBe(ids.indexOf('plugins') + 1);
   });
 
   it('hides the browser, remote control, and shortcuts tabs without the desktop bridge', () => {
