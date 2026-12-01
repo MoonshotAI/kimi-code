@@ -87,6 +87,31 @@ function canonicalIds(summaries: readonly SessionSummary[]): string[] {
     .map((s) => s.id);
 }
 
+function trackDeadlineTimers(
+  realSetTimeout: typeof globalThis.setTimeout,
+  armed: Set<unknown>,
+): typeof globalThis.setTimeout {
+  return ((
+    callback: (...args: unknown[]) => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    const handle = realSetTimeout(callback, ms, ...rest);
+    if (ms === 60_000) armed.add(handle);
+    return handle;
+  }) as typeof globalThis.setTimeout;
+}
+
+function trackClearedTimers(
+  realClearTimeout: typeof globalThis.clearTimeout,
+  cleared: Set<unknown>,
+): typeof globalThis.clearTimeout {
+  return ((handle: unknown) => {
+    cleared.add(handle);
+    realClearTimeout(handle as Parameters<typeof realClearTimeout>[0]);
+  }) as typeof globalThis.clearTimeout;
+}
+
 describe('FileSessionIndex (legacy)', () => {
   let homeDir: string;
   let sessionsDir: string;
@@ -997,19 +1022,8 @@ describe('FileSessionIndex (read model)', () => {
     const realClearTimeout = globalThis.clearTimeout;
     const armed = new Set<unknown>();
     const cleared = new Set<unknown>();
-    globalThis.setTimeout = ((
-      callback: (...args: unknown[]) => void,
-      ms?: number,
-      ...rest: unknown[]
-    ) => {
-      const handle = realSetTimeout(callback, ms, ...rest);
-      if (ms === 60_000) armed.add(handle);
-      return handle;
-    }) as typeof globalThis.setTimeout;
-    globalThis.clearTimeout = ((handle: unknown) => {
-      cleared.add(handle);
-      return realClearTimeout(handle as Parameters<typeof realClearTimeout>[0]);
-    }) as typeof globalThis.clearTimeout;
+    globalThis.setTimeout = trackDeadlineTimers(realSetTimeout, armed);
+    globalThis.clearTimeout = trackClearedTimers(realClearTimeout, cleared);
 
     try {
       const status = await store.prepare({ deadlineMs: 60_000 });
@@ -1033,13 +1047,13 @@ describe('FileSessionIndex (read model)', () => {
       },
     };
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
+    const blocker = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let gated = false;
+    let gate: Promise<void> = Promise.resolve();
     class GatedQueryStore extends MiniDbQueryStore {
       override async batch(ops: readonly WriteOp[]): Promise<void> {
-        if (gated) await gate;
+        await gate;
         return super.batch(ops);
       }
     }
@@ -1064,9 +1078,9 @@ describe('FileSessionIndex (read model)', () => {
     };
     const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
 
-    gated = true;
+    gate = blocker;
     const status = await store.prepare({ deadlineMs: 50 });
-    gated = false;
+    gate = Promise.resolve();
     release();
 
     expect(status.state).not.toBe('ready');
@@ -1083,13 +1097,13 @@ describe('FileSessionIndex (read model)', () => {
       },
     };
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
+    const blocker = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let gated = false;
+    let gate: Promise<void> = Promise.resolve();
     class GatedQueryStore extends MiniDbQueryStore {
       override async batch(ops: readonly WriteOp[]): Promise<void> {
-        if (gated) await gate;
+        await gate;
         return super.batch(ops);
       }
     }
@@ -1114,13 +1128,13 @@ describe('FileSessionIndex (read model)', () => {
     };
     const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
 
-    gated = true;
+    gate = blocker;
     const first = store.prepare();
     const joined = await Promise.race([
       store.prepare({ deadlineMs: 50 }),
       Bun.sleep(3_000).then(() => 'still-blocked' as const),
     ]);
-    gated = false;
+    gate = Promise.resolve();
     release();
 
     expect(joined).not.toBe('still-blocked');

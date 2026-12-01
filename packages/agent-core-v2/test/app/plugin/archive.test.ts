@@ -9,6 +9,11 @@ import { setGlobal, restoreGlobals } from '#test/helpers/stubs';
 
 import { createZipFromDir } from './zip-helper';
 
+function abortReasonOrError(signal: AbortSignal | undefined): Error {
+  const reason = signal?.reason;
+  return reason instanceof Error ? reason : new Error('aborted');
+}
+
 describe('plugin archive extraction', () => {
   let dir: string;
 
@@ -56,18 +61,20 @@ describe('plugin archive extraction', () => {
 
   it('keeps the download deadline armed when the caller passes its own signal', async () => {
     const caller = new AbortController();
-    const stalled = mock(async (_url: string, init?: RequestInit) => {
+    const stalled = mock((_url: string, init?: RequestInit) => {
       const signal = init?.signal as AbortSignal | undefined;
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          pull: () =>
-            new Promise<void>((_resolve, reject) => {
-              signal?.addEventListener('abort', () => {
-                reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
-              });
-            }),
-        }),
-        { status: 200 },
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: () =>
+              new Promise<void>((_resolve, reject) => {
+                signal?.addEventListener('abort', () => {
+                  reject(abortReasonOrError(signal));
+                });
+              }),
+          }),
+          { status: 200 },
+        ),
       );
     });
 

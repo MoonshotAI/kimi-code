@@ -341,9 +341,9 @@ describe('ToolScheduler', () => {
       .add({
         accesses: writePath('/repo/a.ts'),
         signal: controller.signal,
-        start: async () => {
+        start: () => {
           started.push('aborted-writer');
-          return { result: Promise.resolve('never') };
+          return Promise.resolve({ result: Promise.resolve('never') });
         },
       })
       .catch((error: unknown) => {

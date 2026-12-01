@@ -204,7 +204,7 @@ describe('AgentToolExecutorService', () => {
           await Promise.resolve();
           return {
             approvalRule: 'slow-prepare',
-            execute: async () => ({ output: 'prepared' }),
+            execute: () => Promise.resolve({ output: 'prepared' }),
           };
         },
       };

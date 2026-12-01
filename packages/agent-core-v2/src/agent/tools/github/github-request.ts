@@ -140,15 +140,14 @@ export async function githubRequest(
     ((delayMs: number) =>
       new Promise<void>((resolve, reject) => {
         if (deadline.signal.aborted) {
-          reject(deadline.signal.reason);
+          reject(deadline.signal.reason as Error);
           return;
         }
-        let timer: ReturnType<typeof setTimeout> | undefined;
         const onAbort = (): void => {
           clearTimeout(timer);
-          reject(deadline.signal.reason);
+          reject(deadline.signal.reason as Error);
         };
-        timer = setTimeout(() => {
+        const timer = setTimeout(() => {
           deadline.signal.removeEventListener('abort', onAbort);
           resolve();
         }, delayMs);

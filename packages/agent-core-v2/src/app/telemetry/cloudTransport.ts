@@ -294,7 +294,7 @@ export class CloudTransport {
         this.requestTimeoutMs,
         signal,
       );
-      await response.body?.cancel().catch(() => undefined);
+      await response.body?.cancel().catch(() => null);
       return response;
     } catch (error) {
       if (signal?.aborted === true || isAbortError(error)) throw error;

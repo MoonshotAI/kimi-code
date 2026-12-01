@@ -74,7 +74,7 @@ describe('CloudTransport disk caps', () => {
         storage: new FileStorageService(home),
         deviceId: 'dev',
         endpoint: 'https://telemetry.example.test/v1/events',
-        fetchImpl: (async () => response) as never,
+        fetchImpl: (() => Promise.resolve(response)) as never,
       });
 
       await transport.send([

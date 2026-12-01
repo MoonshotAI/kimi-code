@@ -62,6 +62,11 @@ function createTrackedHostTimers(): TrackedHostTimers {
 const ORIGIN = 'https://h3.test';
 const URL_ = 'https://h3.test/search?q=x';
 
+function abortErrorFrom(init: RequestInit | undefined): Error {
+  const reason = (init?.signal as AbortSignal | undefined)?.reason;
+  return reason instanceof Error ? reason : new Error('aborted');
+}
+
 function undiciResponse(extraHeaders: Record<string, string> = {}): {
   ok: boolean;
   status: number;
@@ -134,18 +139,17 @@ describe('engineFetch http3 adaptation', () => {
     markH3Origin(ORIGIN, 'ok');
     undiciFetchMock.mockResolvedValue(undiciResponse() as never);
     const controller = new AbortController();
-    (fetch as unknown as Mock<FetchLike>).mockImplementationOnce(async (_input, init) => {
+    (fetch as unknown as Mock<FetchLike>).mockImplementationOnce((_input, init) => {
       controller.abort();
-      const reason = (init?.signal as AbortSignal | undefined)?.reason;
-      throw reason instanceof Error ? reason : new Error('aborted');
+      return Promise.reject(abortErrorFrom(init));
     });
 
-    const error = await engineFetch(URL_, { signal: controller.signal }).then(
+    const rejection = await engineFetch(URL_, { signal: controller.signal }).then(
       () => undefined,
-      (reason: unknown) => reason,
+      (error: unknown) => error,
     );
 
-    expect(error).toBeInstanceOf(Error);
+    expect(rejection).toBeInstanceOf(Error);
     expect(h3OriginState(ORIGIN)).toBe('ok');
     expect(undiciFetchMock).not.toHaveBeenCalled();
   });

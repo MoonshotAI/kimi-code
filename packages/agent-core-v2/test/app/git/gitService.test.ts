@@ -248,9 +248,7 @@ describe('GitService', () => {
       let released = 0;
       const environment = {
         process: {
-          spawn: async () => {
-            throw new Error('spawn failed');
-          },
+          spawn: () => Promise.reject(new Error('spawn failed')),
         },
       } as unknown as Environment;
       const resolver = {

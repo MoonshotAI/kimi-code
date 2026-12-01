@@ -298,6 +298,7 @@ describe('githubRequest', () => {
 
   it('rejects as soon as the caller aborts during the retry backoff', async () => {
     const controller = new AbortController();
+    const reason = new DOMException('caller aborted', 'AbortError');
     const fetchImpl = mock().mockResolvedValue(
       jsonResponse({ message: 'rate limited' }, 429, { 'retry-after': '2' }),
     );
@@ -308,38 +309,41 @@ describe('githubRequest', () => {
       { token: TOKEN },
       { fetchImpl, signal: controller.signal },
     );
-    controller.abort();
+    controller.abort(reason);
 
-    let threw = false;
+    let rejection: unknown;
     try {
       await pending;
-    } catch {
-      threw = true;
+    } catch (error) {
+      rejection = error;
     }
 
-    expect(threw).toBe(true);
+    expect(rejection).toBe(reason);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('rejects when the caller aborts while the retry backoff timer is pending', async () => {
     const controller = new AbortController();
+    const reason = new DOMException('caller aborted', 'AbortError');
     const fetchImpl = mock().mockImplementation(() => {
-      setTimeout(() => controller.abort(), 0);
+      setTimeout(() => {
+        controller.abort(reason);
+      }, 0);
       return Promise.resolve(
         jsonResponse({ message: 'rate limited' }, 429, { 'retry-after': '1' }),
       );
     });
 
     const startedAt = Date.now();
-    let threw = false;
+    let rejection: unknown;
     try {
       await githubRequest('GET', '/user', { token: TOKEN }, { fetchImpl, signal: controller.signal });
-    } catch {
-      threw = true;
+    } catch (error) {
+      rejection = error;
     }
     const elapsed = Date.now() - startedAt;
 
-    expect(threw).toBe(true);
+    expect(rejection).toBe(reason);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(elapsed).toBeLessThan(500);
   });
