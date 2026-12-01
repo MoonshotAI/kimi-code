@@ -44,6 +44,7 @@ const EMPTY: Record<string, never> = {};
 const TERMINATED_ID_CACHE_SIZE = 4096;
 const GROUP_REAP_INTERVAL_MS = 5_000;
 const STDIN_DRAIN_TIMEOUT_MS = 30_000;
+const WAIT_FAILED_EXIT_CODE = -1;
 
 export class ProcessManager {
   private readonly processes = new Map<string, ManagedProcess>();
@@ -193,7 +194,9 @@ export class ProcessManager {
       (code) => {
         this.onExit(entry, code);
       },
-      () => {},
+      () => {
+        this.onExit(entry, WAIT_FAILED_EXIT_CODE);
+      },
     );
   }
 

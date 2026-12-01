@@ -337,16 +337,27 @@ export class EnvironmentRegistry {
   private async waitForDrain(entry: Entry): Promise<void> {
     if (entry.activeLeases === 0) return;
     let timeout: IHostTimerHandle | undefined;
+    let expired = false;
     await Promise.race([
       new Promise<void>((resolve) => {
         entry.drainResolvers.add(resolve);
       }),
       new Promise<void>((resolve) => {
-        timeout = this.timers.setTimeout(resolve, this.drainTimeoutMs);
+        timeout = this.timers.setTimeout(() => {
+          expired = true;
+          resolve();
+        }, this.drainTimeoutMs);
       }),
     ]);
     if (timeout !== undefined) this.timers.clearTimeout(timeout);
     entry.drainResolvers.clear();
+    if (expired) {
+      onUnexpectedError(
+        new Error(
+          `environment ${entry.environment.identity.environmentId} still had ${String(entry.activeLeases)} active lease(s) after ${String(this.drainTimeoutMs)}ms; retiring it anyway`,
+        ),
+      );
+    }
   }
 }
 

@@ -16,6 +16,7 @@ import {
   FS_GET_METADATA_METHOD,
   FS_READ_FILE_METHOD,
   INITIALIZE_METHOD,
+  PROCESS_FLOW_METHOD,
   PROCESS_OUTPUT_METHOD,
   PROCESS_SIGNAL_METHOD,
   PROCESS_START_METHOD,
@@ -137,6 +138,24 @@ describe('version comparison', () => {
   });
 });
 
+function replyToInitialize(frame: ScriptedFrame, reply: (value: unknown) => void): void {
+  if (frame.method !== INITIALIZE_METHOD) return;
+  reply({ id: frame.id, result: testInitializeResult() });
+}
+
+function pipeThatFailsOnMethod(pipe: BytePipe, failingMethod: string): BytePipe {
+  const originalWrite = pipe.write.bind(pipe);
+  return {
+    ...pipe,
+    write: (chunk: Uint8Array) => {
+      if (Buffer.from(chunk).toString('utf8').includes(`"${failingMethod}"`)) {
+        throw new Error('EPIPE');
+      }
+      originalWrite(chunk);
+    },
+  };
+}
+
 describe('handshake', () => {
   it('disconnects when the peer sends bytes before the initialize response', async () => {
     await expect(
@@ -198,6 +217,45 @@ describe('handshake', () => {
     }
     connection.close();
     await Promise.all(rejections);
+  });
+
+  it('tears the pipe down immediately when the initialize frame cannot be written', async () => {
+    let ended = false;
+    const pipe: BytePipe = {
+      write: () => {
+        throw new Error('EPIPE');
+      },
+      end: () => {
+        ended = true;
+      },
+      onData: () => {},
+      onEnd: () => {},
+      onError: () => {},
+    };
+    const failure = await RemoteExecConnection.connect(pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+      initializeTimeoutMs: 60_000,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe('EPIPE');
+    expect(ended).toBe(true);
+  });
+
+  it('closes the connection when a notification frame cannot be written', async () => {
+    const pipe = pipeThatFailsOnMethod(createScriptedServer(replyToInitialize), PROCESS_FLOW_METHOD);
+    const connection = await RemoteExecConnection.connect(pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+    });
+
+    connection.notify(PROCESS_FLOW_METHOD, { processId: 'p1', paused: true });
+
+    expect(connection.closed).toBe(true);
+    expect(connection.closeReason?.kind).toBe('pipe_error');
   });
 });
 

@@ -86,6 +86,27 @@ async function collect(stream: Readable): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+async function waitForBufferedBytes(stream: Readable, minBytes: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (stream.readableLength < minBytes) {
+    if (Date.now() >= deadline) return;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  }
+}
+
+function raceWithDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: T): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<T>((resolve) => {
+      setTimeout(() => {
+        resolve(onTimeout);
+      }, timeoutMs);
+    }),
+  ]);
+}
+
 describe('HostProcessService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -160,6 +181,31 @@ describe('HostProcessService', () => {
     const code = await proc.wait();
     expect(code).not.toBe(0);
   });
+
+  it('keeps streaming stdout after backpressure pauses the source', async () => {
+    const total = 4 * 1024 * 1024;
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', [
+      '-e',
+      `process.stdout.write(Buffer.alloc(${total}, 65))`,
+    ]);
+    try {
+      await waitForBufferedBytes(proc.stdout, 128 * 1024);
+      expect(proc.stdout.readableLength).toBeGreaterThanOrEqual(128 * 1024);
+      const drained = (async () => {
+        let bytes = 0;
+        for await (const chunk of proc.stdout) {
+          bytes += (chunk as Buffer).length;
+        }
+        return bytes;
+      })();
+      const bytes = await raceWithDeadline(drained, 10_000, -1);
+      expect(bytes).toBe(total);
+    } finally {
+      await proc.kill('SIGKILL').catch(() => {});
+      await proc.dispose();
+    }
+  }, 30_000);
 });
 
 describe.skipIf(process.platform !== 'win32')('HostProcessService (Windows)', () => {

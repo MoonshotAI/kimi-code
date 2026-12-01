@@ -59,10 +59,19 @@ export class AcpBackend implements ISubagentBackend {
       controller.abort(request.signal.reason);
     };
     request.signal.addEventListener('abort', abortFromSignal, { once: true });
+    const terminateOnAbort = (): void => {
+      void process.kill('SIGTERM').catch(() => {});
+    };
+    controller.signal.addEventListener('abort', terminateOnAbort, { once: true });
+    if (request.signal.aborted) abortFromSignal();
 
+    let output = '';
+    let settleAborted: (() => void) | undefined;
     const result = new Promise<SubagentBackendResult>((resolve, reject) => {
+      settleAborted = () => {
+        resolve({ output, stopReason: 'aborted' });
+      };
       void (async () => {
-        let output = '';
         const makeClient = (_agent: AcpAgent): Client => ({
           sessionUpdate(params: SessionNotification): Promise<void> {
             const update = params.update;
@@ -109,13 +118,16 @@ export class AcpBackend implements ISubagentBackend {
         }
       })();
     });
+    controller.signal.addEventListener('abort', () => settleAborted?.(), { once: true });
+    if (controller.signal.aborted) settleAborted?.();
 
     return {
       id: `acp-${randomUUID()}`,
       result,
       dispose: async () => {
-        controller.abort();
+        controller.signal.removeEventListener('abort', terminateOnAbort);
         request.signal.removeEventListener('abort', abortFromSignal);
+        controller.abort();
         try {
           await process.kill('SIGTERM');
         } catch {}

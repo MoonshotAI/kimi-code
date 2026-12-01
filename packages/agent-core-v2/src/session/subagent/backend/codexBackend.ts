@@ -55,10 +55,21 @@ export class CodexBackend implements ISubagentBackend {
       controller.abort(request.signal.reason);
     };
     request.signal.addEventListener('abort', abortFromSignal, { once: true });
+    if (request.signal.aborted) abortFromSignal();
 
+    let output = '';
+    let turnDispatched = false;
+    let transportClosed = false;
+    let settleAborted: (() => void) | undefined;
+    let settleTransportGone: (() => void) | undefined;
     const result = new Promise<SubagentBackendResult>((resolve, reject) => {
+      settleAborted = () => {
+        resolve({ output, stopReason: 'aborted' });
+      };
+      settleTransportGone = () => {
+        resolve({ output, stopReason: 'error' });
+      };
       void (async () => {
-        let output = '';
         try {
           await wire.request(
             'initialize',
@@ -103,6 +114,8 @@ export class CodexBackend implements ISubagentBackend {
           wire.onNotification('approval/requested', onApproval);
 
           await wire.request('runTurn', { threadId, texts: [request.prompt] }, controller.signal);
+          turnDispatched = true;
+          if (transportClosed) settleTransportGone?.();
         } catch (error) {
           if (controller.signal.aborted) {
             resolve({ output, stopReason: 'aborted' });
@@ -111,6 +124,12 @@ export class CodexBackend implements ISubagentBackend {
           }
         }
       })();
+    });
+    controller.signal.addEventListener('abort', () => settleAborted?.(), { once: true });
+    if (controller.signal.aborted) settleAborted?.();
+    wire.onClose(() => {
+      transportClosed = true;
+      if (turnDispatched) settleTransportGone?.();
     });
 
     return {
