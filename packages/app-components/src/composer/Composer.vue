@@ -13,12 +13,16 @@ import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
-import { useAppearance } from '@moonshot-ai/app-core';
+import type { ReadRequestOptions, SessionContextSummary } from '@moonshot-ai/app-core/api';
+import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import ContextSummaryBody from './ContextSummaryBody.vue';
+import { resolveCompactPhase } from './compactPhase';
 import type { IconName } from '@moonshot-ai/app-client/icons';
 import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import {
@@ -78,7 +82,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import {
@@ -134,6 +138,10 @@ const working = client.working;
 const stopButtonVisible = computed(() => (isSideChat.value ? Boolean(props.workingOverride) : working.value));
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
+// oxlint-disable-next-line unicorn/no-useless-undefined -- the explicit default silences Vue's "injection not found" dev warning, which composerRunningSendMode.test.ts asserts against
+const panelApi = inject(panelApiKey, undefined);
+const compacting = computed(() => client.compaction?.value?.status === 'running');
+const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, queued?.value));
 const searchFiles = client.searchFiles;
 const uploadImage = client.uploadImage;
 const status = client.status;
@@ -188,7 +196,7 @@ const emit = defineEmits<{
   submit: [payload: { text: string; restoreText: string; editText: string; attachments: PromptAttachment[]; restoreEntries: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }];
   steer: [payload: { text: string; restoreText: string; editText: string; attachments: PromptAttachment[]; restoreEntries: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }];
   steerQueued: [index: number];
-  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }];
+  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }];
   interrupt: [];
   focusGoal: [];
   pickModel: [];
@@ -2104,6 +2112,11 @@ function handleKeydown(e: KeyboardEvent): boolean {
       closePermDropdown();
       return true;
     }
+    if (ctxCardOpen.value) {
+      e.preventDefault();
+      closeCtxCard();
+      return true;
+    }
   }
 
   if (slashOpen.value) {
@@ -2288,12 +2301,35 @@ const hasUpload = computed(() => !!uploadImage);
 const dropdownOpen = ref(false);
 const permDropdownOpen = ref(false);
 const addMenuOpen = ref(false);
+const ctxCardOpen = ref(false);
 type MenuHandle = InstanceType<typeof Menu>;
 const toolbarRef = ref<HTMLElement | null>(null);
 const addMenuRef = ref<HTMLElement | null>(null);
 const addSheetRef = ref<HTMLElement | null>(null);
 const permPillRef = ref<HTMLElement | null>(null);
+const ctxBtnRef = ref<HTMLElement | null>(null);
+const ctxCardRef = ref<MenuHandle | null>(null);
 const modelPillRef = ref<HTMLElement | null>(null);
+
+const { contextInspectorEnabled } = useContextInspector();
+const ctxSnapshot = shallowRef<SessionContextSummary | null>(null);
+const ctxLoading = ref(false);
+const ctxError = ref('');
+const ctxCardLeft = ref('');
+const ctxCardMaxWidth = ref('');
+const ctxCardMaxHeight = ref('');
+const ctxCardDropDown = ref(false);
+const ctxCardStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {};
+  if (ctxCardLeft.value) {
+    style.left = ctxCardLeft.value;
+    style.right = 'auto';
+  }
+  if (ctxCardMaxWidth.value) style.maxWidth = ctxCardMaxWidth.value;
+  if (ctxCardMaxHeight.value) style.maxHeight = ctxCardMaxHeight.value;
+  return style;
+});
+let ctxFetchToken = 0;
 
 trackMenuSurface(addMenuOpen, addMenuRef);
 
@@ -2358,7 +2394,7 @@ const modelMenuStyle = computed<Record<string, string>>(() => {
 });
 
 const anyPopupOpen = computed(
-  () => dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value || slashOpen.value || mentionOpen.value,
+  () => dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value || ctxCardOpen.value || slashOpen.value || mentionOpen.value,
 );
 
 function closeOverlays(): void {
@@ -2367,6 +2403,7 @@ function closeOverlays(): void {
   closeAddMenu();
   closeDropdown();
   closePermDropdown();
+  closeCtxCard();
   closeMediaAttachment();
   browserDetails.close();
 }
@@ -2379,6 +2416,7 @@ function toggleDropdown(): void {
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeAddMenu();
+    closeCtxCard();
     nativeModelMenu.toggle(modelPillRef.value, { initialFocus: 'first-item' });
     return;
   }
@@ -2387,6 +2425,7 @@ function toggleDropdown(): void {
     updateModelMenuPosition();
     permDropdownOpen.value = false;
     addMenuOpen.value = false;
+    ctxCardOpen.value = false;
     document.addEventListener('click', onDocClick, true);
   } else {
     document.removeEventListener('click', onDocClick, true);
@@ -2396,7 +2435,7 @@ function toggleDropdown(): void {
 function closeDropdown(): void {
   nativeModelMenu?.close();
   dropdownOpen.value = false;
-  if (!permDropdownOpen.value && !addMenuOpen.value) {
+  if (!permDropdownOpen.value && !addMenuOpen.value && !ctxCardOpen.value) {
     document.removeEventListener('click', onDocClick, true);
   }
 }
@@ -2405,6 +2444,7 @@ function togglePermDropdown(): void {
   if (nativePermissionMenu?.available && !isMobile.value && permPillRef.value !== null) {
     closeDropdown();
     closeAddMenu();
+    closeCtxCard();
     nativePermissionMenu.toggle(permPillRef.value, { initialFocus: 'first-item' });
     return;
   }
@@ -2413,6 +2453,7 @@ function togglePermDropdown(): void {
     updatePermissionMenuPosition();
     dropdownOpen.value = false;
     addMenuOpen.value = false;
+    ctxCardOpen.value = false;
     document.addEventListener('click', onDocClick, true);
   } else {
     document.removeEventListener('click', onDocClick, true);
@@ -2422,7 +2463,7 @@ function togglePermDropdown(): void {
 function closePermDropdown(): void {
   nativePermissionMenu?.close();
   permDropdownOpen.value = false;
-  if (!dropdownOpen.value && !addMenuOpen.value) {
+  if (!dropdownOpen.value && !addMenuOpen.value && !ctxCardOpen.value) {
     document.removeEventListener('click', onDocClick, true);
   }
 }
@@ -2432,6 +2473,7 @@ function toggleAddMenu(): void {
   if (addMenuOpen.value) {
     dropdownOpen.value = false;
     permDropdownOpen.value = false;
+    ctxCardOpen.value = false;
     closeSlashMenu();
     closeMentionMenu();
     document.addEventListener('click', onDocClick, true);
@@ -2446,7 +2488,28 @@ function toggleAddMenu(): void {
 
 function closeAddMenu(): void {
   addMenuOpen.value = false;
-  if (!dropdownOpen.value && !permDropdownOpen.value) {
+  if (!dropdownOpen.value && !permDropdownOpen.value && !ctxCardOpen.value) {
+    document.removeEventListener('click', onDocClick, true);
+  }
+}
+
+function toggleCtxCard(): void {
+  ctxCardOpen.value = !ctxCardOpen.value;
+  if (ctxCardOpen.value) {
+    closeDropdown();
+    closePermDropdown();
+    addMenuOpen.value = false;
+    closeSlashMenu();
+    closeMentionMenu();
+    document.addEventListener('click', onDocClick, true);
+  } else if (!dropdownOpen.value && !permDropdownOpen.value && !addMenuOpen.value) {
+    document.removeEventListener('click', onDocClick, true);
+  }
+}
+
+function closeCtxCard(): void {
+  ctxCardOpen.value = false;
+  if (!dropdownOpen.value && !permDropdownOpen.value && !addMenuOpen.value) {
     document.removeEventListener('click', onDocClick, true);
   }
 }
@@ -2571,6 +2634,7 @@ function onDocClick(e: MouseEvent): void {
     }
     closeDropdown();
     closePermDropdown();
+    closeCtxCard();
     closeAddMenu();
   }
 }
@@ -2586,10 +2650,97 @@ const pct = computed(() => {
 });
 
 const ctxTooltip = computed(() => {
-  const used = formatTokens(status.value?.ctxUsed ?? 0);
-  const max = formatTokens(status.value?.ctxMax ?? 0);
+  const usedRaw = status.value?.ctxUsed ?? 0;
+  const maxRaw = status.value?.ctxMax ?? 0;
+  const used = formatTokens(usedRaw);
+  const max = formatTokens(maxRaw);
+  if (contextInspectorEnabled.value && maxRaw > 0) {
+    const remaining = formatTokens(Math.max(0, maxRaw - usedRaw));
+    return t('inspector.ringTooltipWithMax', { used, remaining, max, pct: pct.value });
+  }
   return t('status.ctxTooltip', { used, max, pct: pct.value });
 });
+
+const canOpenContextDetail = computed(() => Boolean(panelApi?.openContext));
+
+async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
+  const sid = sessionId.value;
+  if (!ctxCardOpen.value || !sid) {
+    ctxLoading.value = false;
+    return;
+  }
+  if (ctxSnapshot.value && ctxSnapshot.value.session_id !== sid) {
+    ctxSnapshot.value = null;
+  }
+  const token = ++ctxFetchToken;
+  ctxLoading.value = true;
+  ctxError.value = '';
+  try {
+    const next = await getKimiWebApi().getSessionContextSummary(sid, undefined, options);
+    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
+    ctxSnapshot.value = next;
+  } catch (error) {
+    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
+    if (error instanceof Error && error.name === 'AbortError') return;
+    ctxError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (token === ctxFetchToken) ctxLoading.value = false;
+  }
+}
+
+watch(sessionId, () => {
+  ctxSnapshot.value = null;
+  ctxError.value = '';
+  ctxLoading.value = false;
+  closeCtxCard();
+});
+
+const canCompactContext = computed(() => {
+  if (!ctxCardOpen.value || !sessionId.value) return false;
+  if (running.value || client.turns?.value === undefined) return true;
+  return client.turns.value.length > 0;
+});
+
+watch(
+  [ctxCardOpen, sessionId, () => status.value?.ctxUsed, () => running.value, compacting],
+  ([open, sid, used, isRunning, isCompacting], [wasOpen, prevSid, prevUsed, wasRunning, wasCompacting]) => {
+    if (!open) {
+      ctxLoading.value = false;
+      return;
+    }
+    if (
+      wasOpen &&
+      sid === prevSid &&
+      used === prevUsed &&
+      isRunning === wasRunning &&
+      isCompacting &&
+      !wasCompacting
+    ) {
+      return;
+    }
+    void (async () => {
+      await refreshCtxSnapshot(wasOpen ? sessionObservationOptions(sid ?? undefined) : undefined);
+      if (ctxCardOpen.value) await nextTick(clampCtxCardToViewport);
+    })();
+  },
+);
+
+function handleCompactFromCard(): void {
+  closeCtxCard();
+  emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
+}
+
+function handleOpenContextDetail(): void {
+  closeCtxCard();
+  panelApi?.openContext?.();
+}
+
+function onCtxCardKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !ctxCardOpen.value) return;
+  event.preventDefault();
+  closeCtxCard();
+  ctxBtnRef.value?.focus();
+}
 
 const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
@@ -3001,7 +3152,7 @@ const permDropdownRef = ref<MenuHandle | null>(null);
 function clampToolbarPopupToViewport(options: {
   menu: HTMLElement | null;
   anchor: HTMLElement | null;
-  align: 'left' | 'right';
+  align: 'left' | 'right' | 'center';
   setOffset: (value: string) => void;
   setMaxWidth: (value: string) => void;
   setMaxHeight: (value: string) => void;
@@ -3030,13 +3181,23 @@ function clampToolbarPopupToViewport(options: {
       if (anchor) {
         const anchorRect = anchor.getBoundingClientRect();
         if (anchorRect.width > 0) {
-          if (align === 'right') menu.style.right = '0px';
-          else menu.style.left = '0px';
+          if (align === 'right') {
+            menu.style.right = '0px';
+          } else {
+            menu.style.left = '0px';
+            menu.style.right = 'auto';
+          }
           const menuW = Math.min(menu.offsetWidth, availableWidth);
           if (align === 'right') {
             const rightEdge = Math.min(Math.max(anchorRect.right, minLeft + menuW), maxRight);
             const offsetPx = `${Math.round(rect.right - rightEdge)}px`;
             menu.style.right = offsetPx;
+            setOffset(offsetPx);
+          } else if (align === 'center') {
+            const centeredLeft = anchorRect.left + anchorRect.width / 2 - menuW / 2;
+            const leftEdge = Math.max(Math.min(centeredLeft, maxRight - menuW), minLeft);
+            const offsetPx = `${Math.round(leftEdge - rect.left)}px`;
+            menu.style.left = offsetPx;
             setOffset(offsetPx);
           } else {
             const leftEdge = Math.max(Math.min(anchorRect.left, maxRight - menuW), minLeft);
@@ -3083,9 +3244,22 @@ function clampPermissionMenuToViewport(): void {
   });
 }
 
+function clampCtxCardToViewport(): void {
+  clampToolbarPopupToViewport({
+    menu: menuElement(ctxCardRef.value),
+    anchor: ctxBtnRef.value,
+    align: 'center',
+    setOffset: (value) => { ctxCardLeft.value = value; },
+    setMaxWidth: (value) => { ctxCardMaxWidth.value = value; },
+    setMaxHeight: (value) => { ctxCardMaxHeight.value = value; },
+    setDropDown: (value) => { ctxCardDropDown.value = value; },
+  });
+}
+
 function onViewportResize(): void {
   closeDropdown();
   closePermDropdown();
+  closeCtxCard();
 }
 
 function addModelMenuViewportListeners(): void {
@@ -3098,9 +3272,19 @@ function removeModelMenuViewportListeners(): void {
   window.visualViewport?.removeEventListener('resize', onViewportResize);
 }
 
-watch([dropdownOpen, permDropdownOpen], ([modelOpen, permOpen]) => {
-  if (modelOpen || permOpen) addModelMenuViewportListeners();
+watch([dropdownOpen, permDropdownOpen, ctxCardOpen], ([modelOpen, permOpen, ctxOpen]) => {
+  if (modelOpen || permOpen || ctxOpen) addModelMenuViewportListeners();
   else removeModelMenuViewportListeners();
+});
+
+watch(ctxCardOpen, async (open) => {
+  if (!open) return;
+  ctxCardDropDown.value = false;
+  ctxCardLeft.value = '';
+  ctxCardMaxWidth.value = '';
+  ctxCardMaxHeight.value = '';
+  await nextTick();
+  clampCtxCardToViewport();
 });
 
 watch(dropdownOpen, async (open) => {
@@ -3483,16 +3667,32 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         </div>
 
         <div ref="toolbarRightRef" class="toolbar-right">
-          <Tooltip :text="ctxTooltip">
-            <span
-              v-if="status && !hideContext && !isSideChat"
-              class="ctx-group"
-              role="img"
-              tabindex="0"
-              :aria-label="ctxTooltip"
-            >
-              <ContextRing :pct="pct" />
-            </span>
+          <Tooltip :text="ctxCardOpen ? null : ctxTooltip">
+            <template v-if="status && !hideContext && !isSideChat">
+              <button
+                v-if="contextInspectorEnabled"
+                ref="ctxBtnRef"
+                type="button"
+                class="ctx-group ctx-trigger"
+                :class="{ open: ctxCardOpen }"
+                aria-haspopup="dialog"
+                :aria-expanded="ctxCardOpen"
+                :aria-label="ctxTooltip"
+                @click.stop="toggleCtxCard"
+                @keydown="onCtxCardKeydown"
+              >
+                <ContextRing :pct="pct" :indeterminate="compacting" />
+              </button>
+              <span
+                v-else
+                class="ctx-group"
+                role="img"
+                tabindex="0"
+                :aria-label="ctxTooltip"
+              >
+                <ContextRing :pct="pct" :indeterminate="compacting" />
+              </span>
+            </template>
           </Tooltip>
 
           <Tooltip v-if="status && !isSideChat && hostSetupId" :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null">
@@ -3671,6 +3871,38 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             <Icon class="md-more-arrow" name="chevron-right" size="sm" style="color: var(--md-more-arrow-color)" />
           </MenuItem>
         </Menu>
+        </Transition>
+
+        <Transition name="composer-menu-pop">
+          <Menu
+            v-if="ctxCardOpen && status && !isSideChat"
+            ref="ctxCardRef"
+            role="dialog"
+            class="ctx-card"
+            :class="{ 'flip-down': ctxCardDropDown }"
+            :style="ctxCardStyle"
+            :aria-label="t('inspector.title')"
+            @click.stop
+            @keydown="onCtxCardKeydown"
+          >
+            <div class="ctx-card-head">
+              <span class="ctx-card-title">{{ t('inspector.title') }}</span>
+            </div>
+
+            <ContextSummaryBody
+              :snapshot="ctxSnapshot"
+              :ctx-used="status.ctxUsed"
+              :ctx-max="status.ctxMax"
+              :loading="ctxLoading"
+              :error="ctxError"
+              :can-compact="canCompactContext"
+              :compact-phase="compactPhase"
+              :can-open-detail="canOpenContextDetail"
+              show-divider
+              @compact="handleCompactFromCard"
+              @open-detail="handleOpenContextDetail"
+            />
+          </Menu>
         </Transition>
       </div>
   </div>
@@ -4623,6 +4855,61 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   outline-offset: 2px;
 }
 
+.ctx-trigger {
+  display: inline-flex;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: background var(--duration-base) var(--ease-out);
+}
+.ctx-trigger:hover {
+  background: var(--color-hover);
+}
+.ctx-trigger.open {
+  background: var(--color-accent-soft);
+}
+.ctx-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+
+.ctx-card {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  right: calc(var(--composer-control-inset) + var(--composer-send-size) + var(--space-1));
+  z-index: var(--z-dropdown);
+  width: 268px;
+  max-width: calc(100vw - var(--space-8));
+  padding: var(--space-3);
+  gap: var(--space-2);
+  transform-origin: bottom center;
+  font-family: var(--font-ui);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ctx-card.flip-down {
+  top: calc(100% + var(--space-1));
+  bottom: auto;
+  transform-origin: top center;
+}
+
+.ctx-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ctx-card-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
 .model-pill {
   gap: var(--space-1);
   line-height: var(--leading-normal);
@@ -4727,7 +5014,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .model-dropdown.flip-down.composer-menu-pop-enter-from,
 .model-dropdown.flip-down.composer-menu-pop-leave-to,
 .perm-dropdown.flip-down.composer-menu-pop-enter-from,
-.perm-dropdown.flip-down.composer-menu-pop-leave-to {
+.perm-dropdown.flip-down.composer-menu-pop-leave-to,
+.ctx-card.flip-down.composer-menu-pop-enter-from,
+.ctx-card.flip-down.composer-menu-pop-leave-to {
   transform: scale(0.97) translateY(-2px);
 }
 

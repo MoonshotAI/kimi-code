@@ -9,6 +9,7 @@ import { foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { loadWorkspaceNameOverridesById, saveWorkspaceNameOverridesById } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { useContextInspector } from '@moonshot-ai/app-core';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
@@ -5946,5 +5947,51 @@ describe('setPromptPredictionEnabled', () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
     expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
     expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
+  });
+});
+
+describe('setContextInspectorEnabled', () => {
+  beforeEach(() => {
+    apiMock.setConfig.mockReset();
+    configStore().experimentalFlags = {};
+    safeRemove(STORAGE_KEYS.contextInspector);
+    useContextInspector().setContextInspectorEnabled(false);
+  });
+
+  it('does not update the context_inspector flag when the config write fails', async () => {
+    apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
+    expect(await configStore().setContextInspectorEnabled(true)).toBe(false);
+    expect(configStore().experimentalFlags['context_inspector']).toBeUndefined();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
+  });
+
+  it('updates the context_inspector flag and the inspector state only after a successful write', async () => {
+    apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    expect(await configStore().setContextInspectorEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { context_inspector: true } });
+    expect(configStore().experimentalFlags['context_inspector']).toBe(true);
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+  });
+
+  it('syncs the inspector state from refreshed server meta', async () => {
+    apiMock.getMeta.mockResolvedValueOnce({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: { context_inspector: true },
+      backend: 'v2',
+    });
+    await configStore().refreshServerMeta();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+
+    apiMock.getMeta.mockResolvedValueOnce({
+      serverVersion: '1.0.0',
+      openInApps: [],
+      dangerousBypassAuth: false,
+      experimentalFlags: {},
+      backend: 'v2',
+    });
+    await configStore().refreshServerMeta();
+    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });
 });

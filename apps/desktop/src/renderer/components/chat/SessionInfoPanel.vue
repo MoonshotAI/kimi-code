@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useContextInspector } from '@moonshot-ai/app-core';
+import type { CompactPhase } from '@moonshot-ai/app-components/support';
 import { sessionInfoStore } from '@moonshot-ai/app-client/stores';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
 import type { SessionInfoMode } from '../../composables/useSessionInfoLayout';
@@ -12,9 +15,18 @@ import type { PanelLauncherItem } from '../../lib/panelLauncher';
 const props = withDefaults(defineProps<{
   sessionId: string;
   mode: SessionInfoMode;
+  ctxUsed?: number;
+  ctxMax?: number;
+  modelId?: string;
+  running?: boolean;
+  hasMessages?: boolean;
+  compactPhase?: CompactPhase;
   tabs?: PanelTab[];
   available?: PanelLauncherItem[];
 }>(), {
+  running: false,
+  hasMessages: true,
+  compactPhase: 'idle',
   tabs: () => [],
   available: () => [],
 });
@@ -25,11 +37,14 @@ const emit = defineEmits<{
   activate: [id: string];
   open: [type: PanelLauncherType];
   showTabs: [];
+  compact: [];
 }>();
 
 const { t } = useI18n();
+const { contextInspectorEnabled } = useContextInspector();
 const store = sessionInfoStore();
 const rows = computed(() => store.rows(props.sessionId));
+const contextState = computed(() => store.contextState?.(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => rows.value.map(row => row.state.status), (statuses) => {
@@ -56,6 +71,28 @@ watch(
     onCleanup(() => store.unobserve(sessionId));
   },
   { immediate: true },
+);
+
+watch(
+  [() => props.sessionId, contextInspectorEnabled],
+  ([sessionId, enabled], _previous, onCleanup) => {
+    if (!sessionId || !enabled) return;
+    void store.observeContext?.(sessionId);
+    onCleanup(() => store.unobserveContext?.(sessionId));
+  },
+  { immediate: true },
+);
+
+watch(
+  () => [props.ctxUsed, props.ctxMax, props.modelId, props.running, props.compactPhase] as const,
+  ([used, max, model, running, phase], [prevUsed, prevMax, prevModel, prevRunning, prevPhase]) => {
+    if (!props.sessionId || !contextInspectorEnabled.value) return;
+    const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
+    const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
+    if (contextChanged || settled) {
+      void store.refreshContext?.(props.sessionId);
+    }
+  },
 );
 </script>
 
@@ -117,5 +154,14 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-folders::after { content: ""; position: absolute; right: var(--space-4); bottom: 0; left: var(--space-4); height: var(--p-hairline); background: var(--color-line); }
+.si-folders::after,
+.session-info :deep(.si-context:has(+ .sit .sit-section))::after {
+  content: "";
+  position: absolute;
+  right: var(--space-4);
+  bottom: 0;
+  left: var(--space-4);
+  height: var(--p-hairline);
+  background: var(--color-line);
+}
 </style>

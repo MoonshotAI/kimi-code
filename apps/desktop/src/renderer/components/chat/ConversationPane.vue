@@ -7,7 +7,7 @@ import type { QuestionResponse } from '../../api/types';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
 import { ChatPane } from '@moonshot-ai/app-components';
-import { HostNotice, WorkspaceIcon } from '@moonshot-ai/app-components/support';
+import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -70,7 +70,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   submit: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }];
   steer: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }];
-  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }];
+  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }];
   interrupt: [];
   steerQueued: [index: number];
   pickModel: [];
@@ -116,6 +116,7 @@ const turnActive = client.turnActive;
 const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
 const compaction = client.compaction;
+const compactPhase = computed(() => resolveCompactPhase(compaction.value, props.queued));
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
 const workspaces = client.workspacesView;
@@ -583,7 +584,7 @@ function handleComposerSteer(payload: { text: string; attachments: PromptAttachm
   emit('steer', payload);
 }
 
-function handleComposerCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }): void {
+function handleComposerCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }): void {
   if (payload.delivery !== undefined) followAfterUserAction();
   emit('command', payload);
 }
@@ -1047,6 +1048,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
+        :ctx-used="status.ctxUsed"
+        :ctx-max="status.ctxMax"
+        :model-id="status.modelId"
+        :running="client.activity.value !== 'idle'"
+        :has-messages="turns.length > 0 || Boolean(working)"
+        :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"
         :available="availableTabs ?? []"
         @open-pr="(url) => emit('openPr', url)"
@@ -1054,6 +1061,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @activate="(id) => emit('activateTab', id)"
         @open="(type) => emit('openTab', type)"
         @show-tabs="emit('showTabs')"
+        @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
       />
       </Transition>
     </div>
