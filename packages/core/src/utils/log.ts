@@ -22,6 +22,8 @@ export const log: LogImpl = {
   error: (...args) => impl.error(...args),
 };
 
-export function setLog(next?: LogImpl): void {
+export function setLog(next?: LogImpl): LogImpl {
+  const previous = impl;
   impl = next ?? defaultImpl;
+  return previous;
 }
