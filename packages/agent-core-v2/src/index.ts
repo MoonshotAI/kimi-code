@@ -484,6 +484,7 @@ import '#/app/mcpConfig/oauthService';
 export * from '#/app/managedPolicy/managedPolicy';
 export * from '#/app/managedPolicy/errors';
 import '#/app/managedPolicy/managedPolicyService';
+export * from '#/app/managedPolicy/managedUpdateChannel';
 export * from '#/app/managedPolicy/trust';
 export * from '#/app/mcpRegistry/mcpRegistry';
 import '#/app/mcpRegistry/mcpRegistryService';

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fetchChannelFeed, fetchLatestFromCdn, fetchLatestVersionFromCdn } from '#/cli/update/cdn';
 import {
   kimiCodeCdnCanaryChannelUrl,
+  kimiCodeCdnEnterpriseChannelUrl,
   kimiCodeCdnLatestJsonUrl,
   kimiCodeCdnLatestUrl,
 } from '#/constant/app';
@@ -341,5 +342,34 @@ describe('fetchChannelFeed', () => {
     await expect(fetchChannelFeed('canary', fetchImpl)).rejects.toThrow(/HTTP 503/);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnCanaryChannelUrl(), expect.anything());
+  });
+
+  it('reads the enterprise manifest from /channels/enterprise.json without touching stable pointers', async () => {
+    const body = JSON.stringify({
+      version: '1.8.0',
+      publishedAt: '2026-06-12T00:00:00.000Z',
+      rollout: [
+        { percent: 5, delaySeconds: 0 },
+        { percent: 95, delaySeconds: 259_200 },
+      ],
+    });
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnEnterpriseChannelUrl()]: { body },
+    });
+
+    await expect(fetchChannelFeed('enterprise', fetchImpl)).resolves.toEqual({
+      channel: 'enterprise',
+      latest: '1.8.0',
+      manifest: {
+        version: '1.8.0',
+        publishedAt: '2026-06-12T00:00:00.000Z',
+        rollout: [
+          { percent: 5, delaySeconds: 0 },
+          { percent: 95, delaySeconds: 259_200 },
+        ],
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnEnterpriseChannelUrl(), expect.anything());
   });
 });

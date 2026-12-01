@@ -68,7 +68,7 @@
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
 | 工具与媒体 | `[read]`、`[image]`、`[token_counting]` | `Read` 字符额度、图片压缩与读取预算、上下文 token 计数策略 |
-| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
+| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`update_channel`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、更新渠道、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
 
 各配置节的字段定义见[配置文件](./config-files.md)。
 
@@ -84,6 +84,26 @@
 | --- | --- |
 | `default_model = "<alias>"` | 拦截 CLI `-m` / `--model`、TUI `/model`、会话内模型切换、subagent 模型选择以及恢复旧会话时的越界模型 |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | 拦截 CLI `--yolo` / `--auto`、TUI 权限模式切换、subagent / Tower / goal 模式的权限继承与修改 |
+
+### 受管更新渠道（`update_channel`）
+
+管理员可以在受管 `config.toml` 或 `config.d/*.toml` 中设置 `update_channel`，统一指定设备的更新渠道：
+
+```toml
+update_channel = "enterprise"
+```
+
+| 取值 | 行为 |
+| --- | --- |
+| `"stable"` | 使用正式版渠道 |
+| `"canary"` | 使用 Canary 渠道 |
+| `"enterprise"` | 使用企业稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
+
+- **仅受管层可配**：用户 `config.toml`、界面设置以及 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量都不能选择 `"enterprise"`（环境变量仍只接受 `"stable"` 和 `"canary"`）。
+- **不自动降级**：进入 `"enterprise"` 渠道后，如果本机当前版本高于或等于企业渠道指针版本，客户端会原地等待，等企业渠道推出更高版本后再升级，不会自动降级。
+- **生效范围**：CLI 在启动更新检查、后台安装和 `kimi upgrade` 时读取该字段；Desktop 在打包正式版上切换到 `enterprise` 更新源（Canary 和 Preview 构建仍按各自构建版本行为处理）。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` 单独配置企业渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
+- **异常处理**：`update_channel` 取值非法或所在文件未通过信任校验时，输出告警并忽略该字段，回退到默认渠道。
 
 ### 受管 hooks（`[[hooks]]`）
 

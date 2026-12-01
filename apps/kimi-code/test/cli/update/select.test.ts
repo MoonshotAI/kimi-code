@@ -51,6 +51,24 @@ describe('resolveUpdateChannel', () => {
       origin: 'homebrew',
     });
   });
+
+  it('rejects enterprise from the environment variable', () => {
+    expect(resolveUpdateChannel('2.5.0', 'native', { KIMI_CODE_UPDATE_CHANNEL: 'enterprise' })).toEqual({
+      channel: 'stable',
+      origin: 'invalid',
+      raw: 'enterprise',
+    });
+  });
+
+  it('prefers the managed channel over Homebrew, environment and version defaults', () => {
+    expect(
+      resolveUpdateChannel('2.5.0', 'homebrew', { KIMI_CODE_UPDATE_CHANNEL: 'canary' }, 'enterprise'),
+    ).toEqual({ channel: 'enterprise', origin: 'managed' });
+    expect(resolveUpdateChannel(CANARY, 'native', {}, 'stable')).toEqual({
+      channel: 'stable',
+      origin: 'managed',
+    });
+  });
 });
 
 describe('decideUpdate', () => {
@@ -91,6 +109,31 @@ describe('decideUpdate', () => {
       kind: 'switch-channel',
       sourceChannel: 'canary',
       target: { channel: 'stable', version: CANARY },
+    });
+  });
+
+  it('upgrades to newer stable releases on enterprise without requiring channel-switch confirmation', () => {
+    expect(decideUpdate('2.4.0', { channel: 'enterprise', latest: '2.5.0' })).toEqual({
+      kind: 'upgrade',
+      target: { channel: 'enterprise', version: '2.5.0' },
+    });
+    expect(decideUpdate(CANARY, { channel: 'enterprise', latest: '2.5.0' })).toEqual({
+      kind: 'upgrade',
+      target: { channel: 'enterprise', version: '2.5.0' },
+    });
+  });
+
+  it('waits without downgrading when the enterprise pointer is equal or older', () => {
+    expect(decideUpdate('2.5.0', { channel: 'enterprise', latest: '2.4.0' })).toEqual({ kind: 'none' });
+    expect(decideUpdate('2.5.0', { channel: 'enterprise', latest: '2.5.0' })).toEqual({ kind: 'none' });
+    expect(decideUpdate('2.5.0-canary.2', { channel: 'enterprise', latest: '2.5.0-canary.1' })).toEqual({
+      kind: 'none',
+    });
+  });
+
+  it('rejects prerelease targets on enterprise even when the pointer is misconfigured', () => {
+    expect(decideUpdate('2.4.0', { channel: 'enterprise', latest: '2.5.0-canary.1' })).toEqual({
+      kind: 'none',
     });
   });
 });

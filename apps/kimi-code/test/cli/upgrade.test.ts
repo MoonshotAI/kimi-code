@@ -447,5 +447,26 @@ describe('handleUpgrade', () => {
       expect(deps.installUpdate).not.toHaveBeenCalled();
       expect(stderr.join('')).toContain('error: failed to check for updates: canary unavailable');
     });
+
+    it('uses the managed enterprise channel over environment and install source defaults', async () => {
+      const { writable } = captureOutput();
+      const deps = createDeps({
+        latest: '0.5.0',
+        source: 'native',
+        env: { KIMI_CODE_UPDATE_CHANNEL: 'canary' },
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          yes: true,
+          readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('enterprise');
+      expect(deps.installUpdate).toHaveBeenCalledWith('native', upgradePlan('enterprise', '0.5.0'), 'darwin');
+    });
   });
 });

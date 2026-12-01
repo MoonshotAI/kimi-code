@@ -1,5 +1,9 @@
 import { spawn } from 'node:child_process';
 
+import {
+  readManagedUpdateChannel,
+  type ManagedUpdateChannelResult,
+} from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
 import { log, type Logger } from '@moonshot-ai/kimi-code-sdk';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
@@ -57,6 +61,7 @@ export interface RunUpdatePreflightOptions {
   readonly isTTY?: boolean;
   readonly track?: (event: string, properties?: TelemetryProperties) => void;
   readonly logger?: UpdateLogger;
+  readonly readManagedUpdateChannel?: () => ManagedUpdateChannelResult;
 }
 
 const AUTO_INSTALL_FAILURE_PROMPT_THRESHOLD = 2;
@@ -165,7 +170,7 @@ function resolveInstallSpawn(
   const { cmd, args } = spawnForSource(source, plan.target.version, platform);
   if (source === 'native') {
     const nativeArgs = [...args];
-    if (plan.target.channel === 'canary') nativeArgs.push('--channel', 'canary');
+    if (plan.target.channel !== 'stable') nativeArgs.push('--channel', plan.target.channel);
     if (options?.manual === true) nativeArgs.push('--manual');
     if (plan.kind === 'switch-channel') nativeArgs.push('--switch-channel');
     return { resolvedCmd: cmd, args: nativeArgs, shell: false };
@@ -769,7 +774,9 @@ export async function runUpdatePreflight(
     const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
     const deviceId = resolveUpdateDeviceId();
     const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported');
+    const managed = (options.readManagedUpdateChannel ?? readManagedUpdateChannel)();
+    for (const warning of managed.warnings) stderr.write(`warning: ${warning}\n`);
+    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, managed.channel);
     const channelWarning = formatUpdateChannelWarning(selection);
     if (channelWarning !== null) stderr.write(channelWarning);
     const check: UpdateCheckContext = {

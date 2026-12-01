@@ -68,7 +68,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
 | Tools and media | `[read]`, `[image]`, `[token_counting]` | `Read` character budgets, image compression and read budgets, and context token counting strategies |
-| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, Agent identity name and slug, session index, and the global file-watch switch |
+| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `update_channel`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, update channel, Agent identity name and slug, session index, and the global file-watch switch |
 
 See [Config files](./config-files.md) for the fields of each section.
 
@@ -84,6 +84,26 @@ Most managed fields override configuration reads. Two fields also lock live sess
 | --- | --- |
 | `default_model = "<alias>"` | Blocks CLI `-m` / `--model`, TUI `/model`, in-session model switching, subagent model selection, and disallowed models when resuming an older session |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | Blocks CLI `--yolo` / `--auto`, TUI permission mode switching, and permission inheritance or changes from subagent, Tower, and goal modes |
+
+### Managed update channel (`update_channel`)
+
+Administrators can set `update_channel` in managed `config.toml` or `config.d/*.toml` to control which update channel devices follow:
+
+```toml
+update_channel = "enterprise"
+```
+
+| Value | Behavior |
+| --- | --- |
+| `"stable"` | Follows the stable channel |
+| `"canary"` | Follows the Canary channel |
+| `"enterprise"` | Follows the enterprise stable channel, which receives verified stable releases after an observation period and updates less frequently |
+
+- **Managed only**: user `config.toml`, UI settings, and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable cannot select `"enterprise"` (the environment variable still accepts only `"stable"` and `"canary"`).
+- **No automatic downgrade**: after a device enters the `"enterprise"` channel, if its installed version is newer than or equal to the enterprise pointer, the client waits until the enterprise channel publishes a newer version instead of downgrading automatically.
+- **Scope**: the CLI reads this field for startup update checks, background installs, and `kimi upgrade`. Desktop switches packaged stable builds to the `enterprise` update feed (Canary and Preview builds keep their build-defined behavior).
+- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` separately for the enterprise channel. When unset, enterprise devices do not fall back to the global minimum version and are not forced to upgrade.
+- **Invalid values**: an invalid `update_channel` value or a file that fails trust checks emits a warning and is ignored, falling back to the default channel.
 
 ### Managed hooks (`[[hooks]]`)
 

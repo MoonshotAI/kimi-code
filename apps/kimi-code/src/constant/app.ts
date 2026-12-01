@@ -68,6 +68,9 @@ export function kimiCodeCdnLatestJsonUrl(): string {
 export function kimiCodeCdnCanaryChannelUrl(): string {
   return `${kimiCodeCdnBase()}/channels/canary.json`;
 }
+export function kimiCodeCdnEnterpriseChannelUrl(): string {
+  return `${kimiCodeCdnBase()}/channels/enterprise.json`;
+}
 export function kimiCodeCdnBinariesBase(): string {
   return `${kimiCodeCdnBase()}/binaries`;
 }

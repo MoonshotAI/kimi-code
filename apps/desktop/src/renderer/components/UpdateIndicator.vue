@@ -19,7 +19,9 @@ const currentVersion =
     ? __KIMI_CLIENT_VERSION__
     : '';
 
-const trackChannel = currentVersion.includes('-canary.') ? 'canary' : 'stable';
+const trackChannel = computed(
+  () => status.value.channel ?? (currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+);
 
 const pillText = computed(() => {
   switch (status.value.state) {
@@ -55,7 +57,7 @@ function versionProps(): { version?: string } {
 }
 
 function trackShown(properties: { version?: string }): void {
-  track('update_prompt_shown', { ...properties, channel: trackChannel });
+  track('update_prompt_shown', { ...properties, channel: trackChannel.value });
 }
 
 const shownForVersions = new Set<string>();

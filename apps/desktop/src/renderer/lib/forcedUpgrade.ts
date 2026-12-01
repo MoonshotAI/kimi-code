@@ -24,9 +24,20 @@ export function isForcedUpgradeRequired(currentVersion: string, minimumVersion: 
   return current !== null && minimum !== null && lt(current, minimum);
 }
 
-export function desktopMinimumVersion(raw: unknown): string | null {
+export type ForcedUpgradeChannel = 'stable' | 'canary' | 'enterprise';
+
+export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChannel = 'stable'): string | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const value = (raw as Record<string, unknown>)['desktopMinVersion'];
+  const record = raw as Record<string, unknown>;
+  if (channel === 'enterprise') {
+    const channels = record['channels'];
+    if (typeof channels !== 'object' || channels === null) return null;
+    const entry = (channels as Record<string, unknown>)['enterprise'];
+    if (typeof entry !== 'object' || entry === null) return null;
+    const value = (entry as Record<string, unknown>)['desktopMinVersion'];
+    return typeof value === 'string' && valid(value) !== null ? value : null;
+  }
+  const value = record['desktopMinVersion'];
   return typeof value === 'string' && valid(value) !== null ? value : null;
 }
 
@@ -39,7 +50,9 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   const remainingSeconds = ref(10);
   const attempt = ref(0);
   const now = deps.now ?? Date.now;
-  const channel: 'stable' | 'canary' = deps.currentVersion.includes('-canary.') ? 'canary' : 'stable';
+  const channel = computed<ForcedUpgradeChannel>(
+    () => deps.status.value.channel ?? (deps.currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+  );
   const visible = computed(() => phase.value !== 'idle' && phase.value !== 'skipped');
   const busy = computed(() => phase.value === 'checking' || phase.value === 'downloading' || phase.value === 'installing');
   let skipAvailableAt = 0;
@@ -52,7 +65,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     current_version: deps.currentVersion,
     minimum_version: minimumVersion.value,
     target_version: targetVersion.value,
-    channel,
+    channel: channel.value,
   });
 
   function transition(next: ForcedUpgradePhase, nextErrorClass?: string): void {
@@ -121,7 +134,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   async function start(): Promise<void> {
     if (!deps.supported || phase.value !== 'idle') return;
     const raw = await deps.fetchPolicy().catch(() => null);
-    const minimum = desktopMinimumVersion(raw);
+    const minimum = desktopMinimumVersion(raw, channel.value);
     if (!isForcedUpgradeRequired(deps.currentVersion, minimum)) return;
     minimumVersion.value = minimum;
     shownAt = now();

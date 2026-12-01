@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   kimiCodeCdnCanaryChannelUrl,
+  kimiCodeCdnEnterpriseChannelUrl,
   kimiCodeCdnLatestJsonUrl,
   kimiCodeCdnLatestUrl,
 } from '#/constant/app';
@@ -109,6 +110,7 @@ export async function fetchChannelFeed(
   if (channel === 'stable') {
     return { channel, ...(await fetchLatestFromCdn(fetchImpl, timeoutMs)) };
   }
-  const manifest = await fetchManifestFromCdn(fetchImpl, kimiCodeCdnCanaryChannelUrl(), timeoutMs);
+  const url = channel === 'canary' ? kimiCodeCdnCanaryChannelUrl() : kimiCodeCdnEnterpriseChannelUrl();
+  const manifest = await fetchManifestFromCdn(fetchImpl, url, timeoutMs);
   return { channel, latest: manifest.version, manifest };
 }

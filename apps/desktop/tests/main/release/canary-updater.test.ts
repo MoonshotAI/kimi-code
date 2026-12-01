@@ -14,8 +14,12 @@ const mocks = vi.hoisted(() => ({
   },
   fetch: vi.fn().mockResolvedValue({ ok: true, text: async () => 'Canary notes' }),
   region: { value: 'mainland-cn' },
+  managed: { channel: null as 'stable' | 'canary' | 'enterprise' | null, warnings: [] as string[] },
 }));
 vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch } }));
+vi.mock('@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel', () => ({
+  readManagedUpdateChannel: () => mocks.managed,
+}));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: mocks.send, markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/app/ui-state', () => ({ isUpdateAutoDownloadEnabled: () => false, setUpdateAutoDownloadEnabled: vi.fn() }));
@@ -51,6 +55,8 @@ afterEach(() => {
   updater.allowPrerelease = false;
   mocks.app.getVersion.mockReturnValue('1.0.5-canary.108.1.gaaaaaaaa');
   mocks.region.value = 'mainland-cn';
+  mocks.managed.channel = null;
+  mocks.managed.warnings = [];
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -129,5 +135,41 @@ describe('channel isolation', () => {
     mocks.app.getVersion.mockReturnValue('1.0.5-preview.1');
     initAutoUpdater(mocks.restart);
     expect(mocks.feed).not.toHaveBeenCalled();
+  });
+
+  it('switches stable builds to the enterprise feed when managed policy sets enterprise', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.managed.channel = 'enterprise';
+    initAutoUpdater(mocks.restart);
+
+    expect(getUpdateStatus()).toEqual({ state: 'idle', channel: 'enterprise' });
+    expect(updater.allowPrerelease).toBe(false);
+    expect(updater.allowDowngrade).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.feed).toHaveBeenCalledWith({
+      provider: 'generic',
+      url: 'https://code.kimi.com/kimi-code/desktop/',
+      channel: 'enterprise',
+    });
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3.5 * 60 * 60 * 1000);
+    expect(mocks.check).toHaveBeenCalledTimes(2);
+
+    const info = (version: string) => ({ version, files: [], path: '', sha512: '', releaseDate: '' });
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6')))).resolves.toBe(true);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-canary.1')))).resolves.toBe(false);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-preview.1')))).resolves.toBe(false);
+  });
+
+  it('keeps canary builds on the canary feed even when managed policy sets enterprise', async () => {
+    vi.useFakeTimers();
+    mocks.managed.channel = 'enterprise';
+    initAutoUpdater(mocks.restart);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
+    expect(getUpdateStatus().channel).toBeUndefined();
   });
 });

@@ -1521,4 +1521,106 @@ describe('runForcedUpgradePreflight', () => {
       error_class: 'target_below_minimum',
     }));
   });
+
+  it('ignores the global minimum on enterprise when no channel minimum is configured', async () => {
+    vi.stubEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    mocks.fetchClientConfig.mockResolvedValue({ cliMinVersion: '0.9.0', desktopMinVersion: null, channels: {} });
+    await expect(
+      runForcedUpgradePreflight('0.5.0', {
+        isTTY: true,
+        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+      }),
+    ).resolves.toBe('continue');
+    expect(mocks.refreshUpdateCache).not.toHaveBeenCalled();
+    expect(mocks.promptForForcedUpgradeChoice).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it('uses the enterprise minimum and fetches the enterprise feed when configured', async () => {
+    vi.stubEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    mocks.fetchClientConfig.mockResolvedValue({
+      cliMinVersion: '0.9.0',
+      desktopMinVersion: null,
+      channels: { enterprise: { cliMinVersion: '0.6.0', desktopMinVersion: null } },
+    });
+    mocks.refreshUpdateCache.mockResolvedValue({
+      ...cacheWithManifest(heldForEveryone('0.6.0')),
+      channel: 'enterprise',
+    });
+    const track = vi.fn();
+    await expect(
+      runForcedUpgradePreflight('0.5.0', {
+        isTTY: true,
+        track,
+        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+      }),
+    ).resolves.toBe('skip-passive');
+
+    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'enterprise', timeoutMs: 10_000 });
+    expect(track).toHaveBeenCalledWith('forced_upgrade_prompt_shown', expect.objectContaining({
+      channel: 'enterprise',
+      minimum_version: '0.6.0',
+    }));
+    vi.unstubAllEnvs();
+  });
+});
+
+describe('runUpdatePreflight enterprise channel', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    mocks.readUpdateInstallState.mockResolvedValue(emptyUpdateInstallState());
+    mocks.writeUpdateInstallState.mockResolvedValue(undefined);
+    mocks.loadTuiConfig.mockResolvedValue(tuiConfig());
+    mocks.resolveUpdateDeviceId.mockReturnValue('test-device');
+    mocks.appendRolloutDecisionLog.mockResolvedValue(undefined);
+    mocks.tryAcquireUpdateInstallLock.mockResolvedValue({
+      filePath: '/tmp/kimi-update-install.lock',
+      release: vi.fn().mockResolvedValue(undefined),
+    });
+  });
+
+  afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
+
+  it('auto-installs a newer enterprise release on native with --channel enterprise', async () => {
+    mocks.detectInstallSource.mockResolvedValue('native');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.6.0')), channel: 'enterprise' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockResolvedValue(feed);
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+
+    await expect(
+      runUpdatePreflight('0.5.0', {
+        ...options,
+        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+      }),
+    ).resolves.toBe('continue');
+    await flushBackgroundInstall();
+
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      process.execPath,
+      ['__update_download', '0.6.0', '--channel', 'enterprise'],
+      expect.objectContaining({ detached: true }),
+    );
+  });
+
+  it('waits without prompting or downgrading when the enterprise pointer is older', async () => {
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.4.0')), channel: 'enterprise' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockResolvedValue(feed);
+    const { options } = captureOutput();
+
+    await expect(
+      runUpdatePreflight('0.5.0', {
+        ...options,
+        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+      }),
+    ).resolves.toBe('continue');
+    await flushBackgroundInstall();
+
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
 });

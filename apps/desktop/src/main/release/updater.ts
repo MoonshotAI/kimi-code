@@ -2,6 +2,8 @@
 import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
 
+import { readManagedUpdateChannel } from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
+
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
 import { isPreviewVersion } from './release-channel';
@@ -12,6 +14,7 @@ import { trackDesktopEvent } from '../diagnostics/track';
 import { isUpdateRolloutEligible, type UpdateRolloutInfo } from './update-rollout';
 
 export type UpdateState = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
+export type UpdateChannelName = 'stable' | 'canary' | 'enterprise';
 
 export interface ReleaseNotes {
   zh?: string;
@@ -20,6 +23,7 @@ export interface ReleaseNotes {
 
 export interface UpdateStatus {
   state: UpdateState;
+  channel?: UpdateChannelName;
   version?: string;
   percent?: number;
   message?: string;
@@ -145,12 +149,13 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   }
   const { updater, send } = deps;
 
-  let current: UpdateStatus = { state: 'idle' };
+  const enterpriseChannel = deps.updateChannel === 'enterprise' ? { channel: 'enterprise' as const } : {};
+  let current: UpdateStatus = { state: 'idle', ...enterpriseChannel };
   const setStatus = (next: UpdateStatus, errorClass?: string): void => {
     const previousState = current.state;
     const keepNotes =
       next.version !== undefined && next.version === current.version ? current.releaseNotes : undefined;
-    current = { ...next, releaseNotes: next.releaseNotes ?? keepNotes };
+    current = { ...next, ...enterpriseChannel, releaseNotes: next.releaseNotes ?? keepNotes };
     send(current);
     if (current.state !== previousState) {
       trackDesktopEvent('update_status_changed', {
@@ -500,12 +505,16 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   if (isPreviewVersion(app.getVersion())) {
     return;
   }
-  const channel = updateChannelFromVersion(app.getVersion());
+  const managed = readManagedUpdateChannel();
+  for (const warning of managed.warnings) log.warn(`[kimi-desktop] ${warning}`);
+  const versionChannel = updateChannelFromVersion(app.getVersion());
+  const channel = versionChannel === 'latest' && managed.channel === 'enterprise' ? 'enterprise' : versionChannel;
   if (channel === 'canary') autoUpdater.allowPrerelease = true;
   autoUpdater.allowDowngrade = false;
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
+  const expectedVersionChannel = channel === 'enterprise' ? 'latest' : channel;
   autoUpdater.isUpdateSupported = (info) =>
-    updateChannelFromVersion(info.version) === channel && isSupported(info);
+    updateChannelFromVersion(info.version) === expectedVersionChannel && isSupported(info);
   controller = startAutoUpdater({
     updater: autoUpdater,
     send: (status) => sendToRenderer(IPC.updateStatus, status),
