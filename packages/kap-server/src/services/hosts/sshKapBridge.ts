@@ -231,6 +231,8 @@ export interface SshKapBridgeOptions {
   readonly sshProgram?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly onChange?: () => void;
+  readonly bootstrapTimeoutMs?: number;
+  readonly versionTimeoutMs?: number;
 }
 
 export class SshKapBridge {
@@ -316,7 +318,7 @@ export class SshKapBridge {
         this.entry.host,
         remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon --probe'),
       ],
-      VERSION_TIMEOUT_MS,
+      this.options.versionTimeoutMs ?? VERSION_TIMEOUT_MS,
     );
     if (checkBootstrapOutput(result.stdout)) return;
     throw sshFailure(result);
@@ -383,10 +385,6 @@ export class SshKapBridge {
       let stderr = '';
       let settled = false;
       let activeSession: ActiveHostSession | undefined;
-      const timer = setTimeout(() => {
-        stderr += '\nssh timed out';
-        child.kill();
-      }, BOOTSTRAP_TIMEOUT_MS);
       const finishReject = (error: HostConnectError): void => {
         if (settled) return;
         settled = true;
@@ -394,6 +392,16 @@ export class SshKapBridge {
         child.kill();
         reject(error);
       };
+      const bootstrapTimeoutMs = this.options.bootstrapTimeoutMs ?? BOOTSTRAP_TIMEOUT_MS;
+      const timer = setTimeout(() => {
+        stderr = appendStderrTail(stderr, '\nssh timed out');
+        finishReject(
+          new HostConnectError(
+            'connect_timeout',
+            stderr.trim() || `ssh bootstrap timed out after ${String(bootstrapTimeoutMs)}ms`,
+          ),
+        );
+      }, bootstrapTimeoutMs);
 
       const onStdout = (chunk: Buffer): void => {
         if (bootstrap.length + chunk.length > SSH_BOOTSTRAP_MAX_BYTES) {
@@ -510,9 +518,18 @@ export class SshKapBridge {
       this.track(child);
       let stdout = '';
       let stderr = '';
-      const timer = setTimeout(() => {
-        stderr += '\nssh timed out';
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settle = (code: number | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      };
+      timer = setTimeout(() => {
+        stderr = appendStderrTail(stderr, '\nssh timed out');
         child.kill();
+        settle(null);
       }, timeoutMs);
       child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
         stdout += chunk;
@@ -524,8 +541,7 @@ export class SshKapBridge {
         stderr += error.message;
       });
       child.once('close', (code) => {
-        clearTimeout(timer);
-        resolve({ code, stdout, stderr });
+        settle(code);
       });
     });
   }

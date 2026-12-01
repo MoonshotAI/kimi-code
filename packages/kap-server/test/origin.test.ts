@@ -77,6 +77,15 @@ describe('isOriginAllowed', () => {
   it('does not widen to a public host even when the origin is loopback', () => {
     expect(isOriginAllowed('http://localhost:5175', 'example.com:80', [])).toBe(false);
   });
+
+  it('allows the whole 127.0.0.0/8 range against a loopback host', () => {
+    expect(isOriginAllowed('http://127.0.0.2:5175', '127.0.0.1:58627', [])).toBe(true);
+  });
+
+  it('denies an origin whose hostname merely starts with 127.', () => {
+    expect(isOriginAllowed('http://127.0.0.1.evil.example', '127.0.0.1:58627', [])).toBe(false);
+    expect(isOriginAllowed('http://127.evil.example:5175', 'localhost:58627', [])).toBe(false);
+  });
 });
 
 describe('parseCorsOrigins', () => {
@@ -138,6 +147,26 @@ describe('createOriginHook (onRequest hook)', () => {
       headers: { origin: 'http://evil.example.test', host: 'localhost:80' },
     });
     expect(res.statusCode).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('withholds CORS headers from a hostname that merely starts with 127.', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/probe',
+      headers: { origin: 'http://127.0.0.1.evil.example', host: '127.0.0.1:58627' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('returns 204 without CORS headers for a preflight from a look-alike loopback origin', async () => {
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/probe',
+      headers: { origin: 'http://127.0.0.1.evil.example', host: '127.0.0.1:58627' },
+    });
+    expect(res.statusCode).toBe(204);
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
 

@@ -65,6 +65,19 @@ async function withFakeSsh(
   }
 }
 
+async function killPidFile(pidfile: string): Promise<void> {
+  let pid = 0;
+  try {
+    pid = Number.parseInt(readFileSync(pidfile, 'utf8'), 10);
+  } catch {
+    return;
+  }
+  if (pid <= 0) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {}
+}
+
 describe('host proxy path', () => {
   it('splits the host id from the upstream path and keeps the query', () => {
     expect(matchHostProxyPath('/api/v1/hosts/dev/proxy/api/v1/sessions?limit=1')).toEqual({
@@ -219,6 +232,62 @@ describe('ssh bootstrap', () => {
       },
     ),
   );
+
+  it.skipIf(process.platform === 'win32')('settles the connect with connect_timeout when ssh ignores the kill', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\ntrap '' TERM\nwhile :; do sleep 0.2; done\n`,
+      async (ssh, dir) => {
+        const pidfile = join(dir, 'pid');
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, bootstrapTimeoutMs: 100 });
+        try {
+          const pending = bridge.connect().then(() => undefined, (failure: unknown) => failure);
+          await waitForAssertion(
+            () => {
+              expect(readFileSync(pidfile, 'utf8').trim()).not.toBe('');
+            },
+            { timeout: 3_000, interval: 10 },
+          );
+          const error = await Promise.race([
+            pending,
+            sleep(1_000).then(() => new Error('connect never settled after the bootstrap deadline')),
+          ]);
+          expect(error).toBeInstanceOf(HostConnectError);
+          expect((error as HostConnectError).failure).toBe('connect_timeout');
+        } finally {
+          bridge.dispose();
+          await killPidFile(pidfile);
+        }
+      },
+    ),
+  10_000);
+
+  it.skipIf(process.platform === 'win32')('settles the probe with connect_timeout when ssh ignores the kill', () =>
+    withFakeSsh(
+      (dir) => `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\ntrap '' TERM\nwhile :; do sleep 0.2; done\n`,
+      async (ssh, dir) => {
+        const pidfile = join(dir, 'pid');
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, versionTimeoutMs: 100 });
+        try {
+          const pending = bridge.probe().then(() => undefined, (failure: unknown) => failure);
+          await waitForAssertion(
+            () => {
+              expect(readFileSync(pidfile, 'utf8').trim()).not.toBe('');
+            },
+            { timeout: 3_000, interval: 10 },
+          );
+          const error = await Promise.race([
+            pending,
+            sleep(1_000).then(() => new Error('probe never settled after its deadline')),
+          ]);
+          expect(error).toBeInstanceOf(HostConnectError);
+          expect((error as HostConnectError).failure).toBe('connect_timeout');
+        } finally {
+          bridge.dispose();
+          await killPidFile(pidfile);
+        }
+      },
+    ),
+  10_000);
 
   it.skipIf(process.platform === 'win32')('continues after an unmatched frame in the same stdout chunk as the marker', () =>
     withFakeSsh(
