@@ -13,7 +13,7 @@ import {
   OAuthError,
   OAuthUnauthorizedError,
 } from '../src';
-import type { ManagedKimiConfigShape } from '../src';
+import type { GoogleDeviceAuthorization, ManagedKimiConfigShape } from '../src';
 import { setGlobal, restoreGlobals } from './stubs';
 
 describe('Google OAuth & Gemini Module', () => {
@@ -239,5 +239,166 @@ describe('Google OAuth & Gemini Module', () => {
         process.env['KIMI_CODE_HOME'] = previous.KIMI_CODE_HOME;
       }
     }
+  });
+
+  it('rejects a refresh response that carries no access_token instead of storing an empty one', async () => {
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockResolvedValue({ ok: true, json: () => ({ expires_in: 3600 }) }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // The working credential must survive: persisting the empty token would
+    // log the user out with no error (`hasToken()` would turn false).
+    expect(String(failure)).toMatch(/access_token/);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+    expect(await manager.hasToken()).toBe(true);
+  });
+
+  it('rejects a refresh response whose expires_in is not a positive number', async () => {
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockResolvedValue({
+        ok: true,
+        json: () => ({ access_token: 'new-token', expires_in: 'soon' }),
+      }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // A NaN `expiresAt` would have made every later refresh check skip
+    // (`expiresAt > 0` is false for NaN), serving an expired token forever.
+    expect(String(failure)).toMatch(/expires_in/);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+    expect(Number.isNaN(stored?.expiresAt)).toBe(false);
+  });
+
+  it('measures the Antigravity fallback margin against the clock after the failed refresh', async () => {
+    const realNow = Date.now();
+    let clock = realNow;
+    spyOn(Date, 'now').mockImplementation(() => clock);
+
+    await manager.saveToken({
+      accessToken: 'my-access-token',
+      refreshToken: 'valid-refresh-token',
+      expiresAt: Math.floor(realNow / 1000) + 60,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 60,
+    });
+
+    // The imported file has 400s left at the START of the refresh, so it
+    // clears the 5-minute margin against the pre-refresh clock — but the
+    // failed refresh below burns 300s, leaving it 100s from expiry.
+    const credsPath = join(tmpDir, 'oauth_creds.json');
+    writeFileSync(
+      credsPath,
+      JSON.stringify({ access_token: 'imported-token', expiry_date: realNow + 400_000 }),
+    );
+    spyOn(GoogleOAuthManager, 'detectAntigravityCredentials').mockReturnValue({
+      available: true,
+      credsPath,
+    });
+
+    spyOn(console, 'warn').mockImplementation(() => {});
+    setGlobal(
+      'fetch',
+      mock().mockImplementation(() => {
+        clock = realNow + 300_000;
+        return { ok: false, status: 400, text: () => 'invalid_grant' };
+      }),
+    );
+
+    const failure = await manager.getValidAccessToken().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(OAuthUnauthorizedError);
+    const stored = await manager.loadToken();
+    expect(stored?.accessToken).toBe('my-access-token');
+  });
+
+  it('keeps the login flow alive when a callback arrives with the wrong state', async () => {
+    const realFetch = globalThis.fetch;
+    setGlobal(
+      'fetch',
+      mock().mockResolvedValue({
+        ok: true,
+        json: () => ({
+          access_token: 'google-access-token',
+          refresh_token: 'google-refresh-token',
+          expires_in: 3600,
+        }),
+      }),
+    );
+
+    let resolveAuth: (data: GoogleDeviceAuthorization) => void = () => {};
+    const authReady = new Promise<GoogleDeviceAuthorization>((resolve) => {
+      resolveAuth = resolve;
+    });
+    const login = manager.startLoginFlow({
+      onAuthUrl: (data) => {
+        resolveAuth(data);
+      },
+    });
+
+    const { port, state } = await authReady;
+
+    // Anything that can reach the loopback port — a stray tab, a link scanner,
+    // a page probing local ports — must not be able to cancel the login.
+    const wrong = await realFetch(`http://127.0.0.1:${port}/oauth2callback?state=not-the-state`);
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+
+    const right = await realFetch(
+      `http://127.0.0.1:${port}/oauth2callback?state=${state}&code=good-code`,
+    );
+    expect(right.status).toBe(200);
+    await right.text();
+
+    const result = await login;
+    expect(result.token.accessToken).toBe('google-access-token');
+    expect(result.providerName).toBe(GOOGLE_GEMINI_PROVIDER_ID);
+  });
+
+  it('rejects an already-aborted login without leaving a callback server listening', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const failure = await manager.startLoginFlow({ signal: controller.signal }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toMatch(/aborted/i);
   });
 });

@@ -224,3 +224,33 @@ test('RESP server: SET honors a valid EX', async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+// `server.close()` only stops accepting new connections. A client that is
+// still connected when `close()` is called used to keep its socket — and the
+// process — alive, and kept issuing commands against the closed database.
+test('RESP server: close() drops live client connections', async () => {
+  const dir = await tmpDir();
+  const srv = await startServer({ dir, port: 0, fsyncPolicy: 'no' });
+  const sock = await connect(srv.port);
+  try {
+    expect(await send(sock, encode('PING'))).toBe('+PONG\r\n');
+    const closed = new Promise<boolean>((resolve) => {
+      sock.once('close', () => {
+        resolve(true);
+      });
+    });
+    await srv.close();
+    const dropped = await Promise.race([
+      closed,
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          resolve(false);
+        }, 1000);
+      }),
+    ]);
+    expect(dropped).toBe(true);
+  } finally {
+    sock.destroy();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
