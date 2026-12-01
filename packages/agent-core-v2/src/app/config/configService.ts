@@ -332,7 +332,7 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
 
   merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
     const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T;
+    return merge(base, patch) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -407,7 +407,7 @@ export class ConfigService extends Disposable implements IConfigService {
     const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
     if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
       const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
-      return this.registry.merge<T>(domain, base as T, managed[domain]);
+      return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
     }
     if (hasMemory) {
       return this.memory[domain] as T;
