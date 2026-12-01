@@ -564,7 +564,7 @@ export class OAuthManager {
     const deadlineAt = startedAt + Math.ceil(this.deviceCodeTimeoutMs / 1000);
 
     while (true) {
-      const auth = await this.requestImpl(this.config);
+      const auth = await this.withAbort(this.requestImpl(this.config), options.signal);
       await options.onDeviceCode?.(auth);
 
       // RFC 8628 §3.5: clients must add at least 5s on `slow_down` and
@@ -580,7 +580,10 @@ export class OAuthManager {
           );
         }
 
-        const result = await this.pollImpl(this.config, auth.deviceCode);
+        const result = await this.withAbort(
+          this.pollImpl(this.config, auth.deviceCode),
+          options.signal,
+        );
         if (result.kind === 'success') {
           await this.storage.save(this.config.name, result.token);
           return result.token;
@@ -598,7 +601,7 @@ export class OAuthManager {
         if (result.errorCode === 'slow_down') {
           currentInterval += 5;
         }
-        await this.sleep(currentInterval * 1000);
+        await this.withAbort(this.sleep(currentInterval * 1000), options.signal);
       }
       if (!deviceExpired) break;
       // Otherwise loop outer to request a new device code.
@@ -622,6 +625,38 @@ export class OAuthManager {
   private throwIfAborted(signal: AbortSignal | undefined): void {
     if (signal?.aborted === true) {
       throw new OAuthError('Login aborted by caller');
+    }
+  }
+
+  /**
+   * Await `work`, settling as soon as `signal` aborts instead of at the next
+   * poll boundary. A cancel that only took effect between polls left the
+   * caller waiting out the whole poll interval (5 s by default, +5 s per
+   * `slow_down`) and out a hung device-authorization or token request.
+   *
+   * The abort listener is removed in `finally` so a caller that reuses one
+   * signal across flows does not accumulate listeners, and the rejection is
+   * the same `OAuthError` `throwIfAborted` throws. Racing always attaches a
+   * handler to `work`, so an abandoned request that rejects later cannot
+   * surface as an unhandled rejection.
+   */
+  private async withAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+    if (signal === undefined) return work;
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      if (signal.aborted) {
+        reject(new OAuthError('Login aborted by caller'));
+        return;
+      }
+      onAbort = (): void => {
+        reject(new OAuthError('Login aborted by caller'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([work, aborted]);
+    } finally {
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort);
     }
   }
 }

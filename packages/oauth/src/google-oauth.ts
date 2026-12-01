@@ -321,6 +321,15 @@ export class GoogleOAuthManager {
       }
 
       const handleCallback = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        // Only a callback carrying the state this instance generated is
+        // authenticated (RFC 6749 §4.1.2.1: `state` is echoed on every
+        // authorization response, error redirects included). Anything else
+        // that reaches the loopback port — a stray tab, a link scanner, a page
+        // probing local ports — may answer its own request but must never end
+        // the flow, or such a request could cancel a login the user is
+        // completing in another tab. The flow still completes only on the
+        // matching state, and the 15-minute deadline still bounds it.
+        let authenticated = false;
         try {
           const reqUrl = new URL(req.url ?? '/', `http://127.0.0.1`);
           if (reqUrl.pathname !== '/oauth2callback') {
@@ -328,6 +337,14 @@ export class GoogleOAuthManager {
             res.end('Not Found');
             return;
           }
+
+          const returnedState = reqUrl.searchParams.get('state');
+          if (returnedState !== state) {
+            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<html><body><h2>CSRF State Mismatch</h2></body></html>');
+            return;
+          }
+          authenticated = true;
 
           const error = reqUrl.searchParams.get('error');
           if (error) {
@@ -337,21 +354,6 @@ export class GoogleOAuthManager {
             );
             cleanup();
             reject(new Error(`Google authorization returned error: ${error}`));
-            return;
-          }
-
-          const returnedState = reqUrl.searchParams.get('state');
-          if (returnedState !== state) {
-            // An unauthenticated request: anything that can reach the loopback
-            // port (a stray tab, a link scanner, a page probing local ports)
-            // can send a callback carrying a wrong state. Reject the REQUEST
-            // and keep the flow alive — tearing the whole login down here lets
-            // such a request cancel a login the user is completing in another
-            // tab. The flow still only completes on a callback carrying the
-            // state this instance generated, and the 15-minute deadline still
-            // bounds it.
-            res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end('<html><body><h2>CSRF State Mismatch</h2></body></html>');
             return;
           }
 
@@ -458,6 +460,17 @@ export class GoogleOAuthManager {
             providerName: GOOGLE_GEMINI_PROVIDER_ID,
           });
         } catch (error) {
+          if (!authenticated) {
+            // Still an unauthenticated request: answer it and keep the flow
+            // alive. Only the matching state may end a pending login.
+            try {
+              res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end('<html><body><h2>Bad Request</h2></body></html>');
+            } catch {
+              /* the connection is gone; nothing else to answer */
+            }
+            return;
+          }
           cleanup();
           reject(error);
         }

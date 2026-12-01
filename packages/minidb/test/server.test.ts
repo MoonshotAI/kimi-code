@@ -239,15 +239,15 @@ test('RESP server: close() drops live client connections', async () => {
         resolve(true);
       });
     });
+    const sentinel = { timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    const stillOpen = new Promise<boolean>((resolve) => {
+      sentinel.timer = setTimeout(() => {
+        resolve(false);
+      }, 1000);
+    });
     await srv.close();
-    const dropped = await Promise.race([
-      closed,
-      new Promise<boolean>((resolve) => {
-        setTimeout(() => {
-          resolve(false);
-        }, 1000);
-      }),
-    ]);
+    const dropped = await Promise.race([closed, stillOpen]);
+    clearTimeout(sentinel.timer);
     expect(dropped).toBe(true);
   } finally {
     sock.destroy();
