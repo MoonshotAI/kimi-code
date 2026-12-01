@@ -24,7 +24,7 @@ function prefetchForm(): void {
 }
 
 onBeforeUnmount(() => {
-  if (open.value) feedback?.closePopover(props.target);
+  if (open.value) feedback?.closePopover(props.target, 'unmounted');
 });
 </script>
 
@@ -69,7 +69,7 @@ onBeforeUnmount(() => {
         :target="target"
         :saving="state?.kind === 'saving'"
         :updating="state?.kind === 'updating'"
-        @close="feedback.closePopover(target)"
+        @close="feedback.closePopover(target, 'dismissed')"
       />
     </Teleport>
   </div>

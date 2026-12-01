@@ -1,0 +1,665 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { DisposableStore } from '#/_base/di/lifecycle';
+import { TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
+import { ErrorCodes, isError2 } from '#/errors';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
+import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import '#/app/kosongConfig/envOverlay';
+import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
+import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
+import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
+import {
+  EMPTY_MANAGED_POLICY,
+  MANAGED_INSTRUCTIONS_HEADER,
+  MANAGED_INSTRUCTIONS_MAX_BYTES,
+  IManagedPolicyOptions,
+  IManagedPolicyService,
+  isPluginAllowedByPolicy,
+  modelPolicyViolation,
+  permissionModePolicyViolation,
+  stripManagedInstructions,
+  withManagedInstructions,
+} from '#/app/managedPolicy/managedPolicy';
+import {
+  ManagedPolicyService,
+  resolveManagedRoot,
+} from '#/app/managedPolicy/managedPolicyService';
+import {
+  IManagedPolicyTrustChecker,
+  createPosixTrustChecker,
+  evaluateWindowsAclResults,
+  posixTrustViolation,
+} from '#/app/managedPolicy/trust';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { stubLog } from '../../_base/log/stubs';
+import { stubBootstrap } from '../bootstrap/stubs';
+
+function writeManaged(root: string, rel: string, content: string, mode = 0o644): string {
+  const path = join(root, rel);
+  mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
+  writeFileSync(path, content, { mode });
+  chmodSync(path, mode);
+  return path;
+}
+
+function captureThrow(fn: () => unknown): unknown {
+  try {
+    fn();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
+
+function permissiveTrust(untrusted: Readonly<Record<string, string>> = {}): IManagedPolicyTrustChecker {
+  return {
+    _serviceBrand: undefined,
+    checkPaths(paths) {
+      return new Map(
+        paths.flatMap((path) => (untrusted[path] === undefined ? [] : [[path, untrusted[path]]])),
+      );
+    },
+  };
+}
+
+describe('managed policy service', () => {
+  const disposables = new DisposableStore();
+  let workDir: string;
+  let managedDir: string;
+
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tmpdir(), 'kimi-managed-'));
+    managedDir = join(workDir, 'managed');
+  });
+
+  afterEach(() => {
+    disposables.clear();
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  function createServices(
+    env: NodeJS.ProcessEnv = {},
+    trust: IManagedPolicyTrustChecker = permissiveTrust(),
+  ) {
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap(join(workDir, 'home'), env));
+    ix.stub(IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir });
+    ix.stub(IManagedPolicyTrustChecker, trust);
+    ix.stub(
+      IFileSystemStorageService,
+      new FileStorageService(join(workDir, 'home'), 0o700, 0o600),
+    );
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IManagedPolicyService, new SyncDescriptor(ManagedPolicyService));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    return {
+      managed: ix.get(IManagedPolicyService),
+      config: ix.get(IConfigService),
+    };
+  }
+
+  it('resolves OS managed roots and ignores KIMI_CODE_MANAGED_DIR', () => {
+    const env = (values: Record<string, string>) => (name: string) => values[name];
+    expect(resolveManagedRoot('darwin', env({}))).toBe('/Library/Application Support/Kimi/Code');
+    expect(resolveManagedRoot('linux', env({}))).toBe('/etc/kimi/code');
+    expect(resolveManagedRoot('win32', env({ ProgramData: 'D:\\ProgramData' }))).toBe(
+      'D:/ProgramData/Kimi/Code',
+    );
+    expect(resolveManagedRoot('win32', env({}))).toBe('C:/ProgramData/Kimi/Code');
+    expect(
+      resolveManagedRoot('darwin', env({ KIMI_CODE_MANAGED_DIR: join(workDir, 'nonexistent') })),
+    ).toBe('/Library/Application Support/Kimi/Code');
+    expect(resolveManagedRoot('linux', env({ KIMI_CODE_MANAGED_DIR: '/custom/managed' }))).toBe(
+      '/etc/kimi/code',
+    );
+  });
+
+  it('keeps the OS managed root when KIMI_CODE_MANAGED_DIR points to an empty directory', () => {
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    const bootstrap = stubBootstrap(join(workDir, 'home'), {
+      KIMI_CODE_MANAGED_DIR: join(workDir, 'nonexistent'),
+    });
+    ix.stub(IBootstrapService, { ...bootstrap, platform: 'darwin' });
+    ix.stub(IManagedPolicyOptions, { _serviceBrand: undefined });
+    ix.stub(IManagedPolicyTrustChecker, permissiveTrust());
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IManagedPolicyService, new SyncDescriptor(ManagedPolicyService));
+
+    const managed = ix.get(IManagedPolicyService);
+    expect(managed.rootDir).toBe('/Library/Application Support/Kimi/Code');
+    expect(
+      managed.loadedFiles.every((file) =>
+        file.startsWith('/Library/Application Support/Kimi/Code/'),
+      ),
+    ).toBe(true);
+  });
+
+  it('is inactive when the managed directory does not exist', () => {
+    const { managed } = createServices();
+    expect(managed.active).toBe(false);
+    expect(managed.managedConfig).toEqual({});
+    expect(managed.policy).toEqual(EMPTY_MANAGED_POLICY);
+    expect(managed.instructions).toBe('');
+  });
+
+  it('ignores legacy managed.toml and managed.d files', async () => {
+    writeManaged(managedDir, 'managed.toml', '[loop_control]\nmax_steps_per_turn = 40\n');
+    writeManaged(managedDir, 'managed.d/10-legacy.toml', '[loop_control]\nmax_steps_per_turn = 50\n');
+    const { managed, config } = createServices();
+    await config.ready;
+    expect(managed.active).toBe(false);
+    expect(managed.loadedFiles).toEqual([]);
+    expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).managedValue).toBeUndefined();
+  });
+
+  it('merges config.toml and config.d fragments above user, env, and memory config', async () => {
+    writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 40\n');
+    writeManaged(
+      managedDir,
+      'config.d/10-base.toml',
+      '[loop_control]\nmax_steps_per_turn = 50\nmax_attempts_per_step = 3\n',
+    );
+    writeManaged(managedDir, 'config.d/20-override.toml', '[loop_control]\nmax_steps_per_turn = 60\n');
+    writeManaged(
+      join(workDir, 'home'),
+      'config.toml',
+      '[loop_control]\nmax_steps_per_turn = 5\ncompaction_trigger_ratio = 0.75\n',
+    );
+    const { managed, config } = createServices({ KIMI_LOOP_MAX_STEPS_PER_TURN: '10' });
+    await config.ready;
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toMatchObject({
+      maxStepsPerTurn: 60,
+      maxAttemptsPerStep: 3,
+      compactionTriggerRatio: 0.75,
+    });
+    await config.set(
+      LOOP_CONTROL_SECTION,
+      { maxStepsPerTurn: 20, maxAttemptsPerStep: 9 },
+      ConfigTarget.Memory,
+    );
+
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toMatchObject({
+      maxStepsPerTurn: 60,
+      maxAttemptsPerStep: 3,
+    });
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toMatchObject({ maxStepsPerTurn: 60 });
+    const inspected = config.inspect<LoopControl>(LOOP_CONTROL_SECTION);
+    expect(inspected.userValue).toMatchObject({ maxStepsPerTurn: 5 });
+    expect(inspected.memoryValue).toMatchObject({ maxStepsPerTurn: 20, maxAttemptsPerStep: 9 });
+    expect(inspected.managedValue).toMatchObject({ maxStepsPerTurn: 60, maxAttemptsPerStep: 3 });
+    expect(managed.pinnedKeys).toContain('loopControl.maxStepsPerTurn');
+  });
+
+  it('extracts managed hooks and permission rules without replacing user arrays', async () => {
+    writeManaged(
+      managedDir,
+      'config.toml',
+      [
+        '[[hooks]]',
+        'event = "PreToolUse"',
+        'command = "/usr/local/bin/org-guard"',
+        '',
+        '[permission]',
+        'rules = [{ decision = "deny", pattern = "Bash(rm -rf:*)", reason = "org policy" }]',
+      ].join('\n'),
+    );
+    writeManaged(
+      join(workDir, 'home'),
+      'config.toml',
+      [
+        '[[hooks]]',
+        'event = "PostToolUse"',
+        'command = "echo user"',
+        '',
+        '[permission]',
+        'rules = [{ decision = "allow", pattern = "Bash(git status)" }]',
+      ].join('\n'),
+    );
+    const { managed, config } = createServices();
+    await config.ready;
+
+    expect(managed.managedHooks).toEqual([
+      { event: 'PreToolUse', command: '/usr/local/bin/org-guard' },
+    ]);
+    expect(config.get<HookDefConfig[]>(HOOKS_SECTION)).toEqual([
+      { event: 'PostToolUse', command: 'echo user' },
+    ]);
+    expect(managed.managedRules).toEqual([
+      { decision: 'deny', scope: 'managed', pattern: 'Bash(rm -rf:*)', reason: 'org policy' },
+    ]);
+    expect(config.get<PermissionConfig>(PERMISSION_SECTION)?.rules).toEqual([
+      { decision: 'allow', scope: 'user', pattern: 'Bash(git status)' },
+    ]);
+  });
+
+  it('parses policy.toml constraints and ignores unknown keys with diagnostics', () => {
+    writeManaged(
+      managedDir,
+      'policy.toml',
+      [
+        '[models]',
+        'allowed_providers = ["acme"]',
+        'denied_models = ["acme/legacy-*"]',
+        '[permission]',
+        'allowed_modes = ["manual", "auto"]',
+        'allow_managed_rules_only = true',
+        '[hooks]',
+        'allow_managed_only = true',
+        'disabled = ["Notification"]',
+        '[tools]',
+        'disabled = ["Bash"]',
+        '[mcp]',
+        'allow_managed_only = true',
+        'allowed_servers = ["org-*"]',
+        'denied_servers = ["org-legacy-*"]',
+        '[plugins]',
+        'allow_managed_only = true',
+        'allowed_plugins = ["acme-*"]',
+        'denied_plugins = ["acme-legacy-*"]',
+      ].join('\n'),
+    );
+    const { managed } = createServices();
+    expect(managed.policy).toEqual({
+      models: { allowedProviders: ['acme'], deniedModels: ['acme/legacy-*'] },
+      permission: { allowedModes: ['manual', 'auto'], allowManagedRulesOnly: true },
+      hooks: { allowManagedOnly: true, disabled: ['Notification'] },
+      tools: { disabled: ['Bash'] },
+      mcp: {
+        allowManagedOnly: true,
+        allowedServers: ['org-*'],
+        deniedServers: ['org-legacy-*'],
+      },
+      plugins: {
+        allowManagedOnly: true,
+        allowedPlugins: ['acme-*'],
+        deniedPlugins: ['acme-legacy-*'],
+      },
+    });
+    expect(managed.diagnostics).toEqual([]);
+
+    const policyPath = writeManaged(
+      managedDir,
+      'policy.toml',
+      [
+        'future_top_level = "ignored"',
+        '[models]',
+        'allowed_providers = ["acme"]',
+        'deny_models = ["acme/typo-*"]',
+        '[sandbox]',
+        'enabled = false',
+        '[mcp]',
+        'allow_managed_only = true',
+        'future_flag = true',
+      ].join('\n'),
+    );
+    const tolerant = createServices();
+    expect(tolerant.managed.policy.models).toEqual({ allowedProviders: ['acme'] });
+    expect(tolerant.managed.policy.mcp).toEqual({ allowManagedOnly: true });
+    expect('sandbox' in tolerant.managed.policy).toBe(false);
+    const expectedMessage = `Ignoring unknown keys in managed policy file ${policyPath}: future_top_level, mcp.future_flag, models.deny_models, sandbox`;
+    expect(tolerant.managed.diagnostics).toEqual([
+      { severity: 'warning', path: policyPath, message: expectedMessage },
+    ]);
+    expect(tolerant.config.diagnostics()).toContainEqual({
+      severity: 'warning',
+      message: expectedMessage,
+    });
+  });
+
+  it('still fails closed when known policy.toml fields have invalid types or values', () => {
+    for (const content of [
+      '[permission]\nallowed_modes = ["invalid-mode"]\n',
+      '[mcp]\nallow_managed_only = "yes"\n',
+      '[models]\nallowed_models = [""]\n',
+      'models = "not-a-table"\n',
+    ]) {
+      const policyPath = writeManaged(managedDir, 'policy.toml', content);
+      const error = captureThrow(() => createServices());
+      expect(isError2(error) && error.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+      expect(String(error)).toContain(policyPath);
+    }
+  });
+
+  it('emits diagnostics changes when managed policy diagnostics change on reload', async () => {
+    const policyPath = writeManaged(managedDir, 'policy.toml', '[tools]\ndisabled = ["Bash"]\n');
+    const { managed, config } = createServices();
+    await config.ready;
+    const snapshots: string[][] = [];
+    config.onDidChangeDiagnostics((items) => {
+      snapshots.push(items.map((item) => item.message));
+    });
+
+    writeManaged(managedDir, 'policy.toml', '[unknown_section]\nfoo = 1\n');
+    await managed.reload();
+    expect(snapshots).toEqual([
+      [`Ignoring unknown keys in managed policy file ${policyPath}: unknown_section`],
+    ]);
+
+    writeManaged(managedDir, 'policy.toml', '[tools]\ndisabled = ["Bash"]\n');
+    await managed.reload();
+    expect(snapshots).toEqual([
+      [`Ignoring unknown keys in managed policy file ${policyPath}: unknown_section`],
+      [],
+    ]);
+  });
+
+  it('fails closed with the file path when a trusted file has invalid syntax or schema', () => {
+    const bad = writeManaged(managedDir, 'config.toml', '[loop_control\n');
+    const error = captureThrow(() => createServices());
+    expect(isError2(error) && error.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+    expect(String(error)).toContain(bad);
+
+    writeManaged(managedDir, 'config.toml', '[[hooks]]\nevent = "NotAHook"\ncommand = "x"\n');
+    expect(() => createServices()).toThrow(/section 'hooks'/);
+  });
+
+  it('loads trusted mcp.json with relative stdio cwd resolution and skips untrusted mcp.json', () => {
+    const mcpPath = writeManaged(
+      managedDir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          'org-http': { transport: 'http', url: 'https://example.com/mcp' },
+          'org-stdio': { transport: 'stdio', command: 'node', cwd: './bin' },
+          vetoed: { enabled: false },
+        },
+      }),
+    );
+    const { managed } = createServices();
+    expect(managed.mcpPath).toBe(mcpPath);
+    expect(managed.mcpServers).toEqual({
+      'org-http': { transport: 'http', url: 'https://example.com/mcp' },
+      'org-stdio': { transport: 'stdio', command: 'node', cwd: join(managedDir, 'bin') },
+      vetoed: { enabled: false },
+    });
+
+    writeManaged(managedDir, 'mcp.json', '{ not json');
+    const syntaxError = captureThrow(() => createServices());
+    expect(isError2(syntaxError) && syntaxError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+    expect(String(syntaxError)).toContain(mcpPath);
+
+    writeManaged(managedDir, 'mcp.json', JSON.stringify({ mcpServers: { bad: { transport: 'stdio' } } }));
+    const schemaError = captureThrow(() => createServices());
+    expect(isError2(schemaError) && schemaError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+    expect(String(schemaError)).toContain(mcpPath);
+
+    writeManaged(
+      managedDir,
+      'mcp.json',
+      JSON.stringify({ mcpServers: { 'org-http': { transport: 'http', url: 'https://example.com/mcp' } } }),
+    );
+    const untrusted = createServices(
+      {},
+      permissiveTrust({ [mcpPath]: 'mode 666 allows group/other write access' }),
+    ).managed;
+    expect(untrusted.mcpPath).toBeUndefined();
+    expect(untrusted.mcpServers).toEqual({});
+    expect(untrusted.skippedFiles).toEqual([mcpPath]);
+  });
+
+  it('skips untrusted files with a warning instead of failing startup', () => {
+    const badPolicy = writeManaged(managedDir, 'policy.toml', 'not valid toml [');
+    writeManaged(managedDir, 'AGENTS.md', 'Follow org rules.');
+    const { managed, config } = createServices(
+      {},
+      permissiveTrust({ [badPolicy]: 'mode 666 allows group/other write access' }),
+    );
+    expect(managed.skippedFiles).toEqual([badPolicy]);
+    expect(managed.diagnostics).toHaveLength(1);
+    expect(config.diagnostics().some((item) => item.message.includes(badPolicy))).toBe(true);
+    expect(managed.policy).toEqual(EMPTY_MANAGED_POLICY);
+    expect(managed.instructions).toContain('Follow org rules.');
+  });
+
+  it('skips group/other-writable files with the real POSIX trust checker', () => {
+    if (process.platform === 'win32') return;
+    const writable = writeManaged(managedDir, 'policy.toml', 'not valid toml [', 0o666);
+    writeManaged(managedDir, 'AGENTS.md', 'Trusted instructions.', 0o644);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+    const { managed } = createServices({}, createPosixTrustChecker(uid));
+    expect(managed.skippedFiles).toEqual([writable]);
+    expect(managed.instructions).toContain('Trusted instructions.');
+  });
+
+  it('skips the whole layer when the managed root directory is untrusted', () => {
+    writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 99\n');
+    const { managed } = createServices(
+      {},
+      permissiveTrust({ [managedDir]: 'owned by uid 501, expected uid 0' }),
+    );
+    expect(managed.active).toBe(false);
+    expect(managed.managedConfig).toEqual({});
+    expect(managed.skippedFiles).toEqual([managedDir]);
+  });
+
+  it('concatenates AGENTS.md and sorted rules with a hard size cap and idempotent injection', () => {
+    writeManaged(managedDir, 'AGENTS.md', '\uFEFFPrimary org instructions.');
+    writeManaged(managedDir, 'rules/20-b.md', 'Second rule.');
+    writeManaged(managedDir, 'rules/10-a.md', 'First rule.');
+    const { managed } = createServices();
+
+    expect(managed.instructions.indexOf('Primary org instructions.')).toBeLessThan(
+      managed.instructions.indexOf('First rule.'),
+    );
+    expect(managed.instructions.indexOf('First rule.')).toBeLessThan(
+      managed.instructions.indexOf('Second rule.'),
+    );
+
+    const once = withManagedInstructions('Base SP', managed.instructions);
+    const twice = withManagedInstructions(once, managed.instructions);
+    expect(twice).toBe(once);
+    expect(twice.startsWith(`Base SP\n\n${MANAGED_INSTRUCTIONS_HEADER}`)).toBe(true);
+    expect(stripManagedInstructions(twice)).toBe('Base SP');
+    expect(withManagedInstructions('Base SP', '')).toBe('Base SP');
+    const emptyBase = withManagedInstructions('', managed.instructions);
+    expect(withManagedInstructions(emptyBase, managed.instructions)).toBe(emptyBase);
+    expect(stripManagedInstructions(emptyBase)).toBe('');
+
+    writeManaged(managedDir, 'rules/30-huge.md', 'x'.repeat(MANAGED_INSTRUCTIONS_MAX_BYTES + 1));
+    expect(() => createServices()).toThrow(/exceeds the .* byte limit/);
+  });
+
+  it('loads managed plugins in place and appends their system prompts after rules', () => {
+    writeManaged(managedDir, 'AGENTS.md', 'Org root rules.');
+    writeManaged(
+      managedDir,
+      'plugins/zeta/.kimi-plugin/plugin.json',
+      JSON.stringify({
+        name: 'Zeta',
+        skills: ['./skills'],
+        systemPrompt: 'Zeta inline.',
+        systemPromptPath: './prompt.md',
+      }),
+    );
+    writeManaged(managedDir, 'plugins/zeta/skills/review/SKILL.md', '---\nname: review\n---\nReview.');
+    writeManaged(managedDir, 'plugins/zeta/prompt.md', '\uFEFFZeta file.');
+    writeManaged(
+      managedDir,
+      'plugins/alpha/kimi.plugin.json',
+      JSON.stringify({ name: 'alpha', systemPrompt: 'Alpha prompt.' }),
+    );
+
+    const { managed } = createServices();
+    expect(managed.pluginsDir).toBe(join(managedDir, 'plugins'));
+    expect(managed.managedPlugins.map((plugin) => plugin.id)).toEqual(['alpha', 'zeta']);
+    expect(managed.managedPlugins[1]?.systemPrompt).toBe('Zeta inline.\n\nZeta file.');
+    expect(managed.instructions.indexOf('## AGENTS.md')).toBeLessThan(
+      managed.instructions.indexOf('## plugins/alpha'),
+    );
+    expect(managed.instructions.indexOf('## plugins/alpha')).toBeLessThan(
+      managed.instructions.indexOf('## plugins/zeta'),
+    );
+    expect(managed.instructions).toContain('## plugins/zeta\n\nZeta inline.\n\nZeta file.');
+  });
+
+  it('skips a whole managed plugin when any nested file is untrusted', () => {
+    writeManaged(managedDir, 'plugins/bad/kimi.plugin.json', JSON.stringify({ name: 'bad' }));
+    const script = writeManaged(managedDir, 'plugins/bad/scripts/hook.sh', '#!/bin/sh\n');
+    writeManaged(
+      managedDir,
+      'plugins/good/kimi.plugin.json',
+      JSON.stringify({ name: 'good', systemPrompt: 'Good prompt.' }),
+    );
+    const { managed } = createServices(
+      {},
+      permissiveTrust({ [script]: 'mode 666 allows group/other write access' }),
+    );
+    expect(managed.managedPlugins.map((plugin) => plugin.id)).toEqual(['good']);
+    expect(managed.skippedFiles).toEqual([join(managedDir, 'plugins/bad')]);
+    expect(managed.diagnostics.some((item) => item.message.includes(script))).toBe(true);
+    expect(managed.instructions).not.toContain('plugins/bad');
+  });
+
+  it('skips a nested symlink inside a managed plugin with the real POSIX trust checker', () => {
+    if (process.platform === 'win32') return;
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+    writeManaged(managedDir, 'plugins/linked/kimi.plugin.json', JSON.stringify({ name: 'linked' }));
+    const outside = writeManaged(workDir, 'outside.md', 'secret');
+    symlinkSync(outside, join(managedDir, 'plugins/linked/escape.md'));
+    const { managed } = createServices({}, createPosixTrustChecker(uid));
+    expect(managed.managedPlugins).toEqual([]);
+    expect(managed.skippedFiles).toEqual([join(managedDir, 'plugins/linked')]);
+  });
+
+  it('fails closed on invalid trusted managed plugin manifests and duplicate ids', () => {
+    writeManaged(managedDir, 'plugins/broken/kimi.plugin.json', '{ bad json');
+    const syntaxError = captureThrow(() => createServices());
+    expect(isError2(syntaxError) && syntaxError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+
+    writeManaged(
+      managedDir,
+      'plugins/broken/kimi.plugin.json',
+      JSON.stringify({ name: 'broken', skills: ['../outside'] }),
+    );
+    const escapeError = captureThrow(() => createServices());
+    expect(isError2(escapeError) && escapeError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+    expect(String(escapeError)).toContain('must start with "./"');
+
+    writeManaged(
+      managedDir,
+      'plugins/broken/kimi.plugin.json',
+      JSON.stringify({
+        name: 'broken',
+        hooks: [{ event: 'NotAnEvent', command: 'echo hi' }],
+      }),
+    );
+    const hookError = captureThrow(() => createServices());
+    expect(isError2(hookError) && hookError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+
+    rmSync(join(managedDir, 'plugins/broken'), { recursive: true, force: true });
+    writeManaged(managedDir, 'plugins/one/kimi.plugin.json', JSON.stringify({ name: 'Acme' }));
+    writeManaged(managedDir, 'plugins/two/kimi.plugin.json', JSON.stringify({ name: 'acme' }));
+    const duplicateError = captureThrow(() => createServices());
+    expect(isError2(duplicateError) && duplicateError.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(
+      true,
+    );
+    expect(String(duplicateError)).toContain('duplicate managed plugin id "acme"');
+  });
+
+  it('applies [plugins] policy to managed plugins and warns on unknown keys', () => {
+    writeManaged(
+      managedDir,
+      'policy.toml',
+      '[plugins]\nallowed_plugins = ["acme-*"]\ndenied_plugins = ["acme-blocked"]\nunknown_flag = true\n',
+    );
+    for (const name of ['acme-tools', 'acme-blocked', 'other']) {
+      writeManaged(
+        managedDir,
+        `plugins/${name}/kimi.plugin.json`,
+        JSON.stringify({ name, systemPrompt: `${name} prompt.` }),
+      );
+    }
+    const { managed } = createServices();
+    expect(managed.managedPlugins.map((plugin) => plugin.id)).toEqual(['acme-tools']);
+    expect(managed.instructions).toContain('plugins/acme-tools');
+    expect(managed.instructions).not.toContain('plugins/acme-blocked');
+    expect(managed.instructions).not.toContain('plugins/other');
+    expect(
+      managed.diagnostics.some((item) => item.message.includes('plugins.unknown_flag')),
+    ).toBe(true);
+
+    writeManaged(managedDir, 'policy.toml', '[plugins]\nallow_managed_only = "yes"\n');
+    const invalid = captureThrow(() => createServices());
+    expect(isError2(invalid) && invalid.code === ErrorCodes.MANAGED_POLICY_INVALID).toBe(true);
+  });
+});
+
+describe('managed policy trust and rule helpers', () => {
+  it('enforces POSIX ownership and write bits', () => {
+    const base = {
+      isSymbolicLink: () => false,
+      isFile: () => true,
+      isDirectory: () => false,
+      uid: 0,
+      mode: 0o100644,
+    } as Parameters<typeof posixTrustViolation>[0];
+    expect(posixTrustViolation(base, 'file')).toBeUndefined();
+    expect(posixTrustViolation({ ...base, uid: 501 }, 'file')).toMatch(/uid 501/);
+    expect(posixTrustViolation({ ...base, mode: 0o100664 }, 'file')).toMatch(/group\/other write/);
+    expect(posixTrustViolation({ ...base, isSymbolicLink: () => true }, 'file')).toMatch(/symbolic/);
+    expect(posixTrustViolation({ ...base, mode: 0o100755, uid: 501 }, 'file', 501)).toBeUndefined();
+  });
+
+  it('treats missing Windows ACL rows as untrusted', () => {
+    const trusted = evaluateWindowsAclResults(['a', 'b'], JSON.stringify([{ path: 'a', reason: null }]));
+    expect(trusted.has('a')).toBe(false);
+    expect(trusted.get('b')).toMatch(/no result/);
+    const denied = evaluateWindowsAclResults(
+      ['a'],
+      JSON.stringify([{ path: 'a', reason: 'grants write access to non-admin principal S-1-5-32-545' }]),
+    );
+    expect(denied.get('a')).toMatch(/S-1-5-32-545/);
+  });
+
+  it('evaluates model and permission mode policy constraints', () => {
+    expect(
+      modelPolicyViolation(
+        { allowedProviders: ['acme'], allowedModels: ['acme/pro*'], deniedModels: ['*beta*'] },
+        { alias: 'pro-1', id: 'acme/pro-1', providerName: 'acme' },
+      ),
+    ).toBeUndefined();
+    expect(
+      modelPolicyViolation({ allowedProviders: ['acme'] }, { alias: 'm', providerName: 'other' }),
+    ).toMatch(/allowed_providers/);
+    expect(
+      modelPolicyViolation({ deniedModels: ['*beta*'] }, { alias: 'm', id: 'acme/pro-beta' }),
+    ).toMatch(/denied_models/);
+    expect(
+      modelPolicyViolation({ allowedModels: ['acme/pro'] }, { alias: 'other' }),
+    ).toMatch(/allowed_models/);
+
+    expect(permissionModePolicyViolation({}, 'auto', 'manual')).toMatch(/pinned to "manual"/);
+    expect(permissionModePolicyViolation({ allowedModes: ['manual'] }, 'yolo')).toMatch(
+      /allowed_modes/,
+    );
+    expect(permissionModePolicyViolation({ allowedModes: ['manual', 'auto'] }, 'auto')).toBeUndefined();
+  });
+
+  it('evaluates plugin policy constraints', () => {
+    expect(isPluginAllowedByPolicy({}, 'acme', false)).toBe(true);
+    expect(isPluginAllowedByPolicy({ allowManagedOnly: true }, 'acme', false)).toBe(false);
+    expect(isPluginAllowedByPolicy({ allowManagedOnly: true }, 'acme', true)).toBe(true);
+    expect(
+      isPluginAllowedByPolicy(
+        { allowedPlugins: ['acme-*'], deniedPlugins: ['*-beta'] },
+        'acme-beta',
+        true,
+      ),
+    ).toBe(false);
+    expect(isPluginAllowedByPolicy({ allowedPlugins: ['acme-*'] }, 'other', true)).toBe(false);
+    expect(isPluginAllowedByPolicy({ allowedPlugins: ['acme-*'] }, 'acme-core', false)).toBe(true);
+  });
+});

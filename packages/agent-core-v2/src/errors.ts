@@ -14,6 +14,7 @@ import { FsErrors } from '#/project/projectFs/internal/errors';
 import { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { LoopErrors } from '#/agent/loop/errors';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import { McpErrors } from '#/mcpCore/errors';
 import { ModelCatalogErrors } from '#/provider-catalog/model/errors';
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
@@ -51,6 +52,7 @@ export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 export { GoalErrors } from '#/features/goal/errors';
 export { LoopErrors } from '#/agent/loop/errors';
+export { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 export { McpErrors } from '#/mcpCore/errors';
 export { ModelCatalogErrors } from '#/provider-catalog/model/errors';
 export { OsFsErrors } from '#/os/interface/hostFsErrors';
@@ -86,6 +88,7 @@ export const ErrorCodes = {
   ...FullCompactionErrors.codes,
   ...GoalErrors.codes,
   ...LoopErrors.codes,
+  ...ManagedPolicyErrors.codes,
   ...McpErrors.codes,
   ...ModelCatalogErrors.codes,
   ...OsFsErrors.codes,
@@ -168,6 +171,8 @@ export type KimiErrorCode =
   | 'auth.model_not_resolved'
   | 'context.overflow'
   | 'loop.max_steps_exceeded'
+  | 'managed_policy.invalid'
+  | 'managed_policy.blocked'
   | 'provider.api_error'
   | 'provider.filtered'
   | 'provider.rate_limit'

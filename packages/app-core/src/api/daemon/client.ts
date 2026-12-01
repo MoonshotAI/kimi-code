@@ -1892,7 +1892,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
-    const keyMap: Record<keyof AppConfig, string> = {
+    const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',
       defaultProvider: 'default_provider',
       defaultModel: 'default_model',

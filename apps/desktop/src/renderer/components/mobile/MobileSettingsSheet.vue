@@ -6,7 +6,7 @@ import type { AppModel, ManagedUserInfo, ThinkingLevel } from '../../api/types';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -31,6 +31,7 @@ const { isConfirmOpen } = useConfirmDialog();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
@@ -442,6 +443,13 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
         </span>
         <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
+      </button>
+      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
+          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
+        </span>
+        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
         <span class="srow-main">
