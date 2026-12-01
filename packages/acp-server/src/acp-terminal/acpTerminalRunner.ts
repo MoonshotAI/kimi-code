@@ -108,6 +108,7 @@ class AcpTerminalProcess implements IHostProcess {
   private windowTail = '';
   private accountedWindow: string | undefined;
   private unprovenBytes = 0;
+  private unprovenDropLogged = false;
   private truncatedNotified = false;
   private lastPumpError: unknown;
   private pumpChain: Promise<void> = Promise.resolve();
@@ -210,7 +211,7 @@ class AcpTerminalProcess implements IHostProcess {
       }
       const fresh = output.length - this.emitted;
       if (fresh > 0) this.forward(output.slice(this.emitted));
-      this.unprovenBytes = 0;
+      this.endUnprovenEpisode();
       this.accountedWindow = output;
       this.emitted = output.length;
       return true;
@@ -226,19 +227,23 @@ class AcpTerminalProcess implements IHostProcess {
    * so the seam cannot start later than that offset in the new window. A
    * candidate is only trusted when the bytes in front of it are the very bytes
    * that stood in front of the tail in the previous window: everything a proven
-   * anchor skips is then byte-equal to output that was already forwarded, so it
-   * never drops content that was never forwarded. Already-forwarded repeated
-   * content may still be dropped — by the anchor, by the unchanged-window
-   * short-circuit and by the unproven path below; that is the deliberate trade
-   * for not re-emitting megabytes of duplicates.
+   * anchor skips is then byte-equal to output that was already forwarded, so a
+   * proven anchor never drops content that was never forwarded. Already-
+   * forwarded repeated content may still be dropped — by the anchor, by the
+   * unchanged-window short-circuit and by the unproven path below; that is the
+   * deliberate trade for not re-emitting megabytes of duplicates.
    *
    * Content alone can never prove the seam (a repeating stream repeats its own
    * tail), so a candidate that fails the check cannot be told apart from a
    * coincidental repeat, and re-emitting the whole window is then mostly
-   * duplicate volume. It is spent from a budget of one window per proven seam:
-   * once that is used up the window's new bytes are dropped, because nothing
-   * can tell them apart from repeats. When no candidate exists at all the tail
-   * has left the window, everything in it may be unseen, and it is forwarded.
+   * duplicate volume. It is spent from a budget of one window per proven seam.
+   * Once that is used up the window is dropped without forwarding, and that
+   * drop is not limited to repeats: in a strictly periodic stream a unique
+   * record sitting more than `RESYNC_TAIL_CHARS` behind the window end is never
+   * forwarded either, until the next proven seam — the same records base drops,
+   * at the price of the flood this budget removes. The drop is logged once per
+   * episode. When no candidate exists at all the tail has left the window,
+   * everything in it may be unseen, and it is forwarded.
    */
   private forwardSlidWindow(output: string, previous: string | undefined): void {
     const tail = this.windowTail;
@@ -255,7 +260,7 @@ class AcpTerminalProcess implements IHostProcess {
     const context = previous.slice(maxStart - at, maxStart);
     if (output.startsWith(context)) {
       this.forward(output.slice(at + tail.length));
-      this.unprovenBytes = 0;
+      this.endUnprovenEpisode();
       return;
     }
     if (this.unprovenBytes < output.length) {
@@ -263,8 +268,22 @@ class AcpTerminalProcess implements IHostProcess {
       this.unprovenBytes += output.length;
       return;
     }
-    // Unproven and out of budget: advance the frontier without re-emitting.
+    // Unproven and out of budget: advance the frontier without re-emitting, and
+    // say so once per episode so the loss is not silent.
+    if (!this.unprovenDropLogged) {
+      this.unprovenDropLogged = true;
+      log.warn('acp: dropping a terminal window whose seam could not be proven; unseen output may be lost', {
+        terminalId: this.handle.id,
+        windowBytes: output.length,
+      });
+    }
     this.windowTail = output.slice(-RESYNC_TAIL_CHARS);
+  }
+
+  /** A proven seam ends the unproven-drop episode and refills the budget. */
+  private endUnprovenEpisode(): void {
+    this.unprovenBytes = 0;
+    this.unprovenDropLogged = false;
   }
 
   private forward(chunk: string): void {
