@@ -175,45 +175,15 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         this.markSchemaMismatch();
         await this.pruneDirty(0);
       } else if (manifest === undefined) {
-        const projection = this.ensureProjection();
-        if (deadlineMs === undefined) {
-          await projection;
-        } else {
-          await Promise.race([
-            projection,
-            new Promise((resolve) => {
-              setTimeout(resolve, deadlineMs);
-            }),
-          ]);
-        }
+        await this.withPrepareDeadline(this.ensureProjection(), deadlineMs);
       } else {
         this.generation = manifest.seq;
         await this.ensureSchema(manifest.seq);
         if (!(await this.manifestPrimariesFresh(manifest))) {
-          const projection = this.ensureProjection();
-          if (deadlineMs === undefined) {
-            await projection;
-          } else {
-            await Promise.race([
-              projection,
-              new Promise((resolve) => {
-                setTimeout(resolve, deadlineMs);
-              }),
-            ]);
-          }
+          await this.withPrepareDeadline(this.ensureProjection(), deadlineMs);
         } else if (!(await this.manifestFresh(manifest))) {
           try {
-            const reconciliation = this.reconcile(manifest.seq);
-            if (deadlineMs === undefined) {
-              await reconciliation;
-            } else {
-              await Promise.race([
-                reconciliation,
-                new Promise((resolve) => {
-                  setTimeout(resolve, deadlineMs);
-                }),
-              ]);
-            }
+            await this.withPrepareDeadline(this.reconcile(manifest.seq), deadlineMs);
           } catch (error) {
             const published = await this.queryStore
               .getCheckpoint(SESSION_INDEX_MANIFEST)
@@ -237,6 +207,33 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       this.markDegraded('prepare failed', error);
     }
     return this.status();
+  }
+
+  private async withPrepareDeadline<T>(
+    work: Promise<T>,
+    deadlineMs: number | undefined,
+  ): Promise<T | undefined> {
+    if (deadlineMs === undefined) return work;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = Symbol('expired');
+    const elapsed = new Promise<typeof expired>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(expired);
+      }, deadlineMs);
+    });
+    try {
+      const result = await Promise.race([work, elapsed]);
+      if (result === expired) {
+        this.log.warn(
+          'session index prepare deadline expired; serving authoritative reads until the read model is ready',
+          { deadlineMs },
+        );
+        return undefined;
+      }
+      return result;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   private async manifestPrimariesFresh(manifest: Checkpoint): Promise<boolean> {

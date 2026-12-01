@@ -274,6 +274,9 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
     }
   };
 
+  const worker = new Worker(WORKFLOW_SANDBOX_WORKER_SOURCE, { eval: true });
+  let settled = false;
+
   let deadlineTimer: IHostTimerHandle | undefined;
   let onAbort: (() => void) | undefined;
   const deadlinePromise = new Promise<never>((_resolve, reject) => {
@@ -300,9 +303,6 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
     onAbort = rejectWithReason;
     signal.addEventListener('abort', rejectWithReason, { once: true });
   });
-
-  const worker = new Worker(WORKFLOW_SANDBOX_WORKER_SOURCE, { eval: true });
-  let settled = false;
 
   const postReply = (
     id: number,
@@ -393,13 +393,13 @@ async function spawnAgent(
   });
 
   const controller = new AbortController();
-  const signal = linkSignals(entry.abortController.signal, controller);
+  const unlink = linkSignals(entry.abortController.signal, controller);
 
   try {
     const runHandle = await subagents.run(
       handle,
       { kind: 'prompt', prompt: fullPrompt },
-      { signal },
+      { signal: controller.signal },
     );
 
     const { summary } = await runHandle.completion;
@@ -409,6 +409,7 @@ async function spawnAgent(
     }
     return summary;
   } finally {
+    unlink();
     await lifecycle.remove(handle).catch(() => {});
   }
 }
@@ -513,13 +514,18 @@ async function walkDir(
   }
 }
 
-function linkSignals(parent: AbortSignal, child: AbortController): AbortSignal {
+function linkSignals(parent: AbortSignal, child: AbortController): () => void {
   if (parent.aborted) {
     child.abort(parent.reason);
-    return child.signal;
+    return () => {};
   }
-  parent.addEventListener('abort', () => child.abort(parent.reason), { once: true });
-  return child.signal;
+  const onAbort = (): void => {
+    child.abort(parent.reason);
+  };
+  parent.addEventListener('abort', onAbort, { once: true });
+  return () => {
+    parent.removeEventListener('abort', onAbort);
+  };
 }
 
 function toSandboxError(error: unknown): SandboxErrorShape {

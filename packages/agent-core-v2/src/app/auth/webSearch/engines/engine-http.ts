@@ -105,7 +105,8 @@ export async function engineFetch(
   if (h3Eligible && h3OriginState(origin) === 'ok') {
     try {
       return await bunH3EngineFetch(url, options, timeoutMs);
-    } catch {
+    } catch (error) {
+      if (options.signal?.aborted === true) throw error;
       markH3Origin(origin, 'dead');
     }
   }

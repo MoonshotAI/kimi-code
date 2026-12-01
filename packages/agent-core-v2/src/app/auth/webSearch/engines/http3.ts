@@ -62,7 +62,11 @@ export interface H3FetchInit {
 export async function h3Fetch(url: string, init: H3FetchInit): Promise<Response> {
   const timers = init.timers ?? SYSTEM_HOST_TIMERS;
   const controller = new AbortController();
-  const timer = timers.setTimeout(() => controller.abort(), init.timeoutMs ?? 0);
+  const timeoutMs = init.timeoutMs;
+  const timer =
+    timeoutMs !== undefined && timeoutMs > 0
+      ? timers.setTimeout(() => controller.abort(), timeoutMs)
+      : undefined;
   const signals = init.signal ? [controller.signal, init.signal] : [controller.signal];
   const routeDirectly = isProxyConfigured(process.env);
   try {
@@ -76,6 +80,6 @@ export async function h3Fetch(url: string, init: H3FetchInit): Promise<Response>
     } as RequestInit;
     return await fetch(url, requestInit);
   } finally {
-    timers.clearTimeout(timer);
+    if (timer !== undefined) timers.clearTimeout(timer);
   }
 }

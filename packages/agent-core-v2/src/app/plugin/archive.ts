@@ -17,16 +17,19 @@ export async function downloadZip(
   url: string,
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = 5 * 60 * 1000,
 ): Promise<Buffer> {
   const controller = new AbortController();
   const timeoutHandle = setTimeout(
     () => {
       controller.abort();
     },
-    5 * 60 * 1000,
+    timeoutMs,
   );
   try {
-    const resp = await fetchImpl(url, { signal: signal ?? controller.signal });
+    const downloadSignal =
+      signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
+    const resp = await fetchImpl(url, { signal: downloadSignal });
     if (!resp.ok) {
       throw new Error2(
         ErrorCodes.PLUGIN_LOAD_FAILED,

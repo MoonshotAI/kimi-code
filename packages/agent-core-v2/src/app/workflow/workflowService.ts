@@ -164,12 +164,21 @@ export class WorkflowService extends Disposable implements IWorkflowService {
       return toResult(entry);
     }
 
-    const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
-    while (entry.status === 'running') {
-      if (deadline !== undefined && Date.now() >= deadline) {
+    const runPromise = entry.runPromise;
+    if (runPromise !== undefined) {
+      if (timeoutMs === undefined) {
+        await runPromise;
         return toResult(entry);
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const elapsed = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      try {
+        await Promise.race([runPromise, elapsed]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     }
 
     return toResult(entry);

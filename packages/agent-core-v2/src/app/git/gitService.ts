@@ -217,61 +217,64 @@ export class GitService implements IGitService {
       return { exitCode: -1, stdout: '', stderr: '', stdoutTruncated: false };
     }
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-    const spawned = await lease.environment.process!
-      .spawn(program, args, { cwd, env: options.env })
-      .then(
-        (proc) => ({ ok: true as const, proc }),
-        () => ({ ok: false as const }),
-      );
-    if (!spawned.ok) {
-      return { exitCode: -1, stdout: '', stderr: '', stdoutTruncated: false };
-    }
-    const { proc } = spawned;
-
-    const work = Promise.all([
-      collect(proc.stdout, DIFF_MAX_BYTES),
-      collect(proc.stderr, DIFF_MAX_BYTES),
-      proc.wait().catch(() => -1),
-    ] as const);
-    work.catch(() => {});
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), options.timeoutMs ?? GIT_SPAWN_TIMEOUT_MS);
-        timer.unref?.();
-      });
-      const result = await Promise.race([
-        work.then(([stdout, stderr, exitCode]) => ({
-          kind: 'done' as const,
-          stdout: stdout.text,
-          stdoutTruncated: stdout.truncated,
-          stderr: stderr.text,
-          exitCode,
-        })),
-        timeout.then((kind) => ({ kind })),
-      ]);
-      if (result.kind === 'done') {
-        return {
-          exitCode: result.exitCode,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          stdoutTruncated: result.stdoutTruncated,
-        };
+      const spawned = await lease.environment.process!
+        .spawn(program, args, { cwd, env: options.env })
+        .then(
+          (proc) => ({ ok: true as const, proc }),
+          () => ({ ok: false as const }),
+        );
+      if (!spawned.ok) {
+        return { exitCode: -1, stdout: '', stderr: '', stdoutTruncated: false };
       }
-      await proc.kill('SIGKILL').catch(() => {});
-      const [stdout, stderr] = await work
-        .then(([so, se]) => [so, se] as const)
-        .catch(() => [undefined, undefined] as const);
-      return {
-        exitCode: -1,
-        stdout: stdout?.text ?? '',
-        stderr: stderr?.text ?? '',
-        stdoutTruncated: stdout?.truncated ?? false,
-      };
+      const { proc } = spawned;
+
+      const work = Promise.all([
+        collect(proc.stdout, DIFF_MAX_BYTES),
+        collect(proc.stderr, DIFF_MAX_BYTES),
+        proc.wait().catch(() => -1),
+      ] as const);
+      work.catch(() => {});
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeout = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), options.timeoutMs ?? GIT_SPAWN_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        const result = await Promise.race([
+          work.then(([stdout, stderr, exitCode]) => ({
+            kind: 'done' as const,
+            stdout: stdout.text,
+            stdoutTruncated: stdout.truncated,
+            stderr: stderr.text,
+            exitCode,
+          })),
+          timeout.then((kind) => ({ kind })),
+        ]);
+        if (result.kind === 'done') {
+          return {
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            stdoutTruncated: result.stdoutTruncated,
+          };
+        }
+        await proc.kill('SIGKILL').catch(() => {});
+        const [stdout, stderr] = await work
+          .then(([so, se]) => [so, se] as const)
+          .catch(() => [undefined, undefined] as const);
+        return {
+          exitCode: -1,
+          stdout: stdout?.text ?? '',
+          stderr: stderr?.text ?? '',
+          stdoutTruncated: stdout?.truncated ?? false,
+        };
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        void proc.dispose();
+      }
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      void proc.dispose();
       lease.dispose();
     }
   }

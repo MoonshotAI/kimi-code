@@ -1769,6 +1769,124 @@ describe('WorktreeService', () => {
       }
     });
 
+    it('gives up on an output stream that never closes instead of waiting out the git timeout', async () => {
+      const created = await create({ name: 'hanging-stdout' });
+      const wt = created.worktree.path;
+      const realProcess = new HostProcessService();
+      let markWritten!: () => void;
+      const written = new Promise<void>((resolve) => {
+        markWritten = resolve;
+      });
+      const hangingProcess: Pick<HostProcessService, 'spawn'> = {
+        spawn: async (command, args, options) => {
+          const proc = await realProcess.spawn(command, args, options);
+          if (args?.[0] !== 'status') return proc;
+          const hangingStdout = new PassThrough();
+          const chunks: Buffer[] = [];
+          proc.stdout.on('data', (chunk: Buffer) => {
+            chunks.push(chunk);
+          });
+          proc.stdout.on('end', () => {
+            for (const chunk of chunks) hangingStdout.write(chunk);
+            markWritten();
+          });
+          return {
+            ...proc,
+            stdin: proc.stdin,
+            stdout: hangingStdout,
+            stderr: proc.stderr,
+            wait: () => proc.wait(),
+            kill: (sig?: NodeJS.Signals) => proc.kill(sig),
+            dispose: () => {
+              hangingStdout.destroy();
+              return proc.dispose();
+            },
+          };
+        },
+      };
+
+      const pending = withCustomProcess(hangingProcess, (customService) =>
+        customService
+          .inspectRemoval({ repoRoot: realRepo, path: wt, deleteBranch: false })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          ),
+      );
+      await written;
+      const outcome = await Promise.race([
+        pending,
+        Bun.sleep(4_000).then(() => 'still-waiting' as const),
+      ]);
+
+      expect(outcome).not.toBe('still-waiting');
+      expect(String((outcome as Error2).message)).toContain(
+        'output stream did not close within 1s',
+      );
+    }, 30_000);
+
+    it('reports a cleanup failure when an added worktree cannot be deregistered', async () => {
+      writeFileSync(join(repo, '.worktreeinclude'), 'node_modules\n');
+      const realProcess = new HostProcessService();
+      const controller = new AbortController();
+      const failingRemove: Pick<HostProcessService, 'spawn'> = {
+        spawn: async (command, args, options) => {
+          if (args?.[0] === 'worktree' && args[1] === 'remove') {
+            const stdout = new PassThrough();
+            const stderr = new PassThrough();
+            stdout.end();
+            stderr.end('fatal: could not remove worktree\n');
+            return {
+              pid: 0,
+              exitCode: 1,
+              stdin: new PassThrough(),
+              stdout,
+              stderr,
+              wait: async () => 1,
+              kill: async () => {},
+              dispose: () => {
+                stdout.destroy();
+                stderr.destroy();
+              },
+            } as unknown as IHostProcess;
+          }
+          const proc = await realProcess.spawn(command, args, options);
+          if (args?.[0] !== 'ls-files') return proc;
+          return {
+            ...proc,
+            get exitCode(): number | null {
+              return proc.exitCode;
+            },
+            stdin: proc.stdin,
+            stdout: proc.stdout,
+            stderr: proc.stderr,
+            wait: async () => {
+              const code = await proc.wait();
+              controller.abort();
+              return code;
+            },
+            kill: (sig?: NodeJS.Signals) => proc.kill(sig),
+            dispose: () => proc.dispose(),
+          };
+        },
+      };
+
+      const error = await withCustomProcess(failingRemove, (customService) =>
+        failure(
+          customService.create(
+            { cwd: repo, name: 'cleanup-failure' },
+            { signal: controller.signal },
+          ),
+        ),
+      );
+
+      expect(error.code).toBe('worktree.cancelled');
+      expect(error.message).toContain(
+        'Cleaning up after the failed worktree creation also failed',
+      );
+      expect(String(error.details?.['cleanupError'])).toContain('could not deregister');
+    }, 30_000);
+
     describe('rolls back a newly created branch when cancellation races update-ref completion', () => {
       let controller: AbortController;
       let custom: ReturnType<typeof buildCustomProcessService>;

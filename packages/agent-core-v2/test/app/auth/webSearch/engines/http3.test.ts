@@ -130,6 +130,26 @@ describe('engineFetch http3 adaptation', () => {
     expect(undiciFetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('propagates a caller abort on the h3 fast path without retrying or marking the origin dead', async () => {
+    markH3Origin(ORIGIN, 'ok');
+    undiciFetchMock.mockResolvedValue(undiciResponse() as never);
+    const controller = new AbortController();
+    (fetch as unknown as Mock<FetchLike>).mockImplementationOnce(async (_input, init) => {
+      controller.abort();
+      const reason = (init?.signal as AbortSignal | undefined)?.reason;
+      throw reason instanceof Error ? reason : new Error('aborted');
+    });
+
+    const error = await engineFetch(URL_, { signal: controller.signal }).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(Error);
+    expect(h3OriginState(ORIGIN)).toBe('ok');
+    expect(undiciFetchMock).not.toHaveBeenCalled();
+  });
+
   it('probes an unknown origin in the background and promotes it after a successful h3 request', async () => {
     undiciFetchMock.mockResolvedValue(undiciResponse() as never);
 
@@ -322,5 +342,21 @@ describe('h3Fetch direct routing behind a proxy', () => {
     await h3Fetch('https://h3.test/', { timeoutMs: 1000 });
 
     expect(seenProxy).toBeUndefined();
+  });
+
+  it('leaves the request signal un-aborted when no deadline is given', async () => {
+    let requestSignal: AbortSignal | undefined;
+    setGlobal(
+      'fetch',
+      mock(async (_url: string | URL, init?: RequestInit) => {
+        requestSignal = init?.signal as AbortSignal | undefined;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return new Response('ok', { status: 200 });
+      }),
+    );
+
+    await h3Fetch('https://h3.test/', {});
+
+    expect(requestSignal?.aborted).toBe(false);
   });
 });

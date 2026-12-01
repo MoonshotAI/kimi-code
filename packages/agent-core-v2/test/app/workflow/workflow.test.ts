@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -981,6 +981,93 @@ describe('workflow worker termination', () => {
   );
 });
 
+describe('workflow wait and abort bookkeeping', () => {
+  it(
+    'resolves wait() from the run completion signal instead of polling',
+    { timeout: 30_000 },
+    async () => {
+      const svc = makeService();
+      const { runId } = await svc.start({
+        script: 'const until = Date.now() + 300;\nwhile (Date.now() < until) {}\nreturn 1;',
+        callerAgentId: 'main',
+        sessionContext: { cwd: tmpdir() } as never,
+        lifecycle: {} as never,
+        subagents: {} as never,
+      });
+      expect(svc.status(runId)?.status).toBe('running');
+
+      const realSetTimeout = globalThis.setTimeout;
+      const delays: number[] = [];
+      globalThis.setTimeout = ((
+        callback: (...args: unknown[]) => void,
+        ms?: number,
+        ...rest: unknown[]
+      ) => {
+        delays.push(Number(ms));
+        return realSetTimeout(callback, ms, ...rest);
+      }) as typeof globalThis.setTimeout;
+
+      let result;
+      try {
+        result = await svc.wait(runId, 10_000);
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+
+      expect(result.status).toBe('completed');
+      expect(delays).not.toContain(500);
+    },
+  );
+
+  it(
+    'removes every abort listener it adds to the run signal',
+    { timeout: 30_000 },
+    async () => {
+      const { log } = makeLog();
+      const deps: WorkflowRuntimeDeps = {
+        lifecycle: {
+          handleOf: () => ({
+            accessor: { get: () => ({ data: () => ({ modelAlias: 'k2' }) }) },
+          }),
+          create: async () => ({ id: 'agent-1' }),
+          remove: async () => {},
+        } as never,
+        subagents: {
+          run: async () => ({ completion: Promise.resolve({ summary: 'done' }) }),
+        } as never,
+        sessionContext: {} as never,
+        log: log as unknown as ILogService,
+        callerAgentId: 'main',
+        workspaceRoot: tmpdir(),
+      };
+      const entry = makeEntry();
+      const signal = entry.abortController.signal;
+      const realAdd = signal.addEventListener.bind(signal);
+      const realRemove = signal.removeEventListener.bind(signal);
+      let added = 0;
+      let removed = 0;
+      signal.addEventListener = ((type: string, listener: never, options: never) => {
+        if (type === 'abort') added += 1;
+        return realAdd(type, listener, options);
+      }) as typeof signal.addEventListener;
+      signal.removeEventListener = ((type: string, listener: never) => {
+        if (type === 'abort') removed += 1;
+        return realRemove(type, listener);
+      }) as typeof signal.removeEventListener;
+
+      await executeWorkflow({
+        script: 'return await agent("hi");',
+        deps,
+        entry,
+        deadlineMs: 30_000,
+      });
+
+      expect(added).toBeGreaterThan(1);
+      expect(removed).toBe(added);
+    },
+  );
+});
+
 describe('workflow run retention', () => {
   it(
     'evicts the oldest finished runs once the history bound is exceeded',
@@ -1009,6 +1096,40 @@ describe('workflow run retention', () => {
 
       expect(svc.status(runIds[0]!)).toBeUndefined();
       expect(svc.status(runIds.at(-1)!)?.status).toBe('completed');
+    },
+  );
+});
+
+describe('workflow worker construction', () => {
+  it(
+    'arms no deadline timer and leaves no abort listener when the worker cannot be created',
+    { timeout: 30_000 },
+    async () => {
+      mock.module('node:worker_threads', () => ({
+        Worker: class {
+          constructor() {
+            throw new Error('worker construction failed');
+          }
+        },
+      }));
+      const events: string[] = [];
+      const entry = makeEntry(events);
+      const controlled = makeControlledTimers(events);
+      const outcome = await captureRun(
+        executeWorkflow({
+          script: 'return 1;',
+          deps: makeRuntimeDeps(tmpdir()),
+          entry,
+          deadlineMs: 60_000,
+          timers: controlled.timers,
+        }),
+        events,
+        'worker',
+      );
+
+      expect((outcome.error as Error).message).toBe('worker construction failed');
+      expect(controlled.scheduled).toEqual([]);
+      expect(events).toEqual(['worker:rejected']);
     },
   );
 });

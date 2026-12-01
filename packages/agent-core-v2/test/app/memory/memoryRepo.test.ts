@@ -117,9 +117,44 @@ describe('memory repo', () => {
     expect(stderrDrained).toBe(true);
   });
 
+  it('disposes every spawned git process', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'memoryrepo-dispose-'));
+    let spawned = 0;
+    let disposed = 0;
+    const process = {
+      spawn: async () => {
+        spawned += 1;
+        return {
+          pid: 1,
+          exitCode: null,
+          stdin: { end() {} },
+          stdout: (async function* () {
+            yield Buffer.from('');
+          })(),
+          stderr: (async function* () {})(),
+          wait: async () => 0,
+          kill: async () => {},
+          dispose: () => {
+            disposed += 1;
+          },
+        };
+      },
+    } as unknown as IHostProcessService;
+    const repo = new MemoryRepo(
+      process,
+      { homeDir } as never,
+      { debug() {}, warn() {}, error() {}, info() {} } as never,
+    );
+
+    expect(await repo.logCommits(1)).toEqual([]);
+    expect(spawned).toBe(1);
+    expect(disposed).toBe(1);
+  });
+
   it('kills and gives up on a git command that never exits', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'memoryrepo-timeout-'));
     let killed = 0;
+    let disposed = 0;
     const process = {
       spawn: async () => ({
         pid: 1,
@@ -135,7 +170,9 @@ describe('memory repo', () => {
         kill: async () => {
           killed += 1;
         },
-        dispose: () => {},
+        dispose: () => {
+          disposed += 1;
+        },
       }),
     } as unknown as IHostProcessService;
     const repo = new MemoryRepo(
@@ -147,5 +184,6 @@ describe('memory repo', () => {
 
     expect(await repo.commit('remember: note')).toBe(false);
     expect(killed).toBeGreaterThan(0);
+    expect(disposed).toBe(1);
   }, 5_000);
 });

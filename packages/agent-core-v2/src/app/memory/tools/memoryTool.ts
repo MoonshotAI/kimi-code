@@ -401,41 +401,45 @@ export class MemoryTool implements IMemoryTool {
         { cwd: repo },
       );
       try {
-        child.stdin.end();
-      } catch (error) {
-        onUnexpectedError(error);
-      }
-      const drain = async (stream: AsyncIterable<unknown> | undefined): Promise<void> => {
-        if (stream === undefined) return;
-        for await (const chunk of stream) {
-          void chunk;
+        try {
+          child.stdin.end();
+        } catch (error) {
+          onUnexpectedError(error);
         }
-      };
-      const drains = Promise.all([drain(child.stdout), drain(child.stderr)]);
-      drains.catch(() => {});
+        const drain = async (stream: AsyncIterable<unknown> | undefined): Promise<void> => {
+          if (stream === undefined) return;
+          for await (const chunk of stream) {
+            void chunk;
+          }
+        };
+        const drains = Promise.all([drain(child.stdout), drain(child.stderr)]);
+        drains.catch(() => {});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => {
-          resolve('timeout');
-        }, this.options.gitTimeoutMs ?? GIT_COMMAND_TIMEOUT_MS);
-        timer.unref?.();
-      });
-      try {
-        const outcome = await Promise.race([
-          (async () => {
-            await drains;
-            return { kind: 'done' as const, code: await child.wait() };
-          })(),
-          timeout,
-        ]);
-        if (outcome === 'timeout') {
-          await child.kill('SIGKILL').catch(() => {});
-          return false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => {
+            resolve('timeout');
+          }, this.options.gitTimeoutMs ?? GIT_COMMAND_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        try {
+          const outcome = await Promise.race([
+            (async () => {
+              await drains;
+              return { kind: 'done' as const, code: await child.wait() };
+            })(),
+            timeout,
+          ]);
+          if (outcome === 'timeout') {
+            await child.kill('SIGKILL').catch(() => {});
+            return false;
+          }
+          return outcome.code === 0;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
         }
-        return outcome.code === 0;
       } finally {
-        if (timer !== undefined) clearTimeout(timer);
+        void child.dispose();
       }
     } catch {
       return false;
