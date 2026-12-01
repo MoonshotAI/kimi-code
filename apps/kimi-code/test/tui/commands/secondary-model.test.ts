@@ -24,7 +24,13 @@ function model(name: string): ModelAlias {
 }
 
 function makeHost(options?: {
-  readonly secondaryModel?: { defaultModel?: string; models?: Record<string, string> };
+  readonly secondaryModel?: {
+    defaultModel?: string;
+    models?: Record<string, string | { description?: string; effort?: string }>;
+    allModels?: boolean;
+    rule?: string;
+    defaultEffort?: string;
+  };
 }) {
   const appState = {
     availableModels: {
@@ -231,7 +237,7 @@ describe('handleSecondaryModelCommand', () => {
         defaultModel: 'cheap',
         rule: 'Cost first.',
         models: { cheap: 'fast' },
-      } as { defaultModel?: string; models?: Record<string, string> },
+      },
     });
 
     await handleSecondaryModelCommand(host, 'all');
@@ -251,7 +257,7 @@ describe('handleSecondaryModelCommand', () => {
           cheap: { description: 'fast', effort: 'low' },
           k2: { description: 'strong', effort: 'high' },
         },
-      } as unknown as { defaultModel?: string; models?: Record<string, string> },
+      },
     });
 
     await handleSecondaryModelCommand(host, '');
@@ -267,6 +273,69 @@ describe('handleSecondaryModelCommand', () => {
           cheap: { description: 'fast', effort: 'low' },
           k2: { description: 'strong', effort: 'high' },
         },
+      },
+    });
+  });
+
+  it('preserves rule and defaultEffort when changing the pool default model', async () => {
+    const { host } = makeHost({
+      secondaryModel: {
+        defaultModel: 'cheap',
+        defaultEffort: 'high',
+        rule: 'Cost first.',
+        models: { cheap: 'fast', k2: 'strong' },
+      },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'k2' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: {
+        defaultModel: 'k2',
+        defaultEffort: 'high',
+        rule: 'Cost first.',
+        models: { cheap: 'fast', k2: 'strong' },
+      },
+    });
+  });
+
+  it('preserves defaultEffort when changing a lone default model', async () => {
+    const { host } = makeHost({
+      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'low' },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'k2' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: { defaultModel: 'k2', defaultEffort: 'low' },
+    });
+  });
+
+  it('preserves rule and defaultEffort when picking a fallback model in all_models mode', async () => {
+    const { host } = makeHost({
+      secondaryModel: { allModels: true, rule: 'Cost first.', defaultEffort: 'high' },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'k2' });
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: {
+        defaultModel: 'k2',
+        allModels: true,
+        rule: 'Cost first.',
+        defaultEffort: 'high',
       },
     });
   });

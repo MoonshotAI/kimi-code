@@ -440,4 +440,44 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
     expect((error as Error2).message).toContain('all_models cannot be combined');
   });
+
+  it('accepts all_models with default_effort when other catalog models do not support it', () => {
+    modelIds.add('provider/fast');
+    modelIds.add('provider/plain');
+    modelMeta.set('provider/fast', {
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('provider/plain', { capabilities: { thinking: false } });
+    setup({
+      models: { 'provider/fast': {}, 'provider/plain': {} },
+      [SECONDARY_MODEL_SECTION]: {
+        allModels: true,
+        defaultEffort: 'max',
+      },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('fails session creation when all_models default_model does not support default_effort', () => {
+    modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    setup({
+      models: { 'provider/fast': {} },
+      [SECONDARY_MODEL_SECTION]: {
+        allModels: true,
+        defaultModel: 'provider/fast',
+        defaultEffort: 'max',
+      },
+    });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].default_effort "max" is not supported by model "provider/fast"',
+    );
+  });
 });

@@ -2504,7 +2504,10 @@ key = "${titleOAuthRef.key}"
       });
 
       await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
+        secondaryModel: {
+          defaultModel: 'a/m1',
+          models: { 'a/m1': 'fast', 'b/m1': 'smart' },
+        },
       });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
@@ -2516,6 +2519,43 @@ key = "${titleOAuthRef.key}"
         defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('replaces the secondaryModel section wholesale on setConfig', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: { allModels: true, rule: 'Cost first.' },
+      });
+      const pooled = await harness.setConfig({
+        secondaryModel: {
+          defaultModel: 'a/m1',
+          models: { 'a/m1': { description: 'fast', effort: 'low' } },
+        },
+      });
+      expect(pooled.secondaryModel).toEqual({
+        defaultModel: 'a/m1',
+        models: { 'a/m1': { description: 'fast', effort: 'low' } },
+      });
+
+      const narrowed = await harness.setConfig({
+        secondaryModel: {
+          defaultModel: 'a/m1',
+          models: { 'a/m1': 'fast' },
+        },
+      });
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.secondaryModel).toEqual({
+        defaultModel: 'a/m1',
+        models: { 'a/m1': 'fast' },
+      });
+      expect(narrowed.secondaryModel).toEqual(reread.secondaryModel);
+
+      const cleared = await harness.setConfig({ secondaryModel: null });
+      expect(cleared.secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }

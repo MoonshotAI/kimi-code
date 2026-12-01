@@ -15,11 +15,7 @@ export function resolveSecondaryModelMode(
   config: AppConfig['secondaryModel'],
 ): SecondaryModelMode {
   if (!config) return 'follow';
-  if (
-    config.allModels === true ||
-    config.models !== undefined ||
-    (config.rule !== undefined && config.rule.trim().length > 0)
-  ) {
+  if (config.allModels === true || config.models !== undefined) {
     return 'auto';
   }
   if (config.defaultModel !== undefined || config.model !== undefined) {
@@ -66,8 +62,14 @@ export function buildFixedSecondaryModelConfig(choice: {
   return config;
 }
 
-export function buildAllModelsSecondaryConfig(rule?: string): SecondaryModelConfig {
+export function buildAllModelsSecondaryConfig(
+  rule?: string,
+  defaultModel?: string,
+  defaultEffort?: string,
+): SecondaryModelConfig {
   const config: SecondaryModelConfig = { allModels: true };
+  if (defaultModel) config.defaultModel = defaultModel;
+  if (defaultEffort) config.defaultEffort = defaultEffort;
   const trimmed = rule?.trim();
   if (trimmed) config.rule = trimmed;
   return config;

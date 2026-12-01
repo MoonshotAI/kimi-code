@@ -383,6 +383,69 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(plan.thinking).toBe('max');
   });
 
+  it('validates all_models default_effort against the concrete bound model at plan time', async () => {
+    modelIds.add('provider/fast');
+    modelIds.add('provider/plain');
+    modelMeta.set('main-model', {
+      spec: {
+        provider: 'test',
+        name: 'main-model',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'] },
+      },
+    });
+    modelMeta.set('provider/fast', {
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    });
+    modelMeta.set('provider/plain', {
+      spec: {
+        provider: 'test',
+        name: 'provider/plain',
+        capability: { thinking: false },
+      },
+    });
+    const svc = service({
+      models: { 'main-model': {}, 'provider/fast': {}, 'provider/plain': {} },
+      [SECONDARY_MODEL_SECTION]: {
+        allModels: true,
+        defaultEffort: 'max',
+      },
+    });
+
+    const inherited = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(inherited).toEqual({
+      profileName: 'coder',
+      model: 'main-model',
+      modelSource: 'inherited',
+      thinking: 'max',
+    });
+
+    const unsupportedEffort = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+      model: 'provider/fast',
+    });
+    expect(unsupportedEffort.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(unsupportedEffort.message).toContain(
+      '[secondary_model].default_effort "max" is not supported by model "provider/fast"',
+    );
+
+    const nonThinking = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+      model: 'provider/plain',
+    });
+    expect(nonThinking.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(nonThinking.message).toContain(
+      '[secondary_model].default_effort "max" is set but model "provider/plain" does not support thinking.',
+    );
+  });
+
   it('falls back to the bound model default_effort when the section declares none', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {

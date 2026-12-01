@@ -157,6 +157,44 @@ describe('SecondaryModelSettings', () => {
     });
   });
 
+  it('shows and preserves the fallback default model in all-models mode', async () => {
+    mount({ allModels: true, defaultModel: 'kimi/highspeed', rule: '自定义规则' });
+    await nextTick();
+
+    const fallbackSelect = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="兜底模型"]',
+    )!;
+    expect(fallbackSelect.textContent).toContain('Kimi Highspeed');
+
+    buttonWithText('速度优先').click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      allModels: true,
+      defaultModel: 'kimi/highspeed',
+      rule: expect.stringContaining('高速模型'),
+    });
+
+    fallbackSelect.click();
+    await nextTick();
+    const followOption = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (el) => el.textContent?.trim() === '跟随主模型',
+    )!;
+    followOption.click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      allModels: true,
+      rule: expect.stringContaining('高速模型'),
+    });
+  });
+
+  it('treats a lone default_model with rule as fixed mode without empty-pool warning', async () => {
+    mount({ defaultModel: 'kimi/k3', rule: '自定义规则' });
+    await nextTick();
+
+    expect(host.textContent).toContain('所有子智能体固定使用该模型，主智能体不可切换');
+    expect(host.textContent).not.toContain('至少勾选 1 个候选模型');
+  });
+
   it('focuses the rule textarea when switching to custom rule preset', async () => {
     mount({ allModels: true });
     await nextTick();

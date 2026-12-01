@@ -319,16 +319,13 @@ function assertValidSubagentEfforts(
 ): void {
   if (pool === undefined) return;
   if (pool.allModels === true) {
-    if (section?.defaultEffort === undefined) return;
-    const targets = pool.defaultModel !== undefined ? [pool.defaultModel] : Object.keys(pool.models);
-    for (const alias of targets) {
-      assertModelSupportsConfiguredEffort(
-        { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
-        section.defaultEffort,
-        alias,
-        modelCatalog.get(alias),
-      );
-    }
+    if (section?.defaultEffort === undefined || pool.defaultModel === undefined) return;
+    assertModelSupportsConfiguredEffort(
+      { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
+      section.defaultEffort,
+      pool.defaultModel,
+      modelCatalog.get(pool.defaultModel),
+    );
     return;
   }
   for (const [alias, entry] of Object.entries(pool.models)) {
@@ -426,30 +423,32 @@ function bindSubagentModel(
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
   if (pool.allModels === true) {
-    if (requested === undefined) {
-      if (pool.defaultModel !== undefined) {
-        return {
-          model: pool.defaultModel,
-          thinking: section?.defaultEffort,
-          modelSource: 'secondary_pool',
-        };
-      }
-      return {
-        model: own.modelAlias,
-        thinking: section?.defaultEffort ?? own.thinkingLevel,
-        modelSource: 'inherited',
-      };
-    }
-    const available = Object.keys(pool.models);
-    if (!Object.hasOwn(pool.models, requested)) {
+    if (requested !== undefined && !Object.hasOwn(pool.models, requested)) {
+      const available = Object.keys(pool.models);
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
         `Invalid model "${requested}". Available models: ${available.join(', ')}.`,
         { details: { model: requested, availableModels: available } },
       );
     }
+    const model = requested ?? pool.defaultModel ?? own.modelAlias;
+    if (section?.defaultEffort !== undefined && modelCatalog !== undefined) {
+      assertModelSupportsConfiguredEffort(
+        { section: SECONDARY_MODEL_SECTION, field: 'defaultEffort', key: '[secondary_model].default_effort' },
+        section.defaultEffort,
+        model,
+        modelCatalog.get(model),
+      );
+    }
+    if (requested === undefined && pool.defaultModel === undefined) {
+      return {
+        model,
+        thinking: section?.defaultEffort ?? own.thinkingLevel,
+        modelSource: 'inherited',
+      };
+    }
     return {
-      model: requested,
+      model,
       thinking: section?.defaultEffort,
       modelSource: 'secondary_pool',
     };

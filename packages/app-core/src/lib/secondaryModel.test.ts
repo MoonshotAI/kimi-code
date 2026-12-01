@@ -18,6 +18,8 @@ describe('secondaryModel helpers', () => {
     expect(resolveSecondaryModelMode({ model: 'kimi/k2' })).toBe('fixed');
     expect(resolveSecondaryModelMode({ allModels: true })).toBe('auto');
     expect(resolveSecondaryModelMode({ defaultModel: 'a', models: { a: '' } })).toBe('auto');
+    expect(resolveSecondaryModelMode({ defaultModel: 'kimi/k2', rule: 'Custom' })).toBe('fixed');
+    expect(resolveSecondaryModelMode({ rule: 'Custom' })).toBe('follow');
     expect(resolveSecondaryModelAutoScope({ allModels: true })).toBe('all');
     expect(resolveSecondaryModelAutoScope({ defaultModel: 'a', models: { a: '' } })).toBe('selected');
   });
@@ -46,6 +48,11 @@ describe('secondaryModel helpers', () => {
     expect(buildAllModelsSecondaryConfig('  Prefer cheap models  ')).toEqual({
       allModels: true,
       rule: 'Prefer cheap models',
+    });
+    expect(buildAllModelsSecondaryConfig('Cost first', 'kimi/k3')).toEqual({
+      allModels: true,
+      rule: 'Cost first',
+      defaultModel: 'kimi/k3',
     });
     expect(
       buildSelectedModelsSecondaryConfig({

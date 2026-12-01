@@ -51,6 +51,8 @@ const rule = ref('');
 const explicitCustomRule = ref(false);
 const selectedEntries = ref<Record<string, EntryDraft>>({});
 const poolDefaultModel = ref('');
+const allDefaultModel = ref('');
+const allDefaultEffort = ref('');
 const ruleTextareaRef = ref<InstanceType<typeof Textarea> | null>(null);
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,6 +80,24 @@ const scopeOptions = computed(() => [
   { value: 'all', label: t('settings.secondaryModelScopeAll') },
   { value: 'selected', label: t('settings.secondaryModelScopeSelected') },
 ]);
+
+const allDefaultOptions = computed(() => {
+  const options = [
+    { value: '', label: t('settings.secondaryModelModeFollow') },
+    ...props.groups.flatMap((group) =>
+      group.options.map((option) => ({
+        value: option.id,
+        label: option.label,
+        group: providerDisplayName(group.provider, t),
+      })),
+    ),
+  ];
+  const current = allDefaultModel.value;
+  if (current && !flatModelIds.value.includes(current)) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+});
 
 const activeRulePreset = computed<SecondaryModelRulePreset>(() => {
   if (explicitCustomRule.value) return 'custom';
@@ -151,6 +171,10 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   autoScope.value = resolveSecondaryModelAutoScope(next);
   rule.value = next.rule ?? '';
   explicitCustomRule.value = false;
+  if (next.allModels === true) {
+    allDefaultModel.value = next.defaultModel ?? '';
+    allDefaultEffort.value = next.defaultEffort ?? '';
+  }
   if (next.models !== undefined) {
     const entries: Record<string, EntryDraft> = {};
     for (const [alias, raw] of Object.entries(next.models)) {
@@ -174,7 +198,11 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 
 function buildCurrentAutoPayload(): AppConfig['secondaryModel'] | undefined {
   if (autoScope.value === 'all') {
-    return buildAllModelsSecondaryConfig(rule.value);
+    return buildAllModelsSecondaryConfig(
+      rule.value,
+      allDefaultModel.value || undefined,
+      allDefaultEffort.value || undefined,
+    );
   }
   const built = buildSelectedModelsSecondaryConfig({
     defaultModel: poolDefaultModel.value || undefined,
@@ -306,6 +334,12 @@ function onScopeChange(next: string): void {
   emitCurrentAutoNow();
 }
 
+function onAllDefaultModelChange(value: string): void {
+  if (allDefaultModel.value === value) return;
+  allDefaultModel.value = value;
+  emitCurrentAutoNow();
+}
+
 function isModelSelected(alias: string): boolean {
   return Object.hasOwn(selectedEntries.value, alias);
 }
@@ -430,6 +464,20 @@ function onEntryDescriptionInput(alias: string, description: string): void {
             />
           </div>
 
+          <div v-if="autoScope === 'all' && groups.length > 0" class="sm-all-default">
+            <span class="rlabel">
+              {{ t('settings.secondaryModelAllDefaultLabel') }}
+              <span class="hint">{{ t('settings.secondaryModelAllDefaultHint') }}</span>
+            </span>
+            <Select
+              size="sm"
+              :model-value="allDefaultModel"
+              :options="allDefaultOptions"
+              :aria-label="t('settings.secondaryModelAllDefaultLabel')"
+              @update:model-value="onAllDefaultModelChange"
+            />
+          </div>
+
           <div v-if="autoScope === 'selected' && groups.length > 0" class="sm-pool">
             <div v-for="group in groups" :key="group.provider" class="sm-pool-group">
               <div class="sm-pool-provider">{{ providerDisplayName(group.provider, t) }}</div>
@@ -514,6 +562,13 @@ function onEntryDescriptionInput(alias: string, description: string): void {
   border-top: var(--p-hairline) solid var(--color-line);
 }
 .sm-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sm-all-default {
   display: flex;
   align-items: center;
   justify-content: space-between;

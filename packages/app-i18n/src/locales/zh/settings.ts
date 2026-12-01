@@ -338,6 +338,8 @@ export default {
   secondaryModelScopeLabel: '候选范围',
   secondaryModelScopeAll: '全部模型',
   secondaryModelScopeSelected: '指定模型',
+  secondaryModelAllDefaultLabel: '兜底模型',
+  secondaryModelAllDefaultHint: '主智能体未指定模型时使用',
   secondaryModelEntryHintPlaceholder: '适用场景（选填），如：速度快，适合检索与小改动',
   secondaryModelEmptyHintsTip: '补充适用场景有助于更准确地分配模型',
   secondaryModelEffort: '思考强度',

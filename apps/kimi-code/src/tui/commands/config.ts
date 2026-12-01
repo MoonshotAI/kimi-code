@@ -754,21 +754,24 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
   try {
     const config = await host.harness.getConfig({ reload: true });
-    const existing = config.secondaryModel?.models;
+    const secondary = config.secondaryModel;
+    const existing = secondary?.models;
     const patch: {
       defaultModel: string;
       models?: Record<string, string | { description?: string; effort?: string }>;
       allModels?: boolean;
       rule?: string;
+      defaultEffort?: string;
     } = {
       defaultModel: alias,
     };
-    if (config.secondaryModel?.allModels === true) {
+    if (secondary?.allModels === true) {
       patch.allModels = true;
-      if (config.secondaryModel.rule) patch.rule = config.secondaryModel.rule;
     } else if (existing !== undefined) {
       patch.models = { ...existing, [alias]: existing[alias] ?? '' };
     }
+    if (secondary?.rule) patch.rule = secondary.rule;
+    if (secondary?.defaultEffort) patch.defaultEffort = secondary.defaultEffort;
     await host.harness.setConfig({ secondaryModel: patch });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
