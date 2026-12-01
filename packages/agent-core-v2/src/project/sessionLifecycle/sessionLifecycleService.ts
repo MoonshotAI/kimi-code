@@ -126,7 +126,10 @@ import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
-import { PLUGIN_SKILL_SOURCE_ID } from '#/features/skill/catalog/skillSource';
+import {
+  MANAGED_PLUGIN_SKILL_SOURCE_ID,
+  PLUGIN_SKILL_SOURCE_ID,
+} from '#/features/skill/catalog/skillSource';
 
 import { agentScopeOf, sessionDirOf, sessionScopeOf } from './internal/addressing';
 import { SessionArchived, SessionDeleted, SessionRestored } from './sessionLifecycleEvents';
@@ -181,6 +184,7 @@ const SESSION_CREATE_RELOAD_SKILL_SOURCES: readonly string[] = [
   'explicit',
   'extra',
   PLUGIN_SKILL_SOURCE_ID,
+  MANAGED_PLUGIN_SKILL_SOURCE_ID,
 ];
 
 export class SessionLifecycleService extends Disposable implements ISessionLifecycleService {
@@ -237,6 +241,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     private readonly trust: IProjectTrust,
     private readonly acquireWorkdir: (environmentId: string, cwd: string, followsPrimary?: boolean, launchDir?: string) => Promise<ProgramWorkdir>,
     onDispose?: () => void,
+    private readonly managedPluginAgentProfileLoader?: IPluginAgentProfileLoader,
   ) {
     super();
     if (onDispose !== undefined) this._register({ dispose: onDispose });
@@ -872,6 +877,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         workdir.configuredSources.explicitAgentProfiles.ready,
         this.userAgentProfileLoader.ready,
         this.pluginAgentProfileLoader.ready,
+        this.managedPluginAgentProfileLoader?.ready,
       ]);
     } catch (error) {
       void handle.dispose();

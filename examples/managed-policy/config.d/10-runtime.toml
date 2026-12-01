@@ -1,0 +1,16 @@
+# Fragment merged after config.toml in file-name order.
+# Objects merge recursively; scalar and array values replace lower-priority values.
+
+[loop_control]
+max_attempts_per_step = 5
+reserved_context_size = 50000
+
+[mcp]
+startup_timeout_ms = 15000
+startup_wait_ms = 3000
+tool_timeout_ms = 30000
+default_deferred = false
+
+[read]
+default_max_chars = 50000
+max_chars = 100000

@@ -16,6 +16,7 @@ import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
 import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
 import { createToolSelectResolver } from './toolSelectPolicy';
+import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
@@ -23,6 +24,10 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  IManagedPolicyService,
+  withManagedInstructions,
+} from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
@@ -98,7 +103,7 @@ import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetad
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { LOOP_CONTROL_SECTION, type LoopControl } from './configSection';
 import {
@@ -125,6 +130,7 @@ import { EMPTY_LOOP_PROMPT, historyEntryFromContext } from './history';
 import {
   createLoop,
   createMaxStepsHook,
+  pairedRequestMessages,
   type Loop,
   type LoopEmitted,
   type FullLoopLlmRequester,
@@ -133,6 +139,7 @@ import {
   type TurnStartingEvent,
 } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { CoreLoopEvent } from './coreLoopEvent';
 import { LoopJournal, type LoopJournalSnapshot } from './journal';
 import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
@@ -192,7 +199,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentToolRegistryService _toolRegistry: IAgentToolRegistryService,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IEventBus events: IEventBus,
+    @IEventBus private readonly eventBus: IEventBus,
+    @ISessionEventBus private readonly sessionBus: ISessionEventBus,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -213,6 +221,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @ILogService private readonly logger: ILogService,
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -237,7 +246,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turns = new AgentTurnProjection({
       attribution,
       dispatcher,
-      events,
+      events: eventBus,
       scopeContext,
       telemetry,
       plugins,
@@ -358,6 +367,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   getAgentsMdWarning(): string | undefined {
     return this.profileAdapter.getAgentsMdWarning();
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profileAdapter.getManagedFallbackWarnings();
   }
 
   getModel(): string {
@@ -531,7 +544,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   history(): readonly ContextMessage[] {
-    return this.turns.history(this.rawHistory());
+    return this.turns.history(this.rawHistory(), this.loop?.state.danglingToolCallIds);
   }
 
   rawHistory(): readonly Message[] {
@@ -540,9 +553,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   previewRequestContent(): LoopRequestContent {
     return {
-      systemPrompt: this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+      systemPrompt: withManagedInstructions(
+        this.loop?.state.profile.systemPrompt || this.getSystemPrompt(),
+        this.managedPolicy?.instructions ?? '',
+      ),
       tools: this.baselineTools(),
-      messages: this.rawHistory(),
+      messages: pairedRequestMessages(this.rawHistory(), this.loop?.state.danglingToolCallIds),
     };
   }
 
@@ -678,9 +694,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.requestMetadata,
       (request) => this.wantsRequestMetadata(request),
     ));
+    loop.policy.addResolver(
+      createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
+    );
     this.syncRequester();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);
+      this.publishCoreEvent(enriched);
       this.notifications.project(event);
       if (event.type === 'llm.retry') this.journal.append(enriched);
       this.turns.project(enriched, loop);
@@ -857,6 +877,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   override dispose(): void {
     void this.close();
     super.dispose();
+  }
+
+  private publishCoreEvent(enriched: LoopEmitted): void {
+    if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
+    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
   }
 
   submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined>;

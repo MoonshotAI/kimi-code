@@ -20,8 +20,8 @@ export class PluginAgentProfileLoaderService
 {
   declare readonly _serviceBrand: undefined;
 
-  protected readonly sourceId = 'plugin';
-  protected readonly priority = AGENT_PROFILE_SOURCE_PRIORITY.plugin;
+  protected readonly sourceId: string;
+  protected readonly priority: number;
 
   constructor(
     @IPluginService private readonly plugins: IPluginService,
@@ -30,13 +30,18 @@ export class PluginAgentProfileLoaderService
     @IUserAgentProfileLoader private readonly user: IUserAgentProfileLoader,
     @IProjectContext private readonly project: IProjectContext,
     registry?: IAgentProfileRegistry,
+    private readonly managed = false,
   ) {
     super(log, registry);
+    this.sourceId = managed ? 'managed-plugin' : 'plugin';
+    this.priority = managed
+      ? AGENT_PROFILE_SOURCE_PRIORITY.managedPlugin
+      : AGENT_PROFILE_SOURCE_PRIORITY.plugin;
     this._register(
-      this.plugins.onDidReload(() => {
-        void this.reload().catch((error) => {
-          this.log.warn(`agent profile loader "plugin" reload failed: ${String(error)}`);
-        });
+      this.plugins.onDidReload((event) => {
+        event.waitUntil(this.reload().catch((error) => {
+          this.log.warn(`agent profile loader "${this.sourceId}" reload failed: ${String(error)}`);
+        }));
       }),
     );
     this.start();
@@ -47,7 +52,9 @@ export class PluginAgentProfileLoaderService
   }
 
   protected async load(): Promise<AgentProfileContribution> {
-    const roots = await this.plugins.pluginAgentRoots();
+    const roots = this.managed
+      ? await this.plugins.managedPluginAgentRoots()
+      : await this.plugins.pluginAgentRoots();
     return profilesFromDiscovery(
       await discoverAgentFiles(this.fs, roots, (message) => {
         this.log.warn(message);

@@ -79,6 +79,13 @@ vi.mock('#/utils/model-migration-state', () => ({
     modelMigrationState.acknowledged = { ...modelMigrationState.acknowledged, [fromAlias]: toModel };
   }),
 }));
+const tuiModePromptState = vi.hoisted(() => ({ settled: true }));
+vi.mock('#/utils/tui-mode-prompt-state', () => ({
+  isTuiModePromptSettled: vi.fn(async () => tuiModePromptState.settled),
+  markTuiModePromptSettled: vi.fn(() => {
+    tuiModePromptState.settled = true;
+  }),
+}));
 
 const copyTextToClipboardMock = vi.mocked(copyTextToClipboard);
 
@@ -1224,6 +1231,37 @@ describe('KimiTUI startup', () => {
 
     expect(session.setPermission).toHaveBeenCalledWith('yolo');
     expect(driver.state.appState.permissionMode).toBe('yolo');
+  });
+
+  it('shows managed policy rejections for startup overrides on resume without aborting startup', async () => {
+    const session = makeSession({
+      id: 'ses-latest',
+      getResumeState: vi.fn(() => createResumeState()),
+      setPermission: vi.fn(async () => {
+        throw new Error('Blocked by managed policy: permission mode is pinned to "manual"');
+      }),
+      setModel: vi.fn(async () => {
+        throw new Error('Blocked by managed policy: model is pinned to "k2"');
+      }),
+    });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [{ id: 'ses-latest' }]),
+    });
+    const driver = makeDriver(
+      harness,
+      makeStartupInput({ continue: true, yolo: true, model: 'other-model' }),
+    );
+
+    await expect(driver.init()).resolves.toBe(true);
+
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(session.setModel).toHaveBeenCalledWith('other-model');
+    const rendered = driver.state.transcriptContainer.children
+      .flatMap((child) => child.render(80))
+      .join('\n');
+    expect(rendered).toContain('Blocked by managed policy: permission mode is pinned to "manual"');
+    expect(rendered).toContain('Blocked by managed policy: model is pinned to "k2"');
+    expect(driver.state.appState.permissionMode).toBe('manual');
   });
 
   it('applies --plan mode when resuming a session via --continue', async () => {
@@ -3016,6 +3054,71 @@ describe('KimiTUI startup', () => {
     const migrationPicker = driver.state.editorContainer.children[0] as ChoicePickerComponent;
     expect(migrationPicker.render(100).join('\n')).toContain('Model migration available');
     migrationPicker.handleInput('\u001B');
+  });
+
+  function stubUnpromptedRegularModeTerminal(): void {
+    vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
+    vi.stubEnv('TERM', 'xterm-256color');
+    vi.stubEnv('TERMUX_VERSION', '');
+    vi.stubEnv('TMUX', '');
+    tuiModePromptState.settled = false;
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      tuiModePromptState.settled = true;
+    });
+  }
+
+  async function waitForFullscreenPrompt(driver: StartupDriver): Promise<ChoicePickerComponent> {
+    return vi.waitFor(() => {
+      const mounted = driver.state.editorContainer.children[0];
+      expect(mounted).toBeInstanceOf(ChoicePickerComponent);
+      expect((mounted as ChoicePickerComponent).render(100).join('\n')).toContain('Fullscreen mode is here');
+      return mounted as ChoicePickerComponent;
+    });
+  }
+
+  it('offers fullscreen once startup finishes for a user on regular mode', async () => {
+    stubUnpromptedRegularModeTerminal();
+    const driver = makeDriver(makeHarness(), makeStartupInput({}, { tuiMode: 'regular' }));
+
+    await (driver as unknown as { finishStartup(replay: boolean): Promise<void> }).finishStartup(false);
+
+    const prompt = await waitForFullscreenPrompt(driver);
+    expect(tuiModePromptState.settled).toBe(true);
+    prompt.handleInput('\u001B');
+    expect(driver.state.editorReplacementMounted).toBe(false);
+  });
+
+  it('offers fullscreen after the user picks a session from the startup session picker', async () => {
+    stubUnpromptedRegularModeTerminal();
+    const session = makeSession();
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [{
+        id: session.id, title: 'Picked', workDir: '/tmp/proj-a', updatedAt: Date.now(),
+      }]),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ session: '' }, { tuiMode: 'regular' }));
+    const startup = driver as unknown as {
+      sessionReplay: { hydrateFromReplay(session: unknown): Promise<void> };
+      initMainTui(): Promise<boolean>;
+      finishStartup(replay: boolean): Promise<void>;
+    };
+    vi.spyOn(startup.sessionReplay, 'hydrateFromReplay').mockResolvedValue(undefined);
+    await startup.initMainTui();
+    await startup.finishStartup(false);
+    await flushMigrationCheck();
+    expect(driver.state.activeDialog).toBe('session-picker');
+    expect(tuiModePromptState.settled).toBe(false);
+
+    const sessionPicker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
+    sessionPicker.handleInput('\r');
+    await vi.waitFor(() => {
+      expect(harness.resumeSession).toHaveBeenCalled();
+    });
+
+    const prompt = await waitForFullscreenPrompt(driver);
+    expect(tuiModePromptState.settled).toBe(true);
+    prompt.handleInput('\u001B');
   });
 
   it('keeps the current model and acknowledges the migration', async () => {

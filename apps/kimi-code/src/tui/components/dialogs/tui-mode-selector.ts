@@ -9,7 +9,7 @@ const TUI_MODE_OPTIONS: readonly ChoiceOption[] = [
   },
   {
     value: 'fullscreen',
-    label: 'Fullscreen (experimental)',
+    label: 'Fullscreen',
     description: 'Alternate screen with in-app scrolling, selection, and transcript search.',
   },
 ];

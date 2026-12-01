@@ -87,6 +87,7 @@ export interface ScenarioGit {
 
 export interface ScenarioOptions {
   readonly workspace?: Readonly<Record<string, string>>;
+  readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
@@ -186,7 +187,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedWorkspace(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -370,7 +371,10 @@ class ScenarioSession {
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
     assertOutsideGitWorkTree(home.workspace);
-    await seedWorkspace(home.workspace, options.workspace ?? {});
+    await Promise.all([
+      seedFiles(home.workspace, options.workspace ?? {}),
+      seedFiles(home.home, options.homeFiles ?? {}),
+    ]);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel();
@@ -652,7 +656,7 @@ class ScenarioSession {
       write: (path, content) =>
         base.step(DISK_TITLES.write(path, content), async () => {
           const key = workspaceKey(path);
-          await seedWorkspace(root, { [key]: content });
+          await seedFiles(root, { [key]: content });
           this.declared.set(key, contentDigest(content));
         }),
       expectFile: (path, content) =>

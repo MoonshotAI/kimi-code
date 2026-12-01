@@ -10,7 +10,7 @@ import { filesStore } from '../stores/files';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { sessionInfoStore } from '../stores/sessionInfo';
+import { useSessionInfo } from '../composables/useSessionInfo';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -32,13 +32,14 @@ export interface SessionSelectionDeps {
 }
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
+  const { refresh: refreshSessionInfo } = useSessionInfo();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
     void filesStore().loadGitStatus(sessionId, options);
-    void sessionInfoStore().refresh(sessionId, options);
+    void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     warningsStore().refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {

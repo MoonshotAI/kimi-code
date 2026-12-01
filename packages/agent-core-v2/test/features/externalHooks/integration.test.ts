@@ -56,6 +56,7 @@ import type { FullCompactionTask } from '#/agent/fullCompaction/fullCompaction';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -265,6 +266,7 @@ function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void 
   reg.defineInstance(ISessionMetadata, stubSessionMetadata(undefined, cwd));
   reg.definePartialInstance(IConfigService, {});
   reg.definePartialInstance(IPluginService, {});
+  reg.definePartialInstance(IManagedPolicyService, {});
   reg.defineInstance(IAgentLoopService, stubContextMemory());
   registerAgentEventBus(reg);
   reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
@@ -725,8 +727,10 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IAgentLoopService, context);
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
@@ -1022,8 +1026,10 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IBootstrapService, stubBootstrap());
           reg.define(IHostProcessService, HostProcessService);
         },
@@ -1118,8 +1124,10 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IBootstrapService, stubBootstrap());
           reg.define(IHostProcessService, HostProcessService);
         },
@@ -1336,8 +1344,10 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IBootstrapService, stubBootstrap());
           reg.define(IHostProcessService, HostProcessService);
         },
