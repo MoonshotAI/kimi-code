@@ -83,6 +83,35 @@ describe('workspacesStore workspace trust', () => {
     expect(store.trustByWorkspaceId['ws/1']).toBeUndefined();
   });
 
+  it('still notifies an identical retry once the failure reporter is installed', async () => {
+    const failure = Object.assign(new Error('trust storage unavailable'), {
+      name: 'DaemonApiError',
+      code: 50001,
+      requestId: 'req-trust-read',
+    });
+    const getWorkspaceTrust = vi.fn().mockRejectedValue(failure);
+    initClientApi({ getWorkspaceTrust } as never);
+    const store = workspacesStore();
+    setWorkspacesHooks(null);
+
+    const beforeInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(beforeInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(0);
+
+    setWorkspacesHooks({
+      selectSession: vi.fn(async () => {}),
+      writeSessionUrl: vi.fn(),
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      setActiveSessionId: vi.fn(),
+      refreshWorkspaceSkills: vi.fn(),
+      pushOperationFailure,
+    });
+    const afterInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(afterInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(1);
+  });
+
   it('returns the original read error, dedupes its toast, and allows a later retry', async () => {
     const failure = Object.assign(new Error('trust storage unavailable'), {
       name: 'DaemonApiError',
