@@ -182,12 +182,16 @@ describe('session info layout rules', () => {
     expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
     expect([...frames.keys()]).toEqual([2]);
     frames.get(2)!(0);
+    frames.delete(2);
+    expect(layout.switching.value).toBe(true);
+    frames.get(3)!(0);
+    frames.delete(3);
     expect(layout.switching.value).toBe(false);
 
     activeSessionId.value = 's4';
     expect(layout.switching.value).toBe(true);
     scope.stop();
-    expect(cancelAnimationFrame).toHaveBeenCalledWith(3);
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(4);
   });
 
   it('restores an explicitly hidden preference and allows enabling it for the right panel', () => {

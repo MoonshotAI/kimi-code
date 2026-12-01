@@ -10,6 +10,7 @@ import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
+  agentMounts: 0,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -45,8 +46,21 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
+vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
+  const { h, onMounted, ref } = await import('vue');
+  return {
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+  AgentPanel: {
+    setup() {
+      onMounted(() => { mocks.agentMounts += 1; });
+      const expanded = ref(false);
+      return () => h('button', {
+        class: 'test-agent-panel',
+        'data-expanded': String(expanded.value),
+        onClick: () => { expanded.value = !expanded.value; },
+      });
+    },
+  },
   ChatPane: { render: () => h('div', { class: 'chat' }) },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
@@ -54,7 +68,8 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   OpenInMenu: { render: () => null },
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
-}));
+  };
+});
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
@@ -207,6 +222,7 @@ beforeEach(() => {
     return { top: 0, bottom: 0, left: 0, right: width, width, height: 0, x: 0, y: 0, toJSON() {} };
   });
   mocks.client = createMockClient();
+  mocks.agentMounts = 0;
   sessionsStore().setSessions([]);
   workspacesStore().workspaces = [];
 });
@@ -282,6 +298,7 @@ describe('session switch panel transitions', () => {
     expect(host.querySelector('.session-info-slide-enter-from')).toBeNull();
 
     await flushAnimationFrame();
+    await flushAnimationFrame();
     activeSessionId.value = 'session-a';
     await nextTick();
     expect(panel.panelVisible.value).toBe(true);
@@ -289,8 +306,10 @@ describe('session switch panel transitions', () => {
     expect(host.querySelector('.session-info-slide-leave-active')).toBeNull();
 
     await flushAnimationFrame();
+    await flushAnimationFrame();
     activeSessionId.value = 'session-b';
     await nextTick();
+    await flushAnimationFrame();
     await flushAnimationFrame();
     panel.openFilesPanel();
     await nextTick();
@@ -303,6 +322,38 @@ describe('session switch panel transitions', () => {
     expect(appSource).toMatch(/\.app:not\(\.mobile\)\.panel-context-switching :deep\(\.chat-header\)\s*\{\s*transition: padding-left [^;]+;\s*\}/);
     expect(appSource).toMatch(/\.app:not\(\.mobile\)\.panel-context-switching :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: none;\s*\}/);
     expect(appSource).toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition: padding-left [^;]+, padding-right var\(--duration-slow\) var\(--ease-in-out\);\s*\}/);
+  });
+
+  it('does not evict cached agent panels when browsing more than six turn diffs', async () => {
+    const fetchContent = vi.fn(async (_turnId: number, path: string, phase: 'start' | 'end') => ({
+      version: 1,
+      content: phase === 'start' ? '' : `${path}\n`,
+    }));
+    const { panel, host } = mountShell({ withPanelTabs: true, fetchContent });
+    panel.openAgentPanel('agent-1');
+    const agentTabId = panel.activeTabId.value!;
+    await nextTick();
+    const agentButton = host.querySelector<HTMLButtonElement>('.test-agent-panel')!;
+    agentButton.click();
+    await nextTick();
+    expect(agentButton.getAttribute('data-expanded')).toBe('true');
+    expect(mocks.agentMounts).toBe(1);
+
+    for (let index = 0; index < 7; index += 1) {
+      panel.openTurnDiff({
+        turnId: 'turn-1',
+        daemonTurnId: 1,
+        sessionId: 'session-a',
+        cwd: '/repo',
+        change: { path: `src/file-${index}.ts`, added: 1, removed: 0 },
+      });
+      await vi.waitFor(() => expect(host.querySelector('.row-add .hl-text')?.textContent).toBe(`src/file-${index}.ts`));
+    }
+
+    panel.activateTab(agentTabId);
+    await nextTick();
+    expect(host.querySelector('.test-agent-panel')?.getAttribute('data-expanded')).toBe('true');
+    expect(mocks.agentMounts).toBe(1);
   });
 
   it('keeps the rendered turn diff and its header actions when switching away and back', async () => {

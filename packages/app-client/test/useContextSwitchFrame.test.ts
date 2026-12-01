@@ -23,7 +23,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('stays true from a synchronous context change until the next animation frame', () => {
+it('stays true through the first rendered frame and clears on the following frame', () => {
   const scope = effectScope();
   const sessionId = ref<string | null>('a');
   const workspaceId = ref<string | null>('w1');
@@ -41,8 +41,29 @@ it('stays true from a synchronous context change until the next animation frame'
   expect([...frames.keys()]).toEqual([3]);
 
   frames.get(3)!(0);
+  frames.delete(3);
+  expect(switching.value).toBe(true);
+  expect([...frames.keys()]).toEqual([4]);
+
+  frames.get(4)!(0);
   expect(switching.value).toBe(false);
   scope.stop();
+});
+
+it('cancels the nested frame when the scope is disposed after the first frame', () => {
+  const scope = effectScope();
+  const sessionId = ref<string | undefined>('a');
+  const switching = scope.run(() => useContextSwitchFrame(sessionId))!;
+
+  sessionId.value = 'b';
+  frames.get(1)!(0);
+  frames.delete(1);
+  expect(switching.value).toBe(true);
+  expect([...frames.keys()]).toEqual([2]);
+
+  scope.stop();
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(2);
+  expect(frames.size).toBe(0);
 });
 
 it('accepts a ref source and cancels a pending frame when the scope is disposed', () => {

@@ -8,8 +8,10 @@ export function useContextSwitchFrame(context: WatchSource<unknown>): Ref<boolea
     switching.value = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      frame = undefined;
-      switching.value = false;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        switching.value = false;
+      });
     });
   }, { flush: 'sync' });
 
