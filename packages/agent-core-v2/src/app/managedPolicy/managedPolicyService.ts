@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 
-import { join, relative } from 'pathe';
+import { join, normalize, relative } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
@@ -41,11 +41,8 @@ import {
   type ManagedPolicy,
   type ManagedPolicyDiagnostic,
 } from './managedPolicy';
-import { resolveManagedRoot } from './managedUpdateChannel';
 import { parseManagedPolicy } from './policySchema';
 import { IManagedPolicyTrustChecker } from './trust';
-
-export { resolveManagedRoot } from './managedUpdateChannel';
 
 const RELOAD_DEBOUNCE_MS = 150;
 
@@ -73,6 +70,17 @@ const EMPTY_SNAPSHOT: ManagedSnapshot = {
   pinnedKeys: [],
   diagnostics: [],
 };
+
+export function resolveManagedRoot(
+  platform: NodeJS.Platform,
+  getEnv: (name: string) => string | undefined,
+): string {
+  if (platform === 'darwin') return '/Library/Application Support/Kimi/Code';
+  if (platform === 'win32') {
+    return normalize(join(getEnv('ProgramData') ?? 'C:\\ProgramData', 'Kimi', 'Code'));
+  }
+  return '/etc/kimi/code';
+}
 
 class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
   declare readonly _serviceBrand: undefined;

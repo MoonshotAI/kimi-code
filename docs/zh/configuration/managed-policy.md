@@ -58,7 +58,7 @@
 
 ### 可配置内容清单
 
-受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 32 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
+受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 33 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
@@ -99,11 +99,10 @@ update_channel = "enterprise"
 | `"canary"` | 使用 Canary 渠道 |
 | `"enterprise"` | 使用企业稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
 
-- **仅受管层可配**：用户 `config.toml`、界面设置以及 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量都不能选择 `"enterprise"`（环境变量仍只接受 `"stable"` 和 `"canary"`）。
+- **优先级最高**：受管层设置后覆盖用户 `config.toml` 和 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量（该环境变量本身仍只接受 `"stable"` 和 `"canary"`）。
 - **不自动降级**：进入 `"enterprise"` 渠道后，如果本机当前版本高于或等于企业渠道指针版本，客户端会原地等待，等企业渠道推出更高版本后再升级，不会自动降级。
-- **生效范围**：CLI 在启动更新检查、后台安装和 `kimi upgrade` 时读取该字段；Desktop 在打包正式版上切换到 `enterprise` 更新源（Canary 和 Preview 构建仍按各自构建版本行为处理）。
+- **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包正式版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
 - **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` 单独配置企业渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
-- **异常处理**：`update_channel` 取值非法或所在文件未通过信任校验时，输出告警并忽略该字段，回退到默认渠道。
 
 ### 受管 hooks（`[[hooks]]`）
 

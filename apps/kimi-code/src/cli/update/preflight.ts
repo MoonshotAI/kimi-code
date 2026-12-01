@@ -1,9 +1,5 @@
 import { spawn } from 'node:child_process';
 
-import {
-  readManagedUpdateChannel,
-  type ManagedUpdateChannelResult,
-} from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
 import { log, type Logger } from '@moonshot-ai/kimi-code-sdk';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
@@ -61,7 +57,7 @@ export interface RunUpdatePreflightOptions {
   readonly isTTY?: boolean;
   readonly track?: (event: string, properties?: TelemetryProperties) => void;
   readonly logger?: UpdateLogger;
-  readonly readManagedUpdateChannel?: () => ManagedUpdateChannelResult;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 const AUTO_INSTALL_FAILURE_PROMPT_THRESHOLD = 2;
@@ -774,9 +770,7 @@ export async function runUpdatePreflight(
     const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
     const deviceId = resolveUpdateDeviceId();
     const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-    const managed = (options.readManagedUpdateChannel ?? readManagedUpdateChannel)();
-    for (const warning of managed.warnings) stderr.write(`warning: ${warning}\n`);
-    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, managed.channel);
+    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, options.configuredChannel);
     const channelWarning = formatUpdateChannelWarning(selection);
     if (channelWarning !== null) stderr.write(channelWarning);
     const check: UpdateCheckContext = {

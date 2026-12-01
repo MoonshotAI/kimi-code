@@ -1528,7 +1528,7 @@ describe('runForcedUpgradePreflight', () => {
     await expect(
       runForcedUpgradePreflight('0.5.0', {
         isTTY: true,
-        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+        configuredChannel: 'enterprise',
       }),
     ).resolves.toBe('continue');
     expect(mocks.refreshUpdateCache).not.toHaveBeenCalled();
@@ -1552,7 +1552,7 @@ describe('runForcedUpgradePreflight', () => {
       runForcedUpgradePreflight('0.5.0', {
         isTTY: true,
         track,
-        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+        configuredChannel: 'enterprise',
       }),
     ).resolves.toBe('skip-passive');
 
@@ -1592,7 +1592,7 @@ describe('runUpdatePreflight enterprise channel', () => {
     await expect(
       runUpdatePreflight('0.5.0', {
         ...options,
-        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+        configuredChannel: 'enterprise',
       }),
     ).resolves.toBe('continue');
     await flushBackgroundInstall();
@@ -1615,7 +1615,7 @@ describe('runUpdatePreflight enterprise channel', () => {
     await expect(
       runUpdatePreflight('0.5.0', {
         ...options,
-        readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+        configuredChannel: 'enterprise',
       }),
     ).resolves.toBe('continue');
     await flushBackgroundInstall();

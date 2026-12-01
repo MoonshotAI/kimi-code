@@ -2,10 +2,9 @@
 import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
 
-import { readManagedUpdateChannel } from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
-
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
+import { fetchConfiguredUpdateChannel } from './configuredChannel';
 import { isPreviewVersion } from './release-channel';
 import { refreshServerRegion, serverRegionProfile, whenServerRegionSource } from '../server/region';
 import { isUpdateAutoDownloadEnabled, setUpdateAutoDownloadEnabled } from '../app/ui-state';
@@ -14,7 +13,6 @@ import { trackDesktopEvent } from '../diagnostics/track';
 import { isUpdateRolloutEligible, type UpdateRolloutInfo } from './update-rollout';
 
 export type UpdateState = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
-export type UpdateChannelName = 'stable' | 'canary' | 'enterprise';
 
 export interface ReleaseNotes {
   zh?: string;
@@ -23,7 +21,6 @@ export interface ReleaseNotes {
 
 export interface UpdateStatus {
   state: UpdateState;
-  channel?: UpdateChannelName;
   version?: string;
   percent?: number;
   message?: string;
@@ -90,6 +87,7 @@ export interface StartAutoUpdaterDeps extends UpdateRestartDeps {
   resolveFeedUrl?: () => Promise<string>;
   resolveDeviceId?: () => string;
   updateChannel?: string;
+  resolveUpdateChannel?: () => Promise<string | undefined>;
 }
 
 const INITIAL_DELAY_MS = 10_000;
@@ -149,13 +147,12 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   }
   const { updater, send } = deps;
 
-  const enterpriseChannel = deps.updateChannel === 'enterprise' ? { channel: 'enterprise' as const } : {};
-  let current: UpdateStatus = { state: 'idle', ...enterpriseChannel };
+  let current: UpdateStatus = { state: 'idle' };
   const setStatus = (next: UpdateStatus, errorClass?: string): void => {
     const previousState = current.state;
     const keepNotes =
       next.version !== undefined && next.version === current.version ? current.releaseNotes : undefined;
-    current = { ...next, ...enterpriseChannel, releaseNotes: next.releaseNotes ?? keepNotes };
+    current = { ...next, releaseNotes: next.releaseNotes ?? keepNotes };
     send(current);
     if (current.state !== previousState) {
       trackDesktopEvent('update_status_changed', {
@@ -270,17 +267,24 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const resolveFeed = deps.resolveFeedUrl;
   const setFeed = updater.setFeedURL?.bind(updater);
   const canSwitchFeed = resolveFeed !== undefined && setFeed !== undefined;
-  const updateChannel = deps.updateChannel ?? 'latest';
-  let appliedFeedUrl: string | undefined;
+  let activeChannel = deps.updateChannel ?? 'latest';
+  let appliedFeedKey: string | undefined;
   const applyFeedUrl = async (): Promise<void> => {
     if (!canSwitchFeed) {
       return;
     }
     try {
-      const url = await resolveFeed();
-      if (url !== appliedFeedUrl) {
-        setFeed({ provider: 'generic', url, channel: updateChannel });
-        appliedFeedUrl = url;
+      const [url, resolvedChannel] = await Promise.all([
+        resolveFeed(),
+        (deps.resolveUpdateChannel?.() ?? Promise.resolve(undefined)).catch(() => undefined),
+      ]);
+      if (resolvedChannel !== undefined) {
+        activeChannel = resolvedChannel;
+      }
+      const feedKey = `${activeChannel}\n${url}`;
+      if (feedKey !== appliedFeedKey) {
+        setFeed({ provider: 'generic', url, channel: activeChannel });
+        appliedFeedKey = feedKey;
       }
     } catch {}
   };
@@ -505,16 +509,15 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   if (isPreviewVersion(app.getVersion())) {
     return;
   }
-  const managed = readManagedUpdateChannel();
-  for (const warning of managed.warnings) log.warn(`[kimi-desktop] ${warning}`);
   const versionChannel = updateChannelFromVersion(app.getVersion());
-  const channel = versionChannel === 'latest' && managed.channel === 'enterprise' ? 'enterprise' : versionChannel;
+  let channel = versionChannel;
   if (channel === 'canary') autoUpdater.allowPrerelease = true;
   autoUpdater.allowDowngrade = false;
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
-  const expectedVersionChannel = channel === 'enterprise' ? 'latest' : channel;
-  autoUpdater.isUpdateSupported = (info) =>
-    updateChannelFromVersion(info.version) === expectedVersionChannel && isSupported(info);
+  autoUpdater.isUpdateSupported = (info) => {
+    const expectedVersionChannel = channel === 'canary' ? 'canary' : 'latest';
+    return updateChannelFromVersion(info.version) === expectedVersionChannel && isSupported(info);
+  };
   controller = startAutoUpdater({
     updater: autoUpdater,
     send: (status) => sendToRenderer(IPC.updateStatus, status),
@@ -527,7 +530,14 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
       const region = await refreshServerRegion();
       return `${serverRegionProfile(region).cdnBase}/desktop/`;
     },
-    updateChannel: channel,
+    updateChannel: versionChannel,
+    resolveUpdateChannel: versionChannel === 'latest'
+      ? async () => {
+          const configured = await fetchConfiguredUpdateChannel();
+          channel = configured === 'enterprise' ? 'enterprise' : 'latest';
+          return channel;
+        }
+      : undefined,
   });
 }
 

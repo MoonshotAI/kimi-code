@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { configStore } from '@moonshot-ai/app-client/stores';
 import { track } from '../lib/track';
 
 const { t, locale } = useI18n();
@@ -18,7 +19,7 @@ const currentVersion =
     : '';
 
 const trackChannel = computed(
-  () => status.value.channel ?? (currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'stable'),
 );
 
 const dialogTitle = computed(() => {

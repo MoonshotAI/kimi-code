@@ -8,7 +8,6 @@ export type UpdateState = 'idle' | 'available' | 'downloading' | 'downloaded' | 
 
 export interface UpdateStatus {
   state: UpdateState;
-  channel?: 'stable' | 'canary' | 'enterprise';
   version?: string;
   percent?: number;
   message?: string;

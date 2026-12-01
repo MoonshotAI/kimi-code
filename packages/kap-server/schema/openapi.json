@@ -2734,6 +2734,14 @@
                 "type": "boolean"
               },
               "thinking": {},
+              "update_channel": {
+                "enum": [
+                  "stable",
+                  "canary",
+                  "enterprise"
+                ],
+                "type": "string"
+              },
               "warnings": {
                 "items": {
                   "additionalProperties": false,
@@ -7232,6 +7240,14 @@
                     "type": "boolean"
                   },
                   "thinking": {},
+                  "update_channel": {
+                    "enum": [
+                      "stable",
+                      "canary",
+                      "enterprise"
+                    ],
+                    "type": "string"
+                  },
                   "yolo": {
                     "type": "boolean"
                   }

@@ -10,7 +10,6 @@ import {
 
 export type UpdateStatus = {
   state: 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
-  channel?: 'stable' | 'canary' | 'enterprise';
   version?: string;
   percent?: number;
   message?: string;
@@ -76,7 +75,6 @@ function asUpdateStatus(value: unknown): UpdateStatus | null {
   }
   const candidate = value as {
     state?: unknown;
-    channel?: unknown;
     version?: unknown;
     percent?: unknown;
     message?: unknown;
@@ -87,9 +85,6 @@ function asUpdateStatus(value: unknown): UpdateStatus | null {
     return null;
   }
   const status: UpdateStatus = { state: candidate.state as UpdateStatus['state'] };
-  if (candidate.channel === 'stable' || candidate.channel === 'canary' || candidate.channel === 'enterprise') {
-    status.channel = candidate.channel;
-  }
   if (typeof candidate.version === 'string') {
     status.version = candidate.version;
   }

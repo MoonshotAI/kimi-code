@@ -1,7 +1,5 @@
 import { gt, prerelease, valid } from 'semver';
 
-import type { ManagedUpdateChannel } from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
-
 import {
   ENV_UPDATE_CHANNELS,
   type ChannelSelection,
@@ -22,10 +20,10 @@ export function resolveUpdateChannel(
   currentVersion: string,
   installSource: InstallSource,
   env: Readonly<Record<string, string | undefined>> = process.env,
-  managedChannel?: ManagedUpdateChannel | null,
+  configuredChannel?: UpdateChannel,
 ): ChannelSelection {
-  if (managedChannel !== undefined && managedChannel !== null) {
-    return { channel: managedChannel, origin: 'managed' };
+  if (configuredChannel !== undefined) {
+    return { channel: configuredChannel, origin: 'config' };
   }
   if (installSource === 'homebrew') return { channel: 'stable', origin: 'homebrew' };
   const installed = updateChannelForVersion(currentVersion);

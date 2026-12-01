@@ -58,7 +58,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 
 ### What can be configured
 
-`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 32 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
+`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 33 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
@@ -99,11 +99,10 @@ update_channel = "enterprise"
 | `"canary"` | Follows the Canary channel |
 | `"enterprise"` | Follows the enterprise stable channel, which receives verified stable releases after an observation period and updates less frequently |
 
-- **Managed only**: user `config.toml`, UI settings, and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable cannot select `"enterprise"` (the environment variable still accepts only `"stable"` and `"canary"`).
+- **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself still accepts only `"stable"` and `"canary"`).
 - **No automatic downgrade**: after a device enters the `"enterprise"` channel, if its installed version is newer than or equal to the enterprise pointer, the client waits until the enterprise channel publishes a newer version instead of downgrading automatically.
-- **Scope**: the CLI reads this field for startup update checks, background installs, and `kimi upgrade`. Desktop switches packaged stable builds to the `enterprise` update feed (Canary and Preview builds keep their build-defined behavior).
+- **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged stable builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
 - **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` separately for the enterprise channel. When unset, enterprise devices do not fall back to the global minimum version and are not forced to upgrade.
-- **Invalid values**: an invalid `update_channel` value or a file that fails trust checks emits a warning and is ignored, falling back to the default channel.
 
 ### Managed hooks (`[[hooks]]`)
 

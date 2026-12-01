@@ -3410,6 +3410,14 @@
                       "type": "boolean"
                     },
                     "thinking": {},
+                    "update_channel": {
+                      "enum": [
+                        "stable",
+                        "canary",
+                        "enterprise"
+                      ],
+                      "type": "string"
+                    },
                     "warnings": {
                       "items": {
                         "properties": {

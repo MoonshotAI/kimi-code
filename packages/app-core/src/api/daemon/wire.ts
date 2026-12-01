@@ -705,6 +705,7 @@ export interface WireConfig {
   };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
+  update_channel?: 'stable' | 'canary' | 'enterprise';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }

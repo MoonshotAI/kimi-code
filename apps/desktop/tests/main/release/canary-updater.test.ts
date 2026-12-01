@@ -14,11 +14,11 @@ const mocks = vi.hoisted(() => ({
   },
   fetch: vi.fn().mockResolvedValue({ ok: true, text: async () => 'Canary notes' }),
   region: { value: 'mainland-cn' },
-  managed: { channel: null as 'stable' | 'canary' | 'enterprise' | null, warnings: [] as string[] },
+  configuredChannel: null as 'stable' | 'canary' | 'enterprise' | null,
 }));
 vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch } }));
-vi.mock('@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel', () => ({
-  readManagedUpdateChannel: () => mocks.managed,
+vi.mock('../../../src/main/release/configuredChannel', () => ({
+  fetchConfiguredUpdateChannel: vi.fn(async () => mocks.configuredChannel),
 }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: mocks.send, markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
@@ -55,8 +55,7 @@ afterEach(() => {
   updater.allowPrerelease = false;
   mocks.app.getVersion.mockReturnValue('1.0.5-canary.108.1.gaaaaaaaa');
   mocks.region.value = 'mainland-cn';
-  mocks.managed.channel = null;
-  mocks.managed.warnings = [];
+  mocks.configuredChannel = null;
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -137,13 +136,13 @@ describe('channel isolation', () => {
     expect(mocks.feed).not.toHaveBeenCalled();
   });
 
-  it('switches stable builds to the enterprise feed when managed policy sets enterprise', async () => {
+  it('switches stable builds to the enterprise feed when resolved config sets enterprise', async () => {
     vi.useFakeTimers();
     mocks.app.getVersion.mockReturnValue('1.0.5');
-    mocks.managed.channel = 'enterprise';
+    mocks.configuredChannel = 'enterprise';
     initAutoUpdater(mocks.restart);
 
-    expect(getUpdateStatus()).toEqual({ state: 'idle', channel: 'enterprise' });
+    expect(getUpdateStatus()).toEqual({ state: 'idle' });
     expect(updater.allowPrerelease).toBe(false);
     expect(updater.allowDowngrade).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -164,12 +163,11 @@ describe('channel isolation', () => {
     await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-preview.1')))).resolves.toBe(false);
   });
 
-  it('keeps canary builds on the canary feed even when managed policy sets enterprise', async () => {
+  it('keeps canary builds on the canary feed even when config sets enterprise', async () => {
     vi.useFakeTimers();
-    mocks.managed.channel = 'enterprise';
+    mocks.configuredChannel = 'enterprise';
     initAutoUpdater(mocks.restart);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
-    expect(getUpdateStatus().channel).toBeUndefined();
   });
 });

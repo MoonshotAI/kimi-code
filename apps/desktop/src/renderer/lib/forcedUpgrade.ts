@@ -10,6 +10,7 @@ interface ForcedUpgradeDeps {
   currentVersion: string;
   supported: boolean;
   status: Ref<UpdateStatus>;
+  channel?: Ref<ForcedUpgradeChannel>;
   fetchPolicy: () => Promise<unknown>;
   check: () => Promise<UpdateCheckResult>;
   download: () => void;
@@ -51,7 +52,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   const attempt = ref(0);
   const now = deps.now ?? Date.now;
   const channel = computed<ForcedUpgradeChannel>(
-    () => deps.status.value.channel ?? (deps.currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+    () => deps.channel?.value ?? (deps.currentVersion.includes('-canary.') ? 'canary' : 'stable'),
   );
   const visible = computed(() => phase.value !== 'idle' && phase.value !== 'skipped');
   const busy = computed(() => phase.value === 'checking' || phase.value === 'downloading' || phase.value === 'installing');

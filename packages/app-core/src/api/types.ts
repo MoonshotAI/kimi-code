@@ -1056,6 +1056,7 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
+  updateChannel?: 'stable' | 'canary' | 'enterprise';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }

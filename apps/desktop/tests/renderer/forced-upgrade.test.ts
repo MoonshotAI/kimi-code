@@ -58,12 +58,14 @@ describe('forced upgrade controller', () => {
     ).toBeNull();
   });
 
-  it('uses the enterprise minimum and channel from update status', async () => {
-    const status = ref<UpdateStatus>({ state: 'idle', channel: 'enterprise' });
+  it('uses the enterprise minimum and channel from resolved config', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const channel = ref<'stable' | 'canary' | 'enterprise'>('enterprise');
     const controller = createForcedUpgradeController({
       currentVersion: '1.1.0',
       supported: true,
       status,
+      channel,
       fetchPolicy: async () => ({
         desktopMinVersion: '2.0.0',
         channels: { enterprise: { desktopMinVersion: '1.2.0' } },

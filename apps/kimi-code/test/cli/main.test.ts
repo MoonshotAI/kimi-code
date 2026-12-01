@@ -255,7 +255,10 @@ describe('main entry command handling', () => {
 
     expect(exitCode).toBeNull();
     expect(validateOptions).toHaveBeenCalledWith(opts);
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', { track: expect.any(Function) });
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: undefined,
+    });
     expect(mocks.runUpdatePreflight.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.runShell.mock.invocationCallOrder[0]!,
     );
@@ -364,8 +367,29 @@ describe('main entry command handling', () => {
     expect(exitCode).toBeNull();
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
+      configuredChannel: undefined,
     });
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+  });
+
+  it('passes the resolved updateChannel from SDK config into shell preflight and closes the reader harness', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'enterprise' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    mocks.runForcedUpgradePreflight.mockResolvedValue('continue');
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'enterprise',
+    });
+    expect(mocks.runForcedUpgradePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'enterprise',
+    });
+    expect(mocks.harness.close).toHaveBeenCalled();
   });
 
   it('installs crash handlers before parsing CLI arguments', async () => {

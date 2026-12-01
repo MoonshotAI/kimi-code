@@ -39,6 +39,7 @@ import { runPluginNodeEntry } from './sub/plugin-run-node';
 import { runUpdateDownloadCommand } from './sub/update-download';
 import { handleUpgrade } from './sub/upgrade';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
+import { loadConfiguredUpdateChannel } from './update/config-channel';
 import { runUpdatePreflight } from './update/preflight';
 import { runForcedUpgradePreflight } from './update/forced';
 import { detectNativeInstall } from './update/source';
@@ -68,7 +69,9 @@ export async function handleMainCommand(
   }
 
   startupTrace('preflight:begin');
-  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track };
+  const configuredChannel =
+    validated.uiMode === 'print' ? undefined : await loadConfiguredUpdateChannel(version).catch(() => undefined);
+  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track, configuredChannel };
   const forcedResult = await runForcedUpgradePreflight(version, updateOptions);
   if (forcedResult === 'interrupt') {
     process.exit(130);
@@ -137,7 +140,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
       version,
       uiMode: CLI_UI_MODE,
     });
-    exitCode = await handleUpgrade(version, { track, logger: log, yes });
+    exitCode = await handleUpgrade(version, { track, logger: log, yes, configuredChannel: config.updateChannel });
   } finally {
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
     await harness.close().catch(() => {});

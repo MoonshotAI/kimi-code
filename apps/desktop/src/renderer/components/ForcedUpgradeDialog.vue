@@ -4,17 +4,24 @@ import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
-import { createForcedUpgradeController } from '../lib/forcedUpgrade';
+import { configStore } from '@moonshot-ai/app-client/stores';
+import { createForcedUpgradeController, type ForcedUpgradeChannel } from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
 const { t, locale } = useI18n();
 const update = useUpdateStatus();
 const currentVersion = typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '';
+const channel = computed<ForcedUpgradeChannel>(() => {
+  const configured = configStore().config?.updateChannel;
+  if (configured === 'stable' || configured === 'canary' || configured === 'enterprise') return configured;
+  return currentVersion.includes('-canary.') ? 'canary' : 'stable';
+});
 const controller = createForcedUpgradeController({
   currentVersion,
   supported: !import.meta.env.DEV && currentVersion !== '' && !currentVersion.includes('-preview.') && update.canCheck,
   status: update.status,
+  channel,
   fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),
   check: update.check,
   download: update.download,

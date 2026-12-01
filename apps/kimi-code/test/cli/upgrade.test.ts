@@ -448,7 +448,7 @@ describe('handleUpgrade', () => {
       expect(stderr.join('')).toContain('error: failed to check for updates: canary unavailable');
     });
 
-    it('uses the managed enterprise channel over environment and install source defaults', async () => {
+    it('uses the configured enterprise channel over environment and install source defaults', async () => {
       const { writable } = captureOutput();
       const deps = createDeps({
         latest: '0.5.0',
@@ -461,7 +461,7 @@ describe('handleUpgrade', () => {
           ...deps,
           ...writable,
           yes: true,
-          readManagedUpdateChannel: () => ({ channel: 'enterprise', warnings: [] }),
+          configuredChannel: 'enterprise',
         }),
       ).resolves.toBe(0);
 

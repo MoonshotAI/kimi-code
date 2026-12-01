@@ -33,7 +33,7 @@ export interface UpdateFeed extends UpdatePointer {
 export type ChannelSelection =
   | { readonly channel: UpdateChannel; readonly origin: 'default' }
   | { readonly channel: UpdateChannel; readonly origin: 'env' }
-  | { readonly channel: UpdateChannel; readonly origin: 'managed' }
+  | { readonly channel: UpdateChannel; readonly origin: 'config' }
   | { readonly channel: UpdateChannel; readonly origin: 'invalid'; readonly raw: string }
   | { readonly channel: 'stable'; readonly origin: 'homebrew' };
 

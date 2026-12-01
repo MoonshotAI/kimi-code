@@ -1,7 +1,3 @@
-import {
-  readManagedUpdateChannel,
-  type ManagedUpdateChannelResult,
-} from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedUpdateChannel';
 import { log, type Logger } from '@moonshot-ai/kimi-code-sdk';
 import { track as trackTelemetry, type TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
@@ -59,7 +55,7 @@ export interface UpgradeDeps {
   readonly yes: boolean;
   readonly track: UpgradeTrack;
   readonly logger: UpgradeLogger;
-  readonly readManagedUpdateChannel: () => ManagedUpdateChannelResult;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 export async function handleUpgrade(
@@ -68,9 +64,7 @@ export async function handleUpgrade(
 ): Promise<number> {
   const deps = createDefaultUpgradeDeps(overrides);
   const sourceHint = await deps.detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-  const managed = deps.readManagedUpdateChannel();
-  for (const warning of managed.warnings) deps.stderr.write(`warning: ${warning}\n`);
-  const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', deps.env, managed.channel);
+  const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', deps.env, deps.configuredChannel);
   const channelWarning = formatUpdateChannelWarning(selection);
   if (channelWarning !== null) deps.stderr.write(channelWarning);
 
@@ -183,7 +177,7 @@ function createDefaultUpgradeDeps(overrides: Partial<UpgradeDeps>): UpgradeDeps 
     yes: overrides.yes ?? false,
     track: overrides.track ?? trackTelemetry,
     logger: overrides.logger ?? log,
-    readManagedUpdateChannel: overrides.readManagedUpdateChannel ?? readManagedUpdateChannel,
+    configuredChannel: overrides.configuredChannel,
   };
 }
 
