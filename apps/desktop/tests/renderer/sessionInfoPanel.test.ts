@@ -183,7 +183,7 @@ async function openPopover(trigger: string): Promise<HTMLElement> {
 }
 
 describe('SessionInfoFolder', () => {
-  it('renders path, branch, sync, diff and PR independently and emits diff and PR clicks', async () => {
+  it('renders branch, sync, diff and PR independently and emits diff and PR clicks', async () => {
     const openPr = vi.fn();
     const openDiff = vi.fn();
     host = document.createElement('div');
@@ -193,12 +193,11 @@ describe('SessionInfoFolder', () => {
     app.mount(host);
     await nextTick();
 
-    expect(host.querySelector('.sif-path')?.textContent).toBe('/repo/a');
     expect(host.textContent).toContain('feat/session-info');
     expect(host.textContent).toContain('↑2');
     expect(host.textContent).toContain('↓1');
     expect(host.textContent).toContain('+128');
-    expect(host.textContent).toContain('−42');
+    expect(host.textContent).toContain('-42');
     expect(host.textContent).toContain('PR #1287');
     expect(host.textContent).not.toContain('未推送');
     expect(host.querySelector('.sif-created')).toBeNull();
@@ -212,21 +211,10 @@ describe('SessionInfoFolder', () => {
   it('shows the rows in the specified order for a worktree main directory', async () => {
     await mountFolder({ row: readyRow(), worktree: worktree() });
 
-    const names = ['sif-path-line', 'sif-created', 'sif-branch-line', 'sif-row', 'sif-pr'];
+    const names = ['sif-created', 'sif-branch-line', 'sif-row', 'sif-pr'];
     const order = [...host!.querySelectorAll(names.map(name => `.sif-body .${name}`).join(', '))]
       .map(node => names.find(name => node.classList.contains(name)));
     expect(order).toEqual(names);
-  });
-
-  it('abbreviates the home directory in the path and keeps the full path as its title', async () => {
-    await mountFolder({
-      row: { ...readyRow(), path: '/Users/me/.kimi-code/worktrees/demo' },
-      home: '/Users/me',
-    });
-
-    const path = host!.querySelector<HTMLElement>('.sif-path')!;
-    expect(path.textContent).toBe('~/.kimi-code/worktrees/demo');
-    expect(path.getAttribute('title')).toBe('/Users/me/.kimi-code/worktrees/demo');
   });
 
   it('shows a clickable no-changes state instead of zero diff counts', async () => {
@@ -323,7 +311,6 @@ describe('SessionInfoFolder', () => {
     heading.click();
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('true');
-    expect(host!.querySelector('.sif-path')?.textContent).toBe('/repo/b');
     expect(host!.querySelector('.sif-branch')?.textContent).toBe('feat/session-info');
     expect(host!.querySelector('.sif-diff-button')).not.toBeNull();
     expect(host!.querySelector('.sif-pr')).not.toBeNull();
@@ -334,15 +321,14 @@ describe('SessionInfoFolder', () => {
     expect(host!.querySelector('.sif-body')).toBeNull();
   });
 
-  it('shows placeholders while loading without fabricating Git data', async () => {
+  it('shows skeleton rows and a loading status without fabricating Git data', async () => {
     mount(SessionInfoFolder, { row: { ...readyRow(), state: { status: 'loading' } } });
     await nextTick();
 
-    expect(host!.querySelector('.sif-path')?.textContent).toBe('/repo/a');
-    expect(host!.querySelector('.sif-branch-line .sif-placeholder')?.textContent).toBe('-');
+    expect(host!.querySelectorAll('.sif-loading .ui-skeleton')).toHaveLength(3);
+    expect(host!.querySelector('.sif-loading')?.textContent).toBe('加载中');
     expect(host!.querySelector('.sif-branch')).toBeNull();
-    expect(host!.querySelector('.sif-diff-button')?.textContent).toBe('-');
-    expect(host!.querySelector('.sif-pr-pending .sif-placeholder')?.textContent).toBe('-');
+    expect(host!.querySelector('.sif-diff-button')).toBeNull();
     expect(host!.querySelector('.sif-pr')).toBeNull();
   });
 
@@ -357,7 +343,7 @@ describe('SessionInfoFolder', () => {
     await vi.advanceTimersByTimeAsync(1);
     await nextTick();
     expect(host!.querySelector('.sif-diff-button .sif-changes-loading')).not.toBeNull();
-    expect(host!.querySelector('.sif-diff')?.textContent).toBe('+128−42');
+    expect(host!.querySelector('.sif-diff')?.textContent).toBe('+128-42');
 
     row.statusLoading = false;
     await nextTick();
@@ -372,11 +358,10 @@ describe('SessionInfoFolder', () => {
   it.each([
     [{ status: 'error' as const }, '信息加载失败。'],
     [{ status: 'non-git' as const }, '非 Git 目录'],
-  ])('renders the %s state with the name and path but no git data', async (state, label) => {
+  ])('renders the %s state with the name but no git data', async (state, label) => {
     mount(SessionInfoFolder, { row: { ...readyRow(), state } });
     await nextTick();
     expect(host!.querySelector('.sif-name')?.textContent).toBe('a');
-    expect(host!.querySelector('.sif-path')?.textContent).toBe('/repo/a');
     expect(host!.textContent).toContain(label);
     expect(host!.querySelector('.sif-branch-line')).toBeNull();
     expect(host!.querySelector('.sif-diff-button')).toBeNull();
@@ -394,10 +379,9 @@ describe('SessionInfoFolder', () => {
   it.each([
     { name: 'a worktree flagged missing', row: readyRow(), display: worktree({ missing: true }) },
     { name: 'a directory the store reported missing', row: { ...readyRow(), state: { status: 'missing' as const } }, display: worktree() },
-  ])('marks $name: struck path, amber notice, branch kept, changes and PR hidden', async ({ row, display }) => {
+  ])('marks $name: amber notice, branch kept, changes and PR hidden', async ({ row, display }) => {
     await mountFolder({ row, worktree: display });
 
-    expect(host!.querySelector('.sif-path')?.classList.contains('struck')).toBe(true);
     expect(host!.querySelector('.sif-missing')?.textContent).toBe('工作树目录不存在');
     expect(host!.querySelector('.sif-branch')?.textContent).toBe('kimi/1104-b8b6');
     expect(host!.querySelector('.sif-created')).toBeNull();
@@ -512,7 +496,7 @@ describe('SessionInfoPanel', () => {
     expect(showTabs).toHaveBeenCalledOnce();
   });
 
-  it.each([1, 2])('shows %s non-git folder(s) with their name, path and state', async (count) => {
+  it.each([1, 2])('shows %s non-git folder(s) with their name and state', async (count) => {
     const rows = Array.from({ length: count }, (_, index) => ({
       ...readyRow(),
       path: `/repo/${index}`,
@@ -530,13 +514,12 @@ describe('SessionInfoPanel', () => {
     await nextTick();
 
     expect(el.querySelectorAll('[data-folder]')).toHaveLength(count);
-    expect(el.querySelector('[data-folder="/repo/0"] .sif-path')?.textContent).toBe('/repo/0');
     expect(el.querySelector('[data-folder="/repo/0"]')?.textContent).toContain('非 Git 目录');
     expect(el.querySelector('.sit-opened')?.textContent).toBe('File 1.vue');
     expect(el.querySelector('.sit-available')?.textContent).toBe('终端');
   });
 
-  it('shows the loading placeholders after a short delay', async () => {
+  it('shows the loading skeleton after a short delay', async () => {
     vi.useFakeTimers();
     try {
       store.rows.mockReturnValue([{ ...readyRow(), state: { status: 'loading' as const } }]);
@@ -550,8 +533,7 @@ describe('SessionInfoPanel', () => {
       await vi.advanceTimersByTimeAsync(1);
       await nextTick();
       expect(el.querySelector('.si-folders')).not.toBeNull();
-      expect(el.querySelector('.sif-branch-line .sif-placeholder')?.textContent).toBe('-');
-      expect(el.querySelector('.sif-diff-button')?.textContent).toBe('-');
+      expect(el.querySelectorAll('.sif-loading .ui-skeleton')).toHaveLength(3);
     } finally {
       vi.useRealTimers();
     }
@@ -650,8 +632,8 @@ describe('SessionInfoPanel', () => {
     expect(mergedIcon).not.toBe(openIcon);
   });
 
-  it('places the main directory label between the folder name and chevron, on the main directory only', async () => {
-    expect((await mountPanel()).querySelector('.sif-primary')?.textContent).toBe('主目录');
+  it('labels the primary folder between its name and chevron only when there are several folders', async () => {
+    expect((await mountPanel()).querySelector('.sif-primary')).toBeNull();
     app!.unmount();
     host!.remove();
 
@@ -667,10 +649,8 @@ describe('SessionInfoPanel', () => {
 
   it('shows worktree information only on the main directory of a worktree session', async () => {
     sessionState.sessions = [worktreeSession()];
-    sessionState.fsHome = '/repo';
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
 
-    expect(el.querySelector('[data-folder="/repo/a"] .sif-path')?.textContent).toBe('~/a');
     expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('基于 origin/main 创建');
     expect(el.querySelector('[data-folder="/repo/a"] [data-worktree-icon="git-fork-cloud"]')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('[data-folder="/project"] .sif-heading')!.click();
