@@ -109,6 +109,7 @@ import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
+import { useWarningActions } from '../composables/useWarningActions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -518,6 +519,7 @@ function setActiveSessionId(id: string | undefined): void {
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
+const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
 const {
   pinSession,
   unpinSession,
@@ -551,6 +553,7 @@ function forgetSession(sessionId: string): void {
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
+  warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
   promptStore().clearInFlight(sessionId);
   delete rawState.planModeBySession[sessionId];
@@ -687,7 +690,7 @@ async function writeSessionProfile(
     await getClientApi().updateSession(sid, patch);
   } catch (err) {
     ok = false;
-    warningsStore().pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
   }
   sessionRuntimeStore().ackModelPending(sid, tokens.model);
   ackThinkingPending(rawState, sid, tokens.thinking);
@@ -780,7 +783,7 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
 }
 
 function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  warningsStore().pushOperationFailure(
+  pushOperationFailure(
     'loadConversation',
     new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
     { sessionId: entry.sessionId },
@@ -1747,7 +1750,7 @@ const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFi
 const sideChat = useSideChat(rawState, {
   api: getClientApi,
   conversations: auxiliaryConversations,
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   nextOptimisticMsgId,
   resolveThinkingForPrompt: (sessionId, modelId) =>
     modelProvider.resolveThinkingForPrompt(sessionId, modelId),
@@ -2161,7 +2164,7 @@ const activity = computed<ActivityState>(() => {
 
 const modelProvider = useModelProviderState(rawState, {
   api: getClientApi,
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   persistSessionProfile,
   whenSessionProfileSettled,
   savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
@@ -2385,7 +2388,7 @@ async function runModelSwitchAction(
             },
       );
       if (request === undefined) {
-        warningsStore().pushOperationFailure('compact', new Error('compact request was not sent'), {
+        pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
         return;
@@ -2404,7 +2407,7 @@ async function runModelSwitchAction(
           }
           return;
         }
-        warningsStore().pushOperationFailure(
+        pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
@@ -3070,13 +3073,13 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
 const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setFilesHooks({ pushOperationFailure });
 setConfigHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
 });
-setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load() });
+setUiPreferencesHooks({ pushOperationFailure });
+setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
@@ -3107,10 +3110,11 @@ setWorkspacesHooks({
   },
   setActiveSessionId,
   refreshWorkspaceSkills: refreshSkillsForRoots,
+  pushOperationFailure,
 });
 
 setSessionListHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
@@ -3145,7 +3149,7 @@ setSessionListHooks({
 });
 
 const sessionAdmin = useSessionAdmin({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
 });
 watch(
@@ -3417,7 +3421,7 @@ function onMainTurnEnd(
     : sessionReadScope.offscreenOptions(sid);
   void filesStore().loadGitStatus(sid, readOptions);
   void refreshSessionInfo(sid, readOptions);
-  warningsStore().refreshSessionWarnings(sid, readOptions);
+  refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;

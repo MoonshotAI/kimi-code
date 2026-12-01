@@ -29,7 +29,7 @@ import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
 import { filesStore } from '../src/stores/files';
 import { warningsStore } from '../src/stores/warnings';
-import { workspacesStore } from '../src/stores/workspaces';
+import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
@@ -633,6 +633,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       { sessionId: 'sess_1' },
+      expect.anything(),
     );
   });
 
@@ -649,6 +650,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       expect.objectContaining({ message: expect.any(String) }),
+      expect.anything(),
     );
   });
 
@@ -681,6 +683,7 @@ describe('useWorkspaceState — exportSession', () => {
         sessionId: 'sess_1',
         message: i18n.global.t('commands.export.tooLarge', { sessionId: 'sess_1' }),
       },
+      expect.anything(),
     );
   });
 
@@ -697,6 +700,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       { sessionId: 'sess_1' },
+      expect.anything(),
     );
   });
 });
@@ -755,9 +759,11 @@ describe('kimi.workspaces — renameWorkspace', () => {
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
+    setWorkspacesHooks({ pushOperationFailure: (...args) => pushFailureSpy(...args) } as never);
   });
 
   afterEach(() => {
+    setWorkspacesHooks(null);
     installStorage(createMemoryStorage());
   });
 
@@ -1515,6 +1521,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 'sess_1' }),
+      expect.anything(),
     );
     expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
@@ -1536,6 +1543,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 'sess_1' }),
+      expect.anything(),
     );
     expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
@@ -1605,7 +1613,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       promptRejected: false,
     });
 
-    expect(pushFailureSpy).toHaveBeenCalledWith('createGoal', err);
+    expect(pushFailureSpy).toHaveBeenCalledWith('createGoal', err, undefined, expect.anything());
     expect(apiMock.updateSession).not.toHaveBeenCalled();
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
   });
@@ -1841,7 +1849,7 @@ describe('useWorkspaceState — session list loading', () => {
     await workspaceState.load();
 
     expect(pushFailureSpy).toHaveBeenCalledOnce();
-    expect(pushFailureSpy).toHaveBeenCalledWith('load', error);
+    expect(pushFailureSpy).toHaveBeenCalledWith('load', error, undefined, expect.anything());
   });
 
   it('keeps the cached sessions of a host that could not answer the global session list', async () => {

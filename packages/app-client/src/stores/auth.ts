@@ -4,16 +4,16 @@ import { defineStore } from 'pinia';
 import type { ManagedUserInfo } from '@moonshot-ai/app-core/api';
 import { isDaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
 import { classifyConnectIssue, isFreePlan, type ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { track } from '../contracts';
+import { track, type OperationFailureReporter } from '../contracts';
 import type { ManagedMembership } from '../client/types';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
-import { warningsStore } from './warnings';
 
 export type AuthCheckResult = 'proceed' | 'retry' | 'server-auth-required';
 
 export interface AuthHooks {
   reload: () => Promise<void>;
+  pushOperationFailure?: OperationFailureReporter;
 }
 
 let authHooks: AuthHooks | null = null;
@@ -157,7 +157,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       await checkAuth();
       await authHooks?.reload?.();
     } catch (err) {
-      warningsStore().pushOperationFailure('logout', err);
+      authHooks?.pushOperationFailure?.('logout', err);
     }
   }
 

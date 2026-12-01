@@ -10,7 +10,7 @@ import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/cl
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import type { GitStatusEntry } from '../client/types';
 import type { FileSearch } from '../composables/useMentionMenu';
-import { track } from '../contracts';
+import { track, type OperationFailureReporter } from '../contracts';
 import { sessionsStore } from './sessions';
 import { workspacesStore } from './workspaces';
 import { clientPinia } from './pinia';
@@ -21,11 +21,7 @@ const IMAGE_READ_MAX_BYTES = 10_485_760;
 const WORKSPACE_READ_MAX_BYTES = 10_485_760;
 
 export interface FilesHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
 }
 
 let filesHooks: FilesHooks | null = null;
