@@ -7,6 +7,8 @@ import type * as vscode from "vscode";
 
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE as OAUTH_REVOKED_MESSAGE,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
 } from "@moonshot-ai/kimi-code-oauth";
@@ -1563,6 +1565,139 @@ describe("Enterprise workspace RPC and membership revocation", () => {
     });
   });
 
+  it("names workspace B when switching from workspace A to workspace B fails with a target-scoped OAuthWorkspaceSwitchError", async () => {
+    const twoBusinessProfile = buildProfile({
+      activeKey: "business:biz_acme",
+      businesses: [
+        { id: "biz_acme", name: "Acme AI" },
+        { id: "biz_beta", name: "Beta Labs" },
+      ],
+    });
+    await seedProfile(twoBusinessProfile);
+    broadcast.mockClear();
+
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError("Removed from workspace", {
+        status: 401,
+        oauthError: "REASON_BUSINESS_MEMBER_REMOVED",
+        revokedScope: "target",
+      }),
+    );
+
+    const response = await bridge.handle(
+      {
+        id: "rpc-switch-a-to-b-target-revoked",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+      },
+      "view-1",
+    );
+
+    const expectedBeta =
+      "You have been removed from Beta Labs. Sign in to another workspace, or contact your workspace administrator.";
+    expect(response).toEqual({
+      id: "rpc-switch-a-to-b-target-revoked",
+      result: {
+        kind: "error",
+        message: expectedBeta,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(host.harness.auth.logout).toHaveBeenCalledOnce();
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedBeta,
+    });
+  });
+
+  it("falls back to generic business wording without blaming workspace A when switching to an unknown business fails with a target-scoped OAuthWorkspaceSwitchError", async () => {
+    await seedProfile(
+      buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [{ id: "biz_acme", name: "Acme AI" }],
+      }),
+    );
+    broadcast.mockClear();
+
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError("Removed from workspace", {
+        status: 401,
+        oauthError: "REASON_BUSINESS_MEMBER_REMOVED",
+        revokedScope: "target",
+      }),
+    );
+
+    const response = await bridge.handle(
+      {
+        id: "rpc-switch-a-to-unknown-target-revoked",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_unknown" }, fromType: "enterprise" },
+      },
+      "view-1",
+    );
+
+    const expectedFallback =
+      "You have been removed from your business workspace. Sign in to another workspace, or contact your workspace administrator.";
+    expect(response).toEqual({
+      id: "rpc-switch-a-to-unknown-target-revoked",
+      result: {
+        kind: "error",
+        message: expectedFallback,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(host.harness.auth.logout).toHaveBeenCalledOnce();
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedFallback,
+    });
+  });
+
+  it("returns business_workspace_disabled without revoking or logging out when switching to a disabled business workspace", async () => {
+    await seedProfile(
+      buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [
+          { id: "biz_acme", name: "Acme AI" },
+          { id: "biz_beta", name: "Beta Labs" },
+        ],
+      }),
+    );
+    broadcast.mockClear();
+
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+        status: 403,
+        oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        committed: false,
+      }),
+    );
+
+    const response = await bridge.handle(
+      {
+        id: "rpc-switch-a-to-b-disabled",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+      },
+      "view-1",
+    );
+
+    expect(response).toEqual({
+      id: "rpc-switch-a-to-b-disabled",
+      result: {
+        kind: "error",
+        errorCode: "business_workspace_disabled",
+        message: BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+      },
+    });
+    expect(host.harness.auth.logout).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalledWith(
+      Events.BusinessMembershipRevoked,
+      expect.anything(),
+    );
+    expect(bridge.runtime.getActiveBusinessWorkspaceName()).toBe("Acme AI");
+  });
+
   it("clears lastRevokedWorkspaceName when CheckLoginStatus observes an external re-login", async () => {
     vi.stubEnv("KIMI_CODE_HOME", join(root, "kimi-home"));
     await seedProfile(
@@ -1829,6 +1964,266 @@ describe("Enterprise workspace RPC and membership revocation", () => {
     expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
       message: expectedFallback,
     });
+  });
+
+  it("names Beta Labs when a concurrent GetAccountProfile without biz_beta completes before SwitchWorkspace rejects with a target-scoped OAuthWorkspaceSwitchError", async () => {
+    await seedProfile(
+      buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [
+          { id: "biz_acme", name: "Acme AI" },
+          { id: "biz_beta", name: "Beta Labs" },
+        ],
+      }),
+    );
+    broadcast.mockClear();
+
+    let resolveRefresh!: (value: unknown) => void;
+    let rejectSwitch!: (error: unknown) => void;
+    host.harness.auth.getAccountProfile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    host.harness.auth.switchWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSwitch = reject;
+        }),
+    );
+
+    const refreshPromise = bridge.handle(
+      { id: "rpc-concurrent-refresh", method: Methods.GetAccountProfile },
+      "view-1",
+    );
+    const switchPromise = bridge.handle(
+      {
+        id: "rpc-switch-beta-concurrent-target-revoked",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+      },
+      "view-1",
+    );
+
+    await vi.waitFor(() => {
+      expect(resolveRefresh).toBeDefined();
+      expect(rejectSwitch).toBeDefined();
+    });
+
+    resolveRefresh({
+      kind: "ok",
+      profile: buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [{ id: "biz_acme", name: "Acme AI" }],
+      }),
+    });
+    await refreshPromise;
+
+    rejectSwitch(
+      new OAuthWorkspaceSwitchError("Removed from workspace", {
+        status: 401,
+        oauthError: "REASON_BUSINESS_MEMBER_REMOVED",
+        revokedScope: "target",
+      }),
+    );
+
+    const switchResponse = await switchPromise;
+    const expectedBeta =
+      "You have been removed from Beta Labs. Sign in to another workspace, or contact your workspace administrator.";
+    expect(switchResponse).toEqual({
+      id: "rpc-switch-beta-concurrent-target-revoked",
+      result: {
+        kind: "error",
+        message: expectedBeta,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(host.harness.auth.logout).toHaveBeenCalledOnce();
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedBeta,
+    });
+  });
+
+  it("retains known business workspace names across profile refreshes that omit a removed workspace until revocation or logout", async () => {
+    await seedProfile(
+      buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [
+          { id: "biz_acme", name: "Acme AI" },
+          { id: "biz_beta", name: "Beta Labs" },
+        ],
+      }),
+    );
+    await seedProfile(
+      buildProfile({
+        activeKey: "business:biz_acme",
+        businesses: [{ id: "biz_acme", name: "Acme AI" }],
+      }),
+    );
+    broadcast.mockClear();
+
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError("Removed from workspace", {
+        status: 401,
+        oauthError: "REASON_BUSINESS_MEMBER_REMOVED",
+        revokedScope: "target",
+      }),
+    );
+
+    const response = await bridge.handle(
+      {
+        id: "rpc-switch-beta-after-refresh-omits",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "enterprise" },
+      },
+      "view-1",
+    );
+
+    const expectedBeta =
+      "You have been removed from Beta Labs. Sign in to another workspace, or contact your workspace administrator.";
+    expect(response).toEqual({
+      id: "rpc-switch-beta-after-refresh-omits",
+      result: {
+        kind: "error",
+        message: expectedBeta,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedBeta,
+    });
+  });
+
+  it("uses generic business wording without blaming Beta Labs when SwitchWorkspace rejects with BusinessMembershipRevokedError while currentBusiness is unknown", async () => {
+    const expectedFallback =
+      "You have been removed from your business workspace. Sign in to another workspace, or contact your workspace administrator.";
+
+    await seedProfile(
+      buildProfile({
+        activeKey: "personal",
+        businesses: [{ id: "biz_beta", name: "Beta Labs" }],
+      }),
+    );
+    broadcast.mockClear();
+
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new BusinessMembershipRevokedError("REASON_BUSINESS_MEMBER_REMOVED"),
+    );
+
+    const personalActiveResponse = await bridge.handle(
+      {
+        id: "rpc-switch-beta-personal-active-revoked",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "personal" },
+      },
+      "view-1",
+    );
+
+    expect(personalActiveResponse).toEqual({
+      id: "rpc-switch-beta-personal-active-revoked",
+      result: {
+        kind: "error",
+        message: expectedFallback,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(host.harness.auth.logout).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedFallback,
+    });
+
+    broadcast.mockClear();
+    host.harness.auth.switchWorkspace.mockRejectedValueOnce(
+      new BusinessMembershipRevokedError("REASON_BUSINESS_MEMBER_REMOVED"),
+    );
+
+    const noProfileResponse = await bridge.handle(
+      {
+        id: "rpc-switch-beta-no-profile-revoked",
+        method: Methods.SwitchWorkspace,
+        params: { target: { kind: "business", businessId: "biz_beta" }, fromType: "personal" },
+      },
+      "view-1",
+    );
+
+    expect(noProfileResponse).toEqual({
+      id: "rpc-switch-beta-no-profile-revoked",
+      result: {
+        kind: "error",
+        message: expectedFallback,
+        errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+        revoked: true,
+      },
+    });
+    expect(host.harness.auth.logout).toHaveBeenCalledTimes(2);
+    expect(broadcast).toHaveBeenCalledWith(Events.BusinessMembershipRevoked, {
+      message: expectedFallback,
+    });
+  });
+
+  it("does not record a stale GetAccountProfile after authGeneration advances during avatar fetch", async () => {
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    let resolveAvatarFetch!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveAvatarFetch = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      host.harness.auth.getAccountProfile.mockResolvedValueOnce({
+        kind: "ok",
+        profile: {
+          ...buildProfile({
+            activeKey: "business:biz_acme",
+            businesses: [{ id: "biz_acme", name: "Acme AI" }],
+          }),
+          avatar: "https://example.com/slow-avatar-stale-gen.png",
+        },
+      });
+      host.harness.auth.switchWorkspace.mockResolvedValueOnce({
+        providerName: "managed:kimi-code",
+        ok: true,
+        target: { kind: "personal" },
+      });
+
+      const slowProfilePromise = bridge.handle(
+        { id: "rpc-slow-avatar-profile", method: Methods.GetAccountProfile },
+        "view-1",
+      );
+
+      await vi.waitFor(() => {
+        expect(resolveAvatarFetch).toBeDefined();
+      });
+
+      await bridge.handle(
+        {
+          id: "rpc-switch-personal-during-avatar",
+          method: Methods.SwitchWorkspace,
+          params: { target: { kind: "personal" }, fromType: "enterprise" },
+        },
+        "view-1",
+      );
+
+      resolveAvatarFetch(
+        new Response(pngBytes, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+      );
+      await slowProfilePromise;
+
+      expect(bridge.runtime.getActiveBusinessWorkspaceName()).toBeUndefined();
+      expect(bridge.runtime.getKnownBusinessWorkspaceName("biz_acme")).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

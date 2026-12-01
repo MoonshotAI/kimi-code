@@ -502,6 +502,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       previousCurrent?.kind === "business" ? "enterprise" : "personal";
     set({ switchingWorkspaceKey: targetKey, accountProfileLoading: false });
     const flight = (async (): Promise<SwitchWorkspaceOutcome> => {
+      let refreshProfileAfterFailure = false;
       try {
         const response = await bridge.switchWorkspace(target, fromType);
         if (epoch !== authSessionEpoch || !get().isLoggedIn) {
@@ -512,6 +513,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             get().triggerMembershipRevoked(response.message);
             return { ok: false, revoked: true };
           }
+          refreshProfileAfterFailure = true;
           return { ok: false, error: response.message };
         }
         accountProfileRevision += 1;
@@ -554,6 +556,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       } finally {
         if (get().switchingWorkspaceKey === targetKey) {
           set({ switchingWorkspaceKey: null });
+        }
+        if (
+          refreshProfileAfterFailure &&
+          epoch === authSessionEpoch &&
+          get().isLoggedIn &&
+          !get().membershipRevokedOpen
+        ) {
+          void get().loadAccountProfile();
         }
       }
     })().finally(() => {

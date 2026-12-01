@@ -257,12 +257,13 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
         };
       }
+      const snapshot = await toAccountProfileSnapshot(result.profile);
       if (generation === ctx.runtime.authGeneration) {
         ctx.runtime.recordAccountProfile(result.profile);
       }
       return {
         kind: "ok",
-        profile: await toAccountProfileSnapshot(result.profile),
+        profile: snapshot,
       };
     } catch (error) {
       ctx.logError("Failed to fetch account profile", error);
@@ -283,6 +284,10 @@ export const authHandlers: Record<string, Handler<any, any>> = {
           message: "Finish or stop the active response before switching workspaces.",
         };
       }
+      const targetBusinessName =
+        params.target.kind === "business"
+          ? ctx.runtime.getKnownBusinessWorkspaceName(params.target.businessId)
+          : undefined;
       try {
         const switched = await ctx.harness.auth.switchWorkspace(params.target);
         ctx.runtime.bumpAuthGeneration();
@@ -325,16 +330,32 @@ export const authHandlers: Record<string, Handler<any, any>> = {
         }
         ctx.logError("Kimi workspace switch failed", error);
         return mapManagedAuthFailure(error, () => {
-          const currentBusiness = ctx.runtime.getActiveBusinessWorkspaceName();
           if (
-            params.target.kind === "personal" ||
-            (error instanceof BusinessMembershipRevokedError && currentBusiness !== undefined)
+            error instanceof OAuthWorkspaceSwitchError &&
+            error.revokedScope === "target" &&
+            params.target.kind === "business"
           ) {
+            return ctx.runtime.performBusinessMembershipRevocation({
+              workspaceNameHint:
+                targetBusinessName ??
+                ctx.runtime.getKnownBusinessWorkspaceName(params.target.businessId),
+              useHintOnly: true,
+            });
+          }
+          const currentBusiness = ctx.runtime.getActiveBusinessWorkspaceName();
+          if (error instanceof BusinessMembershipRevokedError) {
+            return currentBusiness !== undefined
+              ? ctx.runtime.performBusinessMembershipRevocation()
+              : ctx.runtime.performBusinessMembershipRevocation({ useHintOnly: true });
+          }
+          if (params.target.kind === "personal") {
             return ctx.runtime.performBusinessMembershipRevocation();
           }
           if (currentBusiness === undefined) {
             return ctx.runtime.performBusinessMembershipRevocation({
-              workspaceNameHint: ctx.runtime.getKnownBusinessWorkspaceName(params.target.businessId),
+              workspaceNameHint:
+                targetBusinessName ??
+                ctx.runtime.getKnownBusinessWorkspaceName(params.target.businessId),
             });
           }
           return ctx.runtime.performBusinessMembershipRevocation({ useHintOnly: true });

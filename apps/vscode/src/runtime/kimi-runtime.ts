@@ -390,7 +390,6 @@ export class KimiRuntime {
   }
 
   recordAccountProfile(profile: ManagedAccountProfile): void {
-    this.knownBusinessWorkspaceNames.clear();
     for (const workspace of profile.workspaces) {
       if (workspace.kind === "business") {
         const name = firstNonEmpty(workspace.name);
