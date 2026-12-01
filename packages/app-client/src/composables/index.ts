@@ -43,5 +43,7 @@ export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
 export * from './useGoalActions';
+export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
 export * from './useTaskActions';
+export * from './useWorktreeManageDialogs';

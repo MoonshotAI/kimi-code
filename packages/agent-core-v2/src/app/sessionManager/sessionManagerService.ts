@@ -16,6 +16,8 @@ import { ISessionLockService, type SessionLockLease } from '#/persistence/interf
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
+import { locateCheckout } from '#/app/git/workTree';
+import { sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
@@ -125,7 +127,7 @@ export class SessionManager implements ISessionManager {
         );
       }
       return this.runControllerOperation(entry, async (controller) => {
-        const targetLease = await this.projects.acquire({ cwd: options.workDir });
+        const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
             throw new Error2(
@@ -154,6 +156,21 @@ export class SessionManager implements ISessionManager {
         }
       });
     });
+  }
+
+  private async acquireMoveTarget(workspaceId: string, workDir: string): Promise<ProjectInstanceLease> {
+    const own = await this.projects.acquire({ workspaceId });
+    if (await this.isCheckoutOf(own.instance.root, workDir)) return own;
+    own.dispose();
+    return this.projects.acquire({ cwd: workDir });
+  }
+
+  private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
+    const dir = toAbsoluteDir(workDir);
+    if (dir === undefined) return false;
+    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    if (location?.kind !== 'grouped') return false;
+    return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
   }
 
   private async openCreation(options: CreateManagedSessionOptions) {
