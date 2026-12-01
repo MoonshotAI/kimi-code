@@ -4,7 +4,13 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
-import { ErrorCodes, isKimiError, log, sameDir } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  ErrorCodes,
+  isKimiError,
+  log,
+  sameDir,
+} from '@moonshot-ai/kimi-code-sdk';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -132,6 +138,7 @@ import {
   type TuiMode,
 } from './config';
 import {
+  DEFAULT_OAUTH_PROVIDER_NAME,
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
@@ -172,6 +179,7 @@ import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
+import { revokeCliBusinessMembership } from './utils/business-membership';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -1109,6 +1117,14 @@ export class KimiTUI {
         this.showStatus(`${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
       }
       for (const f of result.failed) {
+        if (
+          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+        ) {
+          const message = revokeCliBusinessMembership(this);
+          this.showError(message);
+          continue;
+        }
         this.showStatus(`Skipped refreshing ${f.provider}: ${f.reason}`, 'warning');
       }
       if (result.retired_default !== undefined) {

@@ -79,6 +79,23 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function trimmedNonEmpty(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function activeBusinessWorkspaceName(profile: ManagedAccountProfile): string | undefined {
+  const currentEntry = profile.workspaces.find((entry) => entry.current);
+  if (currentEntry?.kind === 'business') {
+    return trimmedNonEmpty(profile.workspaceName) ?? trimmedNonEmpty(currentEntry.name);
+  }
+  if (currentEntry?.kind === 'personal') {
+    return undefined;
+  }
+  return trimmedNonEmpty(profile.workspaceName);
+}
+
 function parseRoles(raw: unknown): readonly string[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);

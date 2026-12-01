@@ -1,8 +1,10 @@
+import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showStatusReport } from '#/tui/commands/info';
 import { buildStatusReportLines } from '#/tui/components/messages/status-panel';
+import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-flow';
 
 function strip(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
@@ -339,5 +341,387 @@ describe('status panel report lines', () => {
     expect(rendered).not.toContain('Acme Corp');
     expect(rendered).not.toMatch(/^\s*Workspace\s{2,}/m);
     expect(rendered).not.toMatch(/^\s*Plan\s{2,}/m);
+  });
+
+  it('formats /status membership revocation with the active workspace name across concurrent profile and usage lookups', async () => {
+    const addedPanels: Array<{ render(width: number): string[] }> = [];
+    const appState = {
+      version: '1.2.3',
+      model: 'k2',
+      workDir: '/tmp/project',
+      additionalDirs: [],
+      sessionId: 'ses-1',
+      sessionTitle: null,
+      thinkingEffort: 'off',
+      permissionMode: 'manual',
+      planMode: false,
+      towerMode: false,
+      contextUsage: 0,
+      contextTokens: 0,
+      maxContextTokens: 100_000,
+      availableModels: {
+        k2: {
+          provider: 'managed:kimi-code',
+          model: 'kimi-k2',
+          maxContextSize: 100_000,
+          displayName: 'Kimi K2',
+        },
+      },
+      availableProviders: {},
+      managedWorkspace: null as unknown,
+    };
+    const authFlowHost = {
+      session: undefined,
+      harness: { auth: {} },
+      options: { startup: {} },
+      state: { appState },
+      setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
+      setStartupReady: vi.fn(),
+      resetSessionRuntime: vi.fn(),
+      setAuthRequired: vi.fn(),
+      appendStartupNotice: vi.fn(),
+      hydrateLazyConfigDefaults: vi.fn(async () => {}),
+    } as unknown as AuthFlowHost;
+    const authFlow = new AuthFlowController(authFlowHost);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+
+    const host = {
+      session: undefined,
+      authFlow,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'error' as const,
+            status: 401,
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+          getAccountProfile: vi.fn(async () => ({
+            kind: 'error' as const,
+            status: 401,
+            errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+        },
+      },
+      setAppState: authFlowHost.setAppState,
+      state: {
+        appState,
+        transcriptContainer: {
+          addChild: (panel: { render(width: number): string[] }) => {
+            addedPanels.push(panel);
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    } as unknown as SlashCommandHost;
+
+    await showStatusReport(host);
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlowHost.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(addedPanels).toHaveLength(1);
+    const rendered = addedPanels[0]!.render(200).map(strip).join('\n');
+    expect(rendered).toContain(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+    expect(rendered).not.toContain('your business workspace');
+  });
+
+  it('populates workspaceName in fallback /status summary when host.authFlow is absent', async () => {
+    const setAppState = vi.fn();
+    const host = {
+      session: undefined,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'ok' as const,
+            quota: { usages: {} },
+          })),
+          getAccountProfile: vi.fn(async () => ({
+            kind: 'ok' as const,
+            profile: {
+              userId: 'u1',
+              nickname: 'Alice',
+              userLevelName: 'Premium',
+              workspaceName: 'Acme Corp',
+              workspaces: [],
+              hasBusinessWorkspace: true,
+              activeWorkspaceName: 'Acme Corp',
+              statusWorkspaceLine: 'Alice · Acme Corp',
+              planLabel: 'Premium',
+            },
+          })),
+        },
+      },
+      setAppState,
+      state: {
+        appState: {
+          version: '1.2.3',
+          model: 'k2',
+          workDir: '/tmp/project',
+          additionalDirs: [],
+          sessionId: 'ses-1',
+          sessionTitle: null,
+          thinkingEffort: 'off',
+          permissionMode: 'manual',
+          planMode: false,
+          towerMode: false,
+          contextUsage: 0,
+          contextTokens: 0,
+          maxContextTokens: 100_000,
+          availableModels: {
+            k2: {
+              provider: 'managed:kimi-code',
+              model: 'kimi-k2',
+              maxContextSize: 100_000,
+              displayName: 'Kimi K2',
+            },
+          },
+          availableProviders: {},
+          managedWorkspace: null,
+        },
+        transcriptContainer: { addChild: vi.fn() },
+        ui: { requestRender: vi.fn() },
+      },
+    } as unknown as SlashCommandHost;
+
+    await showStatusReport(host);
+
+    expect(setAppState).toHaveBeenCalledWith({
+      managedWorkspace: {
+        hasBusinessWorkspace: true,
+        workspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+        planLabel: 'Premium',
+      },
+    });
+  });
+
+  function createManagedStatusHost(auth: {
+    getManagedUsage: ReturnType<typeof vi.fn>;
+    getAccountProfile: ReturnType<typeof vi.fn>;
+  }) {
+    const addedPanels: Array<{ render(width: number): string[] }> = [];
+    const appState = {
+      version: '1.2.3',
+      model: 'k2',
+      workDir: '/tmp/project',
+      additionalDirs: [],
+      sessionId: 'ses-1',
+      sessionTitle: null,
+      thinkingEffort: 'off',
+      permissionMode: 'manual',
+      planMode: false,
+      towerMode: false,
+      contextUsage: 0,
+      contextTokens: 0,
+      maxContextTokens: 100_000,
+      availableModels: {
+        k2: {
+          provider: 'managed:kimi-code',
+          model: 'kimi-k2',
+          maxContextSize: 100_000,
+          displayName: 'Kimi K2',
+        },
+      },
+      availableProviders: {},
+      managedWorkspace: null as unknown,
+    };
+    const authFlowHost = {
+      session: undefined,
+      harness: { auth: {} },
+      options: { startup: {} },
+      state: { appState },
+      setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
+      setStartupReady: vi.fn(),
+      resetSessionRuntime: vi.fn(),
+      setAuthRequired: vi.fn(),
+      appendStartupNotice: vi.fn(),
+      hydrateLazyConfigDefaults: vi.fn(async () => {}),
+    } as unknown as AuthFlowHost;
+    const authFlow = new AuthFlowController(authFlowHost);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+    const host = {
+      session: undefined,
+      authFlow,
+      harness: { auth },
+      setAppState: authFlowHost.setAppState,
+      state: {
+        appState,
+        transcriptContainer: {
+          addChild: (panel: { render(width: number): string[] }) => {
+            addedPanels.push(panel);
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    } as unknown as SlashCommandHost;
+    return { host, appState, authFlow, authFlowHost, addedPanels };
+  }
+
+  it('shows the formatted CLI copy in the Workspace row when getAccountProfile returns revocation while getManagedUsage succeeds', async () => {
+    const { host, appState, authFlowHost, addedPanels } = createManagedStatusHost({
+      getManagedUsage: vi.fn(async () => ({
+        kind: 'ok' as const,
+        quota: { usages: {} },
+      })),
+      getAccountProfile: vi.fn(async () => ({
+        kind: 'error' as const,
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      })),
+    });
+
+    await showStatusReport(host);
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlowHost.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(addedPanels).toHaveLength(1);
+    const rendered = addedPanels[0]!.render(200).map(strip).join('\n');
+    expect(rendered).toMatch(
+      /Workspace\s+You have been removed from Acme Corp\. Run \/login to sign in to another workspace, or contact your workspace administrator\./,
+    );
+  });
+
+  it('ignores stale getManagedUsage revocation after workspace generation advances and preserves the newly switched workspace', async () => {
+    let resolveUsage!: (value: {
+      kind: 'error';
+      status: number;
+      errorCode: string;
+      message: string;
+    }) => void;
+    const usagePromise = new Promise<{
+      kind: 'error';
+      status: number;
+      errorCode: string;
+      message: string;
+    }>((resolve) => {
+      resolveUsage = resolve;
+    });
+    const { host, appState, authFlow, authFlowHost, addedPanels } = createManagedStatusHost({
+      getManagedUsage: vi.fn(() => usagePromise),
+      getAccountProfile: vi.fn(async () => ({
+        kind: 'ok' as const,
+        profile: {
+          userId: 'u1',
+          nickname: 'Alice',
+          userLevelName: 'Premium',
+          workspaceName: 'Beta Studio',
+          workspaces: [],
+          hasBusinessWorkspace: true,
+          activeWorkspaceName: 'Beta Studio',
+          statusWorkspaceLine: 'Alice · Beta Studio',
+          planLabel: 'Premium',
+        },
+      })),
+    });
+
+    const reportPromise = showStatusReport(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Beta Studio',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Beta Studio',
+      statusWorkspaceLine: 'Alice · Beta Studio',
+      planLabel: 'Premium',
+    });
+    resolveUsage({
+      kind: 'error',
+      status: 401,
+      errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    });
+    await reportPromise;
+
+    expect(appState.managedWorkspace).toMatchObject({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Beta Studio',
+      statusWorkspaceLine: 'Alice · Beta Studio',
+    });
+    expect(authFlowHost.setAuthRequired).not.toHaveBeenCalled();
+    expect(addedPanels).toHaveLength(1);
+    const rendered = addedPanels[0]!.render(200).map(strip).join('\n');
+    expect(rendered).toContain('Alice · Beta Studio');
+    expect(rendered).not.toContain('You have been removed from');
+  });
+
+  it('renders both Workspace and Plan usage when getAccountProfile resolves before getManagedUsage', async () => {
+    let resolveUsage!: (value: {
+      kind: 'ok';
+      quota: {
+        usages: Record<string, { limit: number; used: number; resetTime: string }>;
+      };
+    }) => void;
+    const usagePromise = new Promise<{
+      kind: 'ok';
+      quota: {
+        usages: Record<string, { limit: number; used: number; resetTime: string }>;
+      };
+    }>((resolve) => {
+      resolveUsage = resolve;
+    });
+    const { host, addedPanels } = createManagedStatusHost({
+      getManagedUsage: vi.fn(() => usagePromise),
+      getAccountProfile: vi.fn(async () => ({
+        kind: 'ok' as const,
+        profile: {
+          userId: 'u1',
+          nickname: 'Alice',
+          userLevelName: 'Premium',
+          workspaceName: 'Acme Corp',
+          workspaces: [],
+          hasBusinessWorkspace: true,
+          activeWorkspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+          planLabel: 'Premium',
+        },
+      })),
+    });
+
+    const reportPromise = showStatusReport(host);
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveUsage({
+      kind: 'ok',
+      quota: {
+        usages: {
+          '5h limit': {
+            limit: 100,
+            used: 10,
+            resetTime: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        },
+      },
+    });
+    await reportPromise;
+
+    expect(addedPanels).toHaveLength(1);
+    const rendered = addedPanels[0]!.render(200).map(strip).join('\n');
+    expect(rendered).toContain('Workspace    Alice · Acme Corp');
+    expect(rendered).toContain('Plan usage');
   });
 });

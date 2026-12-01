@@ -1,5 +1,6 @@
 import {
   applyCatalogProvider,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -28,6 +29,7 @@ import {
 import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost } from '../utils/model-switch';
@@ -102,6 +104,14 @@ function reportProviderRefresh(
     );
   }
   for (const failure of result.failed) {
+    if (
+      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(host);
+      host.showError(message);
+      continue;
+    }
     host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
   }
   if (result.changed.length === 0 && result.failed.length === 0) {

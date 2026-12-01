@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '../src/business-membership';
 import {
+  activeBusinessWorkspaceName,
   buildManagedAccountProfile,
   fetchManagedAccountProfile,
   fetchManagedWorkspaces,
@@ -248,5 +249,92 @@ describe('fetchManagedWorkspaces and fetchManagedAccountProfile', () => {
       errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
       message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
     });
+  });
+});
+
+describe('activeBusinessWorkspaceName', () => {
+  it('returns trimmed workspaceName or current business entry name when a business workspace is current', () => {
+    const workspaces = parseManagedWorkspacesPayload({
+      workspaces: [
+        { type: 'personal', user: { nickname: 'Alice' } },
+        {
+          type: 'business',
+          business: { id: 'biz-1', name: '  Acme Org  ', status: 'STATUS_ACTIVE' },
+          current: true,
+        },
+      ],
+    })!;
+    expect(
+      activeBusinessWorkspaceName({
+        userId: 'u-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: '  Acme Prime  ',
+        workspaces,
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Prime',
+      }),
+    ).toBe('Acme Prime');
+
+    expect(
+      activeBusinessWorkspaceName({
+        userId: 'u-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: '   ',
+        workspaces,
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Org',
+      }),
+    ).toBe('Acme Org');
+  });
+
+  it('returns undefined when the current entry is personal even if workspaceName is set', () => {
+    const workspaces = parseManagedWorkspacesPayload({
+      workspaces: [
+        { type: 'personal', current: true, user: { nickname: 'Alice' } },
+        {
+          type: 'business',
+          business: { id: 'biz-1', name: 'Acme Org', status: 'STATUS_ACTIVE' },
+        },
+      ],
+    })!;
+    expect(
+      activeBusinessWorkspaceName({
+        userId: 'u-1',
+        nickname: 'Alice',
+        userLevelName: 'Go',
+        workspaceName: 'Acme Org',
+        workspaces,
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Personal workspace',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('falls back to trimmed profile.workspaceName when no current workspace entry is marked', () => {
+    expect(
+      activeBusinessWorkspaceName({
+        userId: 'u-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: '  Beta Studio  ',
+        workspaces: [],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Beta Studio',
+      }),
+    ).toBe('Beta Studio');
+
+    expect(
+      activeBusinessWorkspaceName({
+        userId: 'u-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: '   ',
+        workspaces: [],
+        hasBusinessWorkspace: false,
+        activeWorkspaceName: 'Personal workspace',
+      }),
+    ).toBeUndefined();
   });
 });

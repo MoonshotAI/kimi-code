@@ -41,6 +41,7 @@ export interface EnvironmentSlotState {
 
 export interface ManagedWorkspaceSummary {
   readonly hasBusinessWorkspace: boolean;
+  readonly workspaceName?: string;
   readonly statusWorkspaceLine?: string;
   readonly planLabel?: string;
 }

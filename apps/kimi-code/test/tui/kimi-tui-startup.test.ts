@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
   KimiError,
   log,
@@ -2731,6 +2732,33 @@ describe('KimiTUI startup', () => {
     expect(showStatus).toHaveBeenCalledWith("New Models · +2 models.");
   });
 
+  it('handles managed OAuth membership revocation in refreshProviderModelsInBackground without leaking raw sentinel', async () => {
+    const harness = makeHarness();
+    const driver = makeDriver(harness, makeStartupInput());
+    driver.state.appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    };
+    const showStatus = vi.spyOn(driver as any, 'showStatus').mockImplementation(() => {});
+    const showError = vi.spyOn(driver as any, 'showError').mockImplementation(() => {});
+    const revokeSpy = vi.spyOn((driver as any).authFlow, 'handleBusinessMembershipRevoked');
+    vi.spyOn((driver as any).authFlow, 'refreshProviderModels').mockResolvedValue({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+
+    await (driver as any).refreshProviderModelsInBackground();
+
+    expect(revokeSpy).toHaveBeenCalledWith('Acme Corp');
+    expect(driver.state.appState.managedWorkspace).toBeNull();
+    expect(showError).toHaveBeenCalledWith(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+    expect(showStatus).not.toHaveBeenCalled();
+  });
+
   async function flushMigrationCheck(): Promise<void> {
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -3688,6 +3716,7 @@ describe('KimiTUI startup', () => {
     expect(transcript).toContain('✓ Logged in to Acme Studio. Run /workspace to switch.');
     expect(driver.state.appState.managedWorkspace).toEqual({
       hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
       statusWorkspaceLine: 'Alice · Acme Studio',
       planLabel: 'Premium',
     });
@@ -3827,6 +3856,7 @@ describe('KimiTUI startup', () => {
 
     expect(driver.state.appState.managedWorkspace).toEqual({
       hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
       statusWorkspaceLine: 'Alice · Acme Studio',
       planLabel: 'Premium',
     });
@@ -3878,6 +3908,7 @@ describe('KimiTUI startup', () => {
       expect(getAccountProfile).toHaveBeenCalledTimes(2);
       expect(driver.state.appState.managedWorkspace).toEqual({
         hasBusinessWorkspace: true,
+        workspaceName: 'Acme Studio',
         statusWorkspaceLine: 'Alice · Acme Studio',
         planLabel: 'Premium',
       });
@@ -4078,6 +4109,60 @@ describe('KimiTUI startup', () => {
       model: 'k2',
     });
     expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+  });
+
+  it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {
+    const session = makeSession({ model: 'gpt4' });
+    session.getStatus = vi.fn(async () => ({
+      model: 'gpt4',
+      thinkingEffort: 'off',
+      permission: 'manual',
+      planMode: false,
+      contextTokens: 10,
+      maxContextTokens: 100,
+      contextUsage: 0.1,
+    }));
+    const harness = makeHarness(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          gpt4: { provider: 'openai', model: 'gpt-4o', maxContextSize: 100 },
+          k2: { provider: 'managed:kimi-code', model: 'moonshot-v1', maxContextSize: 100 },
+        },
+        providers: {
+          'managed:kimi-code': { type: 'kimi' },
+          openai: { type: 'openai', baseUrl: 'https://api.example.com/v1' },
+        },
+      })),
+      auth: {
+        status: vi.fn(async () => ({
+          providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+        })),
+        login: vi.fn(async () => {}),
+        logout: vi.fn(async () => {}),
+        getManagedUsage: vi.fn(),
+      },
+    });
+    const driver = makeDriver(harness, makeStartupInput());
+
+    await expect(driver.init()).resolves.toBe(false);
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    (driver as any).authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    vi.mocked(promptLogoutProviderSelection).mockResolvedValue('managed:kimi-code');
+    await handleLogoutCommand(driver as any);
+
+    expect(driver.state.appState.managedWorkspace).toBeNull();
+    expect((driver as any).authFlow.lastBusinessWorkspaceName()).toBeUndefined();
   });
 
   it('can log out a stale managed entry even after the OAuth token is gone', async () => {

@@ -265,6 +265,7 @@ export type {
 } from './provider-credential';
 
 export {
+  activeBusinessWorkspaceName,
   buildManagedAccountProfile,
   fetchManagedAccountProfile,
   fetchManagedWorkspaces,

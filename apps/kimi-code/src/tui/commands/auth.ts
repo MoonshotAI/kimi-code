@@ -266,6 +266,9 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   if (target === currentProvider) {
     await host.authFlow.refreshConfigAfterLogout();
   } else {
+    if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
+      host.authFlow.clearManagedWorkspace();
+    }
     const updated = await host.harness.getConfig({ reload: true });
     host.setAppState({
       availableModels: updated.models ?? {},

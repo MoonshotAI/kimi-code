@@ -1,14 +1,13 @@
-import {
-  isBusinessMembershipRevokedCode,
-  type KimiHarness,
-  type ManagedAccountProfile,
-  type ManagedAccountProfileResult,
-  type ManagedWorkspace,
-  type RefreshProviderModelsOptions,
-  type RefreshProviderModelsResponse,
-  type Session,
-  type ThinkingEffort,
-  type WorkspaceTarget,
+import type {
+  KimiHarness,
+  ManagedAccountProfile,
+  ManagedAccountProfileResult,
+  ManagedWorkspace,
+  RefreshProviderModelsOptions,
+  RefreshProviderModelsResponse,
+  Session,
+  ThinkingEffort,
+  WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
 
 import {
@@ -22,6 +21,11 @@ import {
 } from '../constant/kimi-tui';
 import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
 import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
+import {
+  firstNonEmptyWorkspaceName,
+  isBusinessMembershipRevokedResult,
+  toManagedWorkspaceSummary,
+} from '../utils/business-membership';
 import { lazyModelSelection } from '../utils/model-switch';
 import { thinkingEffortFromConfig } from '../utils/thinking-config';
 import type { AppState, KimiTUIOptions, ManagedWorkspaceSummary } from '../types';
@@ -29,16 +33,6 @@ import type { AppState, KimiTUIOptions, ManagedWorkspaceSummary } from '../types
 export interface WorkspaceSwitchSummary {
   readonly displayName: string;
   readonly warning?: string;
-}
-
-function toManagedWorkspaceSummary(profile: ManagedAccountProfile): ManagedWorkspaceSummary {
-  return {
-    hasBusinessWorkspace: profile.hasBusinessWorkspace,
-    ...(profile.statusWorkspaceLine !== undefined
-      ? { statusWorkspaceLine: profile.statusWorkspaceLine }
-      : {}),
-    ...(profile.planLabel !== undefined ? { planLabel: profile.planLabel } : {}),
-  };
 }
 
 function resolvePreferredModel(
@@ -82,8 +76,13 @@ export interface AuthFlowHost {
 
 export class AuthFlowController {
   private workspaceRefreshGeneration = 0;
+  private lastKnownBusinessWorkspaceName: string | undefined;
 
   constructor(private readonly host: AuthFlowHost) {}
+
+  lastBusinessWorkspaceName(): string | undefined {
+    return this.lastKnownBusinessWorkspaceName;
+  }
 
   async refreshAvailableModels(): Promise<void> {
     const config = await this.host.harness.getConfig({ reload: true });
@@ -95,6 +94,7 @@ export class AuthFlowController {
 
   enterLoginRequiredStartupState(): void {
     this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
     this.host.resetSessionRuntime();
     this.host.setAppState({
       sessionId: '',
@@ -127,17 +127,28 @@ export class AuthFlowController {
       return summary;
     }
     this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = summary.workspaceName;
     this.host.setAppState({ managedWorkspace: summary });
     return summary;
   }
 
   clearManagedWorkspace(): void {
     this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
     this.host.setAppState({ managedWorkspace: null });
   }
 
-  handleBusinessMembershipRevoked(): void {
-    this.clearManagedWorkspace();
+  handleBusinessMembershipRevoked(workspaceNameFallback?: string): void {
+    const workspaceName = firstNonEmptyWorkspaceName(
+      this.host.state?.appState.managedWorkspace?.workspaceName,
+      this.lastKnownBusinessWorkspaceName,
+      workspaceNameFallback,
+    );
+    if (workspaceName !== undefined) {
+      this.lastKnownBusinessWorkspaceName = workspaceName;
+    }
+    this.workspaceRefreshGeneration += 1;
+    this.host.setAppState({ managedWorkspace: null });
     if (this.activeModelUsesManagedOAuth()) {
       this.host.setAuthRequired(true);
     }
@@ -166,6 +177,7 @@ export class AuthFlowController {
       (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
     );
     if (!hasToken) {
+      this.lastKnownBusinessWorkspaceName = undefined;
       this.host.setAppState({ managedWorkspace: null });
       return;
     }
@@ -177,12 +189,14 @@ export class AuthFlowController {
     }
     if (generation !== this.workspaceRefreshGeneration) return;
     if (res.kind === 'error') {
-      if (isBusinessMembershipRevokedCode(res.errorCode)) {
+      if (isBusinessMembershipRevokedResult(res)) {
         this.handleBusinessMembershipRevoked();
       }
       return;
     }
-    this.host.setAppState({ managedWorkspace: toManagedWorkspaceSummary(res.profile) });
+    const summary = toManagedWorkspaceSummary(res.profile);
+    this.lastKnownBusinessWorkspaceName = summary.workspaceName;
+    this.host.setAppState({ managedWorkspace: summary });
   }
 
   async switchWorkspace(
@@ -197,6 +211,8 @@ export class AuthFlowController {
       this.applyAccountProfile(result.profile);
     } else {
       this.clearManagedWorkspace();
+      this.lastKnownBusinessWorkspaceName =
+        target.kind === 'business' ? firstNonEmptyWorkspaceName(chosen.name) : undefined;
       void this.refreshManagedWorkspaceInBackground();
     }
 
@@ -359,6 +375,7 @@ export class AuthFlowController {
 
   async refreshConfigAfterLogout(): Promise<void> {
     this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
     const config = await this.host.harness.getConfig({ reload: true });
     const availableModels = config.models ?? {};
     const availableProviders = config.providers ?? {};

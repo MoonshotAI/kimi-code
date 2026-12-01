@@ -1,11 +1,14 @@
-import {
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
-  isBusinessMembershipRevokedCode,
-  type ManagedWorkspace,
-} from '@moonshot-ai/kimi-code-sdk';
+import { BusinessMembershipRevokedError } from '@moonshot-ai/kimi-code-oauth';
+import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 
 import { WorkspaceSelectorComponent } from '../components/dialogs/workspace-selector';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import {
+  isBusinessMembershipRevokedError,
+  isBusinessMembershipRevokedResult,
+  resolveRevokedWorkspaceName,
+  revokeCliBusinessMembership,
+} from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
 
@@ -86,15 +89,21 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
 
   const listResult = await host.harness.auth.listWorkspaces(DEFAULT_OAUTH_PROVIDER_NAME);
   if (listResult.kind === 'error') {
-    if (isBusinessMembershipRevokedCode(listResult.errorCode)) {
-      host.authFlow.handleBusinessMembershipRevoked();
+    if (isBusinessMembershipRevokedResult(listResult)) {
+      host.showError(revokeCliBusinessMembership(host));
+      return;
     }
     host.showError(listResult.message);
     return;
   }
 
+  const activeBusinessFromList = listResult.workspaces.find(
+    (ws) => ws.current && ws.kind === 'business',
+  )?.name;
+
   const hasBusinessWorkspace = listResult.workspaces.some((ws) => ws.kind === 'business');
   if (!hasBusinessWorkspace) {
+    host.authFlow.clearManagedWorkspace?.();
     host.setAppState({ managedWorkspace: { hasBusinessWorkspace: false } });
     host.showStatus(NO_BUSINESS_WORKSPACES_MESSAGE);
     return;
@@ -136,9 +145,22 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
   } catch (error) {
     spinner.stop({ ok: false, label: 'Workspace switch failed.' });
     const message = formatErrorMessage(error);
-    if (message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE) {
-      host.authFlow.handleBusinessMembershipRevoked();
-      host.showError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE);
+    if (isBusinessMembershipRevokedError(error, message)) {
+      const currentBusiness = resolveRevokedWorkspaceName(host, activeBusinessFromList);
+      if (
+        chosen.kind === 'personal' ||
+        (error instanceof BusinessMembershipRevokedError && currentBusiness !== undefined)
+      ) {
+        host.showError(
+          revokeCliBusinessMembership(host, { fallbackWorkspaceName: activeBusinessFromList }),
+        );
+      } else if (currentBusiness === undefined) {
+        host.showError(
+          revokeCliBusinessMembership(host, { fallbackWorkspaceName: chosen.name }),
+        );
+      } else {
+        host.showError(revokeCliBusinessMembership(host, { useFallbackOnly: true }));
+      }
     } else {
       host.showError(`Failed to switch workspace: ${message}`);
     }

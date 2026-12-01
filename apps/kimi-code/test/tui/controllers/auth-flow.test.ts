@@ -415,6 +415,7 @@ describe('managed workspace state sync', () => {
     expect(summary).toEqual({ displayName: 'Acme Corp' });
     expect(appState.managedWorkspace).toEqual({
       hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
       statusWorkspaceLine: 'Alice · Acme Corp',
       planLabel: 'Premium',
     });
@@ -671,5 +672,221 @@ describe('managed workspace state sync', () => {
     );
 
     expect(appState.managedWorkspace).toBeNull();
+  });
+
+  it('populates workspaceName for business workspaces and omits it for personal workspaces', () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    const businessSummary = authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          target: { kind: 'personal' },
+          name: 'Alice',
+          kindLabel: 'Personal workspace',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['owner'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-1',
+          target: { kind: 'business', businessId: 'biz-1' },
+          businessId: 'biz-1',
+          name: 'Acme Corp',
+          status: 'STATUS_ACTIVE',
+          kindLabel: 'Business workspace',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['member'],
+        },
+      ],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+
+    expect(businessSummary).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+    expect(appState.managedWorkspace).toEqual(businessSummary);
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
+
+    const personalSummary = authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Pro',
+      workspaceName: 'Acme Corp',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          target: { kind: 'personal' },
+          name: 'Alice',
+          kindLabel: 'Personal workspace',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['owner'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-1',
+          target: { kind: 'business', businessId: 'biz-1' },
+          businessId: 'biz-1',
+          name: 'Acme Corp',
+          status: 'STATUS_ACTIVE',
+          kindLabel: 'Business workspace',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['member'],
+        },
+      ],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Personal workspace',
+      statusWorkspaceLine: 'Alice · Personal workspace',
+      planLabel: 'Pro',
+    });
+
+    expect(personalSummary).toEqual({
+      hasBusinessWorkspace: true,
+      statusWorkspaceLine: 'Alice · Personal workspace',
+      planLabel: 'Pro',
+    });
+    expect('workspaceName' in personalSummary).toBe(false);
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('preserves lastBusinessWorkspaceName across handleBusinessMembershipRevoked and clears it on reset or logout', async () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+
+    const revokedResult = authFlow.handleBusinessMembershipRevoked();
+
+    expect(revokedResult).toBeUndefined();
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
+
+    authFlow.clearManagedWorkspace();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    authFlow.handleBusinessMembershipRevoked('Beta Studio');
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+
+    authFlow.clearManagedWorkspace();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Beta Studio',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Beta Studio',
+    });
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+
+    await authFlow.refreshConfigAfterLogout();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+    });
+    authFlow.enterLoginRequiredStartupState();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('retains chosen business workspace name when switchWorkspace succeeds without a profile', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'k2' });
+    host.harness.auth['status'] = vi.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = vi.fn(async () => ({
+      kind: 'error' as const,
+      status: 502,
+      message: 'Failed to fetch profile: HTTP 502',
+    }));
+    host.harness.auth['switchWorkspace'] = vi.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-2' },
+      warning: 'Failed to fetch profile: HTTP 502',
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    await authFlow.switchWorkspace(
+      { kind: 'business', businessId: 'biz-2' },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['member'],
+      },
+    );
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+  });
+
+  it('clears lastBusinessWorkspaceName when background refresh sees no OAuth token', async () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+    });
+    host.harness.auth['status'] = vi.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
+    }));
+    host.harness.auth['getAccountProfile'] = vi.fn();
+
+    await authFlow.refreshManagedWorkspaceInBackground();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
   });
 });
