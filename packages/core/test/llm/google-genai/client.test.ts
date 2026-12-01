@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { getEventListeners } from 'node:events';
 
 const actualGoogleGenAI = await import('@google/genai');
 const genAIConstructor = mock();
@@ -17,6 +18,42 @@ const { googleGenAIProtocol } = await import('#/llm/builtin/protocol/google-gena
 describe('Google GenAI client', () => {
   beforeEach(() => {
     genAIConstructor.mockClear();
+  });
+
+  it('releases the abort listener once a send settles', async () => {
+    const client = {
+      models: {
+        generateContent: async () => ({ ok: true }),
+        generateContentStream: async () => ({ async *[Symbol.asyncIterator]() {} }),
+      },
+    } as unknown as Parameters<typeof googleGenAIProtocol.send>[0];
+    const request = { params: {} } as unknown as Parameters<typeof googleGenAIProtocol.send>[1];
+    const signal = new AbortController().signal;
+
+    expect(await googleGenAIProtocol.send(client, request, signal)).toEqual({ body: { ok: true } });
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+
+    await googleGenAIProtocol.sendStream(client, request, signal);
+    expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+  });
+
+  it('rejects a send when the signal aborts before the SDK settles', async () => {
+    const controller = new AbortController();
+    const client = {
+      models: {
+        generateContent: () => new Promise<Record<string, unknown>>(() => undefined),
+      },
+    } as unknown as Parameters<typeof googleGenAIProtocol.send>[0];
+    const request = { params: {} } as unknown as Parameters<typeof googleGenAIProtocol.send>[1];
+
+    const pending = googleGenAIProtocol.send(client, request, controller.signal);
+    controller.abort();
+    const error = await pending.then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe('AbortError');
   });
 
   it('passes Vertex project and location to the SDK when using ADC', () => {

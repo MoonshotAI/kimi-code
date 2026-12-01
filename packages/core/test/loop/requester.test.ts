@@ -177,6 +177,44 @@ describe('loop side requester', () => {
   });
 });
 
+describe('loop request observation isolation', () => {
+  it('settles the turn with the real outcome when an observation callback throws', async () => {
+    const base = fullRequester((request, control) => {
+      control.onAttempt?.(request, { appliedRecoveries: [] });
+      control.onEvent?.({ type: 'llm.delta.request_id', requestId: 'req-1' });
+      return done('observed response');
+    });
+    const settled: LlmOutcome[] = [];
+    const loop = createLoop({
+      requester: base,
+      executor,
+      llmObserver: {
+        start: () => ({
+          attempt: () => {
+            throw new Error('attempt observation failed');
+          },
+          event: () => {
+            throw new Error('event observation failed');
+          },
+          settle: (outcome) => {
+            settled.push(outcome);
+            throw new Error('settle observation failed');
+          },
+        }),
+      },
+    });
+
+    expect((await loop.runTurn(createUserMessage('observe'))).type).toBe('done');
+    expect(settled).toHaveLength(1);
+    expect(settled[0]?.type).toBe('done');
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      'observe',
+      'observed response',
+    ]);
+    await loop.close();
+  });
+});
+
 describe('turn requester decoration', () => {
   it('decorates once per turn, freezes the current turn, and keeps side requests raw', async () => {
     const seen: { readonly base: string; readonly request: LlmRequest }[] = [];

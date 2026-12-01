@@ -5,6 +5,7 @@ import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/
 import type { LlmRequest, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { LlmDimension, LlmRequester, LlmRequestRest } from '@moonshot-ai/core/llm/requester';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
+import { log } from '#/utils/log';
 import type { LoopProfile } from './contract/profile';
 import { isLlmOutcome } from './guards';
 
@@ -83,6 +84,14 @@ export function outcomeForError(signal: AbortSignal, error: unknown): LlmOutcome
   return failedOutcome(error);
 }
 
+function observe(callback: () => void, name: string): void {
+  try {
+    callback();
+  } catch (error) {
+    log.error({ err: error, callback: name }, 'llm run observation failed');
+  }
+}
+
 export function runLoopRequest(
   requester: LoopRequester,
   input: LoopRequestInput,
@@ -131,9 +140,11 @@ export function runLoopRequest(
         {},
         {
           signal: input.signal,
-          onAttempt: (attemptRequest, info) => observation?.attempt?.(attemptRequest, info),
+          onAttempt: (attemptRequest, info) => {
+            observe(() => observation?.attempt?.(attemptRequest, info), 'attempt');
+          },
           onEvent: (event) => {
-            observation?.event?.(event);
+            observe(() => observation?.event?.(event), 'event');
             if (event.type !== 'llm.ended') forward(event);
           },
         },
@@ -141,7 +152,7 @@ export function runLoopRequest(
     } catch (error) {
       outcome = outcomeForError(input.signal, error);
     }
-    observation?.settle?.(outcome, input.signal);
+    observe(() => observation?.settle?.(outcome, input.signal), 'settle');
     end(outcome);
   })();
   return promise;
