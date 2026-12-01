@@ -6102,47 +6102,75 @@ describe('legacy local experimental migration', () => {
   });
 });
 
-describe('setContextInspectorEnabled', () => {
+describe('context_inspector through setExperimentalFlag', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
     configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
     safeRemove(STORAGE_KEYS.contextInspector);
     useContextInspector().setContextInspectorEnabled(false);
   });
 
   it('does not update the context_inspector flag when the config write fails', async () => {
     apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
-    expect(await configStore().setContextInspectorEnabled(true)).toBe(false);
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(false);
     expect(configStore().experimentalFlags['context_inspector']).toBeUndefined();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });
 
-  it('updates the context_inspector flag and the inspector state only after a successful write', async () => {
+  it('writes into the active profile bucket and updates the inspector state', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
-    expect(await configStore().setContextInspectorEnabled(true)).toBe(true);
-    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { context_inspector: true } });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { context_inspector: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { context_inspector: true } },
+    });
     expect(configStore().experimentalFlags['context_inspector']).toBe(true);
     expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
   });
 
-  it('syncs the inspector state from refreshed server meta', async () => {
-    apiMock.getMeta.mockResolvedValueOnce({
-      serverVersion: '1.0.0',
-      openInApps: [],
-      dangerousBypassAuth: false,
-      experimentalFlags: { context_inspector: true },
-      backend: 'v2',
-    });
+  it('syncs the inspector state from the server feature list', async () => {
+    apiMock.getMeta.mockResolvedValueOnce(
+      serverMeta({
+        experimentalFlags: { context_inspector: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
     await configStore().refreshServerMeta();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
 
-    apiMock.getMeta.mockResolvedValueOnce({
-      serverVersion: '1.0.0',
-      openInApps: [],
-      dangerousBypassAuth: false,
-      experimentalFlags: {},
-      backend: 'v2',
-    });
+    apiMock.getMeta.mockResolvedValueOnce(
+      serverMeta({
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [serverExperimentalFeature('context_inspector', { stage: 'beta' })],
+      }),
+    );
     await configStore().refreshServerMeta();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });

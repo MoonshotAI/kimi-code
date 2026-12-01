@@ -65,13 +65,15 @@ describe('kap-server TUI parity routes', () => {
     return res.data.id;
   }
 
-  it('lists experimental feature explanations via GET /api/v1/experiments', async () => {
+  it('lists experimental feature explanations via GET /api/v1/meta', async () => {
     const res = await requestJson<{
-      experiments: Array<{ id: string; enabled: boolean; source: string }>;
-    }>('/api/v1/experiments');
+      experimental_features: Array<{ id: string; enabled: boolean; source: string }>;
+      experimental_beta: { profile: string; enabled: boolean };
+    }>('/api/v1/meta');
     expect(res.code).toBe(0);
-    expect(Array.isArray(res.data.experiments)).toBe(true);
-    expect(res.data.experiments.length).toBeGreaterThan(0);
+    expect(Array.isArray(res.data.experimental_features)).toBe(true);
+    expect(res.data.experimental_features.length).toBeGreaterThan(0);
+    expect(res.data.experimental_beta.profile).toBe('cli');
   });
 
   it('lists plugin commands via GET /api/v1/plugins/commands', async () => {

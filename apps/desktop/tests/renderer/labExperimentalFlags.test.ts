@@ -146,7 +146,9 @@ function switchByLabel(label: string): HTMLElement {
 
 describe('SettingsDialog Lab tab', () => {
   it('renders the Beta group with its master switch and every server-driven row', async () => {
-    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
+      Promise.resolve({ providers: {} }),
+    );
     await mountLab(setConfig);
 
     const text = document.body.textContent ?? '';
@@ -163,7 +165,9 @@ describe('SettingsDialog Lab tab', () => {
   }, 60_000);
 
   it('writes a Lab toggle into the active profile bucket', async () => {
-    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
+      Promise.resolve({ providers: {} }),
+    );
     await mountLab(setConfig);
 
     switchByLabel('Progress updates').click();
@@ -175,7 +179,9 @@ describe('SettingsDialog Lab tab', () => {
   }, 60_000);
 
   it('saves the prompt optimizer settings through the store', async () => {
-    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
+      Promise.resolve({ providers: {} }),
+    );
     await mountLab(setConfig);
 
     const save = [...document.querySelectorAll<HTMLElement>('button')].find((el) =>

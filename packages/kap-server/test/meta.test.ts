@@ -149,9 +149,9 @@ describe('/api/v1/meta experimental_flags', () => {
       .list()
       .filter((def) => def.stages[surface] !== undefined)
       .map((def) => def.id)
-      .sort();
+      .toSorted();
     expect(expected.length).toBeGreaterThan(0);
-    expect((body.data.experimental_features ?? []).map((f) => f.id).sort()).toEqual(expected);
+    expect((body.data.experimental_features ?? []).map((f) => f.id).toSorted()).toEqual(expected);
   });
 
   it('registers every flag the desktop Lab renders', () => {
