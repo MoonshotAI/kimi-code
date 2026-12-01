@@ -34,10 +34,6 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 :::
 
-> 在 Windows 上首次启动 Kimi Code CLI 前，请先安装 [Git for Windows](https://gitforwindows.org/)。CLI 使用其中的 Git Bash 作为 Shell。如果 Git Bash 安装在非标准路径，请把 `KIMI_SHELL_PATH` 设为 `bash.exe` 的绝对路径。
->
-> Windows 桌面端在启动时检查电脑上的 Git Bash 能否运行常用 Unix 工具，以及 `/tmp` 是否指向预期目录。检查失败或使用自定义 Windows 临时目录时，桌面端会使用内置 Bash。要指定 Bash，可设置 `KIMI_SHELL_PATH`。在内置 Bash 里运行 `git status` 等命令时，优先使用 Windows `PATH` 里的 Git，也能使用安装在 Git for Windows 默认目录里的 Git。安装 Git for Windows 后，请重启桌面端。外部服务使用自己的 Shell。
-
 脚本会自动下载最新版本、校验 checksum，并把 `kimi` 可执行文件放到你的 `PATH` 中。
 
 ### npm 安装
