@@ -160,6 +160,38 @@ describe('HostProcessService', () => {
     const code = await proc.wait();
     expect(code).not.toBe(0);
   });
+
+  it('keeps streaming stdout after backpressure pauses the source', async () => {
+    const total = 4 * 1024 * 1024;
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', [
+      '-e',
+      `process.stdout.write(Buffer.alloc(${total}, 65))`,
+    ]);
+    try {
+      const deadline = Date.now() + 10_000;
+      while (proc.stdout.readableLength < 128 * 1024) {
+        if (Date.now() >= deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(proc.stdout.readableLength).toBeGreaterThanOrEqual(128 * 1024);
+      const drained = (async () => {
+        let bytes = 0;
+        for await (const chunk of proc.stdout) {
+          bytes += (chunk as Buffer).length;
+        }
+        return bytes;
+      })();
+      const bytes = await Promise.race([
+        drained,
+        new Promise<number>((resolve) => setTimeout(() => resolve(-1), 10_000)),
+      ]);
+      expect(bytes).toBe(total);
+    } finally {
+      await proc.kill('SIGKILL').catch(() => {});
+      proc.dispose();
+    }
+  }, 30_000);
 });
 
 describe.skipIf(process.platform !== 'win32')('HostProcessService (Windows)', () => {

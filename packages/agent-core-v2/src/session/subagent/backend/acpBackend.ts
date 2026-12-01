@@ -59,6 +59,11 @@ export class AcpBackend implements ISubagentBackend {
       controller.abort(request.signal.reason);
     };
     request.signal.addEventListener('abort', abortFromSignal, { once: true });
+    const terminateOnAbort = (): void => {
+      void process.kill('SIGTERM').catch(() => {});
+    };
+    controller.signal.addEventListener('abort', terminateOnAbort, { once: true });
+    if (request.signal.aborted) abortFromSignal();
 
     const result = new Promise<SubagentBackendResult>((resolve, reject) => {
       void (async () => {
@@ -115,6 +120,7 @@ export class AcpBackend implements ISubagentBackend {
       result,
       dispose: async () => {
         controller.abort();
+        controller.signal.removeEventListener('abort', terminateOnAbort);
         request.signal.removeEventListener('abort', abortFromSignal);
         try {
           await process.kill('SIGTERM');

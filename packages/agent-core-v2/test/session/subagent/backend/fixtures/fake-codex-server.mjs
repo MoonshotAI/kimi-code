@@ -2,6 +2,8 @@ import { createInterface } from 'node:readline';
 
 const crashAfter = Number(process.env.FAKE_CODEX_CRASH_AFTER ?? '0');
 const slowMs = Number(process.env.FAKE_CODEX_SLOW_MS ?? '0');
+const noComplete = process.env.FAKE_CODEX_NO_COMPLETE === '1';
+const exitAfterTurn = process.env.FAKE_CODEX_EXIT_AFTER_TURN === '1';
 let runCount = 0;
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -43,6 +45,14 @@ function handleMessage(message) {
       method: 'turn/updated',
       params: { threadId: 'thread-1', turnId: 'turn-1', text: 'world' },
     });
+    process.stderr.write('RUN_TURN_ANSWERED\n');
+    if (exitAfterTurn) {
+      process.exit(0);
+      return;
+    }
+    if (noComplete) {
+      return;
+    }
     const complete = () => {
       send({
         jsonrpc: '2.0',

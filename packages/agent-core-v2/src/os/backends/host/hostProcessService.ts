@@ -132,22 +132,41 @@ function escapeCmdArg(arg: string): string {
 }
 
 function streamToReadable(stream: ReadableStream<Uint8Array>): Readable {
-  const readable = new Readable({ read() {} });
+  let resumePump: (() => void) | undefined;
+  const readable = new Readable({
+    read() {
+      const resume = resumePump;
+      resumePump = undefined;
+      resume?.();
+    },
+  });
   const reader = stream.getReader();
   const pump = async (): Promise<void> => {
     for (;;) {
       const { done, value } = await reader.read();
+      if (readable.destroyed) {
+        await reader.cancel().catch(() => undefined);
+        return;
+      }
       if (done) {
         readable.push(null);
         return;
       }
-      if (value !== undefined && !readable.push(Buffer.from(value))) {
-        await new Promise<void>((resolve) => readable.once('drain', resolve));
+      if (value === undefined) continue;
+      if (!readable.push(Buffer.from(value))) {
+        await new Promise<void>((resolve) => {
+          resumePump = resolve;
+        });
       }
     }
   };
   void pump().catch((error: unknown) => {
     readable.destroy(error instanceof Error ? error : new Error(String(error)));
+  });
+  readable.once('close', () => {
+    const resume = resumePump;
+    resumePump = undefined;
+    resume?.();
   });
   return readable;
 }

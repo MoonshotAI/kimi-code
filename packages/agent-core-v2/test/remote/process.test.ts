@@ -3,6 +3,7 @@ import { jest, mock, spyOn } from 'bun:test';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
   const deadline = Date.now() + (opts?.timeout ?? 1000);
@@ -21,8 +22,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { RemoteProcessService } from '#/os/backends/remote/remoteProcess';
-import { PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
+import { PROCESS_CLOSED_METHOD, PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import type { IHostProcess } from '#/os/interface/hostProcess';
 import { ProcessManager } from '#/remote/server/processManager';
 import {
   connectInProcess,
@@ -549,6 +551,47 @@ describe('shutdown of a process that is still starting', () => {
       await rm(script, { force: true });
     }
   });
+});
+
+describe('process exit bookkeeping', () => {
+  it('reports an exit and a close when waiting on the child rejects', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'process-manager-wait-'));
+    try {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const child = {
+        _serviceBrand: undefined,
+        pid: 4242,
+        exitCode: null,
+        stdin: new PassThrough(),
+        stdout,
+        stderr,
+        wait: () => Promise.reject(new Error('wait failed')),
+        kill: async () => {},
+        dispose: () => {},
+      } as unknown as IHostProcess;
+      const host = { spawn: async () => child } as unknown as HostProcessService;
+      const notifications: Array<{ method: string; params: unknown }> = [];
+      const manager = new ProcessManager((method, params) => {
+        notifications.push({ method, params });
+      }, host);
+
+      await manager.start({ processId: 'rejected-wait', argv: ['x'], cwd });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      stdout.end();
+      stderr.end();
+
+      await viWaitFor(() => {
+        expect(notifications.some((entry) => entry.method === PROCESS_CLOSED_METHOD)).toBe(true);
+      });
+      expect(
+        notifications.find((entry) => entry.method === PROCESS_EXITED_METHOD)?.params,
+      ).toMatchObject({ processId: 'rejected-wait', exitCode: -1 });
+      manager.dispose();
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }, 10_000);
 });
 
 describe.skipIf(process.platform === 'win32')('finished process-group ownership', () => {

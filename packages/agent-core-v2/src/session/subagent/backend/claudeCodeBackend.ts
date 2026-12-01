@@ -33,6 +33,7 @@ export class ClaudeCodeBackend implements ISubagentBackend {
       controller.abort(request.signal.reason);
     };
     request.signal.addEventListener('abort', abortFromSignal, { once: true });
+    if (request.signal.aborted) abortFromSignal();
 
     const result = new Promise<SubagentBackendResult>((resolve, reject) => {
       void (async () => {

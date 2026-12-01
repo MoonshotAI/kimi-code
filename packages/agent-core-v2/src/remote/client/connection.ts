@@ -179,13 +179,23 @@ export class RemoteExecConnection implements ExecChannel {
           this.teardown();
         },
       });
-      this.pipe.write(
-        encodeFrame({
-          id,
-          method: INITIALIZE_METHOD,
-          params: { clientName: options.clientName, clientVersion: options.clientVersion },
-        }),
-      );
+      try {
+        this.pipe.write(
+          encodeFrame({
+            id,
+            method: INITIALIZE_METHOD,
+            params: { clientName: options.clientName, clientVersion: options.clientVersion },
+          }),
+        );
+      } catch (error) {
+        this.pending.delete(id);
+        if (this.handshakeTimer !== undefined) {
+          this.handshakeTimers.clearTimeout(this.handshakeTimer);
+          this.handshakeTimer = undefined;
+        }
+        this.teardown();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
@@ -289,7 +299,13 @@ export class RemoteExecConnection implements ExecChannel {
       }, timeoutMs);
       pending.timer.unref?.();
       this.pending.set(id, pending);
-      this.pipe.write(frame);
+      try {
+        this.pipe.write(frame);
+      } catch (error) {
+        this.pending.delete(id);
+        if (pending.timer !== undefined) clearTimeout(pending.timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 

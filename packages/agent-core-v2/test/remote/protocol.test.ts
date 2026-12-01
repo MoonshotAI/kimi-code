@@ -199,6 +199,32 @@ describe('handshake', () => {
     connection.close();
     await Promise.all(rejections);
   });
+
+  it('tears the pipe down immediately when the initialize frame cannot be written', async () => {
+    let ended = false;
+    const pipe: BytePipe = {
+      write: () => {
+        throw new Error('EPIPE');
+      },
+      end: () => {
+        ended = true;
+      },
+      onData: () => {},
+      onEnd: () => {},
+      onError: () => {},
+    };
+    const failure = await RemoteExecConnection.connect(pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+      initializeTimeoutMs: 60_000,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe('EPIPE');
+    expect(ended).toBe(true);
+  });
 });
 
 describe('request call timeout', () => {

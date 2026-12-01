@@ -28,7 +28,14 @@ export class CodexWire {
     const lines = createInterface({ input: process.stdout, crlfDelay: Infinity });
     lines.on('line', (line) => {
       if (line.trim().length === 0) return;
-      this.handleMessage(JSON.parse(line) as Record<string, unknown>);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      this.handleMessage(parsed as Record<string, unknown>);
     });
     lines.on('close', () => this.onTransportClosed());
     process.stdout.on('error', () => this.onTransportClosed());

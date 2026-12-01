@@ -7,6 +7,7 @@ import { CodexWire, CodexWireClosedError } from '#/session/subagent/backend/code
 
 interface WireHarness {
   readonly wire: CodexWire;
+  readonly stdout: PassThrough;
   readonly requests: Array<Record<string, unknown>>;
   write(message: Record<string, unknown>): void;
   close(): void;
@@ -33,6 +34,7 @@ function makeHarness(): WireHarness {
   const wire = new CodexWire(process);
   return {
     wire,
+    stdout,
     requests,
     write: (message) => stdout.write(`${JSON.stringify(message)}\n`),
     close: () => stdout.end(),
@@ -87,5 +89,20 @@ describe('CodexWire', () => {
     const harness = makeHarness();
     harness.close();
     await expect(harness.wire.request('runTurn', {})).rejects.toBeInstanceOf(CodexWireClosedError);
+  });
+
+  it('ignores a non-JSON line and keeps serving later frames', async () => {
+    const harness = makeHarness();
+    const promise = harness.wire.request('runTurn', {});
+    const request = harness.requests.at(-1);
+    harness.stdout.write('warming up\n');
+    harness.stdout.write('null\n');
+    harness.stdout.write('42\n');
+    harness.write({
+      jsonrpc: '2.0',
+      id: (request as { id: number }).id,
+      result: { turnId: 'turn-1' },
+    });
+    await expect(promise).resolves.toEqual({ turnId: 'turn-1' });
   });
 });
