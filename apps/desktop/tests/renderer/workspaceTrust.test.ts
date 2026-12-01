@@ -2,10 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
-import { warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { setWorkspacesHooks, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWarningActions } from '../../../../packages/app-client/src/composables/useWarningActions';
 
+const { pushOperationFailure } = useWarningActions();
 
 beforeEach(() => {
+  setWorkspacesHooks({
+    selectSession: vi.fn(async () => {}),
+    writeSessionUrl: vi.fn(),
+    setMainView: vi.fn(),
+    setSessionLoading: vi.fn(),
+    setActiveSessionId: vi.fn(),
+    refreshWorkspaceSkills: vi.fn(),
+    pushOperationFailure,
+  });
   setKimiClientDeps({ t: (key) => key });
   const store = workspacesStore();
   store.removeWorkspaceEntries('ws/1', '/repo/ws1');
@@ -18,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setWorkspacesHooks(null);
   warningsStore().resetWarnings();
   resetClientApi();
   resetKimiClientDeps();
