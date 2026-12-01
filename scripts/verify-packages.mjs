@@ -3,16 +3,41 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
+import { killProcessTree } from './lib/kill-process-tree.mjs';
+
 const ROOT = join(import.meta.dirname, '..');
 const LOG_DIR = join(ROOT, '.tmp', 'verify');
 const args = process.argv.slice(2);
 const only = args.find((a) => a.startsWith('--only='))?.slice(7);
 const json = args.includes('--json');
 const skipTypecheck = args.includes('--no-typecheck');
-const concurrency = Number(args.find((a) => a.startsWith('--parallel='))?.slice(11) ?? '4');
-const stepTimeoutMs =
-  Number(args.find((a) => a.startsWith('--timeout='))?.slice(10) ?? '1800') * 1000;
-const budgetSeconds = Number(args.find((a) => a.startsWith('--budget='))?.slice(9) ?? '120');
+function option(name, fallback, validate, describe) {
+  const raw = args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  // A zero or NaN worker count runs nothing and still reports success, and a NaN
+  // deadline fires on the next tick, so both have to fail loudly instead.
+  if (!validate(parsed)) {
+    process.stderr.write(`--${name} must be ${describe}, got ${raw}\n`);
+    process.exit(1);
+  }
+  return parsed;
+}
+
+const isPositive = (value) => Number.isFinite(value) && value > 0;
+const concurrency = option(
+  'parallel',
+  4,
+  (value) => isPositive(value) && Number.isInteger(value),
+  'a positive integer',
+);
+const stepTimeoutMs = option('timeout', 1800, isPositive, 'a positive number of seconds') * 1000;
+const budgetSeconds = option(
+  'budget',
+  120,
+  (value) => Number.isFinite(value) && value >= 0,
+  'a number of seconds that is not negative',
+);
 const changedOnly = args.includes('--changed');
 
 mkdirSync(LOG_DIR, { recursive: true });
@@ -41,6 +66,29 @@ function collectPackages() {
   return packages.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+const liveChildren = new Set();
+
+// A detached child sits in its own process group, so a terminal SIGINT reaches this
+// process only. Without these handlers `bun run verify` + Ctrl-C would leave every
+// running step behind.
+function stopOnSignal(exitCode) {
+  for (const pid of liveChildren) killProcessTree(pid);
+  process.exit(exitCode);
+}
+process.once('SIGINT', () => {
+  stopOnSignal(130);
+});
+process.once('SIGTERM', () => {
+  stopOnSignal(143);
+});
+
+// A step that was killed — by this script's deadline, by the OOM killer or by any
+// external kill — ends with a null or non-zero status and usually with output the
+// parsers below cannot read, so the status is the only signal that it did not pass.
+const abnormalExit = (code) => code !== undefined && code !== 0;
+const abnormalStep = (row) =>
+  [row.typecheckExitCode, row.testExitCode].some((code) => abnormalExit(code));
+
 function runStep(pkg, script) {
   const logName = `${pkg.label.replaceAll('/', '_')}-${script}.log`;
   const logPath = join(LOG_DIR, logName);
@@ -50,8 +98,25 @@ function runStep(pkg, script) {
     const child = spawn('bun', ['run', script], {
       cwd: pkg.dir,
       env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+      detached: process.platform !== 'win32',
     });
+    if (child.pid !== undefined) liveChildren.add(child.pid);
     let output = '';
+    let timedOut = false;
+    let settled = false;
+    const settle = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killer);
+      if (child.pid !== undefined) liveChildren.delete(child.pid);
+      writeFileSync(logPath, output);
+      resolve({
+        output,
+        seconds: (Date.now() - started) / 1000,
+        timedOut,
+        code,
+      });
+    };
     child.stdout.on('data', (chunk) => {
       output += chunk;
     });
@@ -59,18 +124,24 @@ function runStep(pkg, script) {
       output += chunk;
     });
     const killer = setTimeout(() => {
-      child.kill('SIGKILL');
+      timedOut = true;
+      killProcessTree(child.pid);
     }, stepTimeoutMs);
     child.on('close', (code) => {
-      clearTimeout(killer);
-      writeFileSync(logPath, output);
-      resolve({
-        output,
-        seconds: (Date.now() - started) / 1000,
-        timedOut: code === null || code === 137 || code === 143,
-      });
+      settle(code);
+    });
+    child.on('error', (error) => {
+      output += `${error.message}\n`;
+      settle(null);
     });
   });
+}
+
+function stepLabel(step, failed) {
+  if (step.timedOut) return 'TIMEOUT';
+  if (step.code === null) return 'KILLED ';
+  if (failed || abnormalExit(step.code)) return 'FAIL   ';
+  return 'ok     ';
 }
 
 function parseTypecheck(output) {
@@ -135,9 +206,10 @@ async function worker() {
       const step = await runStep(pkg, 'typecheck');
       row.typecheckErrors = parseTypecheck(step.output);
       row.typecheckTimedOut = step.timedOut;
+      row.typecheckExitCode = step.code;
       row.typecheckSeconds = step.seconds;
       process.stdout.write(
-        `${step.timedOut ? 'TIMEOUT' : row.typecheckErrors === 0 ? 'ok     ' : 'FAIL   '} typecheck ${pkg.label}${row.typecheckErrors ? ` (${row.typecheckErrors} errors)` : ''}\n`,
+        `${stepLabel(step, row.typecheckErrors > 0)} typecheck ${pkg.label}${row.typecheckErrors ? ` (${row.typecheckErrors} errors)` : ''}\n`,
       );
     }
 
@@ -145,9 +217,11 @@ async function worker() {
       const step = await runStep(pkg, 'test');
       row.test = parseTest(step.output);
       row.testTimedOut = step.timedOut;
+      row.testExitCode = step.code;
       row.testSeconds = step.seconds;
+      row.testOverBudget = step.seconds > budgetSeconds;
       process.stdout.write(
-        `${step.timedOut ? 'TIMEOUT' : row.test.fail === 0 && row.test.errors === 0 ? 'ok     ' : 'FAIL   '} test      ${pkg.label}  pass=${row.test.pass} fail=${row.test.fail} errors=${row.test.errors} skip=${row.test.skip} ${row.test.seconds !== undefined ? `${row.test.seconds.toFixed(1)}s` : ''}\n`,
+        `${stepLabel(step, row.test.fail > 0 || row.test.errors > 0)} test      ${pkg.label}  pass=${row.test.pass} fail=${row.test.fail} errors=${row.test.errors} skip=${row.test.skip} ${row.test.seconds !== undefined ? `${row.test.seconds.toFixed(1)}s` : ''}\n`,
       );
     }
   }
@@ -165,6 +239,11 @@ const failing = list.filter(
     (r.test?.fail ?? 0) > 0 ||
     (r.test?.errors ?? 0) > 0,
 );
+// A step the parsers could not read (killed, truncated) shows only through its exit
+// status, so it joins the same list without changing the predicate above.
+for (const row of list) {
+  if (abnormalStep(row) && !failing.includes(row)) failing.push(row);
+}
 const overBudget = list.filter((r) => r.testOverBudget === true);
 const total = (pick) => list.reduce((sum, r) => sum + (pick(r) ?? 0), 0);
 const totalPass = total((r) => r.test?.pass);

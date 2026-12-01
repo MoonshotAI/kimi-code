@@ -199,7 +199,7 @@ export function main(args) {
   const unknown = args.filter((arg) => !known.has(arg));
   if (unknown.length > 0 || (args.includes('--allow-increase') && !args.includes('--update'))) {
     process.stderr.write(
-      `✗ ratchet: unsupported arguments ${args.join(' ')}. Run \`pnpm lint\`; \`node ${RATCHET_FILE} --update\` lowers ${BASELINE_FILE}.\n`,
+      `✗ ratchet: unsupported arguments ${args.join(' ')}. Run \`bun run lint\`; \`node ${RATCHET_FILE} --update\` lowers ${BASELINE_FILE}.\n`,
     );
     return 2;
   }

@@ -209,6 +209,43 @@ test('a complete canary release contains the pointer and every native artifact',
   ).toBe(false);
 });
 
+test('the required assets are the ones the canary pipeline uploads', () => {
+  // _native-build.yml uploads `kimi-code-bun-<target>.zip(.sha256)` (the engine segment
+  // comes from KIMI_CODE_NATIVE_ENGINE=bun) and produce-manifest.mjs adds the tar.gz and
+  // zst forms named after the target alone. A name nothing uploads would make every real
+  // release look incomplete, so the skip in selectCanaryCommit could never fire.
+  const targets = [
+    'linux-x64',
+    'linux-arm64',
+    'darwin-x64',
+    'darwin-arm64',
+    'win32-x64',
+    'win32-arm64',
+  ];
+  const expected = [
+    ...targets.flatMap((target) => [
+      `kimi-code-bun-${target}.zip`,
+      `kimi-code-bun-${target}.zip.sha256`,
+      `kimi-code-${target}.zst`,
+      `kimi-code-${target}.zst.sha256`,
+      `kimi-code-${target}.tar.gz`,
+      `kimi-code-${target}.tar.gz.sha256`,
+    ]),
+    'manifest.json',
+    'canary.json',
+  ];
+  expect(requiredCanaryReleaseAssets().toSorted()).toEqual(expected.toSorted());
+
+  const withoutEngineSegment = {
+    isDraft: false,
+    assets: expected
+      .filter((name) => name !== 'kimi-code-bun-linux-x64.zip')
+      .concat('kimi-code-linux-x64.zip', 'kimi-code-linux-x64.zip.sha256')
+      .map((name) => ({ name })),
+  };
+  expect(isCompleteCanaryRelease(withoutEngineSegment)).toBe(false);
+});
+
 test('release lookup tolerates only a missing release and propagates other failures', () => {
   const release = { isDraft: false, assets: [] };
   expect(readCanaryRelease('tag', () => release)).toEqual(release);

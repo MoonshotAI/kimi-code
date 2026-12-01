@@ -68,8 +68,12 @@ function runLeg(label, commandArgs) {
     };
     relay(child.stdout, process.stdout);
     relay(child.stderr, process.stderr);
-    child.on('close', (status) => resolve(status ?? 1));
-    child.on('error', () => resolve(1));
+    child.on('close', (status) => {
+      resolve(status ?? 1);
+    });
+    child.on('error', () => {
+      resolve(1);
+    });
   });
 }
 

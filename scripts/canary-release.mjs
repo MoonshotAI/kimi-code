@@ -84,10 +84,13 @@ export function buildCanaryRecord({ version, publishedAt }) {
 const NATIVE_TARGETS = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64', 'win32-arm64'];
 
 export function requiredCanaryReleaseAssets() {
+  // The zip carries the engine segment `package.mjs` adds (`KIMI_CODE_NATIVE_ENGINE=bun`
+  // in _native-build.yml); produce-manifest.mjs derives the tar.gz and zst forms from the
+  // target alone. A name the pipeline never uploads would make every release incomplete.
   return [
     ...NATIVE_TARGETS.flatMap((target) => [
-      `kimi-code-${target}.zip`,
-      `kimi-code-${target}.zip.sha256`,
+      `kimi-code-bun-${target}.zip`,
+      `kimi-code-bun-${target}.zip.sha256`,
       `kimi-code-${target}.zst`,
       `kimi-code-${target}.zst.sha256`,
       `kimi-code-${target}.tar.gz`,

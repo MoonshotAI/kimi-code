@@ -248,7 +248,7 @@ export function main(args) {
   const unknown = args.filter((arg) => arg !== '--update');
   if (unknown.length > 0) {
     process.stderr.write(
-      `✗ guards: unknown argument ${unknown.join(' ')}. Run \`pnpm lint\` without extra arguments; \`node ${GUARDS_FILE} --update\` rewrites ${SNAPSHOT_FILE}.\n`,
+      `✗ guards: unknown argument ${unknown.join(' ')}. Run \`bun run lint\` without extra arguments; \`node ${GUARDS_FILE} --update\` rewrites ${SNAPSHOT_FILE}.\n`,
     );
     return 2;
   }
