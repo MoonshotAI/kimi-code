@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { errorMessage } from '#/_base/utils/errorMessage';
 import { isRecord } from '#/_base/utils/guards';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
@@ -285,9 +286,9 @@ function failureResult(
 }
 
 function killProcess(proc: IHostProcess): void {
-  void proc.kill('SIGTERM');
+  proc.kill('SIGTERM').catch(onUnexpectedError);
   const killTimer = setTimeout(() => {
-    void proc.kill('SIGKILL');
+    proc.kill('SIGKILL').catch(onUnexpectedError);
   }, KILL_GRACE_MS);
   killTimer.unref();
 }

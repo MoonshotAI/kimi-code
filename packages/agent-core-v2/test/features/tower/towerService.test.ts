@@ -3477,6 +3477,31 @@ describe('AgentTowerService', () => {
       expect(text).toContain('messageId=msg-8');
     });
 
+    it('keeps waking after a wake fails to render', async () => {
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+
+      const notify = loop.notify;
+      let failNext = true;
+      loop.notify = ((note: Parameters<typeof notify>[0]) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('notify failed');
+        }
+        return notify(note);
+      }) as typeof loop.notify;
+
+      publishInbox({ from: 'w1', to: 'tower', subject: 'first' });
+      await settleWake();
+
+      publishInbox({ from: 'w2', to: 'tower', subject: 'second' });
+      await flushWake();
+      const messages = drainWakeMessages();
+
+      expect(messages).toHaveLength(1);
+      expect(wakeText(messages[0]!)).toContain('second');
+    });
+
     it('still wakes with message references when gate observation fails', async () => {
       const tower = ix.get(IAgentTowerService);
       await tower.enter();

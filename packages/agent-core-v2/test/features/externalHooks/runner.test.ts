@@ -365,3 +365,32 @@ describe('runHook fail-closed paths', () => {
     expect(result.error).toContain('wait failed');
   });
 });
+
+describe('runHook kill failures', () => {
+  it('handles a rejected kill on the timeout path instead of leaving an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const hanging = stubProcess(() => new Promise<number>(() => {}));
+      const service = {
+        _serviceBrand: undefined,
+        spawn: async () => ({
+          ...hanging,
+          kill: () => Promise.reject(new Error('kill failed')),
+        }),
+      } as unknown as IHostProcessService;
+
+      const result = await runHook(service, 'echo hi', {}, { timeout: 0.01 });
+
+      expect(result.action).toBe('allow');
+      expect(result.timedOut).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+  });
+});

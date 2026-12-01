@@ -75,7 +75,7 @@ export class LspStdioProvider implements LspProvider {
     if (pending !== undefined) return pending;
     const promise = this.createInstance(workspaceRoot, signal).then((instance) => {
       if (this.disposed) {
-        void instance.dispose();
+        instance.dispose().catch(onUnexpectedError);
         throw new Error(`LSP provider "${this.id}" is disposed`);
       }
       this.instances.set(workspaceRoot, instance);
@@ -124,7 +124,7 @@ export class LspStdioProviderService extends Service {
       this._register(lsp.registerProvider(provider));
       this._register(
         toDisposable(() => {
-          void provider.dispose();
+          provider.dispose().catch(onUnexpectedError);
         }),
       );
     }

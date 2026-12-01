@@ -186,6 +186,37 @@ describe('LspInstance', () => {
     await expect(target).rejects.toMatchObject({ name: 'LspRequestAbortedError' });
     expect(kills).toContain('SIGTERM');
   }, 10_000);
+
+  it('escalates to SIGKILL and still disposes when waiting for the process fails', async () => {
+    const kills: string[] = [];
+    const failingWaitRunner: ISessionProcessRunner = {
+      _serviceBrand: undefined,
+      exec: async (_args, options) => {
+        const fake = spawnFakeServer(options?.env, (signal) => kills.push(signal));
+        return { ...fake, wait: () => Promise.reject(new Error('wait failed')) };
+      },
+    };
+    const instance = await LspInstance.create(SERVER_CONFIG, failingWaitRunner, hostFs, '/ws');
+    await instance.dispose();
+    expect(kills).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(instance.isClosed).toBe(true);
+  }, 10_000);
+
+  it('keeps the initialize failure when waiting for the process fails during teardown', async () => {
+    const failingWaitRunner: ISessionProcessRunner = {
+      _serviceBrand: undefined,
+      exec: async (_args, options) => {
+        const fake = spawnFakeServer({
+          ...options?.env,
+          FAKE_LSP_POSITION_ENCODING: 'utf-8',
+        });
+        return { ...fake, wait: () => Promise.reject(new Error('wait failed')) };
+      },
+    };
+    await expect(LspInstance.create(SERVER_CONFIG, failingWaitRunner, hostFs, '/ws')).rejects.toThrow(
+      /only utf-16 is supported/,
+    );
+  }, 10_000);
 });
 
 describe('LspStdioProvider', () => {
