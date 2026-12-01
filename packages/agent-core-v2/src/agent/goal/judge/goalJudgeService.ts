@@ -1,6 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -129,6 +130,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       responsePreview: responseText.slice(0, 200),
     });
 
+    let retryError: unknown;
     try {
       const retryUserPrompt =
         `The goal objective is: ${goal.objective}\n` +
@@ -147,9 +149,22 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       const retryText = extractText(retryFinish.message).trim();
       const retryVerdict = parseVerdict(retryText);
       if (retryVerdict !== undefined) return retryVerdict;
-    } catch {}
+    } catch (error) {
+      retryError = error;
+    }
 
-    this.log.warn('goal.judge.transcript.retryFailed', { goalId: goal.goalId });
+    this.log.warn('goal.judge.transcript.retryFailed', {
+      goalId: goal.goalId,
+      error: retryError === undefined ? undefined : toErrorMessage(retryError),
+    });
+    if (retryError !== undefined) {
+      return {
+        ok: false,
+        reason:
+          `The judge retry request failed (${toErrorMessage(retryError)}); ` +
+          'continue working toward the condition.',
+      };
+    }
     return {
       ok: false,
       reason: `The judge response could not be parsed after retry; continue working toward the condition. Response: ${responseText.slice(0, 200)}`,

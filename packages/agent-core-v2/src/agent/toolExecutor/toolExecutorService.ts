@@ -345,11 +345,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private async awaitPrepared(
     handler: StartedToolCall['handler'],
   ): Promise<ReturnType<typeof handler.snapshot>['prepared']> {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      const snapshot = handler.snapshot();
-      if (snapshot.prepared !== undefined || snapshot.status !== 'running') return snapshot.prepared;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
     await new Promise<void>((resolve) => {
       let done = false;
       let dispose: () => void = () => {};

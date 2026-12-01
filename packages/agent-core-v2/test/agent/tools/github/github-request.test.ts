@@ -295,4 +295,29 @@ describe('githubRequest', () => {
     }
     expect(threw).toBe(true);
   });
+
+  it('rejects as soon as the caller aborts during the retry backoff', async () => {
+    const controller = new AbortController();
+    const fetchImpl = mock().mockResolvedValue(
+      jsonResponse({ message: 'rate limited' }, 429, { 'retry-after': '2' }),
+    );
+
+    const pending = githubRequest(
+      'GET',
+      '/user',
+      { token: TOKEN },
+      { fetchImpl, signal: controller.signal },
+    );
+    controller.abort();
+
+    let threw = false;
+    try {
+      await pending;
+    } catch {
+      threw = true;
+    }
+
+    expect(threw).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
 });
