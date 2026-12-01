@@ -182,6 +182,57 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       await vi.waitFor(() => expect(client.sideChatTurns.value).toHaveLength(1));
 
       const { sessionListStore } = await import('../src/stores/sessionList');
+      const { approvalsStore } = await import('../src/stores/approvals');
+      const { tasksStore } = await import('../src/stores/tasks');
+      const { agentStatesStore } = await import('../src/stores/agentStates');
+      const { goalStore } = await import('../src/stores/goal');
+      const { sessionRuntimeStore } = await import('../src/stores/sessionRuntime');
+      const { sessionInfoStore } = await import('../src/stores/sessionInfo');
+      const survivorId = 'session-survivor';
+
+      approvalsStore().setSessionApprovals(sessionId, [{
+        approvalId: 'a1',
+        sessionId,
+        toolCallId: 'tc-a1',
+        toolName: 'Bash',
+        action: 'run',
+        display: {},
+      }]);
+      approvalsStore().setSessionQuestions(sessionId, [{ questionId: 'q1', sessionId, questions: [] }]);
+      approvalsStore().markApprovalAnswered(sessionId, 'a1');
+      approvalsStore().setSessionApprovals(survivorId, [{
+        approvalId: 'a2',
+        sessionId: survivorId,
+        toolCallId: 'tc-a2',
+        toolName: 'Bash',
+        action: 'run',
+        display: {},
+      }]);
+      tasksStore().upsertTask(sessionId, 'main', { taskId: 't1', kind: 'shell', state: 'running', detached: true });
+      tasksStore().upsertTask(survivorId, 'main', { taskId: 't2', kind: 'shell', state: 'running', detached: true });
+      agentStatesStore().setState(sessionId, 'main', {
+        status: 'running',
+        compacting: false,
+        planMode: false,
+        swarmMode: false,
+        towerMode: false,
+      });
+      agentStatesStore().setState(survivorId, 'main', {
+        status: 'running',
+        compacting: false,
+        planMode: false,
+        swarmMode: false,
+        towerMode: false,
+      });
+      goalStore().applyGoalFrame(sessionId, { objective: 'goal-1', status: 'active', turnsUsed: 1, wallClockMs: 100 });
+      goalStore().applyGoalFrame(survivorId, { objective: 'goal-2', status: 'active', turnsUsed: 1, wallClockMs: 100 });
+      sessionInfoStore().setObservedFolders(sessionId, [{ path: '/workspace', primary: true }]);
+      sessionInfoStore().setObservedFolders(survivorId, [{ path: '/other', primary: true }]);
+      sessionRuntimeStore().runtimeFor(sessionId);
+      sessionRuntimeStore().runtimeFor(survivorId);
+      sessionRuntimeStore().noteLastTurnReasonChange(sessionId);
+      sessionRuntimeStore().noteLastTurnReasonChange(survivorId);
+
       sessionListStore().doneSessions = [{ ...session, archived: true }];
       client.sessionAdminItems.value.push(listedOf(session));
       client.sessionAdminSelectedIds.value.add(sessionId);
@@ -189,6 +240,25 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(sessionListStore().doneSessions).toEqual([]);
       expect(client.sessionAdminItems.value).toEqual([]);
       expect(client.sessionAdminSelectedIds.value.has(sessionId)).toBe(false);
+
+      expect(approvalsStore().approvalsBySession[sessionId]).toBeUndefined();
+      expect(approvalsStore().questionsBySession[sessionId]).toBeUndefined();
+      expect(approvalsStore().isApprovalAnswered(sessionId, 'a1')).toBe(false);
+      expect(approvalsStore().approvalsBySession[survivorId]).toHaveLength(1);
+      expect(tasksStore().tasksOf(sessionId, 'main')).toEqual([]);
+      expect(tasksStore().tasksOf(survivorId, 'main')).toHaveLength(1);
+      expect(agentStatesStore().stateOf(sessionId, 'main')).toBeUndefined();
+      expect(agentStatesStore().stateOf(survivorId, 'main')?.status).toBe('running');
+      expect(goalStore().goalBySession[sessionId]).toBeUndefined();
+      expect(goalStore().goalVersionBySession[sessionId]).toBeUndefined();
+      expect(goalStore().goalBySession[survivorId]?.objective).toBe('goal-2');
+      expect(goalStore().goalVersionBySession[survivorId]).toBe(1);
+      expect(sessionInfoStore().rows(sessionId)).toEqual([]);
+      expect(sessionInfoStore().rows(survivorId)).toHaveLength(1);
+      expect(sessionRuntimeStore().peekRuntime(sessionId)).toBeUndefined();
+      expect(sessionRuntimeStore().lastTurnReasonChangeBySession[sessionId]).toBeUndefined();
+      expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();
+      expect(sessionRuntimeStore().lastTurnReasonChangeBySession[survivorId]).toBe(1);
 
       expect(client.sessions.value.some((s) => s.id === sessionId)).toBe(false);
       expect(unsubscribeConversationMock).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);

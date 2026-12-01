@@ -3,9 +3,9 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
-import { sessionInfoStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { SessionInfoPopover, sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
@@ -43,9 +43,21 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
-const store = sessionInfoStore();
-const rows = computed(() => store.rows(props.sessionId));
-const contextState = computed(() => store.contextState?.(props.sessionId));
+const {
+  rows: sessionInfoRows,
+  contextState: sessionInfoContextState,
+  foldersForSession,
+  observe,
+  unobserve,
+  observeContext,
+  unobserveContext,
+  refreshContext,
+  refreshing: sessionInfoRefreshing,
+  refreshError: sessionInfoRefreshError,
+  refresh: refreshSessionInfo,
+} = useSessionInfo();
+const rows = computed(() => sessionInfoRows(props.sessionId));
+const contextState = computed(() => sessionInfoContextState(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => rows.value.map(row => row.state.status), (statuses) => {
@@ -62,14 +74,14 @@ onScopeDispose(() => {
   if (folderLoadingTimer !== undefined) clearTimeout(folderLoadingTimer);
 });
 const folderSignature = computed(() =>
-  JSON.stringify(store.foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
+  JSON.stringify(foldersForSession(props.sessionId).map(folder => [folder.path, folder.primary])),
 );
 
 watch(
   [() => props.sessionId, folderSignature],
   ([sessionId], _previous, onCleanup) => {
-    void store.observe(sessionId, store.foldersForSession(sessionId));
-    onCleanup(() => store.unobserve(sessionId));
+    void observe(sessionId, foldersForSession(sessionId));
+    onCleanup(() => unobserve(sessionId));
   },
   { immediate: true },
 );
@@ -86,11 +98,11 @@ const projectName = computed(() => {
 });
 const primaryStatus = computed(() => rows.value.find(row => row.primary)?.state.status);
 const primaryMissing = computed(() => worktree.value?.missing === true || primaryStatus.value === 'missing');
-const refreshing = computed(() => store.refreshing(props.sessionId));
-const refreshError = computed(() => store.refreshError(props.sessionId));
+const refreshing = computed(() => sessionInfoRefreshing(props.sessionId));
+const refreshError = computed(() => sessionInfoRefreshError(props.sessionId));
 
 function refresh(): void {
-  void store.refresh(props.sessionId);
+  void refreshSessionInfo(props.sessionId);
 }
 
 watch(
@@ -99,7 +111,7 @@ watch(
     if (sessionId !== previousSessionId || missing === previousMissing) return;
     const known = primaryStatus.value;
     if (known === undefined || known === 'loading' || missing === (known === 'missing')) return;
-    void store.refresh(sessionId);
+    void refreshSessionInfo(sessionId);
   },
 );
 
@@ -107,8 +119,8 @@ watch(
   [() => props.sessionId, contextInspectorEnabled],
   ([sessionId, enabled], _previous, onCleanup) => {
     if (!sessionId || !enabled) return;
-    void store.observeContext?.(sessionId);
-    onCleanup(() => store.unobserveContext?.(sessionId));
+    void observeContext(sessionId);
+    onCleanup(() => unobserveContext(sessionId));
   },
   { immediate: true },
 );
@@ -120,7 +132,7 @@ watch(
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {
-      void store.refreshContext?.(props.sessionId);
+      void refreshContext(props.sessionId);
     }
   },
 );

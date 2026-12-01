@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   host?.remove();
-  sessionInfoStore().unobserve('s1');
+  sessionInfoStore().$resetSession('s1');
   sessionsStore().setSessions([]);
   resetClientApi();
   resetKimiClientDeps();
