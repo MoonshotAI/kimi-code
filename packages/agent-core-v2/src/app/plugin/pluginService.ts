@@ -6,6 +6,7 @@ import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
 import { LifecycleScope } from '#/app/scopes';
@@ -106,6 +107,7 @@ export class PluginService extends Service implements IPluginService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IMcpOAuthService private readonly oauth: McpOAuthService,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
@@ -121,8 +123,19 @@ export class PluginService extends Service implements IPluginService {
       platform: this.platform,
       availability: this.availability,
       discoverSkills: (roots) => discovery.discover(roots),
+      managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
+      pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
     });
     this.marketplace = new PluginMarketplaceService(bootstrap, providers, regions, this.availability);
+    if (this.managedPolicy !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          void this.reloadPlugins().catch((error: unknown) => {
+            this.log.warn(`plugin reload after managed policy change failed: ${String(error)}`);
+          });
+        }),
+      );
+    }
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
@@ -378,8 +391,16 @@ export class PluginService extends Service implements IPluginService {
     return this.runConsumptionRead([], async () => this.manager.pluginSkillRoots());
   }
 
+  managedPluginSkillRoots(): Promise<readonly SkillRoot[]> {
+    return this.runConsumptionRead([], async () => this.manager.managedPluginSkillRoots());
+  }
+
   pluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
     return this.runConsumptionRead([], async () => this.manager.pluginAgentRoots());
+  }
+
+  managedPluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
+    return this.runConsumptionRead([], async () => this.manager.managedPluginAgentRoots());
   }
 
   enabledSessionStarts(): Promise<readonly EnabledPluginSessionStart[]> {
@@ -391,17 +412,25 @@ export class PluginService extends Service implements IPluginService {
   }
 
   enabledMcpServers(): Promise<Record<string, McpServerConfig>> {
-    return this.runConsumptionRead({}, async () => {
-      const pluginServers = this.manager.enabledMcpServers();
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(false));
+  }
+
+  enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>> {
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(true));
+  }
+
+  private async pluginMcpServers(managed: boolean): Promise<Record<string, McpServerConfig>> {
+    const pluginServers = this.manager.enabledMcpServers(managed);
+    if (!managed) {
       for (const entry of this.manager.mcpServerEntries()) {
         if (this.mcpSuspensions.has(entry.pluginId)) delete pluginServers[entry.name];
       }
-      if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
-        return pluginServers;
-      }
-      const managedEnv = await this.managedKimiCodeEnvForPlugins();
-      return withManagedKimiPluginEnv(pluginServers, managedEnv);
-    });
+    }
+    if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
+      return pluginServers;
+    }
+    const managedEnv = await this.managedKimiCodeEnvForPlugins();
+    return withManagedKimiPluginEnv(pluginServers, managedEnv);
   }
 
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]> {
@@ -421,6 +450,10 @@ export class PluginService extends Service implements IPluginService {
 
   enabledHooks(): Promise<readonly HookDef[]> {
     return this.runConsumptionRead([], async () => this.manager.enabledHooks());
+  }
+
+  enabledManagedHooks(): Promise<readonly HookDef[]> {
+    return this.runConsumptionRead([], async () => this.manager.enabledManagedHooks());
   }
 
   hasLoadedSnapshot(): boolean {

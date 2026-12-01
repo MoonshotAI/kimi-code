@@ -381,6 +381,8 @@ export default {
   runningSendQueue: 'Queue',
   pasteImageAutoMention: 'Auto-mention pasted images',
   pasteImageAutoMentionHint: "Add an {'@'} mention when you paste an image into the composer",
+  inlineSlashTrigger: 'Use / for skills in drafts',
+  inlineSlashTriggerHint: 'Type / in a draft to open the skills list and insert a skill tag',
   messageFolding: 'Message folding',
   turnFolding: 'Auto-fold messages',
   turnFoldingHint: 'When a turn ends, the work folds away automatically, leaving only the summary',

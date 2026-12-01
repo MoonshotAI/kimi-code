@@ -42,10 +42,17 @@ const configFieldsSchema = z.object({
   disable_feedback_survey: z.boolean().optional(),
 });
 
+export const configWarningItemSchema = z.object({
+  domain: z.string().optional(),
+  message: z.string(),
+});
+export type ConfigWarningItemResponse = z.infer<typeof configWarningItemSchema>;
+
 export const configResponseSchema = configFieldsSchema
   .extend({
     providers: z.record(z.string(), providerConfigResponseSchema).default({}),
     raw: z.record(z.string(), z.unknown()).optional(),
+    warnings: z.array(configWarningItemSchema).optional(),
   })
   .passthrough();
 export type ConfigResponse = z.infer<typeof configResponseSchema>;

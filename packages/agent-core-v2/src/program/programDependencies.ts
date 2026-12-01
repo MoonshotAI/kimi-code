@@ -6,6 +6,7 @@ import type { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfi
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IGitService } from '#/app/git/git';
+import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import type { IPluginService } from '#/app/plugin/plugin';
@@ -43,6 +44,7 @@ export interface ProgramDependencies {
   readonly git: LiveRef<IGitService>;
   readonly identity: IAgentIdentity;
   readonly log: ILogService;
+  readonly managedPolicy?: IManagedPolicyService;
   readonly oauth: McpOAuthService;
   readonly configStore: IMcpConfigStore;
   readonly plugins: IPluginService;

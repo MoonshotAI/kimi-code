@@ -5,10 +5,16 @@ import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ILogService } from '#/_base/log/log';
+import { Event } from '#/_base/event';
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
+import {
+  EMPTY_MANAGED_POLICY,
+  type IManagedPolicyService,
+} from '#/app/managedPolicy/managedPolicy';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
 import { stubLog } from '../../_base/log/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { makeHookRunner } from './runner-stub';
 
 function nodeCommand(source: string): string {
@@ -424,5 +430,45 @@ describe('ExternalHooksRunnerService', () => {
     ).resolves.toEqual({ block: true, reason: 'blocked' });
     expect(warnings).toHaveLength(0);
     expect(failures).toHaveLength(0);
+  });
+
+  it('orders managed hooks before managed plugin hooks and keeps both under allow_managed_only', async () => {
+    const echoHook = (label: string) => ({
+      event: 'PreToolUse' as const,
+      matcher: 'Read',
+      command: nodeCommand(`process.stdout.write(${JSON.stringify(label)});`),
+      timeout: 5,
+    });
+    const managedPolicy: IManagedPolicyService = stubManagedPolicyService({
+      managedHooks: [echoHook('managed')],
+      policy: EMPTY_MANAGED_POLICY,
+      onDidReload: Event.None as Event<void>,
+    });
+    const hookCwd = realpathSync(tmpdir());
+    const allRunner = makeHookRunner([echoHook('user')], {
+      pluginHooks: [{ ...echoHook('user-plugin'), cwd: hookCwd }],
+      managedPluginHooks: [{ ...echoHook('managed-plugin'), cwd: hookCwd }],
+      managedPolicy,
+    });
+    const all = await allRunner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+    expect(all.map((result) => result.stdout)).toEqual([
+      'managed',
+      'managed-plugin',
+      'user',
+      'user-plugin',
+    ]);
+
+    const onlyRunner = makeHookRunner([echoHook('user')], {
+      pluginHooks: [{ ...echoHook('user-plugin'), cwd: hookCwd }],
+      managedPluginHooks: [{ ...echoHook('managed-plugin'), cwd: hookCwd }],
+      managedPolicy: stubManagedPolicyService({
+        managedHooks: [echoHook('managed')],
+        policy: { ...EMPTY_MANAGED_POLICY, hooks: { allowManagedOnly: true } },
+      }),
+    });
+    await onlyRunner.ready;
+    expect(onlyRunner.summary).toEqual({ PreToolUse: 2 });
+    const only = await onlyRunner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+    expect(only.map((result) => result.stdout)).toEqual(['managed', 'managed-plugin']);
   });
 });
