@@ -2540,7 +2540,10 @@ export class KimiTUI {
       // the fire lands: the engine's begin() then silently no-ops (the SDK
       // returns void, so this is undetectable after the fact), dropping the
       // item. Requeue without firing — no attempt was made, no retry spent.
+      // A stale session must not requeue into the live queue or replace the
+      // live session's pending chain, so it stops here like `retryOrDrop`.
       if (this.state.appState.isCompacting) {
+        if (this.session !== session) return;
         this.state.queuedMessages.unshift(item);
         this.updateQueueDisplay();
         this.state.ui.requestRender();

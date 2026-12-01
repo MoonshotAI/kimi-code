@@ -7286,6 +7286,38 @@ command = "vim"
     expect(second.compact).toHaveBeenCalledTimes(2);
   });
 
+  it('a stale session cannot requeue a compact or take over the live backoff chain', async () => {
+    const live = makeSession({
+      compact: mock(() => Promise.reject(new Error('compaction unable'))),
+    });
+    const stale = makeSession({ id: 'ses-stale' });
+    const { driver } = await makeDriver(live);
+    const internals = driver as unknown as { autoCompactionSerial: number };
+    const item = (): QueuedMessage =>
+      ({
+        mode: 'compact',
+        text: '/compact',
+        queuedAfterAutoSerial: internals.autoCompactionSerial,
+      }) as QueuedMessage;
+
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const { scheduled, restore } = captureTimersAt(1_000);
+
+    try {
+      // A compaction another client started makes this attempt requeue without
+      // firing — but the attempt belongs to a session that is no longer current,
+      // so it must not push into the live queue or replace the live chain.
+      driver.state.appState.isCompacting = true;
+      driver.sendQueuedMessage(stale, item());
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    } finally {
+      restore();
+    }
+
+    expect(driver.state.queuedMessages).toEqual([]);
+    expect(scheduled).toHaveLength(0);
+  });
+
   it('rejects a second /compact while one is already queued', async () => {
     const { driver, session, harness } = await makeDriver();
     driver.state.appState.streamingPhase = 'waiting';
