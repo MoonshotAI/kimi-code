@@ -105,6 +105,7 @@ export interface PluginMcpServerEntry {
   readonly config: McpServerConfig;
   readonly pluginId: string;
   readonly serverName: string;
+  readonly managed?: boolean;
 }
 
 export interface PluginCommandDef {
@@ -160,10 +161,12 @@ export interface PluginRecord {
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
+  readonly managed?: boolean;
 }
 
 export interface PluginSummary {
   readonly id: string;
+  readonly managed?: boolean;
   readonly displayName: string;
   readonly description?: string;
   readonly shortDescription?: string;

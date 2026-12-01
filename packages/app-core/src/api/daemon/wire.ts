@@ -511,6 +511,7 @@ export interface WireConfig {
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;
+  warnings?: readonly { domain?: string; message: string }[];
 }
 
 export interface WireHostDefinition {
@@ -648,6 +649,7 @@ export interface WirePluginSummary {
   hook_count: number;
   command_count: number;
   has_errors: boolean;
+  managed?: boolean;
   source: 'local-path' | 'zip-url' | 'github';
   original_source?: string;
   origin: 'marketplace' | 'custom' | 'unknown';
