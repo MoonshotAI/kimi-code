@@ -1,3 +1,5 @@
+import net from 'node:net';
+
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { errEnvelope } from '../envelope';
@@ -60,13 +62,10 @@ export function isOriginAllowed(
 }
 
 function isLoopbackHost(h: string): boolean {
-  return (
-    h === 'localhost' ||
-    h === '::1' ||
-    h === '[::1]' ||
-    h.startsWith('127.') ||
-    h.endsWith('.localhost')
-  );
+  if (h === 'localhost' || h === '::1' || h === '[::1]' || h.endsWith('.localhost')) {
+    return true;
+  }
+  return net.isIP(h) === 4 && h.startsWith('127.');
 }
 
 export function createOriginHook(

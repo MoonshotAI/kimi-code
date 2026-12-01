@@ -127,6 +127,8 @@ export function registerHostsRoutes(app: HostsRouteHost, core: Scope, manager: H
             req.id,
           ),
         );
+      } finally {
+        bridge.dispose();
       }
     },
   );
