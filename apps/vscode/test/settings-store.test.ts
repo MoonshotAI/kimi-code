@@ -651,7 +651,7 @@ describe('Webview thinking effort parity with the TUI', () => {
 });
 
 describe('Webview mid-turn warnings', () => {
-  it('shows a non-terminal error as a toast without unlocking the composer', async () => {
+  it('shows a non-terminal error as a toast without unlocking the composer', () => {
     useChatStore.getState().sendMessage('first message');
     useChatStore.getState().sendMessage('queued follow-up');
     expect(useChatStore.getState().isStreaming).toBe(true);
@@ -674,13 +674,14 @@ describe('Webview mid-turn warnings', () => {
     expect(state.pendingInput).not.toBeNull();
     expect(state.messages.at(-1)?.inlineError).toBeUndefined();
 
-    // The genuine terminal still completes the turn and flushes the queue.
+    // The genuine terminal still completes the turn and flushes the queue:
+    // the queued follow-up starts in the same tick, so the composer is
+    // streaming again by the time processEvent returns.
     useChatStore
       .getState()
       .processEvent({ type: 'stream_complete', result: { status: 'finished' } });
-    expect(useChatStore.getState().isStreaming).toBe(false);
-    await waitFor(() => {
-      expect(boundary.streamChat).toHaveBeenCalledTimes(2);
-    });
+    expect(useChatStore.getState().isStreaming).toBe(true);
+    expect(useChatStore.getState().queue).toHaveLength(0);
+    expect(boundary.streamChat).toHaveBeenCalledTimes(2);
   });
 });

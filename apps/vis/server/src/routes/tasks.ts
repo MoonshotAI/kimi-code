@@ -47,10 +47,14 @@ export function tasksRoute(home: string = KIMI_CODE_HOME): Hono {
       return c.json({ error: 'invalid task id', code: 'BAD_REQUEST' }, 400);
     }
     const offset = parseNonNegativeInt(c.req.query('offset'), 0);
-    const limit = Math.min(
-      parseNonNegativeInt(c.req.query('limit'), DEFAULT_OUTPUT_LIMIT),
-      MAX_OUTPUT_LIMIT,
-    );
+    if (offset === null) {
+      return c.json({ error: 'offset must be a non-negative integer', code: 'BAD_REQUEST' }, 400);
+    }
+    const requestedLimit = parseNonNegativeInt(c.req.query('limit'), DEFAULT_OUTPUT_LIMIT);
+    if (requestedLimit === null) {
+      return c.json({ error: 'limit must be a non-negative integer', code: 'BAD_REQUEST' }, 400);
+    }
+    const limit = Math.min(requestedLimit, MAX_OUTPUT_LIMIT);
     const detail = await readSessionDetail(home, id);
     if (!detail) {
       return c.json({ error: 'session not found', code: 'NOT_FOUND' }, 404);
@@ -84,8 +88,12 @@ export function tasksRoute(home: string = KIMI_CODE_HOME): Hono {
   return r;
 }
 
-function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+/** Parse a byte offset / window size. `null` means the caller sent something
+ *  that is not a plain non-negative decimal integer (`10abc`, `1e3`, `-1`),
+ *  which must be reported rather than silently read as another offset. */
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number | null {
   if (raw === undefined) return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
 }

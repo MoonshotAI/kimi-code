@@ -40,19 +40,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     logError('Unable to determine login status', error);
   }
 
+  const activeProvider = provider;
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider('kimi-baseline', {
-      provideTextDocumentContent: async (uri) => {
-        const sessionId = new URLSearchParams(uri.query).get('sessionId');
-        if (!sessionId || !provider) return '';
-        const relativePath = decodeURIComponent(uri.path.replace(/^\//, ''));
-        try {
-          return await provider.getBaselineContent(sessionId, relativePath);
-        } catch (error) {
-          logError('Unable to open baseline content', error);
-          return '';
-        }
-      },
+      provideTextDocumentContent: (uri) =>
+        provideBaselineContent(
+          uri,
+          activeProvider === undefined
+            ? undefined
+            : (sessionId, relativePath) =>
+                activeProvider.getBaselineContent(sessionId, relativePath),
+          logError,
+        ),
     }),
   );
 
@@ -154,6 +153,32 @@ export async function deactivate(): Promise<void> {
   } finally {
     provider = undefined;
     await deactivateExtensionTelemetry();
+  }
+}
+
+/**
+ * Content of a `kimi-baseline:` document.
+ *
+ * `Uri.path` already arrives decoded, so the path is used exactly as VS Code
+ * hands it over. Decoding it again would reject a real workspace file that
+ * carries a stray `%` (`shots/50%-done.png`) and take the whole diff view
+ * down, and it would resolve a literal `%20` to a space — reading the
+ * baseline of a *different* file and showing a wrong "before" side with no
+ * error at all.
+ */
+export async function provideBaselineContent(
+  uri: { readonly path: string; readonly query: string },
+  getContent: ((sessionId: string, relativePath: string) => Promise<string>) | undefined,
+  logError: (message: string, error: unknown) => void,
+): Promise<string> {
+  const sessionId = new URLSearchParams(uri.query).get('sessionId');
+  if (!sessionId || getContent === undefined) return '';
+
+  try {
+    return await getContent(sessionId, uri.path.replace(/^\//, ''));
+  } catch (error) {
+    logError('Unable to open baseline content', error);
+    return '';
   }
 }
 

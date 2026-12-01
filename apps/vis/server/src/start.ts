@@ -33,7 +33,19 @@ export async function startVisServer(opts: StartVisServerOptions = {}): Promise<
   const port = opts.port ?? resolvePort();
 
   return new Promise<StartedVisServer>((resolveStarted, rejectStarted) => {
+    // Before the listening callback fires an `error` means the bind failed, so
+    // it rejects the start promise. Afterwards the same event is a runtime
+    // failure of a server that is already serving; calling `rejectStarted`
+    // there would be a no-op and the error would vanish, so it is reported
+    // instead.
+    const onStartupError = (error: Error): void => {
+      rejectStarted(error);
+    };
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {
+      server.removeListener('error', onStartupError);
+      server.on('error', (error: Error) => {
+        process.stderr.write(`[vis-server] server error: ${error.message}\n`);
+      });
       resolveStarted({
         port: info.port,
         host,
@@ -44,6 +56,6 @@ export async function startVisServer(opts: StartVisServerOptions = {}): Promise<
           }),
       });
     });
-    server.once('error', rejectStarted);
+    server.once('error', onStartupError);
   });
 }

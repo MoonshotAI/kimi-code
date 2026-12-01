@@ -83,6 +83,29 @@ describe('getMCPServers (project-layer config warnings)', () => {
     expect(catalog.warnings![0]).toMatch(/JSON/i);
   });
 
+  it('warns instead of throwing when a project config file is JSON but not an object', async () => {
+    const ctx = createContext();
+    await writeFile(join(workDir, '.mcp.json'), 'null');
+
+    const catalog = await getServers(ctx);
+
+    expect(catalog.warnings).toEqual([expect.stringContaining('.mcp.json')]);
+    expect(catalog.servers.map((server) => server.name)).toEqual(['global-api']);
+  });
+
+  it('warns instead of listing index-named servers when mcpServers is not an object', async () => {
+    const ctx = createContext();
+    await writeFile(
+      join(workDir, '.mcp.json'),
+      JSON.stringify({ mcpServers: [{ transport: 'http', url: 'https://x.test' }] }),
+    );
+
+    const catalog = await getServers(ctx);
+
+    expect(catalog.warnings).toEqual([expect.stringContaining('mcpServers')]);
+    expect(catalog.servers.map((server) => server.name)).toEqual(['global-api']);
+  });
+
   it('reports which project config file could not be read', async () => {
     const ctx = createContext();
     await mkdir(join(workDir, '.mcp.json'));

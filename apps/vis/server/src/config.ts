@@ -11,13 +11,16 @@ export function resolveKimiCodeHome(): string {
 
 export function resolvePort(): number {
   const raw = process.env['PORT'];
-  if (raw !== undefined && raw.length > 0) {
-    const n = Number.parseInt(raw, 10);
-    if (Number.isFinite(n) && n > 0 && n < 65536) {
-      return n;
-    }
+  if (raw === undefined || raw.length === 0) return 3001;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`PORT must be a decimal integer between 1 and 65535, got "${raw}"`);
   }
-  return 3001;
+  const n = Number(trimmed);
+  if (n < 1 || n > 65535) {
+    throw new Error(`PORT must be a decimal integer between 1 and 65535, got "${raw}"`);
+  }
+  return n;
 }
 
 export function resolveHost(): string {
@@ -26,14 +29,19 @@ export function resolveHost(): string {
   return host !== undefined && host.length > 0 ? host : '127.0.0.1';
 }
 
+const LOOPBACK_NAMES = new Set(['localhost', '::1', '0:0:0:0:0:0:0:1']);
+const IPV4_LITERAL = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/** True only for a real loopback literal. A hostname that merely starts with
+ *  `127.` (`127.0.0.1.example.com`) can resolve anywhere, so it must not pass
+ *  as loopback and switch the auth requirement off — the Host-header check in
+ *  `app.ts` applies the same rule. */
 export function isLoopbackHost(host: string): boolean {
   const normalized = host.trim().toLowerCase().replaceAll('[', '').replaceAll(']', '');
-  return (
-    normalized === 'localhost' ||
-    normalized === '::1' ||
-    normalized === '0:0:0:0:0:0:0:1' ||
-    normalized.startsWith('127.')
-  );
+  if (LOOPBACK_NAMES.has(normalized)) return true;
+  const octets = IPV4_LITERAL.exec(normalized);
+  if (octets === null) return false;
+  return Number(octets[1]) === 127 && octets.slice(2).every((part) => Number(part) <= 255);
 }
 
 export function hostForUrl(host: string): string {

@@ -165,6 +165,23 @@ describe('tasks route', () => {
     expect(await res.json()).toMatchObject({ code: 'BAD_REQUEST' });
   });
 
+  it('rejects an offset or limit that is not a plain non-negative integer', async () => {
+    const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    await seed(sessionDir);
+    const app = tasksRoute(home);
+
+    for (const query of ['offset=10abc', 'offset=1e3', 'offset=-1', 'limit=8px', 'limit=1.5']) {
+      const res = await app.request(`/session_fixture/tasks/bash-12345678/output?${query}`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'BAD_REQUEST' });
+    }
+
+    // The plain form still pages.
+    const ok = await app.request('/session_fixture/tasks/bash-12345678/output?offset=0&limit=8');
+    expect(ok.status).toBe(200);
+  });
+
   it('returns 404 for a missing session', async () => {
     const { home, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
