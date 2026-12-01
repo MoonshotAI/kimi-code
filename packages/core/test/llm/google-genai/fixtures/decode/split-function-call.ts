@@ -46,7 +46,7 @@ export default {
   ],
   expected: [
     { type: 'messageId', messageId: 'resp-split-tool' },
-    { type: 'finish', finish: { finishReason: 'none', rawFinishReason: null } },
+    { type: 'finish', finish: { finishReason: null, rawFinishReason: null } },
     {
       type: 'part',
       part: {
