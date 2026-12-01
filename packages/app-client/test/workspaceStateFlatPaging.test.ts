@@ -9,6 +9,7 @@ import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionViewsStore } from '../src/stores/sessionViews';
 import { workspacesStore } from '../src/stores/workspaces';
+import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
 
 
 function resetStores(): void {
@@ -28,7 +29,7 @@ function resetStores(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionViewsStore().setFlatSessionsFrontier(null);
   sessionListStore().resetSessionList();
 }
@@ -273,7 +274,7 @@ describe('loadMoreFlatSessions — paging loop', () => {
       { id: 'ws-pinned', root: '/repo/ws-pinned', name: 'Pinned WS', sessionCount: 0 },
       { id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 },
     ];
-    workspacesStore().pinWorkspace('ws-pinned');
+    usePinnedOrdering().pinWorkspace('ws-pinned');
     listStore.flatSessionsNextPageToken = null;
 
     await listStore.ensureSidebarFlatSessions(1);

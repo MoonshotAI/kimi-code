@@ -46,4 +46,5 @@ export * from './useGoalActions';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
 export * from './useTaskActions';
+export * from './usePinnedOrdering';
 export * from './useWorktreeManageDialogs';
