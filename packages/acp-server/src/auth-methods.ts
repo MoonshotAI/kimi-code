@@ -76,5 +76,14 @@ export function buildTerminalAuthMethods(opts: TerminalAuthMethodOptions = {}): 
   ];
 }
 
+const TERMINAL_AUTH_METHOD_IDS = new Set([
+  DEFAULT_TERMINAL_AUTH_VARIANT.id,
+  ...REGIONAL_TERMINAL_AUTH_VARIANTS.map((variant) => variant.id),
+]);
+
+export function isTerminalAuthMethodId(methodId: string): boolean {
+  return TERMINAL_AUTH_METHOD_IDS.has(methodId);
+}
+
 export const TERMINAL_AUTH_METHOD: AuthMethod = buildTerminalAuthMethod();
 export const TERMINAL_AUTH_METHODS: readonly AuthMethod[] = buildTerminalAuthMethods();

@@ -231,6 +231,19 @@ describe('acp-server initialize handshake', () => {
           env: { KIMI_CODE_HOME: '/tmp/sandbox' },
         });
 
+        for (const methodId of ['login-mainland-cn', 'login-global']) {
+          toAgent.write(
+            `${JSON.stringify({
+              jsonrpc: '2.0',
+              id: methodId === 'login-mainland-cn' ? 2 : 3,
+              method: 'authenticate',
+              params: { methodId },
+            })}\n`,
+          );
+          const authResp = await readOneMessage(toClient);
+          expect(authResp.error?.message ?? '').not.toContain('Unknown auth method');
+        }
+
         await server.close();
         toAgent.end();
         toClient.end();
