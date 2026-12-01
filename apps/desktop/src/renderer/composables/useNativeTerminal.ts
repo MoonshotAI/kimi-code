@@ -4,7 +4,14 @@ import {
   type TerminalActivity,
 } from '../../shared/terminal-activity';
 
-import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue';
+import {
+  computed,
+  reactive,
+  ref,
+  type ComputedRef,
+  type Ref,
+  type WritableComputedRef,
+} from 'vue';
 import { reorderedPanelTabs } from '@moonshot-ai/app-client/lib';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { markTerminalInstanceMoving } from './terminalInstances';
@@ -75,7 +82,7 @@ export interface NativeTerminalStore {
   tabs: ComputedRef<NativeTerminalTab[]>;
   allTabs: ComputedRef<NativeTerminalTab[]>;
   activeTabId: ComputedRef<string | null>;
-  open: ComputedRef<boolean>;
+  open: WritableComputedRef<boolean>;
   error: Ref<string | null>;
   switchSession: (key: string | null) => void;
   migrateDraftTo: (fromKey: string, toKey: string) => void;

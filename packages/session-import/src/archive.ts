@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { isRequestLogLine } from '#/claude-code';
 import { writeAttachmentFile } from '#/images';
 import type { ConversionIssue, EffectiveHistory, SessionSource, SourceCopy } from '#/types';
+import { zstdDecompressionStream } from '#/zstd';
 
 export async function saveEffectiveHistory(
   history: EffectiveHistory,
@@ -34,7 +35,7 @@ export async function saveEffectiveHistory(
 
 function openSource(path: string): ReadableStream<Uint8Array> {
   const source = Bun.file(path).stream();
-  return path.endsWith('.zst') ? source.pipeThrough(new DecompressionStream('zstd')) : source;
+  return path.endsWith('.zst') ? source.pipeThrough(zstdDecompressionStream()) : source;
 }
 
 async function* keptLines(

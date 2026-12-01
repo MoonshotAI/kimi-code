@@ -1,7 +1,9 @@
+import { zstdDecompressionStream } from '#/zstd';
+
 export async function* readJsonLines(path: string): AsyncGenerator<string> {
   const source = Bun.file(path);
   const stream = path.endsWith('.zst')
-    ? source.stream().pipeThrough(new DecompressionStream('zstd'))
+    ? source.stream().pipeThrough(zstdDecompressionStream())
     : source.stream();
   const decoder = new TextDecoder('utf8');
   let pending = '';
