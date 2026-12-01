@@ -26,6 +26,15 @@ function isTerminalNode(node: EventTarget | null): boolean {
   return node instanceof Element && node.closest('.terminal-host') !== null;
 }
 
+function hasNestedEscapeHandler(node: EventTarget | null): boolean {
+  return (
+    node instanceof Element &&
+    node.closest(
+      '.table-node-wrapper.md-table-has-selection, [aria-describedby~="md-link-tip-text"], .md-link-tip--visible',
+    ) !== null
+  );
+}
+
 export function usePanelExpandedEscape(options: PanelExpandedEscapeOptions): void {
   const { isMobile, anyOverlayOpen, composerPopupOpen, panel } = options;
   function onKeydown(event: KeyboardEvent): void {
@@ -37,6 +46,7 @@ export function usePanelExpandedEscape(options: PanelExpandedEscapeOptions): voi
     if (panel.activeTab.value?.type === 'btw') return;
     if (isEditableNode(event.target) || isEditableNode(document.activeElement)) return;
     if (isTerminalNode(event.target) || isTerminalNode(document.activeElement)) return;
+    if (hasNestedEscapeHandler(event.target) || hasNestedEscapeHandler(document.activeElement)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     panel.toggleExpanded();

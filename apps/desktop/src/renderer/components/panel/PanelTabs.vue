@@ -517,6 +517,8 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
+          :expanded="panel.panelExpanded.value"
+          @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"
           @favicon-change="panel.updateBrowserTabFavicon(binding.tabId, $event)"
           @loading-change="panel.updateBrowserTabLoading(binding.tabId, $event)"
@@ -558,7 +560,7 @@ watch(
         />
       </div>
       <button
-        v-if="!isMobile && panel.panelExpanded.value"
+        v-if="!isMobile && panel.panelExpanded.value && panel.activeTab.value?.type !== 'browser'"
         type="button"
         class="pt-restore"
         :aria-label="t('panel.collapse')"

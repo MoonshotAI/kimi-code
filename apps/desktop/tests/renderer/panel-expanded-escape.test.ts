@@ -65,8 +65,16 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   }),
 }));
 
-vi.mock('../../src/renderer/components/browser/PanelBrowserTab.vue', () => ({
-  default: defineComponent({ render: () => null }),
+vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
+  registerBrowserOverlayMenu: () => ({
+    available: false,
+    open: ref(false),
+    dispose() {},
+    close() {},
+    toggle() {},
+    show() {},
+    refresh() {},
+  }),
 }));
 
 vi.mock('../../src/renderer/components/terminal/PanelTermTab.vue', () => ({
@@ -90,6 +98,8 @@ import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
+import { destroyTableSelections, ensureTableSelection } from '../../../../packages/app-markdown/src/lib/tableSelection';
+import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../../../packages/app-markdown/src/lib/linkTooltip';
 
 const PLAN_BLOCK = {
   kind: 'plan_review' as const,
@@ -156,10 +166,11 @@ afterEach(() => {
   openDialogCount.value = 0;
   openMenuCount.value = 0;
   openBrowserOverlayDialogCount.value = 0;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-function mountExpandedPlanReview() {
+function mountExpandedPlanReview(withApproval = true) {
   const panel = createPanelState();
   const anyOverlayOpen = ref(false);
   const composerPopup = ref(false);
@@ -189,11 +200,13 @@ function mountExpandedPlanReview() {
           browserOccluded: false,
           onQuoteAction: vi.fn(),
         }),
-        h(ApprovalCard, {
-          block: PLAN_BLOCK,
-          requestId: 'req-plan-1',
-          onDecide: decide,
-        }),
+        withApproval
+          ? h(ApprovalCard, {
+            block: PLAN_BLOCK,
+            requestId: 'req-plan-1',
+            onDecide: decide,
+          })
+          : null,
       ]);
     },
   }));
@@ -248,6 +261,86 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(panel.activeTabId.value).toBe(activeTabId);
     expect(decide).not.toHaveBeenCalled();
     expect(host.querySelector('.appr')).not.toBeNull();
+  });
+
+  it('lets a selected Markdown table clear its selection on the first Escape before collapsing on the next', async () => {
+    const { panel } = mountExpandedPlanReview(false);
+    await nextTick();
+
+    const md = document.createElement('div');
+    md.className = 'md';
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-node-wrapper';
+    wrapper.innerHTML = '<table><thead><tr><th>Step</th></tr></thead><tbody><tr><td>Create greeting</td></tr></tbody></table>';
+    md.append(wrapper);
+    host.querySelector('.pt-body')!.append(md);
+    ensureTableSelection(wrapper, { selectColumn: 'Select column' });
+    wrapper.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
+    wrapper.focus();
+    expect(wrapper.classList.contains('md-table-has-selection')).toBe(true);
+
+    pressEscape({}, wrapper);
+    expect(wrapper.classList.contains('md-table-has-selection')).toBe(false);
+    expect(panel.panelExpanded.value).toBe(true);
+
+    pressEscape({}, wrapper);
+    expect(panel.panelExpanded.value).toBe(false);
+    destroyTableSelections(md);
+    md.remove();
+  });
+
+  it('lets a focused Markdown link tooltip dismiss on the first Escape before collapsing on the next', async () => {
+    vi.useFakeTimers();
+    const { panel } = mountExpandedPlanReview(false);
+    await nextTick();
+    ensureLinkTooltip();
+
+    const md = document.createElement('div');
+    md.className = 'md';
+    const link = document.createElement('a');
+    link.href = 'https://example.com/docs';
+    link.textContent = 'Docs';
+    md.append(link);
+    host.querySelector('.pt-body')!.append(md);
+
+    document.body.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    link.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 20, clientY: 20 }));
+    vi.advanceTimersByTime(200);
+    link.focus();
+    expect(link.getAttribute('aria-describedby')).toBe('md-link-tip-text');
+    expect(document.querySelector('.md-link-tip--visible')).not.toBeNull();
+
+    pressEscape({}, link);
+    expect(link.getAttribute('aria-describedby')).toBeNull();
+    expect(document.querySelector('.md-link-tip--visible')).toBeNull();
+    expect(panel.panelExpanded.value).toBe(true);
+
+    pressEscape({}, link);
+    expect(panel.panelExpanded.value).toBe(false);
+    hideLinkTooltipIfAnchorWithin(md);
+    md.remove();
+  });
+
+  it('places the restore action inside the browser toolbar instead of the masked native viewport', async () => {
+    const { panel, decide } = mountExpandedPlanReview();
+    await nextTick();
+
+    const browserTab = panel.openTab('browser', { browserId: 'browser-1' });
+    panel.panelExpanded.value = true;
+    await nextTick();
+
+    expect(host.querySelector('.pt-restore')).toBeNull();
+    const toolbarRestore = host.querySelector<HTMLButtonElement>('.pb-toolbar .pb-restore');
+    expect(toolbarRestore).not.toBeNull();
+    expect(toolbarRestore!.textContent).toContain('Restore panel');
+    expect(toolbarRestore!.textContent).toContain('Esc');
+
+    toolbarRestore!.click();
+    await nextTick();
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.activeTabId.value).toBe(browserTab.id);
+    expect(decide).not.toHaveBeenCalled();
   });
 
   it('leaves Escape untouched while focus is in an editable element', async () => {
