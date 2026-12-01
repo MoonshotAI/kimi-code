@@ -9,8 +9,11 @@ export const gitMemoryFlag: FlagDefinitionInput = {
   description:
     'Distil local git history into structured facts and inject them into the agent context.',
   env: GIT_MEMORY_FLAG_ENV,
-  default: false,
-  surface: 'both',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(gitMemoryFlag);

@@ -34,9 +34,10 @@ function feature(overrides: Partial<ExperimentalFeatureState> = {}): Experimenta
     id: 'micro_compaction',
     title: 'Micro compaction',
     description: 'Trim older tool results.',
-    surface: 'core',
     env: 'KIMI_CODE_EXPERIMENTAL_MICRO_COMPACTION',
-    defaultEnabled: true,
+    stage: 'experimental',
+    effectTiming: 'immediate',
+    active: true,
     enabled: true,
     source: 'default',
     ...overrides,
@@ -98,7 +99,7 @@ describe('experimental feature command handlers', () => {
     await applyExperimentalFeatureChanges(host, [{ id: 'micro_compaction', enabled: false }]);
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      experimental: { micro_compaction: false },
+      experimental: { cli: { micro_compaction: false } },
     });
     expect(host.harness.getExperimentalFeatures).toHaveBeenCalledTimes(1);
     expect(isExperimentalFlagEnabled('micro_compaction')).toBe(false);
@@ -130,7 +131,7 @@ describe('experimental feature command handlers', () => {
       ]);
       await applyExperimentalFeatureChanges(host, [{ id: 'notify_user', enabled }]);
       expect(host.harness.setConfig).toHaveBeenCalledWith({
-        experimental: { notify_user: enabled },
+        experimental: { cli: { notify_user: enabled } },
       });
       expect(isExperimentalFlagEnabled('notify_user')).toBe(enabled);
       expect(host.refreshSlashCommandAutocomplete).toHaveBeenCalledTimes(1);

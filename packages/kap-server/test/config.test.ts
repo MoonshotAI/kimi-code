@@ -135,10 +135,10 @@ describe('server-v2 /api/v1/config', () => {
   it('merges official raw config fields into their domains without persisting a raw wrapper', async () => {
     await boot();
     const cfg = await patchConfig({
-      raw: { auto_session_title: false, experimental: { example_flag: true } },
+      raw: { auto_session_title: false, experimental: { cli: { example_flag: true } } },
     });
     expect(cfg.auto_session_title).toBe(false);
-    expect(cfg.experimental?.['example_flag']).toBe(true);
+    expect(cfg.experimental?.cli?.['example_flag']).toBe(true);
     expect(cfg.raw).toBeUndefined();
   });
 

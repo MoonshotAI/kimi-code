@@ -1253,7 +1253,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.title).toBe('string');
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
-        expect(typeof feature.defaultEnabled).toBe('boolean');
+        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
       }
     } finally {
       await harness.close();
@@ -2438,7 +2438,7 @@ key = "${titleOAuthRef.key}"
             JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
           ).not.toContain('NotifyUser');
         }
-        await client.setConfig({ experimental: { notify_user: !enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
         const legacy = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
         await legacy.accessor
           .get(IAtomicDocumentStore)

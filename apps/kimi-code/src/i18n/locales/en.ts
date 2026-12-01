@@ -1653,6 +1653,7 @@ export default {
         modifiedSuffix: ' · modified',
         featureId: 'id {{id}}',
         sourceConfig: 'config',
+        sourceBetaConfig: 'on through the Beta switch',
         sourceDefault: 'default',
         lockedBy: 'locked by {{env}}',
         lockedByMasterEnv: 'locked by KIMI_CODE_EXPERIMENTAL_FLAG',

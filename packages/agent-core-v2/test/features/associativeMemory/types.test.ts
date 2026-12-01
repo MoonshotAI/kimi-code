@@ -16,9 +16,12 @@ describe('associative memory flag', () => {
   it('registers with the experimental surface and defaults to off', () => {
     const registry = new FlagRegistryService();
     const definition = registry.get(ASSOCIATIVE_MEMORY_FLAG_ID);
-    expect(definition?.default).toBe(false);
+    expect(definition?.stages).toEqual({
+      tui: 'experimental',
+      desktop: 'experimental',
+      web: 'experimental',
+    });
     expect(definition?.env).toBe(ASSOCIATIVE_MEMORY_FLAG_ENV);
-    expect(definition?.surface).toBe('both');
   });
 });
 

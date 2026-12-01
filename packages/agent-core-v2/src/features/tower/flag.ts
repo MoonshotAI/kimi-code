@@ -11,8 +11,12 @@ export const towerFlag: FlagDefinitionInput = {
   description:
     'Enable tower mode: coordinate multiple agents on a shared objective, toggled with the /tower command.',
   env: TOWER_FLAG_ENV,
-  default: false,
-  surface: 'both',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
+  effectTiming: 'restart',
   isExposed: (flags) => isTowerFeatureAssembled(flags),
 };
 

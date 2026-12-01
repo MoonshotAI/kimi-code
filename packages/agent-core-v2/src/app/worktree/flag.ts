@@ -10,8 +10,11 @@ export const worktreeFlag: FlagDefinitionInput = {
   description:
     'Start sessions in new git worktrees with kimi -w, and list, enter and remove them from the /worktree panel.',
   env: WORKTREE_FLAG_ENV,
-  default: false,
-  surface: 'both',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(worktreeFlag);

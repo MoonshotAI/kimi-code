@@ -107,7 +107,7 @@ export type { Project as Workspace, ProjectUpdate as WorkspaceUpdate } from '@mo
 export type { ConfigDiagnostic, ConfigInspectValue } from '@moonshot-ai/agent-core-v2';
 export type { ProviderConfig } from '@moonshot-ai/agent-core-v2';
 export type { AuthStatus } from '@moonshot-ai/agent-core-v2';
-export type { ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2';
+export type { BetaMasterSwitchState, ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2';
 export type { FsBrowseResponse, FsHomeResponse } from '@moonshot-ai/agent-core-v2';
 export type { FileMeta } from '@moonshot-ai/agent-core-v2';
 export type {

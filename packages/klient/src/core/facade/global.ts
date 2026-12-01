@@ -17,7 +17,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2';
 import type { ProviderConfig } from '@moonshot-ai/agent-core-v2';
 import type { AuthStatus, IOAuthService, OAuthLoginOptions } from '@moonshot-ai/agent-core-v2';
-import type { ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2';
+import type { BetaMasterSwitchState, ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2';
 import type { FsBrowseResponse, FsHomeResponse } from '@moonshot-ai/agent-core-v2';
 import type { FileMeta } from '@moonshot-ai/agent-core-v2';
 import type { ModelRecord } from '@moonshot-ai/agent-core-v2';
@@ -209,6 +209,7 @@ export interface GlobalAuthFacade {
 }
 
 export interface GlobalFlagsFacade {
+  betaState(): Promise<BetaMasterSwitchState>;
   list(): Promise<readonly ExperimentalFeatureState[]>;
   enabled(id: string): Promise<boolean>;
   enabledIds(): Promise<readonly string[]>;
@@ -535,6 +536,8 @@ export function createGlobalFacade(
     },
 
     flags: {
+      betaState: () =>
+        call('flagService', 'betaState', []) as Promise<BetaMasterSwitchState>,
       list: () =>
         call('flagService', 'explainAll', []) as Promise<readonly ExperimentalFeatureState[]>,
       enabled: (id) => call('flagService', 'enabled', [id]) as Promise<boolean>,

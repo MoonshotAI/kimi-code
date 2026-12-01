@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
+import { resolveExperimentalSurface } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
+import { IFlagRegistry } from '@moonshot-ai/agent-core-v2/app/flag/flagRegistry';
 import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -15,7 +17,28 @@ import { removeTempHome } from './helpers/tempHome';
 
 interface MetaBody {
   code: number;
-  data: { experimental_flags?: Record<string, boolean> };
+  data: {
+    experimental_flags?: Record<string, boolean>;
+    experimental_beta?: {
+      profile: string;
+      enabled: boolean;
+      source: string;
+      env: string;
+      config_value?: boolean;
+    };
+    experimental_features?: Array<{
+      id: string;
+      title: string;
+      description: string;
+      stage: string;
+      effect_timing: string;
+      env: string;
+      enabled: boolean;
+      active: boolean;
+      source: string;
+      config_value?: boolean;
+    }>;
+  };
 }
 
 describe('/api/v1/meta experimental_flags', () => {
@@ -80,6 +103,72 @@ describe('/api/v1/meta experimental_flags', () => {
     expect(flags['notify_user']).toBe(true);
   });
 
+  it('reports a flag enabled through the profile bucket', async () => {
+    const base = await boot('[experimental.cli]\nnotify_user = true\n');
+    const flags = await getMetaFlags(base);
+    expect(flags['notify_user']).toBe(true);
+  });
+
+  it('reports the beta master switch and the per-flag feature states', async () => {
+    const base = await boot('[experimental.cli]\nbeta = true\n');
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as MetaBody;
+    expect(body.data.experimental_beta).toMatchObject({
+      profile: 'cli',
+      enabled: true,
+      source: 'config',
+      config_value: true,
+    });
+    const feature = body.data.experimental_features?.find((f) => f.id === 'prompt_prediction');
+    expect(feature).toMatchObject({
+      stage: 'beta',
+      effect_timing: 'immediate',
+      enabled: true,
+      source: 'beta-config',
+    });
+  });
+
+  it('omits a flag that declares no stage for this surface', async () => {
+    const base = await boot();
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
+    const body = (await res.json()) as MetaBody;
+    const ids = body.data.experimental_features?.map((f) => f.id) ?? [];
+    expect(ids).not.toContain('context_inspector');
+    expect(ids).not.toContain('session_mentions');
+    expect(ids).not.toContain('sidebar_multi_tab');
+  });
+
+  it('exposes every registered flag that declares a stage for this surface', async () => {
+    const base = await boot();
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
+    const body = (await res.json()) as MetaBody;
+    const registry = (server as RunningServer).core.accessor.get(IFlagRegistry);
+    const surface = resolveExperimentalSurface(TEST_HOST_IDENTITY);
+    const expected = registry
+      .list()
+      .filter((def) => def.stages[surface] !== undefined)
+      .map((def) => def.id)
+      .sort();
+    expect(expected.length).toBeGreaterThan(0);
+    expect((body.data.experimental_features ?? []).map((f) => f.id).sort()).toEqual(expected);
+  });
+
+  it('registers every flag the desktop Lab renders', () => {
+    const registry = (server as RunningServer).core.accessor.get(IFlagRegistry);
+    for (const id of [
+      'context_inspector',
+      'session_mentions',
+      'sidebar_multi_tab',
+      'notify_user',
+      'prompt_prediction',
+      'wait_for',
+      'tower',
+    ]) {
+      expect(registry.get(id)).toBeDefined();
+    }
+  });
+
   it('reflects a flag enabled via its KIMI_CODE_EXPERIMENTAL_* env var', async () => {
     setEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', '1');
     const base = await boot();
@@ -94,7 +183,7 @@ describe('/api/v1/meta experimental_flags', () => {
     const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ experimental: { notify_user: true } }),
+      body: JSON.stringify({ experimental: { cli: { notify_user: true } } }),
     });
     expect(res.status).toBe(200);
 
@@ -108,7 +197,7 @@ describe('/api/v1/meta experimental_flags', () => {
     const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ experimental: { notify_user: false } }),
+      body: JSON.stringify({ experimental: { cli: { notify_user: false } } }),
     });
     expect(res.status).toBe(200);
 

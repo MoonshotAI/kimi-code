@@ -1607,6 +1607,7 @@ export default {
         more: '▼ 还有 {{count}} 项',
         featureId: 'ID {{id}}',
         sourceConfig: '配置',
+        sourceBetaConfig: '通过 Beta 开关开启',
         sourceDefault: '默认',
         lockedBy: '被 {{env}} 锁定',
         lockedByMasterEnv: '被 KIMI_CODE_EXPERIMENTAL_FLAG 锁定',

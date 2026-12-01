@@ -5912,10 +5912,69 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
   });
 });
 
-describe('setNotifyUserEnabled', () => {
+function serverExperimentalFeature(
+  id: string,
+  overrides: Partial<{
+    stage: 'experimental' | 'beta' | 'ga';
+    effectTiming: 'immediate' | 'next-session' | 'restart';
+    enabled: boolean;
+    active: boolean;
+    source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+    configValue: boolean;
+  }> = {},
+) {
+  return {
+    id,
+    title: id,
+    description: id,
+    stage: 'experimental' as const,
+    effectTiming: 'immediate' as const,
+    env: `KIMI_CODE_EXPERIMENTAL_${id.toUpperCase()}`,
+    enabled: false,
+    active: false,
+    source: 'default' as const,
+    ...overrides,
+  };
+}
+
+function serverMeta(
+  overrides: Partial<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    serverVersion: '1.0.0',
+    serverId: 'srv_t',
+    startedAt: '2026-01-01T00:00:00Z',
+    homeDir: '/home',
+    capabilities: {},
+    openInApps: [],
+    dangerousBypassAuth: false,
+    experimentalFlags: {},
+    backend: 'v2',
+    webTitle: '',
+    ...overrides,
+  };
+}
+
+const desktopBeta = {
+  profile: 'desktop' as const,
+  enabled: false,
+  source: 'default' as const,
+  env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+};
+
+describe('setExperimentalFlag', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
     configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
+  });
+
+  it('writes nothing when no experimental profile is known', async () => {
+    configStore().experimentalBeta = null;
+    expect(await configStore().setNotifyUserEnabled(true)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
   });
 
   it('does not update notify_user flag when the config write fails', async () => {
@@ -5924,29 +5983,122 @@ describe('setNotifyUserEnabled', () => {
     expect(configStore().experimentalFlags['notify_user']).toBeUndefined();
   });
 
-  it('updates notify_user flag only after a successful write', async () => {
+  it('writes notify_user into the active profile bucket', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { notify_user: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('notify_user', {
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
     expect(await configStore().setNotifyUserEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { notify_user: true } },
+    });
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
+  });
+
+  it('writes prompt_prediction into the active profile bucket', async () => {
+    apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { prompt_prediction: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { prompt_prediction: true } },
+    });
+    expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
+  });
+
+  it('writes the beta master switch into the active profile bucket', async () => {
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: { ...desktopBeta, enabled: true, source: 'config', configValue: true },
+        experimentalFeatures: [
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'beta-config',
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setBetaFeaturesEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
   });
 });
 
-describe('setPromptPredictionEnabled', () => {
+describe('legacy local experimental migration', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
+    localStorage.removeItem('kimi-web.sidebar-multi-tab');
     configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
   });
 
-  it('does not update prompt_prediction flag when the config write fails', async () => {
-    apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
-    expect(await configStore().setPromptPredictionEnabled(true)).toBe(false);
-    expect(configStore().experimentalFlags['prompt_prediction']).toBeUndefined();
+  it('does not write server config when the flag is on without a local opt-in', async () => {
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { sidebar_multi_tab: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('sidebar_multi_tab', {
+            enabled: true,
+            active: true,
+            source: 'env',
+          }),
+        ],
+      }),
+    );
+
+    await configStore().refreshServerMeta();
+
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
   });
 
-  it('updates prompt_prediction flag only after a successful write', async () => {
-    apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
-    expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
-    expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
+  it('migrates a legacy local opt-in into the active profile bucket and clears the key', async () => {
+    localStorage.setItem('kimi-web.sidebar-multi-tab', '1');
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [serverExperimentalFeature('sidebar_multi_tab')],
+      }),
+    );
+
+    await configStore().refreshServerMeta();
+
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { sidebar_multi_tab: true } },
+    });
+    expect(localStorage.getItem('kimi-web.sidebar-multi-tab')).toBeNull();
   });
 });
 

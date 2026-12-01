@@ -83,7 +83,11 @@ describe('NotifyUserTool', () => {
     expect(ctx.get(IAgentToolPolicyService).isToolActive(NOTIFY_USER_TOOL_NAME)).toBe(true);
     expect(notifyUserFlag.id).toBe(NOTIFY_USER_FLAG_ID);
     expect(notifyUserFlag.env).toBe(NOTIFY_USER_FLAG_ENV);
-    expect(notifyUserFlag.default).toBe(false);
+    expect(notifyUserFlag.stages).toEqual({
+      tui: 'experimental',
+      desktop: 'experimental',
+      web: 'experimental',
+    });
 
     const flags = ctx.get(IFlagService);
     flags.setConfigOverrides({});

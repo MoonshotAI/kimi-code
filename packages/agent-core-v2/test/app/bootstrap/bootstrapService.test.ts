@@ -305,6 +305,8 @@ describe('resolveBootstrapOptions — BootstrapInput field coverage', () => {
         requestHeaders: {},
         displayName: undefined,
         replyStyleGuide: undefined,
+        surface: 'tui',
+        experimentalProfile: 'cli',
       },
     });
   });

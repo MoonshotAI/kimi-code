@@ -260,6 +260,8 @@ function sourceLabel(feature: ExperimentalFeatureState): string {
       return t('tui.dialogs.experimentsSelector.lockedBy', { env: feature.env });
     case 'config':
       return t('tui.dialogs.experimentsSelector.sourceConfig');
+    case 'beta-config':
+      return t('tui.dialogs.experimentsSelector.sourceBetaConfig');
     case 'default':
       return t('tui.dialogs.experimentsSelector.sourceDefault');
   }

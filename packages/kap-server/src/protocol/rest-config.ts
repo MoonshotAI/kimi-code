@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+export const experimentalBucketSchema = z.record(z.string(), z.boolean());
+
+export const experimentalConfigSchema = z
+  .object({
+    cli: experimentalBucketSchema.optional(),
+    desktop: experimentalBucketSchema.optional(),
+  })
+  .strict();
+
 export const providerConfigResponseSchema = z.object({
   type: z.string(),
   base_url: z.string().optional(),
@@ -37,7 +46,7 @@ export const configResponseSchema = z
         disabled: z.array(z.string()).optional(),
       })
       .optional(),
-    experimental: z.record(z.string(), z.boolean()).optional(),
+    experimental: experimentalConfigSchema.optional(),
     prompt_optimizer: z
       .object({
         timeout_ms: z.number().int().positive().optional(),
@@ -104,7 +113,7 @@ export const patchConfigRequestSchema = z
         disabled: z.array(z.string()).optional(),
       })
       .optional(),
-    experimental: z.record(z.string(), z.boolean()).optional(),
+    experimental: experimentalConfigSchema.optional(),
     prompt_optimizer: z
       .object({
         timeout_ms: z.number().int().positive().optional(),

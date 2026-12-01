@@ -186,8 +186,11 @@ GET /api/v1/config response 200.data.default_plan_mode: boolean optional
 GET /api/v1/config response 200.data.default_provider: string optional
 GET /api/v1/config response 200.data.default_workspace: any optional
 GET /api/v1/config response 200.data.disable_feedback_survey: boolean optional
-GET /api/v1/config response 200.data.experimental: object optional
-GET /api/v1/config response 200.data.experimental{*}: boolean optional
+GET /api/v1/config response 200.data.experimental.cli: object optional
+GET /api/v1/config response 200.data.experimental.cli{*}: boolean optional
+GET /api/v1/config response 200.data.experimental.desktop: object optional
+GET /api/v1/config response 200.data.experimental.desktop{*}: boolean optional
+GET /api/v1/config response 200.data.experimental: object closed optional
 GET /api/v1/config response 200.data.extra_skill_dirs: array optional
 GET /api/v1/config response 200.data.extra_skill_dirs[]: string
 GET /api/v1/config response 200.data.hooks: array optional
@@ -247,24 +250,6 @@ GET /api/v1/connections response 200.msg: string
 GET /api/v1/connections response 200.request_id: string
 GET /api/v1/connections response 200: object closed
 GET /api/v1/connections: operation
-GET /api/v1/experiments response 200.code: enum 0
-GET /api/v1/experiments response 200.data.experiments: array
-GET /api/v1/experiments response 200.data.experiments[].configValue: boolean optional
-GET /api/v1/experiments response 200.data.experiments[].defaultEnabled: boolean
-GET /api/v1/experiments response 200.data.experiments[].description: string
-GET /api/v1/experiments response 200.data.experiments[].enabled: boolean
-GET /api/v1/experiments response 200.data.experiments[].env: string
-GET /api/v1/experiments response 200.data.experiments[].id: string
-GET /api/v1/experiments response 200.data.experiments[].source: enum "config"|"default"|"env"|"master-env"
-GET /api/v1/experiments response 200.data.experiments[].surface: enum "both"|"core"|"tui"
-GET /api/v1/experiments response 200.data.experiments[].title: string
-GET /api/v1/experiments response 200.data.experiments[]: object closed
-GET /api/v1/experiments response 200.data: object closed
-GET /api/v1/experiments response 200.details: any optional
-GET /api/v1/experiments response 200.msg: string
-GET /api/v1/experiments response 200.request_id: string
-GET /api/v1/experiments response 200: object closed
-GET /api/v1/experiments: operation
 GET /api/v1/files/{file_id} param path:file_id: string minLength=1
 GET /api/v1/files/{file_id} response 200: string format binary
 GET /api/v1/files/{file_id} response 404: shape 4c937256
@@ -427,6 +412,24 @@ GET /api/v1/meta response 200.data.capabilities.tasks: enum true
 GET /api/v1/meta response 200.data.capabilities.websocket: enum true
 GET /api/v1/meta response 200.data.capabilities: object closed
 GET /api/v1/meta response 200.data.dangerous_bypass_auth: boolean
+GET /api/v1/meta response 200.data.experimental_beta.config_value: boolean optional
+GET /api/v1/meta response 200.data.experimental_beta.enabled: boolean
+GET /api/v1/meta response 200.data.experimental_beta.env: string minLength=1
+GET /api/v1/meta response 200.data.experimental_beta.profile: enum "cli"|"desktop"
+GET /api/v1/meta response 200.data.experimental_beta.source: enum "config"|"default"|"env"
+GET /api/v1/meta response 200.data.experimental_beta: object closed optional
+GET /api/v1/meta response 200.data.experimental_features: array optional
+GET /api/v1/meta response 200.data.experimental_features[].active: boolean
+GET /api/v1/meta response 200.data.experimental_features[].config_value: boolean optional
+GET /api/v1/meta response 200.data.experimental_features[].description: string
+GET /api/v1/meta response 200.data.experimental_features[].effect_timing: enum "immediate"|"next-session"|"restart"
+GET /api/v1/meta response 200.data.experimental_features[].enabled: boolean
+GET /api/v1/meta response 200.data.experimental_features[].env: string minLength=1
+GET /api/v1/meta response 200.data.experimental_features[].id: string minLength=1
+GET /api/v1/meta response 200.data.experimental_features[].source: enum "beta-config"|"config"|"default"|"env"|"master-env"
+GET /api/v1/meta response 200.data.experimental_features[].stage: enum "beta"|"experimental"|"ga"
+GET /api/v1/meta response 200.data.experimental_features[].title: string minLength=1
+GET /api/v1/meta response 200.data.experimental_features[]: object closed
 GET /api/v1/meta response 200.data.experimental_flags: object optional
 GET /api/v1/meta response 200.data.experimental_flags{*}: boolean optional
 GET /api/v1/meta response 200.data.features: array optional
@@ -2619,8 +2622,11 @@ POST /api/v1/config request.default_plan_mode: boolean optional
 POST /api/v1/config request.default_provider: string optional
 POST /api/v1/config request.default_workspace: any optional
 POST /api/v1/config request.disable_feedback_survey: boolean optional
-POST /api/v1/config request.experimental: object optional
-POST /api/v1/config request.experimental{*}: boolean optional
+POST /api/v1/config request.experimental.cli: object optional
+POST /api/v1/config request.experimental.cli{*}: boolean optional
+POST /api/v1/config request.experimental.desktop: object optional
+POST /api/v1/config request.experimental.desktop{*}: boolean optional
+POST /api/v1/config request.experimental: object closed optional
 POST /api/v1/config request.extra_agent_dirs: array optional
 POST /api/v1/config request.extra_agent_dirs[]: string
 POST /api/v1/config request.extra_skill_dirs: array optional
@@ -2684,8 +2690,11 @@ POST /api/v1/config response 200<code=0>.data.default_plan_mode: boolean optiona
 POST /api/v1/config response 200<code=0>.data.default_provider: string optional
 POST /api/v1/config response 200<code=0>.data.default_workspace: any optional
 POST /api/v1/config response 200<code=0>.data.disable_feedback_survey: boolean optional
-POST /api/v1/config response 200<code=0>.data.experimental: object optional
-POST /api/v1/config response 200<code=0>.data.experimental{*}: boolean optional
+POST /api/v1/config response 200<code=0>.data.experimental.cli: object optional
+POST /api/v1/config response 200<code=0>.data.experimental.cli{*}: boolean optional
+POST /api/v1/config response 200<code=0>.data.experimental.desktop: object optional
+POST /api/v1/config response 200<code=0>.data.experimental.desktop{*}: boolean optional
+POST /api/v1/config response 200<code=0>.data.experimental: object closed optional
 POST /api/v1/config response 200<code=0>.data.extra_skill_dirs: array optional
 POST /api/v1/config response 200<code=0>.data.extra_skill_dirs[]: string
 POST /api/v1/config response 200<code=0>.data.hooks: array optional
@@ -5510,8 +5519,11 @@ ws server message session_event.payload<event.config.changed>.config.default_pla
 ws server message session_event.payload<event.config.changed>.config.default_provider: string optional
 ws server message session_event.payload<event.config.changed>.config.default_workspace: any optional
 ws server message session_event.payload<event.config.changed>.config.disable_feedback_survey: boolean optional
-ws server message session_event.payload<event.config.changed>.config.experimental: object optional
-ws server message session_event.payload<event.config.changed>.config.experimental{*}: boolean optional
+ws server message session_event.payload<event.config.changed>.config.experimental.cli: object optional
+ws server message session_event.payload<event.config.changed>.config.experimental.cli{*}: boolean optional
+ws server message session_event.payload<event.config.changed>.config.experimental.desktop: object optional
+ws server message session_event.payload<event.config.changed>.config.experimental.desktop{*}: boolean optional
+ws server message session_event.payload<event.config.changed>.config.experimental: object closed optional
 ws server message session_event.payload<event.config.changed>.config.extra_skill_dirs: array optional
 ws server message session_event.payload<event.config.changed>.config.extra_skill_dirs[]: string
 ws server message session_event.payload<event.config.changed>.config.hooks: array optional
