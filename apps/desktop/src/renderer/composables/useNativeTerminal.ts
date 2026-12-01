@@ -290,6 +290,7 @@ export function createNativeTerminalStore(
   }
 
   function migrateDraftTo(fromKey: string, toKey: string): void {
+    if (fromKey === toKey) return;
     const draft = buckets.get(fromKey);
     if (draft === undefined) return;
     if (

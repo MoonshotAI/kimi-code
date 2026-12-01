@@ -469,6 +469,20 @@ describe('createNativeTerminalStore', () => {
     expect(bridge.createNativeTerminal).toHaveBeenCalledTimes(3);
   });
 
+  it('is a no-op when the draft bucket is already keyed to the target', async () => {
+    const { bridge } = makeBridge();
+    const store = createNativeTerminalStore(bridge);
+    const first = await store.newTab('/draft');
+    const pending = store.newTab('/draft');
+    store.migrateDraftTo('__draft__', '__draft__');
+    expect((await pending)?.id).toBe('t2');
+    expect(store.tabs.value.map((tab) => tab.id)).toEqual([first!.id, 't2']);
+    store.closeTab(first!.id);
+    store.closeTab('t2');
+    expect(store.tabs.value).toEqual([]);
+    expect(bridge.closeNativeTerminal).toHaveBeenCalledTimes(2);
+  });
+
   it('destroySession kills the bucket PTYs and removes it', async () => {
     const { bridge } = makeBridge();
     const store = createNativeTerminalStore(bridge);

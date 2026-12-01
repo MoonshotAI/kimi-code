@@ -30,15 +30,19 @@ async function captureLayers(electron: ElectronApplication, auxiliary: RegExp): 
     const layers: Layer[] = [];
     const skipped: string[] = [];
     const seen = new Set<number>();
+    const noFrame = Symbol('no-frame');
     const add = async (contents: Electron.WebContents | undefined, bounds: Electron.Rectangle): Promise<void> => {
       if (contents === undefined || contents.isDestroyed() || seen.has(contents.id)) return;
       seen.add(contents.id);
       contents.invalidate();
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       const image = await Promise.race([
         contents.capturePage(),
-        new Promise<undefined>(resolve => { setTimeout(resolve, 5_000); }),
-      ]);
-      if (image === undefined || image.isEmpty()) {
+        new Promise<typeof noFrame>((resolve) => {
+          deadline = setTimeout(() => { resolve(noFrame); }, 5_000);
+        }),
+      ]).finally(() => { clearTimeout(deadline); });
+      if (image === noFrame || image.isEmpty()) {
         skipped.push(contents.getURL());
         return;
       }
