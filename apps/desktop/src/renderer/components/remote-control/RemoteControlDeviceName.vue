@@ -76,6 +76,7 @@ async function submitRename(): Promise<void> {
 <template>
   <div v-if="name" class="rcp-device">
     <div class="rcp-device__row">
+      <span class="rcp-device__icon"><Icon name="device-desktop" size="md" /></span>
       <form v-if="renaming" class="rcp-device__rename" @submit.prevent="void submitRename()">
         <Input
           ref="input"
@@ -108,7 +109,10 @@ async function submitRename(): Promise<void> {
         </IconButton>
       </form>
       <template v-else>
-        <span class="rcp-device__name" :title="name">{{ name }}</span>
+        <span class="rcp-device__copy">
+          <span class="rcp-device__name" :title="name">{{ name }}</span>
+          <span class="rcp-device__hint">{{ t('settings.devices.thisDeviceNameHint') }}</span>
+        </span>
         <IconButton
           v-if="registered"
           class="rcp-device__rename-button"
@@ -133,18 +137,38 @@ async function submitRename(): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 52px;
-  padding: 0 var(--space-3) 0 var(--space-4);
+  min-height: 64px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+}
+.rcp-device__icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+}
+.rcp-device__copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .rcp-device__name {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.rcp-device__hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
 }
 .rcp-device__rename-button {
   flex: none;

@@ -1230,14 +1230,16 @@ describe('DevicesPanel my devices', () => {
     expect(accountRowNames()).toEqual(['Work Mac', 'Gaming PC', 'Old laptop']);
   });
 
-  it('explains how to add devices when every listed device has been offline for a long time', async () => {
+  it('says no device was online recently instead of the first-run hint when every listed device has been offline for a long time', async () => {
     mountPanel({
       signedIn: true,
       registrations: [registration('rc-old', { alias: 'Old laptop', status: 'offline', updated_at: '2026-01-01T00:00:00.000Z' })],
     });
     await flush();
 
-    expect(host.querySelector('.settings-group .ad-empty')?.textContent).toContain('or run kimi rc --background on a server');
+    const empty = host.querySelector('.settings-group .ad-empty')?.textContent ?? '';
+    expect(empty).toContain('No devices have been online in the last 7 days');
+    expect(empty).toContain('or run kimi rc --background on a server');
     expect(host.querySelector('.ad-fold')?.textContent).toContain('1 devices offline for more than 7 days');
     expect(host.querySelector('section.ad [role="tab"]')?.textContent?.trim()).toBe('My devices');
   });

@@ -321,7 +321,7 @@ async function removeFromAccount(row: MyDevice): Promise<void> {
         <Button variant="text" @click="refresh">{{ t('remoteControl.retry') }}</Button>
       </div>
       <div class="settings-group" role="list" :aria-label="t('settings.devices.myDevices')">
-        <div v-if="shown.length === 0" class="ad-empty">{{ t('settings.devices.myDevicesEmpty', { command: 'kimi rc --background' }) }}</div>
+        <div v-if="shown.length === 0" class="ad-empty">{{ t('settings.devices.myDevicesNoneRecent', { days: LONG_OFFLINE_DAYS, command: 'kimi rc --background' }) }}</div>
         <div
           v-for="row in listed"
           :key="row.id"

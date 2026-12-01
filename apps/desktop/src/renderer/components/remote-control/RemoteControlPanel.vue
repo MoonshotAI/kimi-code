@@ -131,7 +131,10 @@ async function disable(): Promise<void> {
     <div class="rcp-group">
       <RemoteControlDeviceName :status="status" />
       <div class="rcp-row">
-        <span class="rcp-row__title">{{ t('settings.devices.allowControl') }}</span>
+        <span class="rcp-row__copy">
+          <span class="rcp-row__title">{{ t('settings.devices.allowControl') }}</span>
+          <span class="rcp-row__hint">{{ t('settings.devices.allowControlHint') }}</span>
+        </span>
         <Switch
           :model-value="enabled"
           :disabled="initialLoading || opening || closing"
@@ -139,8 +142,7 @@ async function disable(): Promise<void> {
           @update:model-value="onSwitch"
         />
       </div>
-      <RemoteControlShare v-if="enabled && status?.url" class="rcp-share" :url="status.url" source="panel" compact />
-      <div class="rcp-row rcp-row--restore">
+      <div v-if="enabled" class="rcp-row rcp-row--restore">
         <span class="rcp-row__title">{{ t('settings.devices.keepOnAfterRestart') }}</span>
         <Switch
           :model-value="restoreEnabled"
@@ -149,6 +151,7 @@ async function disable(): Promise<void> {
           @update:model-value="void controller.setRestoreEnabled($event)"
         />
       </div>
+      <RemoteControlShare v-if="enabled && status?.url" class="rcp-share" :url="status.url" source="panel" compact />
     </div>
     <p v-if="restoreStateError" class="rcp-error">{{ restoreStateError }}</p>
     <p v-if="toggleError" class="rcp-error">{{ toggleError }}</p>
@@ -204,15 +207,31 @@ async function disable(): Promise<void> {
   justify-content: space-between;
   gap: var(--space-3);
   min-height: 52px;
-  padding: 0 var(--space-3) 0 var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
 }
 .rcp-row--restore {
-  border-top: var(--p-hairline) solid var(--color-line);
+  min-height: 44px;
+  padding-top: 0;
+  padding-left: var(--space-8);
+}
+.rcp-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .rcp-row__title {
   color: var(--color-text);
   font-size: var(--text-sm);
   font-weight: var(--weight-option-label);
+}
+.rcp-row--restore .rcp-row__title {
+  color: var(--color-text-muted);
+}
+.rcp-row__hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
 }
 .rcp-share {
   border-top: var(--p-hairline) solid var(--color-line);
