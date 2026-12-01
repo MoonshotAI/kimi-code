@@ -182,7 +182,7 @@ const activeBinding = computed(() => {
     tab.type === 'turn-diff' && tab.payload !== undefined
       ? `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`
       : tab.id;
-  return { tabId: tab.id, key, component, props: bindings, cached: tab.type === 'agent' };
+  return { tabId: tab.id, key, component, props: bindings, cached: tab.type === 'agent' || tab.type === 'turn-diff' };
 });
 
 const termBindings = computed(() =>
