@@ -1,4 +1,5 @@
 import { expect, describe, it } from "bun:test";
+import { Box } from "../src/components/box.ts";
 import { HStack } from "../src/components/h-stack.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
@@ -412,6 +413,52 @@ describe("viewport layout", () => {
 		// The ceiling is read again, so the body grows past the value the first
 		// pass captured instead of staying clamped at 3.
 		expect(second.root.children.map((child) => child.rect.height)).toStrictEqual([1, 6]);
+	});
+
+	it("lays out a ScrollView inside a bordered Box with scrollbar inside the right border", () => {
+		const scrolledPositions: number[] = [];
+		const scrollView = new ScrollView(new Text("l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8", 0, 0), {
+			scrollbar: "always",
+			onScroll: (top) => scrolledPositions.push(top),
+		});
+		const box = new Box({
+			border: true,
+			title: "─ Logs ",
+			padding: { left: 1 },
+		});
+		box.addChild(scrollView);
+
+		const frame = renderLayoutFrame(box, 12, 5, () => {});
+		expect(visibleLines(frame.lines)).toStrictEqual([
+			"┌─ Logs ───┐",
+			"│ l1      ┃│",
+			"│ l2      ┃│",
+			"│ l3      ││",
+			"└──────────┘",
+		]);
+		expect(scrollView.viewportHeight).toBe(3);
+
+		scrollView.scrollToEnd();
+		expect(scrolledPositions).toStrictEqual([5]);
+		const scrolled = renderLayoutFrame(box, 12, 5, () => {});
+		expect(visibleLines(scrolled.lines)).toStrictEqual([
+			"┌─ Logs ───┐",
+			"│ l6      ││",
+			"│ l7      ┃│",
+			"│ l8      ┃│",
+			"└──────────┘",
+		]);
+	});
+
+	it("renders a full-height bordered Box even when empty", () => {
+		const emptyBox = new Box({ border: true, borderStyle: "rounded", title: " Empty " });
+		const frame = renderLayoutFrame(emptyBox, 10, 4, () => {});
+		expect(visibleLines(frame.lines)).toStrictEqual([
+			"╭ Empty ─╮",
+			"│        │",
+			"│        │",
+			"╰────────╯",
+		]);
 	});
 });
 

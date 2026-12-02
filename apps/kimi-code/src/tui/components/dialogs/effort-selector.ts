@@ -3,7 +3,6 @@ import {
   Container,
   Key,
   matchesKey,
-  truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
   type Focusable,
@@ -14,7 +13,13 @@ import {
 
 import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
-import { DialogMouse, mouseDispatch, regionAt, type ListRowRegion } from '#/tui/utils/mouse';
+import {
+  DialogMouse,
+  finishDialogLines,
+  handleSegmentedMouse,
+  mouseDispatch,
+  type ListRowRegion,
+} from '#/tui/utils/mouse';
 
 import { effortLabel } from './model-selector';
 
@@ -72,10 +77,9 @@ export class EffortSelectorComponent extends Container implements Focusable {
   }
 
   private mouseEvent(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const handoff = this.mouse.handoff(event);
-    if (handoff !== undefined) return handoff;
-
     if (event.type === 'wheel') {
+      const handoff = this.mouse.handoff(event);
+      if (handoff !== undefined) return handoff;
       const direction = this.mouse.wheel(event);
       if (direction === 0) return { handled: true };
       const next = Math.max(
@@ -87,15 +91,25 @@ export class EffortSelectorComponent extends Container implements Focusable {
       return { handled: true, render: true };
     }
 
-    if (event.type !== 'press' && event.type !== 'click') return undefined;
-    const segment = regionAt(this.segmentRegions, event);
-    if (segment === undefined) return undefined;
-
-    this.activeIndex = segment.index;
-    if (event.type === 'click' && !this.mouse.settling(event)) {
-      this.opts.onSelect(this.opts.efforts[segment.index]!);
-    }
-    return { handled: true, render: true };
+    return handleSegmentedMouse({
+      event,
+      mouse: this.mouse,
+      regions: this.segmentRegions,
+      selectOnHover: true,
+      select: (index) => {
+        const changed = this.activeIndex !== index;
+        this.activeIndex = index;
+        return changed;
+      },
+      activate: (index, clickEvent) => {
+        const effort = this.opts.efforts[index]!;
+        if (clickEvent.alt && this.opts.onSessionOnlySelect !== undefined) {
+          this.opts.onSessionOnlySelect(effort);
+          return;
+        }
+        this.opts.onSelect(effort);
+      },
+    });
   }
 
   override render(width: number): string[] {
@@ -156,6 +170,6 @@ export class EffortSelectorComponent extends Container implements Focusable {
 
     lines.push('');
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-    return lines.map((line) => truncateToWidth(line, width));
+    return finishDialogLines(lines, width, this.focused);
   }
 }

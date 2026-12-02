@@ -1,4 +1,7 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock, setSystemTime } from 'bun:test';
+
+import { TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 
 import { EffortSelectorComponent } from '#/tui/components/dialogs/effort-selector';
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
@@ -212,5 +215,89 @@ describe('EffortSelectorComponent', () => {
     expect(lines[hintIdx + 2]).not.toBe('');
     const squashed = lines.join('').replaceAll(/\s+/g, '');
     expect(squashed).toContain(warning.replaceAll(/\s+/g, ''));
+  });
+});
+
+describe('EffortSelectorComponent fullscreen mouse', () => {
+  it('highlights on mouse move, selects on click with 1-col drift, supports Alt-click session-only, and guards the unfocused first click', async () => {
+    setSystemTime(new Date(10_000));
+    const onSelect = mock();
+    const onSessionOnlySelect = mock();
+    const picker = new EffortSelectorComponent({
+      efforts: ['off', 'low', 'high', 'max'],
+      currentValue: 'high',
+      descriptions: {
+        off: 'No extra thinking.',
+        low: 'Light reasoning.',
+        high: 'Deeper reasoning.',
+        max: 'Maximum reasoning.',
+      },
+      onSelect,
+      onSessionOnlySelect,
+      onCancel: mock(),
+    });
+    const vt = new VirtualTerminal(80, 10);
+    const ui = new TuiAltScreen(vt);
+    ui.setLayoutRoot(picker);
+    ui.start();
+    await vt.waitForRender();
+    try {
+      const viewport = (): string[] => vt.getViewport().map(strip);
+      const segRow = viewport().findIndex((line) => line.includes('[ High ]'));
+      expect(segRow).toBeGreaterThan(0);
+      const row = segRow + 1;
+      const offCol = viewport()[segRow]!.indexOf('Off') + 1;
+      const lowCol = viewport()[segRow]!.indexOf('Low') + 1;
+      const lowRightEdgeCol = viewport()[segRow]!.indexOf('Low') + 5;
+      const highCol = viewport()[segRow]!.indexOf('High') + 1;
+      const maxCol = viewport()[segRow]!.indexOf('Max') + 1;
+
+      setSystemTime(new Date(10_500));
+      vt.sendInput(`\u001B[<35;${String(offCol)};${String(row)}M`);
+      await vt.waitForRender();
+      expect(viewport()[segRow]).toContain('[ High ]');
+
+      vt.sendInput(`\u001B[<0;${String(lowCol)};${String(row)}M`);
+      vt.sendInput(`\u001B[<0;${String(lowCol)};${String(row)}m`);
+      await vt.waitForRender();
+      expect(picker.focused).toBe(true);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      vt.sendInput(`\u001B[<35;${String(offCol)};${String(row)}M`);
+      await vt.waitForRender();
+      expect(viewport()[segRow]).toContain('[ Off ]');
+      expect(viewport().join('\n')).toContain('No extra thinking.');
+      expect(onSelect).not.toHaveBeenCalled();
+
+      vt.sendInput(`\u001B[<35;${String(offCol)};1M`);
+      await vt.waitForRender();
+      expect(viewport()[segRow]).toContain('[ Off ]');
+
+      vt.sendInput(`\u001B[<35;${String(highCol)};${String(row)}M`);
+      await vt.waitForRender();
+      expect(viewport()[segRow]).toContain('[ High ]');
+
+      vt.sendInput(`\u001B[<0;${String(lowCol)};${String(row)}M`);
+      vt.sendInput(`\u001B[<32;${String(lowCol + 10)};${String(row)}M`);
+      vt.sendInput(`\u001B[<0;${String(lowCol + 10)};${String(row)}m`);
+      await vt.waitForRender();
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(viewport()[segRow]).toContain('[ High ]');
+
+      vt.sendInput(`\u001B[<0;${String(lowRightEdgeCol)};${String(row)}M`);
+      vt.sendInput(`\u001B[<0;${String(lowRightEdgeCol + 1)};${String(row)}m`);
+      await vt.waitForRender();
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('low');
+
+      vt.sendInput(`\u001B[<8;${String(maxCol)};${String(row)}M`);
+      vt.sendInput(`\u001B[<8;${String(maxCol)};${String(row)}m`);
+      await vt.waitForRender();
+      expect(onSessionOnlySelect).toHaveBeenCalledTimes(1);
+      expect(onSessionOnlySelect).toHaveBeenCalledWith('max');
+    } finally {
+      ui.stop();
+      setSystemTime();
+    }
   });
 });

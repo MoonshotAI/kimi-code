@@ -20,6 +20,7 @@ import { SuperAgentRegion } from './components/chrome/status-surface/regions/sup
 import { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
 import { CustomEditor } from './components/editor/custom-editor';
 import { StatusMessageComponent } from './components/messages/status-message';
+import { BtwPanelComponent } from './components/panes/btw-panel';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG } from './config';
 import { CHROME_GUTTER } from './constant/rendering';
 import { CLICK_GUARD_MS } from './constant/terminal';
@@ -146,7 +147,8 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const statusSurfaceContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   statusSurfaceContainer.addChild(statusSurface);
   const queueContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const btwPanelContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const btwPanelContainer =
+    ui instanceof TuiAltScreen ? new VStack() : new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   const editorContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   const editor = new CustomEditor(ui, {
@@ -219,6 +221,11 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
       if (ui.getLayoutRoot() !== root) return;
       const stickyChanged = fullscreenView.updateStickyMessage();
       let dockOverflowChanged = notifyPanel.consumeOverflowChange();
+      for (const child of btwPanelContainer.children) {
+        if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) {
+          dockOverflowChanged = true;
+        }
+      }
       const activePanel = editorSlotComponent({ editorContainer, editorSlot });
       if (activePanel instanceof DockSection && activePanel.consumeOverflowChange()) {
         dockOverflowChanged = true;

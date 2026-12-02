@@ -2079,6 +2079,7 @@ export default {
         readyForSideQuestion: 'Ready for a side question…',
         waitingForAnswer: 'Waiting for answer…',
         title: ' BTW ',
+        closeLabel: 'Esc close',
         closeHint: 'Esc close ',
         scrollHint: 'Esc close · ↑↓ scroll ',
         questionPrefix: 'Q: ',

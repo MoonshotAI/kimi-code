@@ -51,12 +51,29 @@ describe("container output reuse", () => {
 
 	it("reuses box output while its children are unchanged", () => {
 		const text = new Text("boxed", 0, 0);
-		const box = new Box(1, 0);
+		const box = new Box({ padding: { left: 1, right: 1 } });
 		box.addChild(text);
 		const first = box.render(20);
 		expect(box.render(20)).toBe(first);
 		text.setText("next");
 		expect(box.render(20)).not.toBe(first);
+	});
+
+	it("renders single and rounded box borders, titles, partial sides, and empty frames", () => {
+		const box = new Box({
+			border: { top: true, left: true, right: true },
+			borderStyle: "rounded",
+			title: " BTW ",
+			padding: { left: 1, right: 1 },
+		});
+		expect(box.render(10)).toEqual(["╭ BTW ───╮"]);
+
+		const child = new Text("hi", 0, 0);
+		box.addChild(child);
+		expect(box.render(10)).toEqual(["╭ BTW ───╮", "│ hi     │"]);
+
+		box.setTitle(" NEXT ");
+		expect(box.render(10)).toEqual(["╭ NEXT ──╮", "│ hi     │"]);
 	});
 
 	it("dispatches mouse events by the rendered child heights", () => {

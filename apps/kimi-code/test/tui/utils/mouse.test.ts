@@ -4,7 +4,7 @@ import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 
 import {
   DialogMouse,
-  handleActionBarMouse,
+  handleSegmentedMouse,
   ListMouseRouter,
   mouseDispatch,
   regionAt,
@@ -179,85 +179,62 @@ describe('ListMouseRouter', () => {
   });
 });
 
-describe('handleActionBarMouse', () => {
-  function spans(): { start: number; end: number; onClick: ReturnType<typeof mock> }[] {
-    return [
-      { start: 2, end: 5, onClick: mock() },
-      { start: 8, end: 12, onClick: mock() },
-    ];
+describe('handleSegmentedMouse', () => {
+  const regions: ListRowRegion[] = [
+    { start: 2, end: 3, columnStart: 2, columnEnd: 7, index: 0 },
+    { start: 2, end: 3, columnStart: 9, columnEnd: 14, index: 1 },
+  ];
+
+  function segment(dialogMouse: DialogMouse) {
+    const select = mock(() => true);
+    const activate = mock();
+    return {
+      select,
+      activate,
+      event: (type: TuiMouseEvent['type'], y = 2, x = 10) =>
+        handleSegmentedMouse({
+          event: { ...mouse('click', y, undefined, x), type },
+          mouse: dialogMouse,
+          regions,
+          select,
+          activate,
+          selectOnHover: true,
+        }),
+    };
   }
 
-  it('reports the hovered span and repaints only when the hover moved', () => {
-    const hover = mock((index: number | undefined) => index === 0);
-    const bars = spans();
-
-    expect(
-      handleActionBarMouse({
-        event: mouse('move', 0, undefined, 3),
-        focused: true,
-        shownAt: Date.now() - 5_000,
-        spans: bars,
-        onHover: hover,
-      }),
-    ).toEqual({ handled: true, render: true });
-    expect(hover).toHaveBeenLastCalledWith(0);
-
-    handleActionBarMouse({
-      event: mouse('move', 0, undefined, 1),
-      focused: true,
-      shownAt: Date.now() - 5_000,
-      spans: bars,
-      onHover: () => false,
-    });
-    expect(hover).toHaveBeenLastCalledWith(0);
+  it('highlights the segment under the pointer on hover', () => {
+    const { select, activate, event } = segment(new DialogMouse());
+    expect(event('move', 2, 10)).toEqual({ handled: true, render: true });
+    expect(select).toHaveBeenCalledWith(1);
+    expect(activate).not.toHaveBeenCalled();
+    expect(event('move', 0, 10)).toBeUndefined();
   });
 
-  it('runs the clicked span, and does not run one inside the settling window', () => {
-    const hover = mock(() => false);
-    const bars = spans();
-
-    handleActionBarMouse({
-      event: mouse('click', 0, undefined, 9),
-      focused: true,
-      shownAt: Date.now(),
-      spans: bars,
-      onHover: hover,
-    });
-    expect(bars[1]!.onClick).not.toHaveBeenCalled();
-
-    handleActionBarMouse({
-      event: mouse('click', 0, undefined, 9),
-      focused: true,
-      shownAt: Date.now() - 5_000,
-      spans: bars,
-      onHover: hover,
-    });
-    expect(bars[1]!.onClick).toHaveBeenCalledTimes(1);
+  it('activates the clicked segment after the settling window', () => {
+    const { select, activate, event } = segment(new DialogMouse(() => true, Date.now() - 5_000));
+    expect(event('click', 2, 10)).toEqual({ handled: true, render: true });
+    expect(select).toHaveBeenCalledWith(1);
+    expect(activate).toHaveBeenCalledWith(1, expect.objectContaining({ type: 'click' }));
   });
 
-  it('hands the wheel to the owner and hands focus over before acting', () => {
-    const onWheel = mock(() => true);
+  it('hands focus over before acting and ignores a click inside the settling window', () => {
+    const select = mock(() => true);
+    const activate = mock();
     expect(
-      handleActionBarMouse({
-        event: mouse('wheel', 0, 2),
-        focused: true,
-        shownAt: Date.now(),
-        spans: [],
-        onWheel,
-      }),
-    ).toEqual({ handled: true, render: true });
-    expect(onWheel).toHaveBeenCalledWith(2);
-
-    const bars = spans();
-    expect(
-      handleActionBarMouse({
-        event: mouse('click', 0, undefined, 9),
-        focused: false,
-        shownAt: Date.now(),
-        spans: bars,
+      handleSegmentedMouse({
+        event: mouse('click', 2, undefined, 10),
+        mouse: new DialogMouse(() => false),
+        regions,
+        select,
+        activate,
       }),
     ).toEqual({ handled: true, focus: true });
-    expect(bars[1]!.onClick).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+
+    const settling = segment(new DialogMouse(() => true, Date.now()));
+    expect(settling.event('click', 2, 10)).toEqual({ handled: true });
+    expect(settling.activate).not.toHaveBeenCalled();
   });
 });
 
