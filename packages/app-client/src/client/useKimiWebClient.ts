@@ -1436,6 +1436,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
     if (connected) {
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
+        warningsStore().forgetConfigWarnings();
         track('connection_restored', {
           duration_ms: Math.min(Date.now() - disconnectedAt, 86_400_000),
         });

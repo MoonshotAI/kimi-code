@@ -126,24 +126,28 @@ export function operationFailureNotice(
 export const useWarningsStore = defineStore('kimi.warnings', () => {
   const warnings = ref<AppNotice[]>([]);
   const shownSessionWarningKeys = new Map<string, Set<string>>();
-  const shownConfigWarningKeys = new Set<string>();
+  let configWarningKeys = new Set<string>();
 
   function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
-    const activeKeys = new Set(list.map((item) => `${item.domain ?? ''}:${item.message}`));
-    for (const key of shownConfigWarningKeys) {
-      if (!activeKeys.has(key)) shownConfigWarningKeys.delete(key);
-    }
     const label = t('warnings.configWarningTitle');
-    for (const item of list) {
-      const key = `${item.domain ?? ''}:${item.message}`;
-      if (shownConfigWarningKeys.has(key)) continue;
-      shownConfigWarningKeys.add(key);
-      pushWarning({
+    const notices = list.map((item) =>
+      normalizeWarning({
         severity: 'warning',
         title: item.domain ? `${label} (${item.domain})` : label,
         message: item.message,
-      });
-    }
+        persistent: true,
+        position: 'top-right',
+      }),
+    );
+    const nextKeys = new Set(notices.map(warningKey));
+    const previousKeys = configWarningKeys;
+    configWarningKeys = nextKeys;
+    const kept = warnings.value.filter((shown) => {
+      const key = warningKey(shown);
+      return !previousKeys.has(key) || nextKeys.has(key);
+    });
+    const appeared = notices.filter((notice) => !previousKeys.has(warningKey(notice)));
+    warnings.value = [...kept, ...appeared];
   }
 
   function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
@@ -225,9 +229,15 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     pushWarning(operationFailureNotice(operation, err, opts));
   }
 
+  function forgetConfigWarnings(): void {
+    const forgotten = configWarningKeys;
+    configWarningKeys = new Set();
+    warnings.value = warnings.value.filter((shown) => !forgotten.has(warningKey(shown)));
+  }
+
   function resetWarnings(): void {
     warnings.value = [];
-    shownConfigWarningKeys.clear();
+    configWarningKeys = new Set();
   }
 
   return {
@@ -238,6 +248,7 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     forgetSessionWarnings,
     setWarnings,
     pushWarning,
+    forgetConfigWarnings,
     dismissWarning,
     dismissWsError,
     pushOperationFailure,
