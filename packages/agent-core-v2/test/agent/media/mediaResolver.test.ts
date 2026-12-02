@@ -1835,6 +1835,33 @@ describe('AgentMediaResolverService image upload', () => {
     expect(upload).toHaveBeenCalledTimes(2);
   });
 
+  it('scopes upload caching by case-insensitive endpoint and credential authorization headers', async () => {
+    const ids = ['lower-a', 'lower-b', 'cred-a', 'cred-b'];
+    let nextId = 0;
+    const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart(ids[nextId++]!));
+    const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
+    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+
+    const lowerA = await resolveMedia(res, [message], requester({ uploadImage: upload, headers: { authorization: 'Bearer lower-a' } }));
+    expect(firstPart(lowerA)).toEqual(msImagePart('lower-a'));
+    const lowerB = await resolveMedia(res, [message], requester({ uploadImage: upload, headers: { authorization: 'Bearer lower-b' } }));
+    expect(firstPart(lowerB)).toEqual(msImagePart('lower-b'));
+
+    const credA = requester({
+      uploadImage: upload,
+      credentialProvider: { resolve: async () => ({ headers: { Authorization: 'Bearer cred-a' } }) },
+    });
+    const credB = requester({
+      uploadImage: upload,
+      credentialProvider: { resolve: async () => ({ headers: { authorization: 'Bearer cred-b' } }) },
+    });
+    const firstCred = await resolveMedia(res, [message], credA);
+    expect(firstPart(firstCred)).toEqual(msImagePart('cred-a'));
+    const secondCred = await resolveMedia(res, [message], credB);
+    expect(firstPart(secondCred)).toEqual(msImagePart('cred-b'));
+    expect(upload).toHaveBeenCalledTimes(4);
+  });
+
   it('stops probing the upload endpoint after the requester declares image upload unsupported', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => {
       throw new ImageUploadUnsupportedError('no image upload');
@@ -3299,6 +3326,16 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     expect(supersetOccurrences[0]!.content[0]).toEqual(stripped);
     expect(supersetOccurrences[1]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: bUrl } });
     expect(supersetOccurrences[2]!.content[0]).toEqual(stripped);
+
+    const extraDuplicate = await resolveMedia(
+      serviceWith(duplicateBlobs),
+      [imageMessage(aUrl), imageMessage(aUrl), imageMessage(cUrl), imageMessage(aUrl)],
+      resolution,
+    );
+    expect(extraDuplicate[0]!.content[0]).toEqual(stripped);
+    expect(extraDuplicate[1]!.content[0]).toEqual(stripped);
+    expect(extraDuplicate[2]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: cUrl } });
+    expect(extraDuplicate[3]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: aUrl } });
   });
 
   it('omits a known rejected pair on the first attempt after a third image is added', async () => {
@@ -3477,5 +3514,67 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     await slow.drainMarkerWrites();
     await globalDrain;
     expect(globalDrained).toBe(true);
+  });
+
+  it('picks up rejection markers written by another resolver after an earlier miss', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    const live = serviceWith(blobs);
+    const before = await resolveMedia(live, [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(before)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+
+    await serviceWith(blobs).persistRejectedMedia([imageMessage(PNG_DATA_URL)], resolution.model);
+
+    const after = await resolveMedia(live, [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(after)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
+  });
+
+  it('persists rejection markers under cross-platform filename-safe keys', async () => {
+    const blobs = blobStore();
+    const windowsSafeBlobs: IBlobStore = {
+      ...blobs,
+      put: async (scope, key, bytes) => {
+        if (/[<>:"/\\|?*]/.test(key)) throw new Error(`illegal filename key: ${key}`);
+        await blobs.put(scope, key, bytes);
+      },
+    };
+    const resolution = requester({});
+    await serviceWith(windowsSafeBlobs).persistRejectedMedia([imageMessage(PNG_DATA_URL)], resolution.model);
+    const keys = await blobs.list('media-rejected-cache');
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^[0-9a-f-]+$/);
+
+    const restored = await resolveMedia(serviceWith(windowsSafeBlobs), [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(restored)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
+  });
+
+  it('skips hydrating restored blobref images already dropped by the request media budget', async () => {
+    const blobs = blobStore();
+    const firstRef = await plantBlob(blobs, Buffer.concat([PNG_BYTES, Buffer.alloc(12 * 1024 * 1024, 1)]), 'image/png');
+    const secondRef = await plantBlob(blobs, Buffer.concat([PNG_BYTES, Buffer.alloc(6 * 1024 * 1024, 2)]), 'image/png');
+    const blobService = new AgentBlobServiceImpl(blobs, stubScopeContext);
+    const loadSpy = vi.spyOn(blobService, 'loadParts');
+    const service = new AgentMediaResolverService(
+      fileService(new Map()),
+      blobs,
+      telemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      blobService,
+    );
+    const resolution = requester({});
+    const budgetText = { type: 'text', text: mediaPlaceholderText('image', 'budget') };
+
+    const first = await resolveMedia(service, [imageMessage(firstRef), imageMessage(secondRef)], resolution);
+    expect(firstPart(first)).toEqual(budgetText);
+    const loadsAfterFirst = loadSpy.mock.calls.length;
+
+    const second = await resolveMedia(service, [imageMessage(firstRef), imageMessage(secondRef)], resolution);
+    expect(firstPart(second)).toEqual(budgetText);
+    expect(loadSpy).toHaveBeenCalledTimes(loadsAfterFirst + 1);
+    expect(loadSpy.mock.calls.at(-1)![0]).toEqual([{ type: 'image_url', imageUrl: { url: secondRef } }]);
   });
 });

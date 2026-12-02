@@ -181,7 +181,13 @@ export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unkn
   const body = (rawError as { error?: unknown }).error;
   if (typeof body !== 'object' || body === null) return true;
   const { param, code } = body as { param?: unknown; code?: unknown };
-  if (typeof code === 'string' && NON_MEDIA_BAD_REQUEST_CODES.has(code)) return false;
+  if (
+    typeof code === 'string' &&
+    NON_MEDIA_BAD_REQUEST_CODES.has(code) &&
+    !namesMediaField(error.message, rawError)
+  ) {
+    return false;
+  }
   if (typeof param === 'string' && param.trim().length > 0 && !MEDIA_PARAM_PATTERN.test(param)) {
     return false;
   }

@@ -401,6 +401,8 @@ describe('LLM retry boundaries', () => {
     { message: 'Tool message field image_url is invalid', type: 'invalid_request_error' },
     { message: 'Model unsupported for image requests', type: 'invalid_request_error' },
     { message: 'Invalid model for image input', type: 'invalid_request_error' },
+    { message: 'Invalid model for image input', type: 'invalid_request_error', code: 'invalid_model' },
+    { message: 'Unsupported parameter', type: 'invalid_request_error', code: 'invalid_model', param: 'messages[0].content[0].image_url' },
     { message: "The model 'stub' is not supported for video input", type: 'invalid_request_error' },
   ])('strips media when a media-qualified 400 names media: $message', async ({ message, type, ...rest }) => {
     let sends = 0;

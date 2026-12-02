@@ -26,6 +26,7 @@ import {
   type Message,
   type VideoURLPart,
 } from '@moonshot-ai/core/llm/message';
+import { headerValue } from '@moonshot-ai/core/llm/endpoint';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { capabilityAccepts, MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
@@ -170,7 +171,6 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly inlineOnlyUploads = new Set<string>();
   private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, UploadCoords>>();
   private readonly rejectedMedia = new Set<string>();
-  private readonly checkedRejectedMedia = new Set<string>();
   private readonly rejectedCohortEntries = new Map<string, readonly string[]>();
   private readonly pendingWrites = new Set<Promise<void>>();
 
@@ -231,7 +231,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       for (const [partIndex, part] of message.content.entries()) {
         if (part.type === 'audio_url') {
           const omitted = mediaOmissionOf(part);
-          if (omitted !== undefined || rejectedKeys.has(rejectedLookupKey(part, position))) {
+          if (omitted !== undefined || takeRejectedOccurrence(rejectedKeys, rejectedLookupKey(part, position))) {
             messageSlots.push([{ type: 'text', text: mediaPlaceholderText('audio', omitted ?? 'stripped') }]);
             changedMessages.add(messageIndex);
             continue;
@@ -290,7 +290,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           changedMessages.add(messageIndex);
           continue;
         }
-        if (rejectedKeys.has(rejectedLookupKey(part, position))) {
+        if (takeRejectedOccurrence(rejectedKeys, rejectedLookupKey(part, position))) {
           messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
           changedMessages.add(messageIndex);
           continue;
@@ -431,7 +431,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       .catch(() => undefined);
   }
 
-  private async findRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<ReadonlySet<string>> {
+  private async findRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<Map<string, number>> {
     const occurrences: { readonly key: string; readonly part: MediaPart; readonly position: MediaPosition }[] = [];
     const uniqueParts = new Map<string, { readonly part: MediaPart; readonly position: MediaPosition }>();
     for (const message of messages) {
@@ -444,20 +444,22 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         }
       }
     }
-    const rejected = new Set<string>();
+    const rejected = new Map<string, number>();
     if (occurrences.length === 0) return rejected;
     const scope = await mediaRejectionScopeFor(model);
     const fingerprints = new Map<string, string>();
     await Promise.all([...uniqueParts].map(async ([key, { part, position }]) => {
       const fingerprint = mediaFingerprintOf(part, position);
       fingerprints.set(key, fingerprint);
-      if (await this.isRejectedCohort(rejectedCohortKey(scope, [fingerprint]))) rejected.add(key);
+      if (await this.isRejectedCohort(rejectedCohortKey(scope, [fingerprint]))) {
+        rejected.set(key, Number.MAX_SAFE_INTEGER);
+      }
     }));
     const remainingOccurrences = occurrences.filter(({ key }) => !rejected.has(key));
     const remaining = remainingOccurrences.map(({ key }) => fingerprints.get(key)!);
     if (remaining.length === 0) return rejected;
     if (await this.isRejectedCohort(rejectedCohortKey(scope, remaining))) {
-      for (const { key } of remainingOccurrences) rejected.add(key);
+      for (const { key } of remainingOccurrences) rejected.set(key, Number.MAX_SAFE_INTEGER);
       return rejected;
     }
     if (remaining.length > 1) {
@@ -470,7 +472,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     scope: string,
     remaining: readonly { readonly key: string }[],
     fingerprints: ReadonlyMap<string, string>,
-    rejected: Set<string>,
+    rejected: Map<string, number>,
   ): Promise<void> {
     const counts = new Map<string, number>();
     const lookupByFingerprint = new Map<string, string>();
@@ -489,9 +491,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         return true;
       });
       if (!contained) continue;
-      for (const fingerprint of needed.keys()) {
+      for (const [fingerprint, count] of needed) {
         const key = lookupByFingerprint.get(fingerprint);
-        if (key !== undefined) rejected.add(key);
+        if (key !== undefined) rejected.set(key, (rejected.get(key) ?? 0) + count);
       }
     }
   }
@@ -520,8 +522,6 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
   private async isRejectedCohort(key: string): Promise<boolean> {
     if (this.rejectedMedia.has(key)) return true;
-    if (this.checkedRejectedMedia.has(key)) return false;
-    this.checkedRejectedMedia.add(key);
     const rejected = await this.blobs.has(MEDIA_REJECTED_CACHE_SCOPE, key).catch(() => false);
     if (rejected) this.rejectedMedia.add(key);
     return rejected;
@@ -572,6 +572,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   ): Promise<ContentPart> {
     const check = this.checkMediaSupport(kind, request, position, label);
     if ('unsupported' in check) return check.unsupported;
+    if (this.budgetDropped.has(mediaUrlOf(part))) return omittedMediaText(kind, 'budget', label);
     signal?.throwIfAborted();
     const [hydrated] = await this.blobService.loadParts([part], signal);
     signal?.throwIfAborted();
@@ -1067,18 +1068,14 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
 async function accountHashFor(model: RequestModel): Promise<string> {
   let identity: string | undefined;
-  const authorization = model.endpoint.headers?.['Authorization'];
+  const credential = await Promise.resolve(model.endpoint.credentials?.resolve()).catch(() => undefined);
+  const authorization =
+    (credential?.headers !== undefined ? headerValue(credential.headers, 'authorization') : undefined) ??
+    (model.endpoint.headers !== undefined ? headerValue(model.endpoint.headers, 'authorization') : undefined);
   if (authorization !== undefined) {
     identity = `authorization\0${authorization.trim()}`;
-  } else {
-    try {
-      const apiKey = (await model.endpoint.credentials?.resolve())?.apiKey;
-      if (apiKey !== undefined && apiKey.length > 0) {
-        identity = `api-key\0${stableJwtSubject(apiKey) ?? apiKey}`;
-      }
-    } catch {
-      identity = undefined;
-    }
+  } else if (credential?.apiKey !== undefined && credential.apiKey.length > 0) {
+    identity = `api-key\0${stableJwtSubject(credential.apiKey) ?? credential.apiKey}`;
   }
   if (identity === undefined) return 'no-key';
   return createHash('sha256').update(identity).digest('hex').slice(0, 16);
@@ -1120,12 +1117,19 @@ function rejectedLookupKey(part: MediaPart, position: MediaPosition): string {
   return `${position}\0${canonicalMediaKeyOf(part)}`;
 }
 
+function takeRejectedOccurrence(rejected: Map<string, number>, key: string): boolean {
+  const count = rejected.get(key) ?? 0;
+  if (count === 0) return false;
+  rejected.set(key, count - 1);
+  return true;
+}
+
 function mediaFingerprintOf(part: MediaPart, position: MediaPosition): string {
   return createHash('sha256').update(rejectedLookupKey(part, position)).digest('hex');
 }
 
 function rejectedScopePrefix(scope: string): string {
-  return `${createHash('sha256').update(scope).digest('hex')}:`;
+  return `${createHash('sha256').update(scope).digest('hex')}-`;
 }
 
 function rejectedCohortKey(scope: string, fingerprints: readonly string[]): string {
