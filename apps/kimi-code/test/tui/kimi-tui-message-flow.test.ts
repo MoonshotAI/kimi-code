@@ -4058,6 +4058,7 @@ command = "vim"
       driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
     };
     let turnId = 0;
+    let countableTurns = 0;
     let entryId = 0;
     let boundaryWorkerCard: TranscriptEntry | undefined;
     const append = (
@@ -4081,6 +4082,7 @@ command = "vim"
     };
     const normalTurn = (withSkill = false) => {
       turnId++;
+      countableTurns++;
       append('user', `question ${turnId}`);
       if (withSkill) append('skill_activation', 'review');
       emit({ type: 'turn.started', turnId, origin: { kind: 'user' } });
@@ -4131,6 +4133,7 @@ command = "vim"
     };
     const cronTurn = () => {
       turnId++;
+      countableTurns++;
       const origin = {
         kind: 'cron_job',
         jobId: `job-${turnId}`,
@@ -4148,21 +4151,124 @@ command = "vim"
     for (let index = 0; index < 5; index++) normalTurn();
     workerTurn(true);
     cronTurn();
-    while (turnId < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS + 1) {
+    while (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) {
       normalTurn();
       workerTurn();
-      cronTurn();
+      if (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) cronTurn();
+    }
+    normalTurn();
+
+    const transcript = stripSgr(renderTranscript(driver));
+    const retainedWorkerTurnId = turnId - 1;
+    expect(boundaryWorkerCard?.turnId).toBe('7');
+    expect(transcript).not.toContain('WORKER-CARD-7');
+    expect(transcript).not.toContain('WORKER-ANSWER-7');
+    expect(transcript).not.toContain('NORMAL-ANSWER-6');
+    expect(transcript).not.toContain('question 1\n');
+    expect(transcript).toContain('CRON-ANSWER-8');
+    expect(transcript).toContain(`WORKER-CARD-${retainedWorkerTurnId}`);
+    expect(transcript).toContain(`WORKER-ANSWER-${retainedWorkerTurnId}`);
+    const workerCallFacts = (id: string) => (isToolCallId(id) ? driver.streamingUI.timeline.call(id) : undefined);
+    expect(workerCallFacts('worker_call_7')).toBeUndefined();
+    expect(workerCallFacts(`worker_call_${retainedWorkerTurnId}`)?.settle?.kind).toBe('result');
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has('7')).toBe(false);
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has(String(retainedWorkerTurnId))).toBe(true);
+    for (const entry of driver.state.transcriptEntries) {
+      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    }
+  });
+
+  it('keeps the original user prompt and all replies across many background task notifications', async () => {
+    const { driver } = await makeDriver();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
+    };
+    driver.appendTranscriptEntry({
+      id: 'bg-user-origin',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'original user question',
+    });
+    emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } });
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      emit({
+        type: 'subagent.spawned',
+        subagentId: `agent-${label}`,
+        subagentName: 'explore',
+        parentToolCallId: `tc-${label}`,
+        description: `scout ${label}`,
+        runInBackground: true,
+      });
+      emit({
+        type: 'background.task.started',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'running',
+          startedAt: 0,
+        },
+      });
+      emit({
+        type: 'subagent.completed',
+        subagentId: `agent-${label}`,
+        parentToolCallId: `tc-${label}`,
+        resultSummary: `done ${label}`,
+      });
+      emit({
+        type: 'background.task.terminated',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'completed',
+          startedAt: 0,
+          endedAt: 1,
+        },
+      });
+    }
+    emit({ type: 'assistant.delta', turnId: 1, delta: 'MAIN-ANSWER' });
+    emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const notificationTurnId = index + 1;
+      emit({
+        type: 'turn.started',
+        turnId: notificationTurnId,
+        origin: {
+          kind: 'task',
+          taskId: `task-${label}`,
+          status: 'completed',
+          notificationId: `ntf-${label}`,
+        },
+      });
+      emit({ type: 'thinking.delta', turnId: notificationTurnId, delta: `reasoning ${label}` });
+      emit({ type: 'assistant.delta', turnId: notificationTurnId, delta: `NOTIFICATION-ANSWER-${label}` });
+      emit({ type: 'turn.ended', turnId: notificationTurnId, reason: 'completed' });
     }
 
     const transcript = stripSgr(renderTranscript(driver));
-    expect(boundaryWorkerCard?.turnId).toBe('7');
-    expect(transcript).toContain('WORKER-CARD-7');
-    expect(transcript).toContain('WORKER-ANSWER-7');
-    expect(transcript).toContain('CRON-ANSWER-8');
-    expect(transcript).not.toContain('NORMAL-ANSWER-6');
-    expect(transcript).not.toContain('question 1\n');
-    for (const entry of driver.state.transcriptEntries) {
-      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    expect(transcript).toContain('original user question');
+    expect(transcript).toContain('MAIN-ANSWER');
+    const terminalCards = driver.state.transcriptEntries.filter(
+      (entry) => entry.backgroundAgentStatus?.phase === 'completed',
+    );
+    expect(terminalCards).toHaveLength(25);
+    let previousCardPos = -1;
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const card = terminalCards[index - 1]!;
+      expect(card.turnId).toBe(String(index + 1));
+      expect(card.backgroundAgentStatus?.detail).toBe(`scout ${label}`);
+      const cardPos = transcript.indexOf(`explore agent completed in background (scout ${label})`);
+      const answerPos = transcript.indexOf(`NOTIFICATION-ANSWER-${label}`);
+      expect(cardPos).toBeGreaterThan(previousCardPos);
+      expect(answerPos).toBeGreaterThan(cardPos);
+      previousCardPos = cardPos;
     }
   });
 
