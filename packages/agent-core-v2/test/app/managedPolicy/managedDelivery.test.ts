@@ -418,6 +418,8 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
   base('reminds the model at the next step when the managed instructions change during a turn', async (context) => {
     const managedDir = makeTempDir('kimi-managed-step-');
     writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const notesDir = makeTempDir('kimi-managed-step-notes-');
+    writeTree(notesDir, { 'notes.txt': 'Team notes.' });
     const managed = loadManaged(managedDir);
     const fixtures = testkitAgentFixtures(
       permissionModeServices('yolo'),
@@ -431,7 +433,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           async () => {
             writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
             await managed.reload();
-            return call('Glob', { pattern: '*.md' });
+            return call('Read', { path: join(notesDir, 'notes.txt') });
           },
           say('done'),
         );
