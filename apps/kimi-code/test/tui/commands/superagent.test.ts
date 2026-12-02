@@ -566,6 +566,7 @@ describe('dispatchInput /superagent', () => {
       const host = {
         state: {
           appState: { streamingPhase: 'idle', isCompacting: false, model: 'kimi' },
+          ui: { mode: 'regular' as const },
         },
         session: undefined,
         skillCommandMap: new Map<string, string>(),

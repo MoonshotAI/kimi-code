@@ -1,7 +1,11 @@
-import type { AutocompleteItem, SlashCommand } from '@moonshot-ai/pi-tui';
+import type { AutocompleteItem, SlashCommand, TuiMode } from '@moonshot-ai/pi-tui';
 import type { SkillSummary } from '@moonshot-ai/kimi-code-sdk';
 
 export type SlashCommandAvailability = 'always' | 'idle-only';
+
+export interface SlashCommandContext {
+  readonly tuiMode: TuiMode;
+}
 
 export interface KimiSlashCommand<Name extends string = string> extends SlashCommand {
   readonly name: Name;
@@ -15,6 +19,8 @@ export interface KimiSlashCommand<Name extends string = string> extends SlashCom
   readonly availability?: SlashCommandAvailability | ((args: string) => SlashCommandAvailability);
   /** When set, the command is hidden from the palette and blocked unless this flag is enabled. */
   readonly experimentalFlag?: string;
+  /** When set, the command is hidden in TUI modes where it does not apply. */
+  readonly visible?: (context: SlashCommandContext) => boolean;
   /**
    * Generic argument autocompletion. `argumentPrefix` is the text typed after
    * `/<command> `; return suggestions or `null`. Declared as a plain function

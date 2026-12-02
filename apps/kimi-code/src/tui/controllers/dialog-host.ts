@@ -155,6 +155,7 @@ export class DialogHostController {
           promptOptimizerEnabled: this.host.promptOptimizerEnabled(),
           followUpBehavior: resolveFollowUpBehavior(this.host.state.appState.followUpBehavior),
           ctrlEnterRecognized: isKittyProtocolActive(),
+          tuiMode: this.host.state.ui.mode,
         }),
         onClose: () => {
           this.hideHelpPanel();

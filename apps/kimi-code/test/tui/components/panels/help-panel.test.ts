@@ -104,6 +104,39 @@ describe('HelpPanelComponent', () => {
     expect(out2).toMatch(/showing 2-7 of/);
   });
 
+  it('includes Ctrl-F only in fullscreen mode', () => {
+    const regularShortcuts = getDefaultKeyboardShortcuts({ tuiMode: 'regular' });
+    const fullscreenShortcuts = getDefaultKeyboardShortcuts({ tuiMode: 'fullscreen' });
+
+    expect(regularShortcuts.some((shortcut) => shortcut.keys === 'Ctrl-F')).toBe(false);
+    expect(fullscreenShortcuts).toContainEqual({
+      keys: 'Ctrl-F',
+      description: 'Search conversation',
+    });
+
+    const regularOut = strip(
+      new HelpPanelComponent({
+        commands: [],
+        shortcuts: regularShortcuts,
+        onClose: () => {},
+      })
+        .render(80)
+        .join('\n'),
+    );
+    const fullscreenOut = strip(
+      new HelpPanelComponent({
+        commands: [],
+        shortcuts: fullscreenShortcuts,
+        onClose: () => {},
+      })
+        .render(80)
+        .join('\n'),
+    );
+    expect(regularOut).not.toMatch(/Ctrl-F/);
+    expect(fullscreenOut).toMatch(/Ctrl-F/);
+    expect(fullscreenOut).toMatch(/Search conversation/);
+  });
+
   it('marks Ctrl-P as off rather than advertising a key that only errors', () => {
     const enabled = new HelpPanelComponent({
       commands: [cmd('exit', 'Exit')],

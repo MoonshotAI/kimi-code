@@ -290,3 +290,17 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Decision:** When a bracketed paste begins while an escape sequence is still arriving, the tail of that sequence is no longer discarded. It is held across the paste and re-fed through the buffer when the paste ends, so it either completes with the next chunk or is released by the reassembly window like any other partial sequence.
 
 **Why not in the app:** The split happens inside `StdinBuffer`'s own paste handling, before the bytes become a key the host could see; a dropped tail is indistinguishable from the terminal never having sent it.
+
+### alt-screen-search-bindings-and-open-search — keep
+
+**Decision:** This card records upstream `2bb9a98f48` (#5466, 2026-11-26), a **post-v1.6.1 delta** the fork carries ahead of the Last Sync Point. Default alternate-screen search keybindings in `TUI_KEYBINDINGS` use `["ctrl+f", "ctrl+shift+f"]` for `tui.altScreen.search`, `["up", "shift+enter", "ctrl+shift+g"]` for `tui.altScreen.searchPrevious`, and `["down", "enter", "ctrl+g"]` for `tui.altScreen.searchNext`. `TuiAltScreen.openSearch(query?)` idempotently opens or refocuses transcript search (when the active layout has a searchable scroll view) and optionally prefills a single-line sanitized query with the cursor at the end via `Input.setCursor(position)` (paired with `Input.getCursor()`). When primary search navigation keys are `up`/`down`, `AltScreenSearchComponent` renders semantic `↑ Previous` and `↓ Next` labels (with the narrow fallback `↑ ↓`), and whitespace-only queries do not show `No matches`. The `tui.altScreen.search` binding requires a searchable scroll view so full-screen layout takeovers without a `ScrollView` keep their own `Ctrl+F` handling. While transcript search is active, non-wheel mouse focus transfers to a component outside the search overlay close active search before moving focus, whereas wheel events, clicking search controls, and drag-selecting transcript text keep search open; when search is inactive, wheel focus requests keep upstream semantics. The fork keeps its own `Component.ownsViewportSearchKey` check ahead of the toggle so a full-screen reader that declares the hotkey still receives it.
+
+**Why not in the app:** Default keybindings live in `TUI_KEYBINDINGS` shared by all `pi-tui` components; search overlay lifecycle, `ActiveSearch` state, viewport key dispatch, mouse focus dispatch, search label formatting, and `Input` cursor positioning are private to `TuiAltScreen`, `AltScreenSearchComponent`, and `Input`.
+
+**Sync note:** The Last Sync Point stays `b882d08f34f8a245c8d3ea8b057759e1b8b2054c`. A future sync must treat `keybindings.ts`, `keys.ts`, `components/input.ts`, `alt-screen-search.ts`, and `tui-alt-screen.ts` as already carrying this delta, and must not re-apply or revert it.
+
+### kitty-caps-lock-modified-letter-normalization — keep
+
+**Decision:** When Kitty CSI-u input reports an uppercase Latin letter (`A`–`Z`) with Caps Lock and any non-lock modifier (`ctrl`, `alt`, `super`, or `shift`) active, key matching and `parseKey` normalize the letter identity to lowercase so modified letter bindings match while plain Caps Lock uppercase text input stays unaffected.
+
+**Why not in the app:** `KeybindingsManager`, `TuiAltScreen`, and all `pi-tui` components dispatch keybindings directly through `keys.ts` before any app component input handler runs.

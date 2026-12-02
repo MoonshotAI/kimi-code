@@ -14,6 +14,7 @@ import {
   Key,
   decodeKittyPrintable,
   type Focusable,
+  type TuiMode,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
   truncateToWidth,
@@ -61,12 +62,16 @@ export function getDefaultKeyboardShortcuts(options?: {
   readonly promptOptimizerEnabled?: boolean;
   readonly followUpBehavior?: FollowUpBehavior;
   readonly ctrlEnterRecognized?: boolean;
+  readonly tuiMode?: TuiMode;
 }): readonly KeyboardShortcut[] {
   const optimizerEnabled = options?.promptOptimizerEnabled !== false;
   const submit =
     FOLLOW_UP_KEYMAP[options?.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR];
   return [
     { keys: 'Shift-Tab', description: t('tui.dialogs.helpPanel.shortcuts.shiftTab') },
+    ...(options?.tuiMode === 'fullscreen'
+      ? [{ keys: 'Ctrl-F', description: t('tui.dialogs.helpPanel.shortcuts.ctrlF') }]
+      : []),
     { keys: 'Ctrl-G', description: t('tui.dialogs.helpPanel.shortcuts.ctrlG') },
     { keys: 'Ctrl-O', description: t('tui.dialogs.helpPanel.shortcuts.ctrlO') },
     { keys: 'Ctrl-T', description: t('tui.dialogs.helpPanel.shortcuts.ctrlT') },

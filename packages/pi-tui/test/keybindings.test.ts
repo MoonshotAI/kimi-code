@@ -37,9 +37,13 @@ describe("KeybindingsManager", () => {
 		expect(keybindings.getKeys("tui.altScreen.lineDown")).toStrictEqual([]);
 		expect(keybindings.getKeys("tui.altScreen.previousPrompt")).toStrictEqual(["ctrl+shift+up", "ctrl+up"]);
 		expect(keybindings.getKeys("tui.altScreen.nextPrompt")).toStrictEqual(["ctrl+shift+down", "ctrl+down"]);
-		expect(keybindings.getKeys("tui.altScreen.search")).toStrictEqual(["ctrl+shift+f"]);
-		expect(keybindings.getKeys("tui.altScreen.searchNext")).toStrictEqual(["enter", "ctrl+g"]);
-		expect(keybindings.getKeys("tui.altScreen.searchPrevious")).toStrictEqual(["shift+enter", "ctrl+shift+g"]);
+		expect(keybindings.getKeys("tui.altScreen.search")).toStrictEqual(["ctrl+f", "ctrl+shift+f"]);
+		expect(keybindings.getKeys("tui.altScreen.searchNext")).toStrictEqual(["down", "enter", "ctrl+g"]);
+		expect(keybindings.getKeys("tui.altScreen.searchPrevious")).toStrictEqual([
+			"up",
+			"shift+enter",
+			"ctrl+shift+g",
+		]);
 		expect(keybindings.getKeys("tui.altScreen.searchClose")).toStrictEqual(["escape"]);
 		expect(keybindings.getKeys("tui.altScreen.top")).toStrictEqual(["home"]);
 		expect(keybindings.getKeys("tui.altScreen.bottom")).toStrictEqual(["end"]);

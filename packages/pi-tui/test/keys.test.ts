@@ -656,5 +656,20 @@ describe("parseKey", () => {
 		it("should parse double bracket pageUp", () => {
 			expect(parseKey("\x1b[[5~")).toBe("pageUp");
 		});
+
+		it("should match and parse Kitty modified letter sequences with Caps Lock active", () => {
+			expect(matchesKey("\x1b[70;69u", "ctrl+f")).toBe(true);
+			expect(parseKey("\x1b[70;69u")).toBe("ctrl+f");
+			expect(matchesKey("\x1b[71;69u", "ctrl+g")).toBe(true);
+			expect(parseKey("\x1b[71;69u")).toBe("ctrl+g");
+			expect(matchesKey("\x1b[70;67u", "alt+f")).toBe(true);
+			expect(parseKey("\x1b[70;67u")).toBe("alt+f");
+			expect(matchesKey("\x1b[70;73u", "super+f")).toBe(true);
+			expect(parseKey("\x1b[70;73u")).toBe("super+f");
+			expect(matchesKey("\x1b[70;69u", "ctrl+shift+f")).toBe(false);
+			expect(matchesKey("\x1b[70;70u", "ctrl+shift+f")).toBe(true);
+			expect(matchesKey("\x1b[70;71u", "ctrl+alt+f")).toBe(true);
+			expect(matchesKey("\x1b[70;65u", "f")).toBe(false);
+		});
 	});
 });

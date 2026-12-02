@@ -900,6 +900,7 @@ export default {
       provider: 'Manage AI providers (add / delete / refresh)',
       btw: 'Ask a forked side agent a question',
       help: 'Show available commands and shortcuts',
+      find: 'Search the conversation',
       new: 'Start a fresh session in the current workspace',
       sessions: 'Browse and resume sessions',
       tasks: 'Browse background tasks',
@@ -1439,6 +1440,7 @@ export default {
         showing: ' showing {{from}}-{{to}} of {{total}}',
         shortcuts: {
           shiftTab: 'Cycle review modes (Plan → Spec → off)',
+          ctrlF: 'Search conversation',
           ctrlG: 'Edit in external editor ($VISUAL / $EDITOR)',
           ctrlO: 'Toggle tool output / compaction summary expansion',
           ctrlT: 'Expand / collapse the Updates panel (when truncated)',

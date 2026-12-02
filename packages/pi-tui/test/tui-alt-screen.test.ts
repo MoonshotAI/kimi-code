@@ -852,13 +852,13 @@ describe("TuiAltScreen", () => {
 		expect(String(lines[0] ?? "")).toMatch(/^┌─+┐$/);
 		expect(String(lines[1] ?? "")).toMatch(/^│ Find in transcript +│$/);
 		expect(rendered[1]?.includes("\x1b[2m")).toBeTruthy();
-		expect(String(lines[2] ?? "")).toMatch(/^└─+ ↑ Shift\+Enter · ↓ Enter ─┘$/);
+		expect(String(lines[2] ?? "")).toMatch(/^└─+ ↑ Previous · ↓ Next ─┘$/);
 		const controls = lines[2] ?? "";
 		expect(component.getNavigationDirectionAt(2, controls.indexOf("↑"))).toBe(-1);
-		expect(component.getNavigationDirectionAt(2, controls.indexOf("Shift+Enter") + 5)).toBe(-1);
+		expect(component.getNavigationDirectionAt(2, controls.indexOf("Previous") + 4)).toBe(-1);
 		expect(component.getNavigationDirectionAt(2, controls.indexOf("·"))).toBe(undefined);
 		expect(component.getNavigationDirectionAt(2, controls.indexOf("↓"))).toBe(1);
-		expect(component.getNavigationDirectionAt(2, controls.lastIndexOf("Enter") + 2)).toBe(1);
+		expect(component.getNavigationDirectionAt(2, controls.indexOf("Next") + 2)).toBe(1);
 
 		component.handleInput("n");
 		component.setResult(0, 2);
@@ -868,6 +868,143 @@ describe("TuiAltScreen", () => {
 		expect(populated[1]?.includes("1/2")).toBeTruthy();
 		expect(populatedRender[1]?.includes("\x1b[2m 1/2 \x1b[22m")).toBeTruthy();
 		expect(!populated.some((line) => line.includes("Find in transcript"))).toBeTruthy();
+	});
+
+	it("formats custom search controls, handles narrow fallback, and suppresses whitespace no-matches", () => {
+		const originalKeybindings = getKeybindings();
+		const changes: string[] = [];
+		const component = new AltScreenSearchComponent((query) => changes.push(query));
+		try {
+			const narrow = component.render(20).map((line) => stripTerminalSequences(line));
+			const narrowControls = narrow[2] ?? "";
+			expect(narrowControls).toMatch(/^└─+ ↑ ↓ ─┘$/);
+			expect(component.getNavigationDirectionAt(2, narrowControls.indexOf("↑"))).toBe(-1);
+			expect(component.getNavigationDirectionAt(2, narrowControls.indexOf("↑") + 1)).toBe(undefined);
+			expect(component.getNavigationDirectionAt(2, narrowControls.indexOf("↓"))).toBe(1);
+
+			setKeybindings(
+				new KeybindingsManager(TUI_KEYBINDINGS, {
+					"tui.altScreen.searchPrevious": ["shift+enter", "ctrl+shift+g"],
+					"tui.altScreen.searchNext": ["enter", "ctrl+g"],
+				}),
+			);
+			const keyNameLines = component.render(48).map((line) => stripTerminalSequences(line));
+			const keyNameControls = keyNameLines[2] ?? "";
+			expect(keyNameControls).toMatch(/^└─+ ↑ Shift\+Enter · ↓ Enter ─┘$/);
+			expect(component.getNavigationDirectionAt(2, keyNameControls.indexOf("Shift+Enter") + 5)).toBe(-1);
+			expect(component.getNavigationDirectionAt(2, keyNameControls.lastIndexOf("Enter") + 2)).toBe(1);
+
+			setKeybindings(
+				new KeybindingsManager(TUI_KEYBINDINGS, {
+					"tui.altScreen.searchPrevious": "down",
+					"tui.altScreen.searchNext": "up",
+				}),
+			);
+			const reversedLines = component.render(48).map((line) => stripTerminalSequences(line));
+			expect(reversedLines[2] ?? "").toMatch(/^└─+ ↑ Down · ↓ Up ─┘$/);
+
+			component.setQuery("   ");
+			component.setResult(-1, 0);
+			expect(changes).toStrictEqual([]);
+			const whitespaceLines = component.render(48).map((line) => stripTerminalSequences(line));
+			expect(!whitespaceLines.some((line) => line.includes("No matches"))).toBeTruthy();
+
+			component.setQuery("missing");
+			component.setResult(-1, 0);
+			const missingLines = component.render(48).map((line) => stripTerminalSequences(line));
+			expect(missingLines.some((line) => line.includes("No matches"))).toBeTruthy();
+		} finally {
+			setKeybindings(originalKeybindings);
+		}
+	});
+
+	it("toggles transcript search with Ctrl+F or Ctrl+Shift+F and navigates with Up/Down by default", async () => {
+		const terminal = new VirtualTerminal(100, 6);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text("needle one\nmiddle\nneedle two\nend", 0, 0));
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			terminal.sendInput("\x06");
+			terminal.sendInput("needle");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("1/2"))).toBeTruthy();
+			expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+
+			terminal.sendInput("\x1b[B");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("2/2"))).toBeTruthy();
+
+			terminal.sendInput("\x1b[A");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("1/2"))).toBeTruthy();
+
+			terminal.sendInput("\x06");
+			await terminal.waitForRender();
+			expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+
+			terminal.sendInput("\x1b[102;6u");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+
+			terminal.sendInput("\x1b[102;6u");
+			await terminal.waitForRender();
+			expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("opens search empty or prefilled with cursor at end via openSearch", async () => {
+		const terminal = new VirtualTerminal(80, 6);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(
+			new Text(
+				[
+					"line 1",
+					"line 2 needl short",
+					"line 3",
+					"line 4",
+					"line 5 needle one",
+					"line 6",
+					"line 7",
+					"line 8",
+					"line 9",
+					"line 10 needle two",
+					"line 11",
+					"line 12",
+				].join("\n"),
+				0,
+				0,
+			),
+		);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			tui.openSearch();
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+
+			terminal.sendInput("\x1b");
+			await terminal.waitForRender();
+			expect(!terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")),
+			).toBeTruthy();
+
+			terminal.sendInput("\x7f");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("needl ") && line.includes("3/3")),
+			).toBeTruthy();
+		} finally {
+			tui.stop();
+		}
 	});
 
 	it("navigates transcript search with hoverable arrow buttons and toggles it with its shortcut", async () => {
@@ -884,10 +1021,10 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		let viewport = terminal.getViewport();
 		expect(viewport.some((line) => line.includes("1/2"))).toBeTruthy();
-		expect(viewport.some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(viewport.some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
 
 		let arrowRow = viewport.findIndex((line) => line.includes("↑") && line.includes("↓"));
-		let arrowColumn = viewport[arrowRow]?.lastIndexOf("Enter") ?? -1;
+		let arrowColumn = viewport[arrowRow]?.lastIndexOf("Next") ?? -1;
 		expect(arrowRow >= 0 && arrowColumn >= 0).toBeTruthy();
 		const hoverEventCount = terminal.events.length;
 		terminal.sendInput(`\x1b[<35;${arrowColumn + 1};${arrowRow + 1}M`);
@@ -895,25 +1032,192 @@ describe("TuiAltScreen", () => {
 		expect(
 			terminal.events
 				.slice(hoverEventCount)
-				.some((event) => event.type === "write" && event.data.includes("\x1b[45m↓ Enter\x1b[49m")),
+				.some((event) => event.type === "write" && event.data.includes("\x1b[45m↓ Next\x1b[49m")),
 		).toBeTruthy();
 		terminal.sendInput(`\x1b[<0;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
 		viewport = terminal.getViewport();
 		expect(viewport.some((line) => line.includes("2/2"))).toBeTruthy();
-		expect(viewport.some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(viewport.some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
 
 		arrowRow = viewport.findIndex((line) => line.includes("↑") && line.includes("↓"));
-		arrowColumn = (viewport[arrowRow]?.indexOf("Shift+Enter") ?? -3) + 3;
+		arrowColumn = (viewport[arrowRow]?.indexOf("Previous") ?? -3) + 3;
 		expect(arrowRow >= 0 && arrowColumn >= 0).toBeTruthy();
 		terminal.sendInput(`\x1b[<0;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
 		expect(terminal.getViewport().some((line) => line.includes("1/2"))).toBeTruthy();
-		expect(terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
 
 		terminal.sendInput("\x1b[102;6u");
 		await terminal.waitForRender();
-		expect(!terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+		tui.stop();
+	});
+
+	it("refocuses, replaces, recenters same queries, and sanitizes multiline queries in openSearch", async () => {
+		const terminal = new RecordingTerminal(80, 6);
+		const tui = new TuiAltScreen(terminal);
+		const transcript = new ScrollView(
+			new Text(
+				[
+					"line 1",
+					"line 2 needle one",
+					"line 3 alpha target",
+					"line 4",
+					"line 5",
+					"line 6",
+					"quick",
+					"brown",
+					"fox end",
+					"line 10",
+					"line 11",
+					"line 12",
+					"line 13 needle two",
+					"line 14",
+					"line 15",
+				].join("\n"),
+				0,
+				0,
+			),
+			{ follow: "end", primary: true },
+		);
+		const editorInputs: string[] = [];
+		const editor = {
+			focused: false,
+			render: () => ["editor"],
+			invalidate: () => {},
+			handleInput: (data: string) => editorInputs.push(data),
+		};
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: transcript, basis: 0, grow: 1, minSize: 1 },
+				{ component: editor, basis: 1, shrink: 0 },
+			]),
+		);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")),
+			).toBeTruthy();
+
+			tui.setFocus(null);
+			tui.setFocus(editor);
+			terminal.sendInput("z");
+			expect(editorInputs).toStrictEqual(["z"]);
+
+			tui.openSearch();
+			await terminal.waitForRender();
+			expect(tui.getFocusedComponent()).not.toBe(editor);
+			expect(
+				terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")),
+			).toBeTruthy();
+			terminal.sendInput("\x07");
+			await terminal.waitForRender();
+			expect(editorInputs).toStrictEqual(["z"]);
+			expect(terminal.getViewport().some((line) => line.includes("1/2"))).toBeTruthy();
+			terminal.sendInput("\x1b[103;6u");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("2/2"))).toBeTruthy();
+
+			tui.scrollToTop();
+			await terminal.waitForRender();
+			expect(transcript.scrollTop).toBe(0);
+			expect(terminal.getViewport().some((line) => line.includes("2/2"))).toBeTruthy();
+
+			const sameQueryEventCount = terminal.events.length;
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			expect(terminal.getViewport().some((line) => line.includes("1/2"))).toBeTruthy();
+			expect(terminal.getViewport().some((line) => line.includes("line 2 needle one"))).toBeTruthy();
+			expect(
+				terminal.events
+					.slice(sameQueryEventCount)
+					.every((event) => event.type !== "write" || !event.data.includes("No matches")),
+			).toBeTruthy();
+
+			tui.openSearch("alpha");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("alpha") && line.includes("1/1")),
+			).toBeTruthy();
+			expect(terminal.getViewport().some((line) => line.includes("line 3 alpha target"))).toBeTruthy();
+
+			tui.scrollToBottom();
+			await terminal.waitForRender();
+			expect(!terminal.getViewport().some((line) => line.includes("line 3 alpha target"))).toBeTruthy();
+
+			const recenterEventCount = terminal.events.length;
+			tui.openSearch("alpha");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("alpha") && line.includes("1/1")),
+			).toBeTruthy();
+			expect(terminal.getViewport().some((line) => line.includes("line 3 alpha target"))).toBeTruthy();
+			expect(
+				terminal.events
+					.slice(recenterEventCount)
+					.every((event) => event.type !== "write" || !event.data.includes("No matches")),
+			).toBeTruthy();
+
+			tui.openSearch("quick\r\nbrown\nfox\tend");
+			await terminal.waitForRender();
+			expect(
+				terminal.getViewport().some((line) => line.includes("quick brown fox end") && line.includes("1/1")),
+			).toBeTruthy();
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("defers search shortcut and ignores openSearch when layoutRoot has no scroll view, but keeps search for short scrollable layouts", async () => {
+		const terminal = new VirtualTerminal(60, 8);
+		const tui = new TuiAltScreen(terminal);
+		const takeover = new InputOverlay();
+		tui.setLayoutRoot(takeover);
+		tui.setFocus(takeover);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x06");
+		await terminal.waitForRender();
+		expect(takeover.inputs).toStrictEqual(["\x06"]);
+		expect(!terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+
+		tui.openSearch("alpha");
+		await terminal.waitForRender();
+		expect(!terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+		expect(!terminal.getViewport().some((line) => line.includes("No matches"))).toBeTruthy();
+
+		const shortScrollView = new ScrollView(new Text("short alpha line", 0, 0), { primary: true });
+		tui.setLayoutRoot(new VStack([{ component: shortScrollView, basis: 0, grow: 1 }]));
+		await terminal.waitForRender();
+		expect(shortScrollView.canScroll).toBe(false);
+
+		terminal.sendInput("\x06");
+		await terminal.waitForRender();
+		expect(terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+		tui.stop();
+	});
+
+	it("opens and closes search with Kitty Ctrl+F when Caps Lock is active", async () => {
+		const terminal = new VirtualTerminal(60, 8);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text("alpha\nbeta", 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[70;69u");
+		await terminal.waitForRender();
+		expect(terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
+
+		terminal.sendInput("\x1b[70;69u");
+		await terminal.waitForRender();
+		expect(!terminal.getViewport().some((line) => line.includes("Find in transcript"))).toBeTruthy();
 		tui.stop();
 	});
 
@@ -1048,7 +1352,7 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		expect(transcript.isFollowingEnd).toBe(false);
 		expect(terminal.getViewport().some((line) => line.includes("2/2"))).toBeTruthy();
-		expect(terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
 		expect(terminal.getViewport().some((line) => line.includes("line 10 needle two"))).toBeTruthy();
 		expect(editorInputs).toStrictEqual([]);
 		expect(
@@ -1073,7 +1377,7 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b");
 		terminal.sendInput("x");
 		await terminal.waitForRender();
-		expect(!terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter"))).toBeTruthy();
+		expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
 		expect(editorInputs).toStrictEqual(["x"]);
 
 		tui.stop();
@@ -2728,6 +3032,67 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[5~"); // PageUp scrolls the transcript again
 		await terminal.waitForRender();
 		expect(tui.viewportTop < topWithoutMenu).toBe(true);
+		tui.stop();
+	});
+
+	it("closes active search when clicking a focusable editor while keeping search open on scroll, wheel focus results, selection, and search-box clicks", async () => {
+		const terminal = new VirtualTerminal(80, 12);
+		const tui = new TuiAltScreen(terminal);
+		const scrollView = new ScrollView(
+			new Text(Array.from({ length: 20 }, (_, index) => `alpha line ${index + 1}`).join("\n"), 0, 0),
+			{ primary: true },
+		);
+		const wheelFocusRegion = new MouseRegion(new Text("wheel strip", 0, 0), (event) =>
+			event.type === "wheel" ? { handled: true, focus: true } : undefined,
+		);
+		const editor = new Editor(tui, defaultEditorTheme);
+		tui.setLayoutRoot(new VStack([{ component: scrollView, basis: 0, grow: 1 }, wheelFocusRegion, editor]));
+		tui.setFocus(editor);
+		tui.start();
+		await terminal.waitForRender();
+
+		tui.openSearch("alpha");
+		await terminal.waitForRender();
+		expect(editor.focused).toBe(false);
+		expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+
+		const wheelStripRow = terminal.getViewport().findIndex((line) => line.includes("wheel strip"));
+		expect(wheelStripRow >= 0).toBeTruthy();
+		terminal.sendInput(`\x1b[<64;3;${wheelStripRow + 1}M`);
+		terminal.sendInput("\x1b[<64;5;3M");
+		terminal.sendInput("\x1b[<0;2;2M");
+		terminal.sendInput("\x1b[<32;6;2M");
+		terminal.sendInput("\x1b[<0;6;2m");
+		await terminal.waitForRender();
+		expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+		expect(tui.getFocusedComponent()).not.toBe(wheelFocusRegion);
+
+		const searchRow = terminal.getViewport().findIndex((line) => line.includes("alpha") && line.includes("/20"));
+		expect(searchRow >= 0).toBeTruthy();
+		const searchCol = terminal.getViewport()[searchRow]!.indexOf("alpha") + 1;
+		terminal.sendInput(`\x1b[<0;${searchCol};${searchRow + 1}M`);
+		terminal.sendInput(`\x1b[<0;${searchCol};${searchRow + 1}m`);
+		terminal.sendInput("x");
+		await terminal.waitForRender();
+		expect(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+		expect(editor.getText()).toBe("");
+
+		const editorRow = wheelStripRow + 3;
+		terminal.sendInput(`\x1b[<0;5;${editorRow}M`);
+		terminal.sendInput(`\x1b[<0;5;${editorRow}m`);
+		await terminal.waitForRender();
+		expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+		expect(editor.focused).toBe(true);
+		expect(tui.getFocusedComponent()).toBe(editor);
+
+		terminal.sendInput("hello");
+		await terminal.waitForRender();
+		expect(editor.getText()).toBe("hello");
+		expect(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next"))).toBeTruthy();
+
+		terminal.sendInput(`\x1b[<64;3;${wheelStripRow + 1}M`);
+		await terminal.waitForRender();
+		expect(tui.getFocusedComponent()).toBe(wheelFocusRegion);
 		tui.stop();
 	});
 });

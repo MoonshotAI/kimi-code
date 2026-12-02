@@ -1,3 +1,5 @@
+import type { TuiMode } from '@moonshot-ai/pi-tui';
+
 import { t } from '#/i18n';
 
 import type { TUIState } from '../state';
@@ -7,6 +9,7 @@ import { isExperimentalFlagEnabled } from './experimental-flags';
 import { parseSlashInput } from './parse';
 import {
   findBuiltInSlashCommand,
+  isSlashCommandVisible,
   resolveSlashCommandAvailability,
   type BuiltinSlashCommand,
   type BuiltinSlashCommandName,
@@ -58,6 +61,7 @@ export interface ResolveSlashCommandInput {
   readonly pluginCommandMap: ReadonlyMap<string, string>;
   readonly isStreaming: boolean;
   readonly isCompacting: boolean;
+  readonly tuiMode: TuiMode;
   readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
   readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
 }
@@ -68,8 +72,9 @@ export function resolveSlashCommandInput(options: ResolveSlashCommandInput): Sla
 
   const command = findBuiltInSlashCommand(parsed.name);
   // `command` is a literal union where only some members carry `experimentalFlag`; widen to read it.
-  if (command !== undefined) {
-    if (!isExperimentalFlagEnabled((command as KimiSlashCommand).experimentalFlag)) {
+  const visibilityCommand = command as KimiSlashCommand | undefined;
+  if (command !== undefined && visibilityCommand !== undefined) {
+    if (!isExperimentalFlagEnabled(visibilityCommand.experimentalFlag)) {
       // The command exists but its experimental flag is off: reject it here
       // instead of letting the slash text fall through to the model as a
       // prompt (the registry declares such commands hidden and blocked).
@@ -79,34 +84,38 @@ export function resolveSlashCommandInput(options: ResolveSlashCommandInput): Sla
         reason: 'unknown',
       };
     }
-    const busyReason = slashCommandBusyReason(options);
-    if (
-      busyReason !== undefined &&
-      resolveSlashCommandAvailability(command, parsed.args) === 'idle-only'
-    ) {
-      // A live compaction also sets streamingPhase, and busyReason reports
-      // 'streaming' first — compacting must stay blocked, not enqueue.
-      if (command.name === 'compact' && busyReason === 'streaming' && !options.isCompacting) {
+    // Commands hidden in the current TUI mode (e.g. /find outside fullscreen)
+    // fall through to a same-named skill or normal input.
+    if (isSlashCommandVisible(visibilityCommand, options.tuiMode)) {
+      const busyReason = slashCommandBusyReason(options);
+      if (
+        busyReason !== undefined &&
+        resolveSlashCommandAvailability(command, parsed.args) === 'idle-only'
+      ) {
+        // A live compaction also sets streamingPhase, and busyReason reports
+        // 'streaming' first — compacting must stay blocked, not enqueue.
+        if (command.name === 'compact' && busyReason === 'streaming' && !options.isCompacting) {
+          return {
+            kind: 'builtin',
+            command,
+            name: command.name,
+            args: parsed.args,
+            enqueue: true,
+          };
+        }
         return {
-          kind: 'builtin',
-          command,
-          name: command.name,
-          args: parsed.args,
-          enqueue: true,
+          kind: 'blocked',
+          commandName: parsed.name,
+          reason: command.name === 'compact' && options.isCompacting ? 'compacting' : busyReason,
         };
       }
       return {
-        kind: 'blocked',
-        commandName: parsed.name,
-        reason: command.name === 'compact' && options.isCompacting ? 'compacting' : busyReason,
+        kind: 'builtin',
+        command,
+        name: command.name,
+        args: parsed.args,
       };
     }
-    return {
-      kind: 'builtin',
-      command,
-      name: command.name,
-      args: parsed.args,
-    };
   }
 
   // Skill activations are never blocked by a busy session: the TUI queues
@@ -193,6 +202,40 @@ export function resolveUserInput(options: ResolveSlashCommandInput): {
     };
   }
   return { intent, activations: selectedActivations };
+}
+
+export interface SlashCommandResolutionHost {
+  readonly state: {
+    readonly appState: Pick<TUIState['appState'], 'streamingPhase' | 'isCompacting'>;
+    readonly ui: Pick<TUIState['ui'], 'mode'>;
+  };
+  readonly skillCommandMap: ReadonlyMap<string, string>;
+  readonly pluginCommandMap: ReadonlyMap<string, string>;
+  readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
+  readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
+}
+
+export function resolveHostUserInput(
+  host: SlashCommandResolutionHost,
+  input: string,
+  overrides?: Partial<Pick<ResolveSlashCommandInput, 'isStreaming' | 'isCompacting' | 'tuiMode'>>,
+): ReturnType<typeof resolveUserInput> {
+  return resolveUserInput({
+    input,
+    skillCommandMap: host.skillCommandMap,
+    pluginCommandMap: host.pluginCommandMap,
+    isStreaming: overrides?.isStreaming ?? host.state.appState.streamingPhase !== 'idle',
+    isCompacting: overrides?.isCompacting ?? host.state.appState.isCompacting,
+    tuiMode: overrides?.tuiMode ?? host.state.ui.mode,
+    skillVariantPathForCommand:
+      host.skillVariantPathForCommand === undefined
+        ? undefined
+        : (commandName, tokenStart) => host.skillVariantPathForCommand?.(commandName, tokenStart),
+    defaultSkillPathForCommand:
+      host.defaultSkillPathForCommand === undefined
+        ? undefined
+        : (commandName) => host.defaultSkillPathForCommand?.(commandName),
+  });
 }
 
 export function resolveSkillCommand(
