@@ -48,6 +48,6 @@ export default defineConfig<SurfaceOptions>({
     { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts'], use: { surface: 'acp' } },
     { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
-    { name: 'web', use: { surface: 'web' } },
+    { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
   ],
 });
