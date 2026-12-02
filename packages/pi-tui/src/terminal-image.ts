@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sanitizeTerminalPayload } from "./terminal-sanitize.ts";
+import { visibleWidth } from "./utils.ts";
 
 export type ImageProtocol = "kitty" | "iterm2" | "sixel" | null;
 
@@ -103,6 +104,13 @@ function detectCapabilitiesFromEnvironment(tmuxForwardsHyperlink: () => boolean)
 		return { images: null, trueColor: hasTrueColorHint, hyperlinks: false };
 	}
 
+	// Orca supports Kitty graphics but only advertises it through ORCA_IMAGE_PROTOCOL. Require
+	// both signals so Orca releases predating that advertisement keep the text fallback instead
+	// of reserving image rows that nothing renders.
+	if (termProgram === "orca" && process.env["ORCA_IMAGE_PROTOCOL"] === "kitty") {
+		return { images: "kitty", trueColor: true, hyperlinks: true };
+	}
+
 	if (process.env["KITTY_WINDOW_ID"] || termProgram === "kitty") {
 		return { images: "kitty", trueColor: true, hyperlinks: true };
 	}
@@ -135,7 +143,11 @@ function detectCapabilitiesFromEnvironment(tmuxForwardsHyperlink: () => boolean)
 		return { images: null, trueColor: true, hyperlinks: true };
 	}
 
-	if (termProgram === "alacritty") {
+	// Alacritty does not set TERM_PROGRAM. It sets TERM=alacritty when its terminfo entry is
+	// installed (otherwise xterm-256color) and ALACRITTY_WINDOW_ID on Unix and macOS.
+	const isAlacritty =
+		termProgram === "alacritty" || term.startsWith("alacritty") || Boolean(process.env["ALACRITTY_WINDOW_ID"]);
+	if (isAlacritty) {
 		// Alacritty 0.13+ enables the sixel graphics protocol by default.
 		return { images: "sixel", trueColor: true, hyperlinks: true };
 	}
@@ -291,6 +303,55 @@ export function isImageLine(line: string): boolean {
 }
 
 /**
+ * Cells covered by the image placement on an image line. Rows are relative to the line; columns are
+ * absolute, with `endCol` exclusive and `Infinity` when the image width cannot be read.
+ */
+export interface ImageLineExtent {
+	firstRow: number;
+	lastRow: number;
+	startCol: number;
+	endCol: number;
+}
+
+/**
+ * Return the cells an image line draws over. Kitty places the image at the line and extends it
+ * downward; iTerm2 lines move the cursor up before drawing, so the image ends at the line.
+ */
+export function getImageLineExtent(line: string): ImageLineExtent | undefined {
+	const kittyStart = line.indexOf(KITTY_PREFIX);
+	if (kittyStart !== -1) {
+		const controls = /\x1b_G([^;]*);/.exec(line)?.[1] ?? "";
+		const columnValue = /(?:^|,)c=(\d+)(?:,|$)/.exec(controls)?.[1];
+		const columns =
+			columnValue === undefined
+				? getRegisteredKittyImageMetadataFromControls(controls)?.columns
+				: Number.parseInt(columnValue, 10);
+		const startCol = visibleWidth(line.slice(0, kittyStart));
+		const rows = getKittyImagePlacementRows(line) ?? 1;
+		return { firstRow: 0, lastRow: rows - 1, startCol, endCol: startCol + (columns ?? Infinity) };
+	}
+	const iterm2Start = line.indexOf(ITERM2_PREFIX);
+	if (iterm2Start === -1) return undefined;
+	const before = line.slice(0, iterm2Start);
+	const moveUp = /\x1b\[(\d+)A$/.exec(before);
+	// Only a plain cell count is a known width; `auto`, pixel and percent widths depend on the image.
+	const columnValue = /[;=]width=(\d+)[;:]/.exec(line.slice(iterm2Start))?.[1];
+	// visibleWidth counts the cursor-up sequence as text, so measure only what precedes it.
+	const startCol = visibleWidth(moveUp ? before.slice(0, moveUp.index) : before);
+	return {
+		firstRow: moveUp ? -Number.parseInt(moveUp[1]!, 10) : 0,
+		lastRow: 0,
+		startCol,
+		endCol: startCol + (columnValue === undefined ? Infinity : Number.parseInt(columnValue, 10)),
+	};
+}
+
+/** Remove Kitty and iTerm2 image sequences, including iTerm2's cursor-up prefix, keeping the text. */
+export function stripImageSequences(line: string): string {
+	return line.replace(/\x1b_G[^\x1b]*\x1b\\/g, "").replace(/(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g, "");
+}
+
+/**
  * Generate a random image ID for Kitty graphics protocol.
  * Uses random IDs to avoid collisions between different module instances
  * (e.g., main app vs extensions).
@@ -421,9 +482,13 @@ export interface KittyImagePlacement {
 
 const kittyImageMetadata = new Map<number, RegisteredKittyImageMetadata>();
 let kittyTransmissionGeneration = 0;
+// Tallest registered image. Bounds backward searches for image lines above a
+// viewport: no image line further up than this can reach into it.
+let maxKittyImageRows = 0;
 
 export function registerKittyImageMetadata(metadata: KittyImageMetadata): void {
 	kittyTransmissionGeneration += 1;
+	maxKittyImageRows = Math.max(maxKittyImageRows, metadata.rows);
 	kittyImageMetadata.delete(metadata.imageId);
 	kittyImageMetadata.set(metadata.imageId, {
 		...metadata,
@@ -435,6 +500,31 @@ export function registerKittyImageMetadata(metadata: KittyImageMetadata): void {
 	}
 }
 
+/** Return the row height of the tallest Kitty image registered so far. */
+export function getMaxKittyImageRows(): number {
+	return maxKittyImageRows;
+}
+
+function getRegisteredKittyImageMetadataFromControls(controls: string): RegisteredKittyImageMetadata | undefined {
+	const imageId = /(?:^|,)i=(\d+)(?:,|$)/.exec(controls)?.[1];
+	return imageId === undefined ? undefined : kittyImageMetadata.get(Number.parseInt(imageId, 10));
+}
+
+function getExplicitKittyImageRows(controls: string): number | undefined {
+	const value = /(?:^|,)r=(\d+)(?:,|$)/.exec(controls)?.[1];
+	if (value === undefined) return undefined;
+	const rows = Number.parseInt(value, 10);
+	return rows > 0 ? rows : undefined;
+}
+
+/** Read the number of rows covered by an image placement without scanning its payload. */
+export function getKittyImagePlacementRows(line: string): number | undefined {
+	const controls = /\x1b_G([^;]*);/.exec(line)?.[1];
+	if (controls === undefined) return undefined;
+	const explicitRows = getExplicitKittyImageRows(controls);
+	if (explicitRows !== undefined) return explicitRows;
+	return getRegisteredKittyImageMetadataFromControls(controls)?.rows;
+}
 function getRegisteredKittyImageMetadata(line: string): RegisteredKittyImageMetadata | undefined {
 	const controls = /\x1b_G([^;]*);/.exec(line)?.[1];
 	if (!controls) return undefined;
@@ -895,6 +985,9 @@ export function renderImage(
 	return null;
 }
 
+/** Longest URL that {@link hyperlink} wraps in an OSC 8 sequence. Real links are far shorter. */
+const MAX_HYPERLINK_URL_LENGTH = 8192;
+
 /**
  * Wrap text in an OSC 8 hyperlink sequence.
  * The text is rendered as a clickable hyperlink in terminals that support OSC 8
@@ -902,10 +995,16 @@ export function renderImage(
  * In terminals that do not support OSC 8, the escape sequences are ignored
  * and only the plain text is displayed.
  *
+ * URLs longer than {@link MAX_HYPERLINK_URL_LENGTH} are not linked: wrapping re-opens the link on
+ * every line with the full URL, so a multi-megabyte URL would grow memory quadratically.
+ *
  * @param text - The visible text to display
  * @param url - The URL to link to
  */
 export function hyperlink(text: string, url: string): string {
+	if (url.length > MAX_HYPERLINK_URL_LENGTH) {
+		return text;
+	}
 	// The URL lands inside the OSC 8 payload: a control byte there (BEL, ESC,
 	// CR) would close the sequence early and let the text emit a sequence of
 	// its own. Sanitizing keeps the link clickable with a mangled URL rather

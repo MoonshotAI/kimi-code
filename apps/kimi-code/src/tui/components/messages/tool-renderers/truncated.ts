@@ -37,7 +37,7 @@ export class TruncatedOutputComponent implements Component {
   private readonly tail: boolean;
   /** Whether the last collapsed render cut rows; kept while expanded so the footer can still offer collapse. */
   private truncatedAtLastRender = false;
-  private renderCache: { width: number; source: string[]; lines: string[] } | undefined;
+  private renderCache: { width: number; source: readonly string[]; lines: string[] } | undefined;
 
   constructor(
     output: string,
@@ -94,7 +94,7 @@ export class TruncatedOutputComponent implements Component {
     return this.truncatedAtLastRender;
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     const contentLines = this.textComponent.render(width);
     // Collapsing swaps the hidden rows for a one-line hint, so a single
     // hidden row would render at the same height as the full output.

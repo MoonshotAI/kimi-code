@@ -191,7 +191,7 @@ export class InlineImage extends Container {
     return truncateToWidth(this.fallbackText(), Math.max(0, width - 2));
   }
 
-  override render(width: number): string[] {
+  override render(width: number): readonly string[] {
     const safeWidth = Math.max(0, width);
     this.lastRenderWidth = safeWidth;
 

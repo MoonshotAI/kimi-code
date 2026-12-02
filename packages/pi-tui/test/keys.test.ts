@@ -6,6 +6,8 @@ import { expect, describe, it } from "bun:test";
 import {
 	decodeKittyPrintable,
 	decodePrintableKey,
+	isKeyRelease,
+	isKeyRepeat,
 	Key,
 	matchesKey,
 	parseKey,
@@ -496,6 +498,26 @@ describe("matchesKey", () => {
 			expect(matchesKey("\x1b[E", "clear")).toBe(true);
 		});
 
+		it("should match Kitty function keys F1-F12 with and without modifiers", () => {
+			expect(matchesKey("\x1b[P", "f1")).toBe(true);
+			expect(matchesKey("\x1b[Q", "f2")).toBe(true);
+			expect(matchesKey("\x1b[13~", "f3")).toBe(true);
+			expect(matchesKey("\x1b[S", "f4")).toBe(true);
+			expect(matchesKey("\x1b[1;5P", "ctrl+f1")).toBe(true);
+			expect(matchesKey("\x1b[1;5P", "f1")).toBe(false);
+			expect(matchesKey("\x1b[1;2S", "shift+f4")).toBe(true);
+			expect(matchesKey("\x1b[15;5~", "ctrl+f5")).toBe(true);
+			expect(matchesKey("\x1b[24;3~", "alt+f12")).toBe(true);
+			expect(matchesKey("\x1b[15;1:2~", "f5")).toBe(true);
+			expect(parseKey("\x1b[P")).toBe("f1");
+			expect(parseKey("\x1b[1;5P")).toBe("ctrl+f1");
+			expect(parseKey("\x1b[13~")).toBe("f3");
+			expect(parseKey("\x1b[21;2~")).toBe("shift+f10");
+			expect(parseKey("\x1b[1;5R")).toBe(undefined);
+			expect(isKeyRelease("\x1b[1;1:3P")).toBe(true);
+			expect(isKeyRepeat("\x1b[1;1:2S")).toBe(true);
+		});
+
 		it("should match alt+arrows", () => {
 			expect(matchesKey("\x1bp", "alt+up")).toBe(true);
 			expect(matchesKey("\x1bp", "up")).toBe(false);
@@ -512,6 +534,12 @@ describe("matchesKey", () => {
 });
 
 describe("decodeKittyPrintable", () => {
+	it("ignores unmapped Kitty functional keys such as F13-F35", () => {
+		expect(decodeKittyPrintable("\x1b[57376u")).toBe(undefined);
+		expect(decodeKittyPrintable("\x1b[57398;2u")).toBe(undefined);
+		expect(decodePrintableKey("\x1b[57382u")).toBe(undefined);
+	});
+
 	it("should decode Kitty keypad functional keys to printable characters", () => {
 		expect(decodeKittyPrintable("\x1b[57399u")).toBe("0");
 		expect(decodeKittyPrintable("\x1b[57400u")).toBe("1");

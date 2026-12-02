@@ -1976,19 +1976,6 @@ describe("Streaming prefix cache", () => {
 		expect(streaming.render(80).join("\n")).toContain("\x1b[");
 	});
 
-	it("reuses the wrapped lines of unchanged leading blocks", () => {
-		const first = "Paragraph one stays put.\n\nParagraph two stays put.\n\nGrowing";
-		const streaming = new Markdown(first, 0, 0, defaultMarkdownTheme);
-		streaming.render(80);
-		const cached = (streaming as unknown as { blockCache: { wrapped: readonly (readonly string[])[] } }).blockCache;
-		const cachedFirstBlock = cached.wrapped[0];
-
-		streaming.setText(`${first} tail.`);
-		streaming.render(80);
-		const next = (streaming as unknown as { blockCache: { wrapped: readonly (readonly string[])[] } }).blockCache;
-		expect(next.wrapped[0]).toBe(cachedFirstBlock);
-	});
-
 	it("drops the cached prefix when the width changes or invalidate runs", () => {
 		const source = documents[0]!;
 		const streaming = new Markdown("", 0, 0, defaultMarkdownTheme);
@@ -2000,5 +1987,225 @@ describe("Streaming prefix cache", () => {
 		expect(streaming.render(40)).toStrictEqual(fullRender(source, 40));
 		streaming.invalidate();
 		expect(streaming.render(80)).toStrictEqual(fullRender(source, 80));
+	});
+});
+
+describe("Markdown block reuse", () => {
+	afterEach(() => resetCapabilitiesCache());
+
+	function countingTheme(calls: string[]): MarkdownTheme {
+		return {
+			...defaultMarkdownTheme,
+			highlightCode: (code, lang) => {
+				calls.push(`${lang}:${code}`);
+				return code.split("\n").map((line) => chalk.green(line));
+			},
+		};
+	}
+
+	it("highlights a code block once across streamed text and resizes, and again after invalidate", () => {
+		const calls: string[] = [];
+		const markdown = new Markdown("```ts\nx\n```", 0, 0, countingTheme(calls));
+		markdown.render(80);
+		markdown.setText("```ts\nx\n```\n\nafter");
+		markdown.render(40);
+		expect(calls).toEqual(["ts:x"]);
+		markdown.invalidate();
+		markdown.render(40);
+		expect(calls).toEqual(["ts:x", "ts:x"]);
+	});
+
+	it("holds rendered blocks weakly, so a full garbage collection releases them", async () => {
+		const calls: string[] = [];
+		const markdown = new Markdown("```ts\nx\n```", 0, 0, countingTheme(calls));
+		markdown.render(80);
+		// A WeakRef keeps its target alive until the current job ends.
+		await new Promise((resolve) => setImmediate(resolve));
+		Bun.gc(true);
+		markdown.render(40);
+		expect(calls).toEqual(["ts:x", "ts:x"]);
+	});
+
+	it("renders a block again when the block after it changes its spacing", () => {
+		const markdown = new Markdown("# Title", 0, 0, defaultMarkdownTheme);
+		markdown.render(80);
+		markdown.setText("# Title\nfoo");
+		expect(markdown.render(80).map((line) => stripAnsi(line).trim())).toEqual(["Title", "", "foo"]);
+	});
+
+	it("follows changed reference link definitions", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: false });
+		const markdown = new Markdown("[a][x]\n\n[x]: https://one.example", 0, 0, defaultMarkdownTheme);
+		markdown.render(80);
+		markdown.setText("[a][x]\n\n[x]: https://two.example");
+		expect(stripAnsi(markdown.render(80).join("\n"))).toContain("https://two.example");
+	});
+
+	it("keeps hard breaks after an inline image as separate rows", () => {
+		setCapabilities({ images: "kitty", trueColor: false, hyperlinks: false });
+		const image = "\x1b_Ga=T,f=100,q=2,c=20,r=3,C=1;AAAA\x1b\\";
+		const markdown = new Markdown(`\`${image}\`  \n\` \`  \n\` \`\n\n- one`, 0, 0, defaultMarkdownTheme);
+		const lines = markdown.render(80);
+		expect(lines.every((line) => !line.includes("\n"))).toBe(true);
+		expect(lines[0]!.includes(image)).toBe(true);
+		expect(lines.slice(1).map((line) => stripAnsi(line).trim())).toEqual(["", "", "", "- one"]);
+	});
+});
+
+describe("Markdown unclosed LaTeX dollars", () => {
+	it("keeps Markdown after an unclosed currency dollar sign", () => {
+		const cases = [
+			["Costs +$50 for **this** option.", ["Costs +$50 for this option."]],
+			["**A:** costs +$50 (once).\n**B:** next.", ["A: costs +$50 (once).", "B: next."]],
+			["**A:** costs $x + y\n**B:** next.", ["A: costs $x + y", "B: next."]],
+		] as const;
+
+		for (const [source, expected] of cases) {
+			const lines = new Markdown(source, 0, 0, defaultMarkdownTheme)
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
+			expect(lines).toEqual([...expected]);
+		}
+	});
+
+	it("falls back to raw source when display math is wider than the content width", () => {
+		const source = [
+			"\\[",
+			String.raw`\frac{\partial^2 u}{\partial x^2} + \frac{\partial^2 u}{\partial y^2} = \sum_{i=1}^{n} \frac{1}{i^2} + \int_0^1 f(x)\,dx`,
+			"\\]",
+		].join("\n");
+		const render = (width: number) =>
+			new Markdown(source, 0, 0, defaultMarkdownTheme).render(width).map((line) => stripAnsi(line).trimEnd());
+
+		expect(render(40)).toEqual([
+			"∂² u   ∂² u   n   1   1",
+			"──── + ──── = ∑   ── +∫ f(x) dx",
+			"∂ x²   ∂ y²  i=1  i²  0",
+		]);
+
+		const narrow = render(30);
+		expect(narrow[0]).toBe("\\[");
+		expect(narrow[narrow.length - 1]).toBe("\\]");
+		expect(narrow.some((line) => line.includes("─"))).toBe(false);
+		expect(narrow.every((line) => line.length <= 30)).toBe(true);
+	});
+});
+
+describe("Markdown deeply nested blockquotes", () => {
+	it("should render quotes nested deeper than the width allows without exploding", () => {
+		const markdown = new Markdown(`${">".repeat(60)}x`, 1, 0, defaultMarkdownTheme);
+		const lines = markdown.render(80);
+		const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+
+		expect(plainLines.length).toBe(1);
+		expect(plainLines[0]!.endsWith("x")).toBe(true);
+	});
+});
+
+describe("Markdown styled words at the wrap boundary", () => {
+	it("should not start the next line with a space or carry styles into padding", () => {
+		const markdown = new Markdown("aaaa **bold** next ~~strk~~ more words", 1, 0, defaultMarkdownTheme, {
+			bgColor: (text) => `\x1b[44m${text}\x1b[49m`,
+		});
+
+		expect(markdown.render(11)).toEqual([
+			"\x1b[44m aaaa \x1b[1mbold\x1b[22m \x1b[49m",
+			"\x1b[44m next \x1b[9mstrk\x1b[29m \x1b[49m",
+			"\x1b[44m more      \x1b[49m",
+			"\x1b[44m words     \x1b[49m",
+		]);
+	});
+});
+
+describe("Markdown CJK autolinks", () => {
+	afterEach(() => resetCapabilitiesCache());
+
+	it("should stop bare URLs at CJK punctuation and preserve the following text", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+		for (const punctuation of "。，；：！？、“”‘’（）【】《》「」『』…—·・〈〉［］｛｝．｡｢｣､･") {
+			for (const url of ["https://example.com", "https://example.com/中文?q=搜索#片段", "www.example.com"]) {
+				const source = `${url}${punctuation}后面的中文`;
+				const output = new Markdown(source, 0, 0, defaultMarkdownTheme).render(160).join("");
+				const href = url.startsWith("www.") ? `http://${url}` : url;
+				expect(output.includes(`\x1b]8;;${href}\x1b\\`)).toBe(true);
+				expect(stripAnsi(output).includes(`\x1b]8;;\x1b\\${punctuation}后面的中文`)).toBe(true);
+				expect(stripAnsi(output.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")).trimEnd()).toBe(source);
+			}
+		}
+	});
+
+	it("should preserve Chinese characters without punctuation in bare URLs", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+		for (const url of [
+			"https://example.com紧接着中文",
+			"https://example.com/中文?q=搜索#片段",
+			"https://example.com/テストー한글",
+		]) {
+			const output = new Markdown(url, 0, 0, defaultMarkdownTheme).render(160).join("");
+			expect(output.includes(`\x1b]8;;${url}\x1b\\`)).toBe(true);
+		}
+	});
+
+	it("should preserve CJK punctuation in explicit links and angle autolinks", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+		const url = "https://example.com/中文，路径·テスト・한글…—。";
+		for (const source of [`[文档](${url})`, `<${url}>`]) {
+			const output = new Markdown(source, 0, 0, defaultMarkdownTheme).render(160).join("");
+			expect(output.includes(`\x1b]8;;${url}\x1b\\`)).toBe(true);
+		}
+	});
+
+	it("should preserve English punctuation trimming before Chinese punctuation", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+		const source = "https://example.com.，后面的中文";
+		const output = new Markdown(source, 0, 0, defaultMarkdownTheme).render(160).join("");
+		expect(output.includes("\x1b]8;;https://example.com\x1b\\")).toBe(true);
+		expect(stripAnsi(output).includes("\x1b]8;;\x1b\\.，后面的中文")).toBe(true);
+	});
+
+	it("should not hyperlink a bare URL that runs into a very long line", () => {
+		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+		const url = `https://example.com/path,data:${"x".repeat(20_000)}`;
+		const output = new Markdown(url, 0, 0, defaultMarkdownTheme).render(80).join("");
+		expect(output.includes("\x1b]8;")).toBe(false);
+		expect(output.length < 3 * url.length).toBe(true);
+		expect(stripAnsi(output).replace(/\s/g, "")).toBe(url);
+	});
+});
+
+describe("Markdown HTML comments", () => {
+	function renderPlain(text: string): string[] {
+		return new Markdown(text, 0, 0, defaultMarkdownTheme).render(60).map((line) => stripAnsi(line).trimEnd());
+	}
+
+	it("hides block and inline comments without extra spacing", () => {
+		expect(
+			renderPlain("## [1.0.0]\n\n<!-- release-notes:start -->\nFixed a bug.\n\nSee <!-- todo: link --> the docs."),
+		).toEqual(renderPlain("## [1.0.0]\n\nFixed a bug.\n\nSee the docs."));
+	});
+
+	it("drops one blank line around comment-only blocks", () => {
+		expect(
+			renderPlain(
+				"<!-- start -->\n\n## [1.0.0]\n\n<!-- a -->\n\n- item\n\n<!-- b -->\n\n## [0.9.0]\n\n<!-- end -->",
+			),
+		).toEqual(renderPlain("## [1.0.0]\n\n- item\n\n## [0.9.0]"));
+	});
+
+	it("hides multi-line and unclosed comments", () => {
+		expect(renderPlain("<!--\nmulti\nline\n-->\ntext")).toEqual(renderPlain("text"));
+		expect(renderPlain("text\n\n<!-- streaming")).toEqual(renderPlain("text"));
+	});
+
+	it("hides comments in blockquotes and list items", () => {
+		expect(
+			renderPlain("> q\n>\n> <!-- c -->\n>\n> r\n\n- a\n\n  <!-- c -->\n\n  b\n- <!-- c --> item"),
+		).toEqual(renderPlain("> q\n>\n> r\n\n- a\n\n  b\n- item"));
+	});
+
+	it("keeps other HTML and the text after a comment in a block", () => {
+		expect(renderPlain("with <tag> markers")).toEqual(["with <tag> markers"]);
+		expect(renderPlain("<!-- c --> trailing text")).toEqual(["trailing text"]);
+		expect(renderPlain("<div>\n<!-- c -->a</div>")).toEqual(["<div>", "a</div>"]);
 	});
 });

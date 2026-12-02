@@ -13,7 +13,7 @@ import {
 	setCapabilities,
 	setCellDimensions,
 } from "../src/terminal-image.ts";
-import { type Component, Container, type TUI } from "../src/tui.ts";
+import { type Component, Container, CURSOR_MARKER, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -162,6 +162,38 @@ describe("TUI debug logging", () => {
 });
 
 describe("TUI bounded render output", () => {
+	it("does not write duplicate cursor markers to the terminal", () => {
+		const terminal = new BoundedWriteTerminal();
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		component.lines = [`\x1b[31m界🙂\x1b[0m${CURSOR_MARKER} world${CURSOR_MARKER}`];
+		tui.addChild(component);
+
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		expect(output.includes("\x1b[31m界🙂\x1b[0m world")).toBe(true);
+		expect(output.includes(CURSOR_MARKER)).toBe(false);
+		expect(output.includes("\x1b[5G")).toBe(true);
+	});
+
+	it("does not write cursor markers from other visible or scrollback lines", () => {
+		const terminal = new BoundedWriteTerminal();
+		terminal.rows = 2;
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		component.lines = [`offscreen${CURSOR_MARKER}`, `a${CURSOR_MARKER}`, `visible-b${CURSOR_MARKER}`];
+		tui.addChild(component);
+
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		expect(output.includes("offscreen")).toBe(true);
+		expect(output.includes("a")).toBe(true);
+		expect(output.includes(CURSOR_MARKER)).toBe(false);
+		expect(output.includes("\x1b[10G")).toBe(true);
+	});
+
 	it("splits a large full render without changing its output", () => {
 		const terminal = new BoundedWriteTerminal();
 		const tui = new TuiMainScreen(terminal);
@@ -201,6 +233,24 @@ describe("TUI bounded render output", () => {
 		expect(output.startsWith("\x1b[?2026h")).toBeTruthy();
 		expect(output.endsWith("\x1b[?2026l")).toBeTruthy();
 		expect(!output.includes("\x1b[2J"), "the update should stay on the differential render path").toBeTruthy();
+	});
+});
+
+describe("TUI OSC 133 markers", () => {
+	it("does not write OSC 133 prompt markers to the terminal", () => {
+		// Terminals read 133;A as a new shell prompt and drop the OSC 7501 program status.
+		const terminal = new BoundedWriteTerminal();
+		const tui = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		tui.addChild(component);
+		component.lines = ["\x1b]133;A\x07prompt", "\x1b]133;B\x07\x1b]133;C\x07output"];
+		tui.renderNow();
+		component.lines = [...component.lines, "\x1b]133;A\x1b\\reply", "\x1b]133;B\x1b\\\x1b]133;C\x1b\\done"];
+		tui.renderNow();
+
+		const output = terminal.writes.join("");
+		expect(output.includes("\x1b]133;")).toBe(false);
+		for (const text of ["prompt", "output", "reply", "done"]) expect(output.includes(text)).toBe(true);
 	});
 });
 

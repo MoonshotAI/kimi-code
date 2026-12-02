@@ -252,8 +252,8 @@ describe('ShellExecutionComponent render cache', () => {
   it('matches a fresh component after a width change and back', () => {
     const component = new ShellExecutionComponent(options);
     const wide = component.render(80);
-    expect(component.render(12)).toEqual(Container.prototype.render.call(component, 12));
-    expect(component.render(80)).toEqual(wide);
+    expect([...component.render(12)]).toEqual([...Container.prototype.render.call(component, 12)]);
+    expect([...component.render(80)]).toEqual([...wide]);
   });
 
   it('drops the cached lines on invalidate', () => {
@@ -262,8 +262,8 @@ describe('ShellExecutionComponent render cache', () => {
     component.invalidate();
     const second = component.render(80);
     expect(second).not.toBe(first);
-    expect(second).toEqual(first);
-    expect(second).toEqual(Container.prototype.render.call(component, 80));
+    expect([...second]).toEqual([...first]);
+    expect([...second]).toEqual([...Container.prototype.render.call(component, 80)]);
   });
 
   describe('with the render cache disabled', () => {

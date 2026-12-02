@@ -216,7 +216,14 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     root.addChild(dockContainer, { basis: 'auto', grow: 0, shrink: 1, minSize: 1 });
     ui.setLayoutRoot(root);
     ui.addLayoutEffect(() => {
-      if (ui.getLayoutRoot() === root && fullscreenView.updateStickyMessage()) ui.requestRender();
+      if (ui.getLayoutRoot() !== root) return;
+      const stickyChanged = fullscreenView.updateStickyMessage();
+      let dockOverflowChanged = notifyPanel.consumeOverflowChange();
+      const activePanel = editorSlotComponent({ editorContainer, editorSlot });
+      if (activePanel instanceof DockSection && activePanel.consumeOverflowChange()) {
+        dockOverflowChanged = true;
+      }
+      if (stickyChanged || dockOverflowChanged) ui.requestRender();
     });
   }
 
