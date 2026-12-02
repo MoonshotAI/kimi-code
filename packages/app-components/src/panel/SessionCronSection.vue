@@ -8,7 +8,7 @@ import {
   formatZonedDateTime,
 } from '@moonshot-ai/app-core/lib';
 import { cronStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -62,17 +62,18 @@ function rowMeta(job: AppCronJob): string {
 }
 
 function rowTooltip(job: AppCronJob): string {
-  const lines = [
-    job.prompt,
-    `${t('tools.cron.field.cron')}: ${job.cron}`,
-    `${t('header.sessionInfoCron.nextRun')}: ${job.nextFireAt === null ? '—' : formatCronShortTime(locale.value, job.nextFireAt)}`,
-    `${t('header.sessionInfoCron.lastRun')}: ${job.lastFiredAt === null ? t('header.sessionInfoCron.neverRun') : formatCronShortTime(locale.value, job.lastFiredAt)}`,
+  const colon = locale.value.startsWith('zh') ? '：' : ': ';
+  const parts = [
+    job.prompt.replace(/\s+/g, ' ').trim(),
+    `${t('tools.cron.field.cron')}${colon}${job.cron}`,
+    `${t('header.sessionInfoCron.nextRun')}${colon}${job.nextFireAt === null ? '—' : formatCronShortTime(locale.value, job.nextFireAt)}`,
+    `${t('header.sessionInfoCron.lastRun')}${colon}${job.lastFiredAt === null ? t('header.sessionInfoCron.neverRun') : formatCronShortTime(locale.value, job.lastFiredAt)}`,
   ];
   if (job.recurring) {
     const expiresAt = new Date(Date.parse(job.createdAt) + STALE_AFTER_MS).toISOString();
-    lines.push(t('header.sessionInfoCron.expires', { time: formatZonedDateTime(locale.value, expiresAt) }));
+    parts.push(t('header.sessionInfoCron.expires', { time: formatZonedDateTime(locale.value, expiresAt) }));
   }
-  return lines.join('\n');
+  return parts.filter((part) => part !== '').join(' · ');
 }
 </script>
 
@@ -95,7 +96,6 @@ function rowTooltip(job: AppCronJob): string {
       class="sicron-row"
       :class="{ confirming: confirmingDeleteId === job.id }"
       :data-job-id="job.id"
-      :title="rowTooltip(job)"
     >
       <template v-if="confirmingDeleteId === job.id">
         <Icon name="trash" size="md" />
@@ -117,10 +117,12 @@ function rowTooltip(job: AppCronJob): string {
         </span>
       </template>
       <template v-else>
-        <Icon :name="job.recurring ? 'calendar-schedule' : 'clock'" size="md" />
-        <span class="sicron-schedule">{{ cronScheduleText(t, job.cron, job.recurring) }}</span>
-        <span class="sicron-prompt">· {{ firstLine(job.prompt) }}</span>
-        <span v-if="rowMeta(job) !== ''" class="sicron-meta">{{ rowMeta(job) }}</span>
+        <Tooltip :text="rowTooltip(job)" :max-lines="12">
+          <Icon :name="job.recurring ? 'calendar-schedule' : 'clock'" size="md" />
+          <span class="sicron-schedule">{{ cronScheduleText(t, job.cron, job.recurring) }}</span>
+          <span class="sicron-prompt">· {{ firstLine(job.prompt) }}</span>
+          <span v-if="rowMeta(job) !== ''" class="sicron-meta">{{ rowMeta(job) }}</span>
+        </Tooltip>
         <span class="sicron-actions">
           <IconButton
             class="sicron-row-btn"
@@ -238,7 +240,7 @@ function rowTooltip(job: AppCronJob): string {
 .sicron-row.confirming {
   background: var(--color-hover);
 }
-.sicron-row > .kw-icon {
+.sicron-row .kw-icon {
   flex: none;
   color: var(--color-text-faint);
 }

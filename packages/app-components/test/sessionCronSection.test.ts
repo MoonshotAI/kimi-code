@@ -76,29 +76,53 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('[data-test="cron-trigger"]')).toBeNull();
   });
 
-  it('renders single-line rows matching SessionInfoPanel with schedule, prompt preview, and native tooltip', async () => {
-    cronStore().applyCronFrame('s1', [
-      makeJob(),
-      makeJob({ id: '01J00000000000000000000002', cron: '30 16 1 12 *', prompt: 'Join release review', recurring: false, nextFireAt: '2026-12-01T08:30:00.000Z' }),
-    ]);
-    mountSection('s1');
-    await flush();
+  it('renders single-line rows matching SessionInfoPanel and shows task details in the standard tooltip', async () => {
+    vi.useFakeTimers();
+    try {
+      cronStore().applyCronFrame('s1', [
+        makeJob(),
+        makeJob({ id: '01J00000000000000000000002', cron: '30 16 1 12 *', prompt: 'Join release review', recurring: false, nextFireAt: '2026-12-01T08:30:00.000Z' }),
+      ]);
+      mountSection('s1');
+      await flush();
 
-    expect(listCronJobs).not.toHaveBeenCalled();
-    expect(document.querySelector('.sicron-count')?.textContent).toBe('2');
-    const rows = document.querySelectorAll<HTMLElement>('.sicron-row');
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.querySelector('.sicron-schedule')?.textContent).toBe('工作日 09:00');
-    expect(rows[0]!.querySelector('.sicron-prompt')?.textContent).toBe('· Summarize yesterday commits');
-    expect(rows[0]!.querySelector('.sicron-meta')).toBeNull();
-    expect(rows[0]!.getAttribute('title')).toContain('0 9 * * 1-5');
-    expect(rows[0]!.getAttribute('title')).toContain('second line');
-    expect(rows[0]!.getAttribute('title')).toContain('将于');
-    expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).toBe('12月1日 16:30');
-    expect(rows[1]!.querySelector('.sicron-meta')?.textContent).toBe('单次');
-    expect(document.querySelector('.ui-badge')).toBeNull();
-    expect(document.querySelectorAll('[data-test="cron-delete"]')).toHaveLength(2);
-    expect(document.querySelector('[data-test="cron-trigger"]')).toBeNull();
+      expect(listCronJobs).not.toHaveBeenCalled();
+      expect(document.querySelector('.sicron-count')?.textContent).toBe('2');
+      const rows = document.querySelectorAll<HTMLElement>('.sicron-row');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!.querySelector('.sicron-schedule')?.textContent).toBe('工作日 09:00');
+      expect(rows[0]!.querySelector('.sicron-prompt')?.textContent).toBe('· Summarize yesterday commits');
+      expect(rows[0]!.querySelector('.sicron-meta')).toBeNull();
+      expect(rows[0]!.hasAttribute('title')).toBe(false);
+      expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).toBe('12月1日 16:30');
+      expect(rows[1]!.querySelector('.sicron-meta')?.textContent).toBe('单次');
+      expect(document.querySelector('.ui-badge')).toBeNull();
+      expect(document.querySelectorAll('[data-test="cron-delete"]')).toHaveLength(2);
+      expect(document.querySelector('[data-test="cron-trigger"]')).toBeNull();
+
+      document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+      rows[0]!.querySelector('.sicron-prompt')!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 20 }));
+      await vi.advanceTimersByTimeAsync(200);
+      await nextTick();
+      const tip = document.querySelector('.ui-tip__bubble');
+      expect(tip?.textContent).toContain('Summarize yesterday commits second line');
+      expect(tip?.textContent).toContain('Cron 表达式：0 9 * * 1-5');
+      expect(tip?.textContent).toContain('下次触发：');
+      expect(tip?.textContent).toContain('将于');
+      expect(tip?.textContent).toContain(' · ');
+
+      rows[0]!.querySelector('.ui-tip')!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+      await nextTick();
+      expect(document.querySelector('.ui-tip__bubble')).toBeNull();
+
+      const deleteBtn = rows[0]!.querySelector('[data-test="cron-delete"]')!;
+      deleteBtn.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 240, clientY: 20 }));
+      await vi.advanceTimersByTimeAsync(200);
+      await nextTick();
+      expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('删除');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('confirms deletion inline without opening a modal dialog', async () => {
