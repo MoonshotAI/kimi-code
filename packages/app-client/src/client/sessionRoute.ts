@@ -86,9 +86,11 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       const id = readSessionIdFromLocation({ pathname: stripRcDevicePrefix(to.path) });
       if (id === undefined || rawState.sessions.some((s) => s.id === id)) return true;
       if (goneSessions.delete(id)) {
+        const next = rawState.sessions[0];
         return {
-          path: sessionUrl(rawState.sessions[0]?.id),
+          path: sessionUrl(next?.id),
           query: parseQuery(withRcQuery('', window.location.search).slice(1)),
+          state: next === undefined ? { ...currentDraftState() } : undefined,
           replace: true,
         };
       }
@@ -173,9 +175,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function writeUrl(target: string, mode: SessionUrlMode, state?: DraftHistoryState): void {
     if (mode === 'none') return;
     if (typeof window === 'undefined' || !window.history) return;
+    routeVersion += 1;
     const sameEntry = routeLocation().pathname === target;
     if (sameEntry && (state === undefined || sameDraftState(state))) return;
-    routeVersion += 1;
     const history = sessionRouter().options.history;
     const url = withRcQuery(target, window.location.search);
     if (mode === 'push' && !sameEntry) history.push(url, { ...state });
@@ -193,7 +195,6 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function openSessionAdmin(): void {
-    if (rawState.mainView === 'sessionAdmin') return;
     rawState.mainView = 'sessionAdmin';
     writeUrl(SESSION_ADMIN_PATH, 'push');
   }

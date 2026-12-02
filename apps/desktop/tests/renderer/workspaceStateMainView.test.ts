@@ -437,6 +437,26 @@ describe('back and forward between sessions', () => {
     expect(warningsStore().warnings).toEqual([expect.objectContaining({ title: 'sessions.notFound' })]);
   });
 
+  it('records the project of the draft that replaces a gone session when no session is left', async () => {
+    useWorkspaces('ws1');
+    const { rawState, url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1', 'ws1')],
+      activeSessionId: 's1',
+    });
+    ws.writeSessionUrl('s9', 'push');
+    ws.writeSessionUrl('s1', 'push');
+    sessionsStore().setSessions([]);
+    (getClientApi().getSession as unknown as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new DaemonApiError({ code: 40401, msg: 'not found', requestId: 'r' }));
+
+    await goBack();
+
+    await vi.waitFor(() => expect(rawState.activeSessionId).toBeUndefined());
+    expect(url.path()).toBe('/');
+    expect(window.history.state).toMatchObject({ draftWorkspaceId: 'ws1' });
+  });
+
   it('stays where it was and warns when the session cannot be loaded right now', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
@@ -454,9 +474,10 @@ describe('back and forward between sessions', () => {
   });
 
   it.each([
-    ['a newer step', async () => goForward()],
-    ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2')],
-  ])('drops a step that is still loading its session when %s takes over', async (_name, takeOver) => {
+    ['a newer step', async () => goForward(), 's2'],
+    ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2'), 's2'],
+    ['selecting the session on screen', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s1'), 's1'],
+  ])('drops a step that is still loading its session when %s takes over', async (_name, takeOver, landed) => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1'), pooledSession('s2')],
@@ -471,13 +492,13 @@ describe('back and forward between sessions', () => {
     await goBack();
     await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
     await takeOver(ws);
-    await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s2'));
+    await vi.waitFor(() => expect(rawState.activeSessionId).toBe(landed));
     const go = vi.spyOn(ws.sessionRouter(), 'go');
     fetch.resolve(pooledSession('s9'));
     await vi.waitFor(() => expect(rawState.sessions.some((s) => s.id === 's9')).toBe(true));
 
     expect(go).not.toHaveBeenCalled();
-    expect(url.path()).toBe('/sessions/s2');
+    expect(url.path()).toBe(`/sessions/${landed}`);
     expect(warningsStore().warnings).toEqual([]);
   });
 
