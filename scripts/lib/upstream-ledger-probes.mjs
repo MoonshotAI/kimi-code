@@ -601,6 +601,34 @@ export function releaseTitleOf(subject) {
 }
 
 /**
+ * Make the tracked release tags resolvable before enumeration.
+ *
+ * `git fetch --tags` cannot be used here: this fork carries locally repointed
+ * tags, so a bulk tag fetch aborts with "would clobber existing tag", and
+ * force-updating a tag a reviewed row rests on is worse than keeping it. Only a
+ * tag that is missing locally is fetched, one at a time, which is what lets
+ * `--release-refresh` run on a checkout that has no release tags yet.
+ *
+ * @param {string} root
+ * @param {{versions?: string[], remote?: string}} [options]
+ */
+export function ensureReleaseTags(root, options = {}) {
+  const versions = options.versions ?? RELEASE_VERSIONS;
+  const remote = options.remote ?? 'upstream';
+  for (const version of versions) {
+    const tag = `${RELEASE_TAG_PREFIX}${version}`;
+    const ref = `refs/tags/${tag}`;
+    if (git(root, ['show-ref', '--verify', '--quiet', ref]).code === 0) continue;
+    const fetched = git(root, ['fetch', '--quiet', remote, 'tag', tag]);
+    if (fetched.code !== 0) {
+      const detail = fetched.stderr.trim();
+      const reason = detail === '' ? `exit ${fetched.code}` : detail;
+      throw new Error(`git fetch ${remote} tag ${tag} failed: ${reason}`);
+    }
+  }
+}
+
+/**
  * The union of `git log --no-merges <tag> ^<upstreamRef>` over the tracked
  * release versions, deduped by commit sha and carrying every version that
  * reaches the commit.

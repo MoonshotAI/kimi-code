@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import {
   applyProbeOutcome,
   collectReleaseCoverage,
+  ensureReleaseTags,
   isExecutableProbe,
   listCommitFiles,
   listReleaseOnlyCommits,
@@ -208,10 +209,14 @@ function refresh() {
  * commit does not make that review wrong.
  */
 function releaseRefresh() {
-  // Only the upstream baseline moves; the release versions are an explicit
-  // list, and forcing the remote's old tag refs over this fork's would rewrite
-  // the evidence a reviewed row rests on.
+  // Fetch the moving baseline, then only the release tags this checkout lacks.
+  // A bulk `--tags` fetch aborts when this fork has repointed a tag locally.
   git(['fetch', '--quiet', 'upstream', 'main']);
+  try {
+    ensureReleaseTags(ROOT);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const commits = releaseCommits();
   const main = loadLedger();
   const release = loadReleaseLedger();
@@ -686,7 +691,7 @@ function usage() {
       '',
       '  --refresh                  fetch upstream and add open commits as pending rows',
       '  --verify [--batch B4]      run every executable probe and the per-PR file completeness gate',
-      '  --release-refresh          fetch tags and add release-line-only commits as pending rows',
+      '  --release-refresh          fetch upstream main and any missing release tags, then add pending rows',
       '  --release-verify           fail when a release tag commit has no row in either ledger; run its probes',
       '  --files <sha|pr>           list what one PR did to each file and what the fork carries',
       '  --report                   batch x verdict matrix, plus remaining count',

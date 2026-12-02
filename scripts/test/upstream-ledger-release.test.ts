@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 
 import {
   collectReleaseCoverage,
+  ensureReleaseTags,
   listReleaseOnlyCommits,
   mergeReleaseTags,
   readTsvLedger,
@@ -89,6 +90,41 @@ let testProbe: { ok: boolean; detail: string } = { ok: false, detail: '' };
 
 const probeOutcomes = { grepProbe, absentProbe, testProbe };
 
+/**
+ * A checkout that has the remote's release tags but not the local refs, plus a
+ * locally repointed tag, to pin both halves of the fetch policy: fetch only
+ * what is missing, never overwrite a tag this fork retargeted.
+ */
+let fetchOutcome = { missingError: '', restored: [] as string[], repointed: '', mainSha: '' };
+
+{
+  const remote = mkdtempSync(join(tmpdir(), 'release-ledger-remote-'));
+  git(['clone', '--bare', '-q', fixture, remote]);
+  git(['remote', 'add', 'origin', remote]);
+  git(['tag', '-d', '@moonshot-ai/kimi-code@9.9.0', '@moonshot-ai/kimi-code@9.9.1']);
+
+  let missingError = '';
+  try {
+    listReleaseOnlyCommits(fixture, { versions: ['9.9.0', '9.9.1'] });
+  } catch (error) {
+    missingError = String(error);
+  }
+
+  ensureReleaseTags(fixture, { versions: ['9.9.0', '9.9.1'], remote: 'origin' });
+  const restored = listReleaseOnlyCommits(fixture, { versions: ['9.9.0', '9.9.1'] })
+    .map((entry) => entry.sha)
+    .toSorted();
+
+  const mainSha = git(['rev-parse', 'main']).trim();
+  git(['tag', '-f', '@moonshot-ai/kimi-code@9.9.0', 'main']);
+  ensureReleaseTags(fixture, { versions: ['9.9.0', '9.9.1'], remote: 'origin' });
+  const repointed = git(['rev-parse', '@moonshot-ai/kimi-code@9.9.0^{commit}']).trim();
+  git(['tag', '-f', '@moonshot-ai/kimi-code@9.9.0', releaseFirst]);
+
+  rmSync(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  fetchOutcome = { missingError, restored, repointed, mainSha };
+}
+
 const commits = listReleaseOnlyCommits(fixture, { versions: ['9.9.0', '9.9.1'] });
 const bySha = (sha: string) => {
   const found = commits.find((entry) => entry.sha === sha);
@@ -148,6 +184,20 @@ describe('release-line enumeration', () => {
   test('a tag list only grows and keeps release order', () => {
     expect(mergeReleaseTags('2.6.0,2.8.1', ['2.7.0', '2.6.0'])).toBe('2.6.0,2.7.0,2.8.1');
     expect(mergeReleaseTags('', ['9.9.1', '9.9.0'])).toBe('9.9.0,9.9.1');
+  });
+});
+
+describe('release-tag fetch', () => {
+  test('a checkout without the release tags fails enumeration before the fetch', () => {
+    expect(fetchOutcome.missingError).toContain('git log @moonshot-ai/kimi-code@9.9.0');
+  });
+
+  test('a checkout without the release tags fetches them and enumerates the same commits', () => {
+    expect(fetchOutcome.restored).toEqual([releaseFirst, releaseSecond].toSorted());
+  });
+
+  test('an existing locally repointed tag is not overwritten', () => {
+    expect(fetchOutcome.repointed).toBe(fetchOutcome.mainSha);
   });
 });
 
