@@ -367,6 +367,7 @@ import type {
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
 } from '#/types';
+import type { SecondaryModelConfig } from '#/config/schema';
 import {
   diagnosticsToConfigDiagnostics,
   planProviderRemoval,
@@ -1077,31 +1078,28 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * v1's removal cascades: the provider entry, every model pointing at it,
-   * and the default pointers when they dangle. The engine's own
-   * `kosong.removeProvider` only clears the default-provider pointer, so the
-   * full v1 cascade is computed from the user-layer values (see
-   * `planProviderRemoval`) and persisted as ONE atomic multi-section
-   * replace — the same single-write shape as v1's `removeKimiProvider`, so a
-   * process exit can never leave the file in a halfway-cascaded state. The
-   * `[secondary_model]` section is left alone on purpose: an entry whose
-   * model no longer resolves fails pool validation on the next session
-   * create, surfacing a named error instead of silently rewriting the
-   * user's configuration.
+   * Removal cascades: the provider entry, every model pointing at it, the
+   * default pointers when they dangle, and matching `[secondary_model]`
+   * references (clearing `[secondary_model]` when no candidates remain). The
+   * engine's own `kosong.removeProvider` only clears the default-provider
+   * pointer, so the cascade is computed from the user-layer values (see
+   * `planProviderRemoval`) and persisted as ONE atomic multi-section replace.
    */
   override async removeProvider(providerId: string): Promise<KimiConfig> {
     await this.configReady;
-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
+    const [providers, models, defaultModel, defaultProvider, secondaryModel] = await Promise.all([
       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
       this.klient.global.config.inspect<string>('defaultModel'),
       this.klient.global.config.inspect<string>('defaultProvider'),
+      this.klient.global.config.inspect<SecondaryModelConfig>('secondaryModel'),
     ]);
     const plan = planProviderRemoval({
       providers: providers.userValue,
       models: models.userValue,
       defaultModel: defaultModel.userValue,
       defaultProvider: defaultProvider.userValue,
+      secondaryModel: secondaryModel.userValue,
       providerId,
     });
     const sections: Record<string, unknown> = {
@@ -1113,6 +1111,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     }
     if (plan.clearDefaultProvider) {
       sections['defaultProvider'] = undefined;
+    }
+    if (plan.updateSecondaryModel) {
+      sections['secondaryModel'] = plan.secondaryModel;
     }
     await this.klient.global.config.replaceSections({ sections });
     return this.getConfig();

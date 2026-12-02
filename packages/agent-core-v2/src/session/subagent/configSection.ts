@@ -23,6 +23,7 @@ import { IProviderCatalogService } from '#/provider-catalog/providerCatalogServi
 
 import {
   mergeSecondaryModelPatch,
+  SECONDARY_MODEL_SECTION,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -33,6 +34,7 @@ import {
 } from './secondaryModelSchema';
 
 export {
+  SECONDARY_MODEL_SECTION,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -42,7 +44,6 @@ export {
 };
 
 export const SUBAGENT_SECTION = 'subagent';
-export const SECONDARY_MODEL_SECTION = 'secondaryModel';
 
 export const SubagentConfigSchema = z.object({
   timeoutMs: z.number().int().min(0).optional(),

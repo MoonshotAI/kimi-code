@@ -2479,7 +2479,7 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('leaves the secondary_model pool untouched on removeProvider', async () => {
+  it('prunes removed provider entries from secondary_model on removeProvider and clears the section when empty', async () => {
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
@@ -2492,30 +2492,24 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
+          followMain: true,
+          providers: ['b'],
+          rule: 'Prefer fast',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
-        models: { 'a/m1': 'fast', 'b/m1': 'smart' },
+        followMain: true,
+        rule: 'Prefer fast',
+        models: { 'a/m1': 'fast' },
       });
 
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
-      expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
-        models: { 'a/m1': 'fast', 'b/m1': 'smart' },
-      });
+      expect(cleared.secondaryModel).toBeUndefined();
       const reread = await harness.getConfig({ reload: true });
-      expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
-        models: { 'a/m1': 'fast', 'b/m1': 'smart' },
-      });
+      expect(reread.secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }

@@ -91,6 +91,7 @@ import {
   type SubagentConfig,
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
+import { reconcileSecondaryModelCatalogChange } from '#/session/subagent/secondaryModelSchema';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,
@@ -2678,6 +2679,90 @@ describe('subagent config section', () => {
     });
 
     disposables.dispose();
+  });
+
+  it('reconciles secondary_model on provider removal, rename, and model drop while keeping hand-written typos intact', () => {
+    expect(
+      reconcileSecondaryModelCatalogChange({
+        current: {
+          followMain: true,
+          providers: ['acme', 'other'],
+          rule: 'Prefer fast',
+          models: {
+            'acme/fast': { description: 'quick', effort: 'low' },
+            'other/smart': 'deep',
+            'typo/missing': 'user typo',
+          },
+        },
+        previousProviders: { acme: {}, other: {} },
+        nextProviders: { other: {} },
+        previousModels: {
+          'acme/fast': { provider: 'acme', model: 'fast' },
+          'other/smart': { provider: 'other', model: 'smart' },
+        },
+        nextModels: {
+          'other/smart': { provider: 'other', model: 'smart' },
+        },
+      }),
+    ).toEqual({
+      changed: true,
+      value: {
+        followMain: true,
+        providers: ['other'],
+        rule: 'Prefer fast',
+        models: {
+          'other/smart': 'deep',
+          'typo/missing': 'user typo',
+        },
+      },
+    });
+
+    expect(
+      reconcileSecondaryModelCatalogChange({
+        current: {
+          followMain: true,
+          providers: ['acme'],
+          rule: 'Prefer fast',
+          models: { 'acme/fast': 'quick' },
+        },
+        previousProviders: { acme: {} },
+        nextProviders: {},
+        previousModels: { 'acme/fast': { provider: 'acme', model: 'fast' } },
+        nextModels: {},
+      }),
+    ).toEqual({ changed: true });
+
+    expect(
+      reconcileSecondaryModelCatalogChange({
+        current: {
+          defaultModel: 'old-id/m1',
+          providers: ['old-id'],
+          models: {
+            'old-id/m1': { description: 'renamed', effort: 'high' },
+            'old-id/dropped': 'removed',
+          },
+        },
+        previousProviders: { 'old-id': {} },
+        nextProviders: { 'new-id': {} },
+        previousModels: {
+          'old-id/m1': { provider: 'old-id', model: 'm1' },
+          'old-id/dropped': { provider: 'old-id', model: 'dropped' },
+        },
+        nextModels: {
+          'new-id/m1': { provider: 'new-id', model: 'm1' },
+        },
+        renamedProvider: { from: 'old-id', to: 'new-id' },
+      }),
+    ).toEqual({
+      changed: true,
+      value: {
+        defaultModel: 'new-id/m1',
+        providers: ['new-id'],
+        models: {
+          'new-id/m1': { description: 'renamed', effort: 'high' },
+        },
+      },
+    });
   });
 
   it('rejects a stray model choice when no pool is configured', async () => {
