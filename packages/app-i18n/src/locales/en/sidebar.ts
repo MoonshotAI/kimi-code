@@ -6,7 +6,6 @@ export default {
   thisComputer: 'This computer',
   deviceWaiting: '{n} waiting for you',
   deviceRunning: '{n} running',
-  deviceUnavailable: 'Unavailable',
   deviceScopeConnect: 'Connect another device…',
   viewSwitcher: 'List options',
   viewGroup: 'View',

@@ -29,6 +29,7 @@ const fakes = vi.hoisted(() => ({
   },
   client: null as unknown as Record<string, unknown>,
   devices: [] as Array<{ id: string; connection: string; name: string }>,
+  deviceStates: {} as Record<string, string>,
   openDeviceSettings: vi.fn(),
 }));
 
@@ -43,10 +44,15 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => fakes.workspaces,
   devicesStore: () => ({
     devices: fakes.devices,
+    connecting: {},
     displayName: (id: string) => fakes.devices.find((device) => device.id === id)?.name,
-    displayState: () => 'local',
+    displayState: (id: string | undefined) => (id === undefined ? 'local' : fakes.deviceStates[id] ?? 'local'),
     unavailable: () => false,
-    blocked: () => false,
+    blocked: (id: string | undefined) => id !== undefined && fakes.deviceStates[id] !== undefined && fakes.deviceStates[id] !== 'ready',
+    deviceFor: (id: string | undefined) => fakes.devices.find((device) => device.id === id),
+    upgradeStatus: () => undefined,
+    canUpgrade: () => false,
+    install: () => undefined,
   }),
 }));
 
@@ -160,6 +166,7 @@ beforeEach(() => {
     setDeviceScope: vi.fn(),
   });
   fakes.devices = [];
+  fakes.deviceStates = {};
   fakes.client = {
     flatSessions: ref([]),
     flatSessionsHasMore: ref(false),
@@ -232,6 +239,28 @@ describe('SessionListPanel device scope', () => {
     expect(connect.textContent?.trim()).toBe('Connect another device…');
     connect.click();
     expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it('says why a device that cannot connect has nothing to list instead of reporting no projects', async () => {
+    app?.unmount();
+    fakes.devices = [{ id: 'dev-1', connection: 'account', name: 'Work Mac' }];
+    fakes.deviceStates = { 'dev-1': 'outdated' };
+    fakes.views.workspaceGroups = [group(0)];
+    fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    Object.assign(fakes.views, { sessionsForView: [] });
+    fakes.workspaces.deviceScope = 'dev-1';
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.side-device-notice.device-notice--stacked .device-notice-title')?.textContent).toContain('Work Mac');
+    expect(host.querySelector('.side-device-notice .device-notice-reconnect')).not.toBeNull();
+    expect([...host.querySelectorAll<HTMLElement>('.empty')].filter((empty) => empty.style.display !== 'none')).toEqual([]);
+
+    host.querySelector<HTMLButtonElement>('.dss')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dss-menu')).not.toBeNull());
+    const workMac = [...host.querySelectorAll<HTMLElement>('.dss-menu .dss-item')].find((item) => item.querySelector('.dss-label')?.textContent === 'Work Mac')!;
+    expect(workMac.querySelector('.dss-hint--unavailable')?.textContent).toBe('Outdated');
   });
 });
 

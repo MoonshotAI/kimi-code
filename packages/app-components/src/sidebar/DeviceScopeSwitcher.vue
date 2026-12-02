@@ -50,7 +50,7 @@ const activity = computed(() => {
 });
 
 function describe(deviceId: string | undefined): { hint: string; tone: ScopeTone } {
-  if (deviceId !== undefined && devices.unavailable(deviceId)) return { hint: t('sidebar.deviceUnavailable'), tone: 'unavailable' };
+  if (deviceId !== undefined && devices.blocked(deviceId)) return { hint: t(`workspace.deviceState.${devices.displayState(deviceId)}`), tone: 'unavailable' };
   const entry = activity.value.get(deviceId ?? LOCAL_KEY);
   if (entry !== undefined && entry.waiting > 0) return { hint: t('sidebar.deviceWaiting', { n: entry.waiting }), tone: 'waiting' };
   if (entry !== undefined && entry.running > 0) return { hint: t('sidebar.deviceRunning', { n: entry.running }), tone: 'running' };

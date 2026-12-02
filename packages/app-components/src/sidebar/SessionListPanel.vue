@@ -27,6 +27,7 @@ import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { devicesStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
+import DeviceNotice from '../DeviceNotice.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
@@ -69,6 +70,7 @@ const emit = defineEmits<{
   deleteWorkspace: [id: string];
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
+  login: [];
 }>();
 
 const client = useKimiWebClient();
@@ -77,6 +79,7 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
 const deviceScope = computed(() => workspaces.deviceScope);
+const scopeBlocked = computed(() => deviceScope.value !== undefined && devicesStore().blocked(deviceScope.value));
 
 const allGroups = computed(() => sessionViews.workspaceGroups);
 const scopedGroups = computed(() => allGroups.value.filter((group) => group.workspace.deviceId === deviceScope.value));
@@ -885,6 +888,7 @@ defineExpose({
       @mouseenter="onSessionsListMouseEnter"
       @mouseleave="onSessionsListMouseLeave"
     >
+      <DeviceNotice v-if="deviceScope !== undefined" class="side-device-notice" stacked :device-id="deviceScope" @login="emit('login')" />
       <template v-if="statusTab === 'open'">
         <template v-if="listMode === 'flat'">
           <SessionRow
@@ -912,7 +916,7 @@ defineExpose({
             @pin="onPinSession"
           />
           <div
-            v-if="flatSessions.length === 0 && !flatHasMore && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0"
+            v-if="flatSessions.length === 0 && !flatHasMore && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0 && !scopeBlocked"
             class="empty"
           >
             {{ t('sidebar.noSessions') }}
@@ -931,7 +935,7 @@ defineExpose({
           </div>
         </template>
         <template v-else>
-          <div v-if="groups.length === 0 && pinnedWorkspaceGroups.length === 0" class="empty">
+          <div v-if="groups.length === 0 && pinnedWorkspaceGroups.length === 0" v-show="!scopeBlocked" class="empty">
             {{ t('workspace.noWorkspace') }}
           </div>
           <div v-else-if="openGroups.length === 0 && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0" class="empty">
@@ -1045,7 +1049,7 @@ defineExpose({
             </div>
           </div>
         </template>
-        <div v-if="doneSessions.length === 0 && !doneHasMore" class="empty">
+        <div v-if="doneSessions.length === 0 && !doneHasMore && !scopeBlocked" class="empty">
           {{ t('sidebar.noDoneSessions') }}
         </div>
         <div v-if="doneHasMore" class="show-more-row">
@@ -1192,6 +1196,9 @@ defineExpose({
 }
 .sessions-head--scrolled::after { opacity: 1; }
 
+.side-section-label :deep(.side-section-title) {
+  flex: none;
+}
 .sessions-head .pinned + .side-section-label {
   margin-top: var(--space-1);
 }
@@ -1338,6 +1345,13 @@ defineExpose({
   transition:
     opacity var(--duration-fast) var(--ease-out),
     visibility 0s linear var(--duration-fast);
+}
+
+.side-device-notice {
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-fill-2);
 }
 
 .show-more-row {

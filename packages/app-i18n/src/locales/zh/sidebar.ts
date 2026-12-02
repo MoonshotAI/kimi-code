@@ -6,7 +6,6 @@ export default {
   thisComputer: '这台电脑',
   deviceWaiting: '{n} 个等你',
   deviceRunning: '{n} 个在跑',
-  deviceUnavailable: '连不上',
   deviceScopeConnect: '连接其他设备…',
   viewSwitcher: '列表管理',
   viewGroup: '视图',

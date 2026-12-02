@@ -8,7 +8,7 @@ import { useDeviceFailureText } from './composables/useDeviceFailureText';
 
 type NoticeState = DeviceDisplayState | 'upgrading' | 'restarting' | 'upgradeFailed';
 
-const props = defineProps<{ deviceId?: string }>();
+const props = defineProps<{ deviceId?: string; stacked?: boolean }>();
 
 const emit = defineEmits<{ login: [] }>();
 
@@ -102,7 +102,7 @@ async function removeEntry(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="visible" class="device-notice" :class="`device-notice--${state}`" role="status">
+  <div v-if="visible" class="device-notice" :class="[`device-notice--${state}`, { 'device-notice--stacked': stacked }]" role="status">
     <Spinner v-if="upgrading" size="sm" />
     <Icon v-else class="device-notice-icon" :name="icon" size="sm" />
     <span class="device-notice-copy">
@@ -110,31 +110,33 @@ async function removeEntry(): Promise<void> {
       <span v-if="knownReason" class="device-notice-reason device-notice-reason--known" :title="reasonTitle">{{ knownReason }}</span>
       <span v-else-if="rawReason" class="device-notice-reason" :title="rawReason">{{ rawReason.split('\n', 1)[0] }}</span>
     </span>
-    <button v-if="state === 'outdated' && canUpgrade" type="button" class="device-notice-action device-notice-upgrade" @click="upgrade">
-      {{ t('workspace.deviceNotice.upgrade') }}
-    </button>
-    <button v-else-if="state === 'upgradeFailed'" type="button" class="device-notice-action device-notice-retry" @click="upgrade">
-      {{ t('workspace.deviceNotice.retry') }}
-    </button>
-    <button
-      v-if="RECONNECT_STATES.has(state)"
-      type="button"
-      class="device-notice-action device-notice-reconnect"
-      :disabled="reconnectBusy"
-      :aria-busy="reconnectBusy || undefined"
-      @click="reconnect"
-    >
-      {{ t('workspace.deviceNotice.reconnect') }}
-    </button>
-    <button v-else-if="state === 'signedOut'" type="button" class="device-notice-action device-notice-log-in" @click="emit('login')">
-      {{ t('workspace.deviceNotice.logIn') }}
-    </button>
-    <button v-else-if="state === 'duplicate' || state === 'self'" type="button" class="device-notice-action device-notice-delete" @click="removeEntry">
-      {{ t(state === 'duplicate' ? 'workspace.deviceNotice.deleteDuplicate' : 'workspace.deviceNotice.deleteDevice') }}
-    </button>
-    <button v-if="SETTINGS_STATES.has(state)" type="button" class="device-notice-action device-notice-settings" @click="openSettings">
-      {{ t('workspace.deviceNotice.settings') }}
-    </button>
+    <span class="device-notice-actions">
+      <button v-if="state === 'outdated' && canUpgrade" type="button" class="device-notice-action device-notice-upgrade" @click="upgrade">
+        {{ t('workspace.deviceNotice.upgrade') }}
+      </button>
+      <button v-else-if="state === 'upgradeFailed'" type="button" class="device-notice-action device-notice-retry" @click="upgrade">
+        {{ t('workspace.deviceNotice.retry') }}
+      </button>
+      <button
+        v-if="RECONNECT_STATES.has(state)"
+        type="button"
+        class="device-notice-action device-notice-reconnect"
+        :disabled="reconnectBusy"
+        :aria-busy="reconnectBusy || undefined"
+        @click="reconnect"
+      >
+        {{ t('workspace.deviceNotice.reconnect') }}
+      </button>
+      <button v-else-if="state === 'signedOut'" type="button" class="device-notice-action device-notice-log-in" @click="emit('login')">
+        {{ t('workspace.deviceNotice.logIn') }}
+      </button>
+      <button v-else-if="state === 'duplicate' || state === 'self'" type="button" class="device-notice-action device-notice-delete" @click="removeEntry">
+        {{ t(state === 'duplicate' ? 'workspace.deviceNotice.deleteDuplicate' : 'workspace.deviceNotice.deleteDevice') }}
+      </button>
+      <button v-if="SETTINGS_STATES.has(state)" type="button" class="device-notice-action device-notice-settings" @click="openSettings">
+        {{ t('workspace.deviceNotice.settings') }}
+      </button>
+    </span>
   </div>
 </template>
 
@@ -199,4 +201,14 @@ async function removeEntry(): Promise<void> {
 .device-notice-action:disabled { opacity: 0.5; cursor: not-allowed; }
 .device-notice-action:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 .device-notice-action + .device-notice-action { margin-inline-start: var(--space-1); }
+.device-notice-actions { display: contents; }
+.device-notice--stacked { flex-wrap: wrap; align-items: flex-start; row-gap: var(--space-1); }
+.device-notice--stacked > :first-child { margin-top: 2px; }
+.device-notice--stacked .device-notice-copy { flex-direction: column; align-items: flex-start; gap: 2px; overflow: visible; }
+.device-notice--stacked .device-notice-title,
+.device-notice--stacked .device-notice-reason { white-space: normal; overflow-wrap: anywhere; }
+.device-notice--stacked .device-notice-reason::before { content: none; }
+.device-notice--stacked .device-notice-actions { display: flex; flex-basis: 100%; gap: var(--space-3); padding-inline-start: calc(14px + var(--space-1-5)); }
+.device-notice--stacked .device-notice-actions:empty { display: none; }
+.device-notice--stacked .device-notice-action + .device-notice-action { margin-inline-start: 0; }
 </style>
