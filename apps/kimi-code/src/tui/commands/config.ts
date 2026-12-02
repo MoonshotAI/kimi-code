@@ -66,7 +66,7 @@ import {
   getTuiModeRestartNotice,
   MAIN_AGENT_ID,
 } from '../constant/kimi-tui';
-import { DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
@@ -526,6 +526,10 @@ export function showModelPicker(
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       warning: hasConversationHistory(host)
         ? cachedSwitchWarning(host, t('tui.messages.configModelCachedWarning'))
         : undefined,
@@ -779,6 +783,10 @@ function showSecondaryModelPicker(
       currentValue,
       selectedValue,
       currentThinkingEffort: 'off',
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       // Subagent pool bindings carry no explicit thinking level, so the picker
       // hides the Thinking footer instead of offering a no-op choice.
       thinkingControl: false,

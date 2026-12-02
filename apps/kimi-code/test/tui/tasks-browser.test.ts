@@ -3,6 +3,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import { type BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
+import { t } from '#/i18n';
 import { BackgroundTasksMiniPanel } from '@/tui/components/dialogs/background-tasks-mini';
 import { TasksPanelComponent, type TasksPanelProps } from '@/tui/components/dialogs/tasks-browser';
 import { BackgroundTasksMiniController } from '@/tui/controllers/background-tasks-mini';
@@ -627,6 +628,92 @@ describe('TasksPanelComponent — mouse', () => {
       panel.handleMouse(mouse(type, row, undefined, detailColumn));
     }
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('switches tabs when the tab strip is clicked', () => {
+    const onTabChange = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first', status: 'running' })],
+      selectedTaskId: 'bash-first',
+      onTabChange,
+    });
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('Finished'));
+    expect(row).toBeGreaterThan(0);
+    const column = rows[row]!.indexOf('Finished');
+
+    panel.handleMouse(mouse('click', row, undefined, column + 1));
+
+    expect(onTabChange).toHaveBeenCalledWith('finished');
+  });
+
+  it('runs the hint segment under the pointer', () => {
+    const onRefresh = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first' })],
+      selectedTaskId: 'bash-first',
+      onRefresh,
+    });
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('refresh'));
+    expect(row).toBeGreaterThan(0);
+    const column = rows[row]!.indexOf('refresh');
+
+    panel.handleMouse(mouse('click', row, undefined, column + 1));
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrolls the inline output when the wheel is over the detail pane', () => {
+    const output = Array.from({ length: 200 }, (_, i) => `out-${String(i).padStart(3, '0')}`).join(
+      '\n',
+    );
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first' })],
+      selectedTaskId: 'bash-first',
+      output,
+      outputLoading: false,
+    });
+    panel.focused = true;
+    const before = panel.render(120).map(strip);
+    expect(before.join('\n')).toContain('out-199');
+    const row = before.findIndex((line) => line.includes('out-199'));
+    const detailColumn = before[row]!.indexOf('│') + 2;
+    expect(detailColumn).toBeGreaterThan(0);
+
+    for (let i = 0; i < 10; i++) {
+      panel.handleMouse(mouse('wheel', row, -1, detailColumn));
+    }
+
+    const after = panel.render(120).map(strip).join('\n');
+    expect(after).not.toContain('out-199');
+    expect(after).toContain('out-16');
+  });
+
+  it('opens the detail pane on a double click on a task row', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      onSelect,
+    });
+    pastSettlingWindow();
+    panel.focused = true;
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('second task'));
+    const column = rows[row]!.indexOf('second task');
+
+    panel.handleMouse({ ...mouse('click', row, undefined, column), clickCount: 2 });
+
+    expect(onSelect).toHaveBeenCalledWith('bash-second');
+    // The detail takeover replaces the two-column body with its own chrome.
+    const detail = panel.render(120).map(strip).join('\n');
+    expect(detail).toContain(t('tui.dialogs.tasksBrowser.detailTitle'));
+    expect(detail).toContain(t('tui.dialogs.tasksBrowser.hintRaw'));
+    expect(panel.render(120).length).toBe(30);
   });
 });
 

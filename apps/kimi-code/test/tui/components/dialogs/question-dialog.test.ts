@@ -709,7 +709,9 @@ describe('QuestionDialogComponent', () => {
       dialog.handleMouse(mouse('click', rowOf(dialog, '[1] Submit')));
 
       expect(collected).toEqual([['A']]);
-      expect(methods).toEqual(['enter']);
+      // A pointer answer carries no keyboard method; the keyboard path still
+      // reports 'enter'. The reply omits `method` rather than inventing one.
+      expect(methods).toEqual([undefined]);
     });
 
     it('only takes the keyboard on the first click while unfocused', () => {

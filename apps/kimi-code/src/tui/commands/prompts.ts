@@ -25,6 +25,7 @@ import {
 } from '../components/dialogs/feedback-input-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
+import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import type { SlashCommandHost } from './dispatch';
 
 export function promptPlatformSelection(host: SlashCommandHost): Promise<string | undefined> {
@@ -281,6 +282,10 @@ export function runModelSelector(
       currentValue: firstAlias,
       currentThinkingEffort: initialThinking ? 'on' : 'off',
       searchable: true,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       onSelect: ({ alias, thinking }) => {
         host.restoreEditor();
         resolve({ alias, thinking });

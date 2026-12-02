@@ -143,8 +143,16 @@ export class EffortSelectorComponent extends Container implements Focusable {
       column += segmentWidth + 2;
     }
     lines.push(`  ${segments.join('  ')}`);
-    const description = this.opts.descriptions?.[this.opts.efforts[this.activeIndex]!];
-    if (description !== undefined) lines.push(currentTheme.fg('textMuted', ` ${description}`));
+    if (this.opts.descriptions !== undefined && Object.keys(this.opts.descriptions).length > 0) {
+      const description = this.opts.descriptions[this.opts.efforts[this.activeIndex]!];
+      // The row is reserved even without a description so the dialog height
+      // does not jump as the pointer crosses segments.
+      lines.push(
+        description !== undefined && description.length > 0
+          ? currentTheme.fg('textMuted', ` ${description}`)
+          : '',
+      );
+    }
 
     lines.push('');
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));

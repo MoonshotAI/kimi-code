@@ -4,6 +4,7 @@ import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 
 import {
   DialogMouse,
+  handleActionBarMouse,
   ListMouseRouter,
   mouseDispatch,
   regionAt,
@@ -155,6 +156,108 @@ describe('ListMouseRouter', () => {
 
     expect(router.handleMouse(mouse('click', 3))).toEqual({ handled: true, focus: true });
     expect(pick).not.toHaveBeenCalled();
+  });
+
+  it('selects only on click when hover selection is off, for a list with an inline editor', () => {
+    const pick = mock();
+    const target = cursor();
+    const router = new ListMouseRouter(target, pick, {
+      selectOnHover: false,
+      shownAt: Date.now() - 5_000,
+    });
+    router.setRegions(rows());
+
+    expect(router.handleMouse(mouse('move', 3))).toBeUndefined();
+    expect(target.selectedIndex()).toBe(0);
+
+    expect(router.handleMouse(mouse('press', 3))).toEqual({ handled: true });
+    expect(target.selectedIndex()).toBe(0);
+
+    expect(router.handleMouse(mouse('click', 3))).toEqual({ handled: true, render: true });
+    expect(target.selectedIndex()).toBe(1);
+    expect(pick).toHaveBeenCalledWith('b');
+  });
+});
+
+describe('handleActionBarMouse', () => {
+  function spans(): { start: number; end: number; onClick: ReturnType<typeof mock> }[] {
+    return [
+      { start: 2, end: 5, onClick: mock() },
+      { start: 8, end: 12, onClick: mock() },
+    ];
+  }
+
+  it('reports the hovered span and repaints only when the hover moved', () => {
+    const hover = mock((index: number | undefined) => index === 0);
+    const bars = spans();
+
+    expect(
+      handleActionBarMouse({
+        event: mouse('move', 0, undefined, 3),
+        focused: true,
+        shownAt: Date.now() - 5_000,
+        spans: bars,
+        onHover: hover,
+      }),
+    ).toEqual({ handled: true, render: true });
+    expect(hover).toHaveBeenLastCalledWith(0);
+
+    handleActionBarMouse({
+      event: mouse('move', 0, undefined, 1),
+      focused: true,
+      shownAt: Date.now() - 5_000,
+      spans: bars,
+      onHover: () => false,
+    });
+    expect(hover).toHaveBeenLastCalledWith(0);
+  });
+
+  it('runs the clicked span, and does not run one inside the settling window', () => {
+    const hover = mock(() => false);
+    const bars = spans();
+
+    handleActionBarMouse({
+      event: mouse('click', 0, undefined, 9),
+      focused: true,
+      shownAt: Date.now(),
+      spans: bars,
+      onHover: hover,
+    });
+    expect(bars[1]!.onClick).not.toHaveBeenCalled();
+
+    handleActionBarMouse({
+      event: mouse('click', 0, undefined, 9),
+      focused: true,
+      shownAt: Date.now() - 5_000,
+      spans: bars,
+      onHover: hover,
+    });
+    expect(bars[1]!.onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the wheel to the owner and hands focus over before acting', () => {
+    const onWheel = mock(() => true);
+    expect(
+      handleActionBarMouse({
+        event: mouse('wheel', 0, 2),
+        focused: true,
+        shownAt: Date.now(),
+        spans: [],
+        onWheel,
+      }),
+    ).toEqual({ handled: true, render: true });
+    expect(onWheel).toHaveBeenCalledWith(2);
+
+    const bars = spans();
+    expect(
+      handleActionBarMouse({
+        event: mouse('click', 0, undefined, 9),
+        focused: false,
+        shownAt: Date.now(),
+        spans: bars,
+      }),
+    ).toEqual({ handled: true, focus: true });
+    expect(bars[1]!.onClick).not.toHaveBeenCalled();
   });
 });
 

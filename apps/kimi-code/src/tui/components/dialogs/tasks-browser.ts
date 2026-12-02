@@ -45,13 +45,15 @@ import {
 import {
   mouseDispatch,
   ListMouseRouter,
+  regionAt,
   type ListCursor,
   type ListRowRegion,
+  type MouseActionSpan,
 } from '#/tui/utils/mouse';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
-import { renderTabStrip } from '#/tui/utils/tab-strip';
+import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
 
 import { AgentActivityViewer } from './agent-activity-viewer';
 import { modelDisplayName } from './model-selector';
@@ -127,6 +129,8 @@ export class TasksPanelComponent extends Container implements Focusable {
   private listRegions: ListRowRegion[] = [];
   /** The list rows, in the panel's frame. */
   private bodyRegions: ListRowRegion[] = [];
+  /** `bodyRegions` shifted to the panel's frame, for hit tests outside the router. */
+  private bodyHitRegions: ListRowRegion[] = [];
   private readonly mouse: ListMouseRouter<BackgroundTaskInfo>;
   /** Last task id the panel reported, to tell its own selection apart. */
   private emittedTaskId: string | undefined;
@@ -142,6 +146,16 @@ export class TasksPanelComponent extends Container implements Focusable {
   private outputRows = 1;
   /** Width of the detail column on the last render. */
   private detailWidth = 80;
+  /** Tab strip row and spans, in the panel's frame, for pointer hits. */
+  private tabRow = -1;
+  private tabSpans: readonly TabStripSpan[] = [];
+  /** Hint row and its clickable segments, in the panel's frame. */
+  private hintRow = -1;
+  private hintSpans: readonly MouseActionSpan[] = [];
+  /** Detail pane geometry on the last render, in the panel's frame. */
+  private detailTopRow = -1;
+  private detailColumnStart = 0;
+  private detailColumnEnd = 0;
 
   constructor(props: TasksPanelProps) {
     super();
@@ -195,7 +209,69 @@ export class TasksPanelComponent extends Container implements Focusable {
 
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     this.ensureList(this.visibleTasks());
+
+    if (event.y === this.tabRow) {
+      if (event.type === 'wheel') {
+        const delta = event.wheelDelta ?? 0;
+        if (delta === 0) return mouseDispatch(this, event, { handled: true });
+        this.cycleTab(delta > 0 ? 1 : -1);
+        return mouseDispatch(this, event, { handled: true, render: true });
+      }
+      if (event.type === 'press' || event.type === 'click') {
+        const span = this.tabSpans.find(
+          (candidate) => event.x >= candidate.start && event.x < candidate.end,
+        );
+        const tab = span === undefined ? undefined : TASKS_TABS[span.index];
+        if (tab === undefined) return mouseDispatch(this, event, { handled: true });
+        if (event.type === 'click' && tab !== this.props.tab) this.props.onTabChange(tab);
+        return mouseDispatch(this, event, { handled: true, render: true });
+      }
+      return mouseDispatch(this, event, { handled: true });
+    }
+
+    if (event.y === this.hintRow && (event.type === 'press' || event.type === 'click')) {
+      const span = this.hintSpans.find(
+        (candidate) => event.x >= candidate.start && event.x < candidate.end,
+      );
+      if (span !== undefined && event.type === 'click') span.onClick();
+      return mouseDispatch(this, event, { handled: true, render: true });
+    }
+
+    if (event.type === 'wheel' && this.overDetailPane(event)) {
+      const delta = event.wheelDelta ?? 0;
+      const before = this.outputScrollTop;
+      if (delta !== 0) this.scrollOutput(delta < 0 ? -3 : 3);
+      return mouseDispatch(this, event, {
+        handled: true,
+        render: this.outputScrollTop !== before,
+      });
+    }
+
+    if (event.type === 'click' && (event.clickCount ?? 1) >= 2 && !this.detailOpen) {
+      const region = regionAt(this.bodyHitRegions, event);
+      if (region !== undefined) {
+        this.list?.moveTo(region.index);
+        this.emitSelect();
+        this.openDetail();
+        return mouseDispatch(this, event, { handled: true, render: true });
+      }
+    }
+
     return mouseDispatch(this, event, this.mouse.handleMouse(event));
+  }
+
+  /** Whether the pointer is over the detail pane (right column, or the lower block). */
+  private overDetailPane(event: TuiMouseEvent): boolean {
+    if (this.detailTopRow < 0) return false;
+    if (event.y < this.detailTopRow) return false;
+    return event.x >= this.detailColumnStart && event.x < this.detailColumnEnd;
+  }
+
+  private openDetail(): void {
+    if (this.detailOpen) return;
+    this.detailOpen = true;
+    this.focus = 'list';
+    this.invalidate();
   }
 
   handleInput(data: string): void {
@@ -264,9 +340,7 @@ export class TasksPanelComponent extends Container implements Focusable {
     }
     if (k === 'o' || k === 'O' || matchesKey(data, Key.enter)) {
       if (!this.detailOpen) {
-        this.detailOpen = true;
-        this.focus = 'list';
-        this.invalidate();
+        this.openDetail();
         return;
       }
       this.focus = this.focus === 'output' ? 'list' : 'output';
@@ -398,7 +472,14 @@ export class TasksPanelComponent extends Container implements Focusable {
     const bodyHeight = Math.max(1, height - CHROME_ROWS - 1);
     if (this.detailOpen) {
       const chrome = this.renderDetailChrome(width);
+      this.tabRow = -1;
+      this.tabSpans = [];
+      this.hintRow = 2;
+      this.hintSpans = [];
       const detailBodyHeight = Math.max(1, height - chrome.length - 2);
+      this.detailTopRow = 1 + chrome.length;
+      this.detailColumnStart = 0;
+      this.detailColumnEnd = width;
       const task = this.selectedTask();
       const detailLines =
         task === undefined
@@ -414,15 +495,14 @@ export class TasksPanelComponent extends Container implements Focusable {
       return out.slice(0, height);
     }
     const chrome = this.renderChrome(width);
-    const body = this.renderBody(width, bodyHeight);
     const bodyStart = 1 + chrome.length;
-    this.mouse.setRegions(
-      this.bodyRegions.map((region) => ({
-        ...region,
-        start: region.start + bodyStart,
-        end: region.end + bodyStart,
-      })),
-    );
+    const body = this.renderBody(width, bodyHeight, bodyStart);
+    this.bodyHitRegions = this.bodyRegions.map((region) => ({
+      ...region,
+      start: region.start + bodyStart,
+      end: region.end + bodyStart,
+    }));
+    this.mouse.setRegions(this.bodyHitRegions);
     const out: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       ...chrome,
@@ -443,7 +523,7 @@ export class TasksPanelComponent extends Container implements Focusable {
 
   private renderChrome(width: number): string[] {
     const title = currentTheme.boldFg('primary', t('tui.dialogs.tasksBrowser.panelTitle'));
-    const tabs = renderTabStrip({
+    const tabs = layoutTabStrip({
       labels: [
         t('tui.dialogs.tasksBrowser.tabAll'),
         t('tui.dialogs.tasksBrowser.tabRunning'),
@@ -453,26 +533,89 @@ export class TasksPanelComponent extends Container implements Focusable {
       width,
       colors: currentTheme.palette,
     });
-    return [title, this.renderHint(width), '', tabs, ''];
+    this.hintRow = 2;
+    this.tabRow = 4;
+    this.tabSpans = tabs.spans;
+    return [title, this.renderHint(width), '', tabs.text, ''];
   }
 
   private renderHint(width: number): string {
-    const segments = [
-      `Tab ${t('tui.dialogs.tasksBrowser.hintFilter')}`,
-      `↑↓ ${t('tui.dialogs.tasksBrowser.hintNavigate')}`,
-      `Enter/O ${t('tui.dialogs.tasksBrowser.hintOutput')}`,
-      `S ${t('tui.dialogs.tasksBrowser.hintStop')}`,
-      `R ${t('tui.dialogs.tasksBrowser.hintRefresh')}`,
-      `Ctrl+O ${t('tui.dialogs.tasksBrowser.hintRaw')}`,
-      `Esc ${t('tui.dialogs.tasksBrowser.hintCancel')}`,
+    const actions: Array<{ readonly key: string; readonly label: string; readonly run: () => void }> = [
+      {
+        key: 'Tab',
+        label: t('tui.dialogs.tasksBrowser.hintFilter'),
+        run: () => {
+          this.cycleTab(1);
+        },
+      },
+      {
+        key: '↑↓',
+        label: t('tui.dialogs.tasksBrowser.hintNavigate'),
+        run: () => {},
+      },
+      {
+        key: 'Enter/O',
+        label: t('tui.dialogs.tasksBrowser.hintOutput'),
+        run: () => {
+          this.openDetail();
+        },
+      },
+      {
+        key: 'S',
+        label: t('tui.dialogs.tasksBrowser.hintStop'),
+        run: () => {
+          this.requestStop();
+        },
+      },
+      {
+        key: 'R',
+        label: t('tui.dialogs.tasksBrowser.hintRefresh'),
+        run: () => {
+          this.props.onRefresh();
+        },
+      },
+      {
+        key: 'Ctrl+O',
+        label: t('tui.dialogs.tasksBrowser.hintRaw'),
+        run: () => {
+          this.rawView = !this.rawView;
+          this.activityViewer.setProps({
+            record: this.props.activity,
+            workspaceDir: this.props.cwd,
+            expanded: this.rawView,
+          });
+          this.invalidate();
+        },
+      },
+      {
+        key: 'Esc',
+        label: t('tui.dialogs.tasksBrowser.hintCancel'),
+        run: () => {
+          this.props.onCancel();
+        },
+      },
     ];
     // The first and the last segment always survive; the ones in between are
     // dropped first when the terminal is too narrow for the whole line.
-    const kept = [...segments];
-    while (kept.length > 2 && visibleWidth(kept.join(' · ')) + 1 > width) {
+    const kept = [...actions];
+    const lineWidth = (): number =>
+      1 + kept.reduce((sum, item) => sum + visibleWidth(`${item.key} ${item.label}`), 0) +
+      (kept.length - 1) * 3;
+    while (kept.length > 2 && lineWidth() > width) {
       kept.splice(kept.length - 2, 1);
     }
-    const styled = currentTheme.fg('textMuted', ` ${kept.join(' · ')}`);
+    const spans: MouseActionSpan[] = [];
+    let column = 1;
+    const texts: string[] = [];
+    for (const item of kept) {
+      const text = `${item.key} ${item.label}`;
+      const textWidth = visibleWidth(text);
+      spans.push({ start: column, end: column + textWidth, onClick: item.run });
+      texts.push(text);
+      column += textWidth + 3;
+    }
+    this.hintSpans = spans;
+    const styled = currentTheme.fg('textMuted', ` ${texts.join(' · ')}`);
     const flash = this.props.flashMessage;
     if (flash !== undefined && flash.length > 0) {
       const flashStyled = currentTheme.fg('warning', ` ${flash} `);
@@ -482,13 +625,16 @@ export class TasksPanelComponent extends Container implements Focusable {
     return fitExactly(styled, width);
   }
 
-  private renderBody(width: number, height: number): string[] {
+  private renderBody(width: number, height: number, bodyStart: number): string[] {
     if (width < NARROW_WIDTH) {
       // Stacked: the list keeps at most 40% of the rows but never more than
       // what the detail can spare, so the narrative still has room to breathe.
       const listHeight = Math.max(3, Math.min(Math.floor(height * 0.4), Math.max(3, height - 6)));
       const detailHeight = Math.max(1, height - listHeight);
       this.detailWidth = width;
+      this.detailTopRow = bodyStart + listHeight;
+      this.detailColumnStart = 0;
+      this.detailColumnEnd = width;
       const list = this.renderList(width, listHeight);
       this.bodyRegions = this.listRegions.map((region) => ({
         ...region,
@@ -504,6 +650,9 @@ export class TasksPanelComponent extends Container implements Focusable {
     );
     const detailWidth = Math.max(1, width - listWidth - 1);
     this.detailWidth = detailWidth;
+    this.detailTopRow = bodyStart;
+    this.detailColumnStart = listWidth + 1;
+    this.detailColumnEnd = width;
     const list = this.renderList(listWidth, height);
     this.bodyRegions = this.listRegions.map((region) => ({
       ...region,

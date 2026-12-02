@@ -22,14 +22,16 @@
  * from {@link DialogMouse} instead of restating them.
  */
 
-import type {
-  Component,
-  Input,
-  TuiMouseDispatchResult,
-  TuiMouseEvent,
-  TuiMouseEventResult,
+import {
+  truncateToWidth,
+  type Component,
+  type Input,
+  type TuiMouseDispatchResult,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
+import { currentTheme } from '#/tui/theme';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import type { SearchableList } from './searchable-list';
@@ -54,6 +56,28 @@ export interface RowRegion {
 export interface ListRowRegion extends RowRegion {
   /** Index of the row in the list's items. */
   readonly index: number;
+}
+
+/** A clickable run of columns on a single action-bar row. */
+export interface MouseActionSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly onClick: () => void;
+}
+
+/**
+ * Clip every dialog line to the frame width and fade the whole frame when the
+ * dialog does not hold the keyboard. A dialog behind another panel stays
+ * legible but visibly inactive, the same treatment the question dialog gives
+ * a backgrounded terminal window.
+ */
+export function finishDialogLines(
+  lines: readonly string[],
+  width: number,
+  focused: boolean,
+): string[] {
+  const rendered = lines.map((line) => truncateToWidth(line, width));
+  return focused ? rendered : rendered.map((line) => currentTheme.fade(line));
 }
 
 /** The region under the pointer, if any. */
@@ -153,6 +177,12 @@ export interface ListMouseRouterOptions {
   readonly shownAt?: number;
   /** Whether the panel currently holds the keyboard focus. */
   readonly isFocused?: () => boolean;
+  /**
+   * Whether hovering a row moves the cursor. A dialog that only selects on
+   * click passes `false`: a pointer crossing rows while the user is typing in
+   * an inline editor must not steal the cursor from under them.
+   */
+  readonly selectOnHover?: boolean;
 }
 
 /**
@@ -179,6 +209,7 @@ export function searchableListCursor<T>(getList: () => SearchableList<T>): ListC
 
 export class ListMouseRouter<T> {
   private readonly mouse: DialogMouse;
+  private readonly selectOnHover: boolean;
   private regions: readonly ListRowRegion[] = [];
 
   constructor(
@@ -187,6 +218,7 @@ export class ListMouseRouter<T> {
     options: ListMouseRouterOptions = {},
   ) {
     this.mouse = new DialogMouse(options.isFocused, options.shownAt);
+    this.selectOnHover = options.selectOnHover !== false;
   }
 
   /** The rows the dialog drew, in the dialog's own frame coordinates. */
@@ -207,6 +239,7 @@ export class ListMouseRouter<T> {
     }
 
     if (event.type === 'move') {
+      if (!this.selectOnHover) return undefined;
       const index = this.rowIndexAt(event);
       if (index === undefined) return undefined;
       return { handled: true, render: this.moveTo(index) };
@@ -216,13 +249,16 @@ export class ListMouseRouter<T> {
     const index = this.rowIndexAt(event);
     if (index === undefined) return undefined;
     if (event.type === 'press') {
-      return { handled: true, render: this.moveTo(index) };
+      return this.selectOnHover
+        ? { handled: true, render: this.moveTo(index) }
+        : { handled: true };
     }
     if (event.type === 'click') {
       if (this.mouse.settling(event)) return { handled: true };
       this.moveTo(index);
       const item = this.cursor.items()[index];
       if (item !== undefined) this.pick(item);
+      return { handled: true, render: true };
     }
     return { handled: true };
   }
@@ -275,6 +311,53 @@ export class ScrollMouseRouter {
     if (this.alwaysConsume) return { handled: true };
     return { handled: true, render: moved };
   }
+}
+
+/**
+ * Pointer routing for a one-row action bar (a footer of key hints, a header of
+ * filter controls): hover reports the span under the pointer, a click runs it,
+ * and a wheel turn is handed to the caller's scroll.
+ *
+ * `onHover` returns whether the repaint is needed, which is what makes a hint
+ * underline only while the pointer rests on it. A wheel arriving over the bar
+ * still scrolls the content the bar belongs to, so a small footer never traps
+ * the wheel.
+ */
+export function handleActionBarMouse(input: {
+  readonly event: TuiMouseEvent;
+  readonly focused: boolean;
+  readonly shownAt: number;
+  readonly spans: readonly MouseActionSpan[];
+  readonly onHover?: (index: number | undefined) => boolean;
+  readonly onWheel?: (delta: number) => boolean;
+}): TuiMouseEventResult | undefined {
+  const { event, focused, shownAt, spans, onHover, onWheel } = input;
+  if (event.type === 'wheel') {
+    if (onWheel === undefined) return undefined;
+    const delta = event.wheelDelta ?? 0;
+    return { handled: true, render: delta !== 0 && onWheel(delta) };
+  }
+  if (!focused) {
+    if (event.type === 'press') return { handled: true };
+    if (event.type === 'click') return { handled: true, focus: true };
+    return undefined;
+  }
+  const rawIndex =
+    event.y === 0 ? spans.findIndex((span) => event.x >= span.start && event.x < span.end) : -1;
+  const hitIndex = rawIndex >= 0 ? rawIndex : undefined;
+  if (event.type === 'move') {
+    if (onHover === undefined) return undefined;
+    return { handled: true, render: onHover(hitIndex) };
+  }
+  if (event.button !== 'left' || hitIndex === undefined) return undefined;
+  if (event.type === 'press') {
+    return { handled: true, render: onHover?.(hitIndex) ?? false };
+  }
+  if (event.type === 'click' && !isSettlingClick(shownAt)) {
+    spans[hitIndex]?.onClick();
+    return { handled: true, render: true };
+  }
+  return { handled: true };
 }
 
 export interface InputFrame {

@@ -1233,7 +1233,12 @@ export default {
       },
       approvalPreview: {
         title: ' 预览 ',
-        footerKeys: '↑↓ 行 · PgUp/PgDn 页 · g/G 顶/底 · Q/Esc/Ctrl+E 取消',
+      },
+      viewer: {
+        line: '行',
+        page: '页',
+        topBottom: '顶/底',
+        cancel: '取消',
       },
       choicePicker: {
         navHint: '↑↓ 导航 · ←→ 翻页 · Enter 选择 · Esc 取消',
@@ -1827,6 +1832,7 @@ export default {
         submitTab: '提交',
         title: ' 问题 ',
         typeAnswerHint: '输入答案，然后按 Enter 保存。',
+        hintBackToQuestion: 'esc 返回问题',
         moreLines: '… 还有 {{count}} 行',
         showing: '显示 {{from}}-{{to}} / 共 {{total}} 项',
         questionPrefix: 'Q{{number}}',

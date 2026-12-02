@@ -1275,7 +1275,12 @@ export default {
       },
       approvalPreview: {
         title: ' Preview ',
-        footerKeys: '↑↓ line  ·  PgUp/PgDn page  ·  g/G top/bot  ·  Q/Esc/Ctrl+E cancel',
+      },
+      viewer: {
+        line: 'line',
+        page: 'page',
+        topBottom: 'top/bot',
+        cancel: 'cancel',
       },
       choicePicker: {
         navHint: '↑↓ navigate · ←→ page · Enter select · Esc cancel',
@@ -1896,6 +1901,7 @@ export default {
         submitTab: 'Submit',
         title: ' question',
         typeAnswerHint: 'Type your answer, then press Enter to save.',
+        hintBackToQuestion: 'esc back to question',
         moreLines: '… {{count}} more lines',
         showing: 'showing {{from}}-{{to}} of {{total}}',
         questionPrefix: 'Q{{number}}',

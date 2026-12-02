@@ -4,7 +4,7 @@ import { resolve } from 'pathe';
 
 import { t } from '#/i18n';
 import { resolveFollowUpBehavior } from '#/tui/config';
-import { DOCK_APPROVAL_ROWS } from '#/tui/constant/rendering';
+import { DOCK_APPROVAL_ROWS, DOCK_QUESTION_ROWS } from '#/tui/constant/rendering';
 import { setEditorSlot } from '#/tui/tui-state';
 
 import type { KimiSlashCommand } from '../commands';
@@ -434,7 +434,13 @@ export class DialogHostController {
       () => {
         this.host.toggleToolOutputExpansion();
       },
-      { isTerminalFocused: () => this.host.state.terminalState.focused },
+      {
+        layout:
+          this.host.state.dockContainer === undefined
+            ? undefined
+            : { maxBodyRows: DOCK_QUESTION_ROWS },
+        isTerminalFocused: () => this.host.state.terminalState.focused,
+      },
     );
     this.mountEditorReplacement(dialog);
   }
