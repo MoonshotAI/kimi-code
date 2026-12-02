@@ -110,26 +110,6 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
       return { kind: 'abort', message: abortErrorMessage(error), retryable: false };
     }
   } catch {
-    const code =
-    typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-      ? (error as { code: string }).code
-      : undefined;
-  const cause =
-    typeof error === 'object' && error !== null
-      ? (error as { cause?: unknown }).cause
-      : undefined;
-  const causeCode =
-    typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
-      ? (cause as { code: string }).code
-      : undefined;
-  return {
-    kind: 'unknown',
-    message: cause instanceof Error ? cause.message : errorText(error),
-    retryable: false,
-    code: code ?? causeCode,
-    name: error instanceof Error ? error.name : undefined,
-    route: errorRoute(error),
-  };
   }
   const code =
     typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
