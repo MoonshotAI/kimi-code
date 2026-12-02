@@ -128,7 +128,7 @@ describe('initMainLogging + log', () => {
       log.info(`${i}${chunk}`);
     }
     await expect(accessLog(`${path}.1`)).resolves.toBeUndefined();
-    await expect(accessLog(path)).rejects.toThrow();
+    expect((await statLog(path)).size).toBeLessThan(3 * 1024 * 1024);
   });
 
   it('shifts older generations and keeps at most five rotated files', async () => {
@@ -464,7 +464,9 @@ describe('installCrashGuards', () => {
     const { handlers, restore } = captureProcessHandlers();
     try {
       showErrorBox.mockClear();
-      const { installCrashGuards } = await import('../../../src/main/diagnostics/log');
+      const path = await freshLogPath();
+      const { initMainLogging, installCrashGuards } = await import('../../../src/main/diagnostics/log');
+      initMainLogging(path);
       installCrashGuards();
 
       handlers.get('uncaughtException')?.(new Error('startup broke'));
@@ -475,6 +477,8 @@ describe('installCrashGuards', () => {
         'A JavaScript error occurred in the main process',
         expect.stringContaining('startup broke'),
       );
+      expect(showErrorBox.mock.calls[0]?.[1]).toContain(path);
+      expect(showErrorBox.mock.calls[0]?.[1]).not.toContain('may not be recorded');
     } finally {
       restore();
     }

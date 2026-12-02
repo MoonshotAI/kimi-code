@@ -1,14 +1,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { rename, stat } from 'node:fs/promises';
 import { cpus, homedir, release, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { app, dialog } from 'electron';
-import { RotatingFileWriter } from '@moonshot-ai/agent-core-v2/_base/log/fileLog';
 
 import { signatureOf } from '../../shared/error-signature';
+import { MainLogWriter } from './main-log-writer';
 import { releaseChannelName, type ReleaseChannelName } from '../release/release-channel';
 import { trackDesktopEvent } from './track';
 
@@ -28,12 +27,6 @@ const LEVEL_LABELS: Record<LogLevel, string> = { info: 'INFO', warn: 'WARN', err
 
 const MAIN_LOG_SOURCE = `m${process.pid}`;
 const LAUNCH_ID = randomUUID().replaceAll('-', '').slice(0, 12);
-
-interface MainLogWriter {
-  readonly path: string;
-  readonly writer: RotatingFileWriter;
-  maintenance: Promise<boolean>;
-}
 
 let logFilePath: string | null = null;
 let logWriter: MainLogWriter | null = null;
@@ -120,37 +113,20 @@ function rotateIfOversized(path: string): void {
   } catch {}
 }
 
-async function renameIfPresent(source: string, target: string): Promise<void> {
-  try {
-    await rename(source, target);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-}
-
-async function rotateLogFilesAsync(path: string): Promise<void> {
-  for (let index = MAX_ROTATED_LOGS - 1; index >= 1; index -= 1) {
-    await renameIfPresent(`${path}.${index}`, `${path}.${index + 1}`);
-  }
-  await renameIfPresent(path, `${path}.1`);
-}
-
-async function rotateAfterGrowth(path: string): Promise<void> {
-  try {
-    if ((await stat(path)).size > MAX_LOG_BYTES) await rotateLogFilesAsync(path);
-  } catch {}
-}
-
 export function initMainLogging(path: string = defaultMainLogPath()): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     rotateIfOversized(path);
     logFilePath = path;
-    logWriter = {
+    const writer = new MainLogWriter({
       path,
-      writer: new RotatingFileWriter({ path, maxBytes: Number.MAX_SAFE_INTEGER, files: 2 }),
-      maintenance: Promise.resolve(true),
-    };
+      maxBytes: MAX_LOG_BYTES,
+      rotatedFiles: MAX_ROTATED_LOGS,
+      onSettled: (written) => {
+        if (logFilePath === path) lastLineWritten = written;
+      },
+    });
+    logWriter = writer;
     logWriters.add(logWriter);
     addDiagnosticRoot(dirname(path));
     installExitFlush();
@@ -168,14 +144,8 @@ function formatError(error: unknown): string {
 
 let lastLineWritten = false;
 
-function drainLogWriter(entry: MainLogWriter): Promise<boolean> {
-  entry.maintenance = entry.maintenance.then(async () => {
-    const written = await entry.writer.flush();
-    if (written) await rotateAfterGrowth(entry.path);
-    if (entry === logWriter) lastLineWritten = written;
-    return written;
-  });
-  return entry.maintenance;
+function drainLogWriter(writer: MainLogWriter): Promise<boolean> {
+  return writer.flush();
 }
 
 export async function flushMainLogging(): Promise<void> {
@@ -187,7 +157,7 @@ export async function flushMainLogging(): Promise<void> {
 }
 
 function flushMainLoggingSync(): void {
-  for (const entry of logWriters) entry.writer.flushSync();
+  for (const writer of logWriters) writer.flushSync();
 }
 
 function installExitFlush(): void {
@@ -203,11 +173,8 @@ function emitLine(level: LogLevel, source: string, message: string): void {
   const line = `${new Date().toISOString()} ${LEVEL_LABELS[level]}  [${source}] ${message}\n`;
   recentLines.push(line.length > 2_000 ? `${line.slice(0, 2_000)}…\n` : line);
   if (recentLines.length > RECENT_LINES) recentLines.shift();
-  lastLineWritten = false;
-  if (logWriter !== null) {
-    logWriter.writer.enqueue(line);
-    void drainLogWriter(logWriter);
-  }
+  if (logWriter === null) lastLineWritten = false;
+  else logWriter.enqueue(line);
   if (!consoleMirror) return;
   try {
     (level === 'info' ? process.stdout : process.stderr).write(line);
