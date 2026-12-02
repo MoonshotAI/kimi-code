@@ -739,6 +739,30 @@ describe('runShell', () => {
     });
   });
 
+  it('forwards per-field tui.toml warnings into the startup notice', async () => {
+    mocks.loadTuiConfig.mockImplementationOnce(
+      (_filePath?: string, warn?: (message: string) => void) => {
+        warn?.(
+          '[tui.toml] ignoring invalid wheel_scroll_lines value: 0.5 (expected "auto" or a positive integer)',
+        );
+        return Promise.resolve({
+          theme: 'dark',
+          editorCommand: null,
+          notifications: { enabled: true, condition: 'unfocused' },
+        });
+      },
+    );
+    mocks.tuiStart.mockResolvedValue(undefined);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    const startupInput = mocks.kimiTuiConstructor.mock.calls[0]?.[2];
+    expect(startupInput).toMatchObject({
+      startupNotice:
+        '[tui.toml] ignoring invalid wheel_scroll_lines value: 0.5 (expected "auto" or a positive integer)',
+    });
+  });
+
   it('leaves config.toml diagnostics to the TUI instead of the startup notice', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',

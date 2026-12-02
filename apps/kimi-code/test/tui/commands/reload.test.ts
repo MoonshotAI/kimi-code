@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { getLocale, setLocale } from '#/i18n';
+import { Text, TuiAltScreen } from '@moonshot-ai/pi-tui';
+
+import { getLocale, setLocale, t } from '#/i18n';
 import { type SlashCommandHost } from '#/tui/commands';
 import {
   isExperimentalFlagEnabled,
@@ -17,6 +19,8 @@ import {
   setMarkdownRenderLatex,
 } from '#/tui/utils/markdown-options';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
+
+import { VirtualTerminal } from '../../../../../packages/pi-tui/test/virtual-terminal';
 
 const tempDirs: string[] = [];
 const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
@@ -269,6 +273,134 @@ auto_install = false
     await handleReloadTuiCommand(host);
 
     expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  async function attachFullscreenRenderer(host: ReturnType<typeof makeHost>) {
+    const vt = new VirtualTerminal(40, 12);
+    const ui = new TuiAltScreen(vt, undefined, undefined, { wheelScrollLines: 'auto' });
+    ui.addChild(
+      new Text(
+        Array.from({ length: 60 }, (_, index) => `line ${String(index + 1)}`).join('\n'),
+        0,
+        0,
+      ),
+    );
+    ui.start();
+    await vt.waitForRender();
+    Object.assign(host.state, { ui });
+    return { ui, vt };
+  }
+
+  it('hot-reloads wheel_scroll_lines on /reload-tui and updates live TuiAltScreen scrolling', async () => {
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+    const host = makeHost();
+    const { ui, vt } = await attachFullscreenRenderer(host);
+
+    try {
+      await handleReloadTuiCommand(host);
+
+      expect(host.state.appState.wheelScrollLines).toBe(4);
+      const before = ui.viewportTop;
+      vt.sendInput('\u001B[<64;1;1M');
+      await vt.waitForRender();
+      expect(before - ui.viewportTop).toBe(4);
+    } finally {
+      ui.stop();
+    }
+  });
+
+  it('hot-reloads wheel_scroll_lines on /reload and updates live TuiAltScreen scrolling', async () => {
+    await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 5\n');
+    const session = { id: 'ses-1', reloadSession: mock(() => Promise.resolve({})) };
+    const host = makeHost({ session });
+    const { ui, vt } = await attachFullscreenRenderer(host);
+
+    try {
+      await handleReloadCommand(host);
+
+      expect(host.state.appState.wheelScrollLines).toBe(5);
+      const before = ui.viewportTop;
+      vt.sendInput('\u001B[<64;1;1M');
+      await vt.waitForRender();
+      expect(before - ui.viewportTop).toBe(5);
+    } finally {
+      ui.stop();
+    }
+  });
+
+  it('reverts live TuiAltScreen wheel scrolling to auto when wheel_scroll_lines is removed on /reload-tui', async () => {
+    setEnv('SSH_CONNECTION', '1');
+    let now = 1_000;
+    const nowSpy = spyOn(performance, 'now').mockImplementation(() => now);
+
+    try {
+      await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+      const host = makeHost();
+      const { ui, vt } = await attachFullscreenRenderer(host);
+      try {
+        await handleReloadTuiCommand(host);
+        expect(host.state.appState.wheelScrollLines).toBe(4);
+
+        await writeTuiConfig('tui_mode = "fullscreen"\n');
+        await handleReloadTuiCommand(host);
+
+        expect(host.state.appState.wheelScrollLines).toBeUndefined();
+        const start = ui.viewportTop;
+        vt.sendInput('\u001B[<64;1;1M');
+        await vt.waitForRender();
+        const afterFirst = ui.viewportTop;
+        expect(start - afterFirst).toBe(1);
+
+        now += 25;
+        vt.sendInput('\u001B[<64;1;1M');
+        await vt.waitForRender();
+        expect(afterFirst - ui.viewportTop).toBeGreaterThan(1);
+      } finally {
+        ui.stop();
+      }
+    } finally {
+      nowSpy.mockRestore();
+      restoreEnvs();
+    }
+  });
+
+  it('warns and falls back to auto when wheel_scroll_lines is invalid on /reload-tui', async () => {
+    setEnv('SSH_CONNECTION', '1');
+    let now = 2_000;
+    const nowSpy = spyOn(performance, 'now').mockImplementation(() => now);
+
+    try {
+      await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 4\n');
+      const host = makeHost();
+      const { ui, vt } = await attachFullscreenRenderer(host);
+      try {
+        await handleReloadTuiCommand(host);
+
+        await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = "3"\n');
+        await handleReloadTuiCommand(host);
+
+        expect(host.state.appState.wheelScrollLines).toBeUndefined();
+        expect(host.showStatus).toHaveBeenCalledWith(
+          t('tui.statusMessages.invalidWheelScrollLines', { value: '"3"' }),
+          'warning',
+        );
+        const start = ui.viewportTop;
+        vt.sendInput('\u001B[<64;1;1M');
+        await vt.waitForRender();
+        const afterFirst = ui.viewportTop;
+        expect(start - afterFirst).toBe(1);
+
+        now += 25;
+        vt.sendInput('\u001B[<64;1;1M');
+        await vt.waitForRender();
+        expect(afterFirst - ui.viewportTop).toBeGreaterThan(1);
+      } finally {
+        ui.stop();
+      }
+    } finally {
+      nowSpy.mockRestore();
+      restoreEnvs();
+    }
   });
 });
 

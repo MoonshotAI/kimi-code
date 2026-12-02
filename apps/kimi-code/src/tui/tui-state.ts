@@ -21,7 +21,7 @@ import { UpdatesRegion } from './components/chrome/status-surface/regions/update
 import { CustomEditor } from './components/editor/custom-editor';
 import { StatusMessageComponent } from './components/messages/status-message';
 import { BtwPanelComponent } from './components/panes/btw-panel';
-import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG } from './config';
+import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER } from './constant/rendering';
 import { CLICK_GUARD_MS } from './constant/terminal';
 import type { TUIState } from './state';
@@ -54,6 +54,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
           openUrl,
           refocusMouseGuardMs: CLICK_GUARD_MS,
           copyOnSelect: initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
+          wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
           // Likewise, on Windows the terminal's native right-click paste is
           // intercepted; feed the clipboard to the focused component as a
           // bracketed paste instead (renderer only calls this on win32).

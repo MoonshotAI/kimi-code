@@ -11,12 +11,14 @@ import {
 
 import { t } from '#/i18n';
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
+import type { WheelScrollLines } from '#/tui/config';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 import { createTUIState, type KimiTUIOptions } from '#/tui/kimi-tui';
 import type { AppState } from '#/tui/types';
 import { DiagnosticTerminal } from '#/tui/utils/diagnostic-terminal';
 import { createEmptySessionStats } from '#/tui/utils/session-stats';
+import { restoreEnvs, setEnv } from '#test/helpers/stubs';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
 
@@ -239,6 +241,72 @@ describe('createTUIState', () => {
 
     expect(startWith(undefined)).toBe(true);
     expect(startWith(false)).toBe(false);
+  });
+
+  async function mountFullscreenWheelProbe(wheelScrollLines?: WheelScrollLines): Promise<{
+    ui: TuiAltScreen;
+    vt: VirtualTerminal;
+  }> {
+    const state = createTUIState({
+      initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen', wheelScrollLines },
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    });
+    const ui = state.ui as TuiAltScreen;
+    const vt = new VirtualTerminal(80, 12);
+    ui.terminal = vt;
+    state.transcriptContainer.addChild(
+      new Text(
+        Array.from({ length: 60 }, (_, index) => `line ${String(index + 1)}`).join('\n'),
+        0,
+        0,
+      ),
+    );
+    ui.start();
+    await vt.waitForRender();
+    return { ui, vt };
+  }
+
+  it.each([5, 2])(
+    'starts the fullscreen renderer with configured wheelScrollLines = %d',
+    async (lines) => {
+      const { ui, vt } = await mountFullscreenWheelProbe(lines);
+      try {
+        const before = ui.viewportTop;
+        expect(before).toBeGreaterThan(lines);
+
+        vt.sendInput('\u001B[<64;1;1M');
+        await vt.waitForRender();
+
+        expect(before - ui.viewportTop).toBe(lines);
+      } finally {
+        ui.stop();
+      }
+    },
+  );
+
+  it('defaults unset wheelScrollLines to auto instead of pi-tui fixed 1 line', async () => {
+    setEnv('SSH_CONNECTION', '1');
+    let now = 1_000;
+    const nowSpy = spyOn(performance, 'now').mockImplementation(() => now);
+    const { ui, vt } = await mountFullscreenWheelProbe(undefined);
+    try {
+      const start = ui.viewportTop;
+      expect(start).toBeGreaterThan(10);
+
+      vt.sendInput('\u001B[<64;1;1M');
+      await vt.waitForRender();
+      const afterFirst = ui.viewportTop;
+      expect(start - afterFirst).toBe(1);
+
+      now += 25;
+      vt.sendInput('\u001B[<64;1;1M');
+      await vt.waitForRender();
+      expect(afterFirst - ui.viewportTop).toBeGreaterThan(1);
+    } finally {
+      ui.stop();
+      nowSpy.mockRestore();
+      restoreEnvs();
+    }
   });
 
   it('builds an alternate-screen renderer with a docked layout in fullscreen mode', () => {

@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { MAX_ANIMATION_FRAME_RATE } from '@moonshot-ai/pi-tui';
+import { MAX_ANIMATION_FRAME_RATE, type WheelScrollLines } from '@moonshot-ai/pi-tui';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
@@ -231,10 +231,24 @@ export function resolveFollowUpBehavior(value: FollowUpBehavior | undefined): Fo
   return value ?? DEFAULT_FOLLOW_UP_BEHAVIOR;
 }
 
+export type { WheelScrollLines };
+
+export const DEFAULT_WHEEL_SCROLL_LINES: WheelScrollLines = 'auto';
+
+export const WheelScrollLinesSchema: z.ZodType<WheelScrollLines> = z.union([
+  z.literal('auto'),
+  z.number().int().min(1).refine(Number.isSafeInteger),
+]);
+
+export function resolveWheelScrollLines(value: WheelScrollLines | undefined): WheelScrollLines {
+  return value ?? DEFAULT_WHEEL_SCROLL_LINES;
+}
+
 export const TuiConfigFileSchema = z.object({
   theme: TuiThemeSchema.optional(),
   tui_mode: z.string().optional(),
   copy_on_select: z.boolean().optional(),
+  wheel_scroll_lines: z.unknown().optional(),
   render_latex: z.boolean().optional(),
   disable_paste_burst: z.boolean().optional(),
   locale: z.enum(['en', 'zh']).optional(),
@@ -277,6 +291,7 @@ export const TuiConfigSchema = z.object({
   tuiMode: TuiModeSchema.optional(),
   /** Fullscreen selection copy; defaults to true when absent from older fixtures. */
   copyOnSelect: z.boolean().optional(),
+  wheelScrollLines: WheelScrollLinesSchema.optional(),
   /** LaTeX math rendering in Markdown; optional only so older hand-built test
    * fixtures still typecheck. */
   renderLatex: z.boolean().optional(),
@@ -474,6 +489,20 @@ export function normalizeTuiConfig(
       warn(`[tui.toml] ignoring unknown follow_up_behavior value: ${shown}`);
     }
   }
+  const wheelScrollLinesValue = config.wheel_scroll_lines;
+  let wheelScrollLines: WheelScrollLines | undefined;
+  if (wheelScrollLinesValue !== undefined) {
+    const parsed = WheelScrollLinesSchema.safeParse(wheelScrollLinesValue);
+    if (parsed.success) {
+      wheelScrollLines = parsed.data;
+    } else {
+      warn(
+        t('tui.statusMessages.invalidWheelScrollLines', {
+          value: formatInvalidTomlValue(wheelScrollLinesValue),
+        }),
+      );
+    }
+  }
   const tuiModeValue = config.tui_mode;
   let tuiMode: TuiMode | undefined;
   if (tuiModeValue !== undefined) {
@@ -487,6 +516,7 @@ export function normalizeTuiConfig(
     theme: config.theme ?? DEFAULT_TUI_CONFIG.theme,
     tuiMode,
     copyOnSelect: config.copy_on_select ?? DEFAULT_TUI_CONFIG.copyOnSelect,
+    wheelScrollLines,
     renderLatex: config.render_latex ?? DEFAULT_TUI_CONFIG.renderLatex,
     disablePasteBurst: config.disable_paste_burst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
     locale: config.locale ?? DEFAULT_TUI_CONFIG.locale,
@@ -549,6 +579,11 @@ export function renderTuiConfig(config: TuiConfig): string {
     config.tuiMode === undefined
       ? '# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)'
       : `tui_mode = "${config.tuiMode}" # "regular" | "fullscreen" ("fullscreen" is experimental)`;
+  const wheelScrollLinesComment = t('tui.configFile.wheelScrollLinesComment');
+  const wheelScrollLinesLine =
+    config.wheelScrollLines === undefined
+      ? `# wheel_scroll_lines = "auto" # ${wheelScrollLinesComment}`
+      : `wheel_scroll_lines = ${config.wheelScrollLines === 'auto' ? '"auto"' : String(config.wheelScrollLines)} # ${wheelScrollLinesComment}`;
   const followUpLine = `follow_up_behavior = "${resolveFollowUpBehavior(config.followUpBehavior)}" # "queue" | "steer"`;
   const markdownSection =
     config.markdown?.mermaid === 'off'
@@ -587,6 +622,7 @@ export function renderTuiConfig(config: TuiConfig): string {
 theme = "${escapeTomlBasicString(config.theme)}" # "auto" | "dark" | "light" | custom theme name
 ${tuiModeLine}
 copy_on_select = ${String(config.copyOnSelect !== false)} # ${t('tui.configFile.copyOnSelectComment')}
+${wheelScrollLinesLine}
 render_latex = ${String(config.renderLatex !== false)} # false keeps LaTeX math in assistant messages as raw source
 disable_paste_burst = ${String(config.disablePasteBurst)} # true disables non-bracketed paste-burst fallback
 locale = "${config.locale ?? DEFAULT_TUI_CONFIG.locale}" # "en" | "zh"
@@ -607,6 +643,21 @@ auto_install = ${String(config.upgrade.autoInstall)} # true | false
 ${markdownSection}
 ${transcriptSection}
 ${statusSection}`;
+}
+
+function formatInvalidTomlValue(value: unknown): string {
+  if (typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value))) {
+    return String(value);
+  }
+  try {
+    return (
+      JSON.stringify(value, (_key, entry: unknown) =>
+        typeof entry === 'bigint' ? String(entry) : entry,
+      ) ?? String(value)
+    );
+  } catch {
+    return String(value);
+  }
 }
 
 function escapeTomlBasicString(value: string): string {

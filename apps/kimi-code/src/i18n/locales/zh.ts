@@ -726,6 +726,7 @@ export default {
     configFile: {
       transcriptSectionComment: '全屏 transcript 的显示偏好。',
       copyOnSelectComment: '仅全屏模式：false 表示按 Ctrl-C 才复制',
+      wheelScrollLinesComment: '仅全屏模式："auto" 或每次滚轮事件滚动的行数（如 1、2、3、5、10）',
     },
     chrome: {
       statusSurface: {
@@ -1480,6 +1481,8 @@ export default {
         thinkingDesc: '选择是否折叠已结束的思考。',
         copyOnSelect: '选中即复制',
         copyOnSelectDesc: '选择全屏模式下选中文本时是否立即复制。',
+        scrollSpeed: '滚动速度',
+        scrollSpeedDesc: '选择全屏模式下鼠标滚轮每次滚动的行数。',
         mermaid: 'Mermaid 图表',
         mermaidDesc: '将 mermaid 代码块绘制为图表，或保留源码。',
         language: '语言',
@@ -1547,6 +1550,15 @@ export default {
         onDesc: '选中文本后立即复制。',
         off: '关闭',
         offDesc: '按 Ctrl-C 复制选中的文本。',
+      },
+      scrollSpeedSelector: {
+        title: '滚动速度',
+        auto: '自动',
+        autoDesc: '快速滚动时自动提速。',
+        line: '{{count}} 行',
+        lines: '{{count}} 行',
+        custom: '{{label}}（自定义）',
+        customDesc: '来自 tui.toml 的自定义值。',
       },
       followUpBehaviorSelector: {
         title: '后续消息行为',
@@ -2741,6 +2753,8 @@ export default {
       invalidTuiConfig: '无效的 TUI 配置（~/.kimi-code/tui.toml），已使用默认值。',
       invalidAnimationFrameRate:
         '已忽略 KIMI_CODE_TUI_ANIMATION_FPS={{value}}：应为 1 到 {{max}} 的整数。',
+      invalidWheelScrollLines:
+        '[tui.toml] 忽略无效的 wheel_scroll_lines 值：{{value}}（应为 "auto" 或正整数）',
 
       // tool-renderers/media.ts
       mediaUploaded: '已上传',
@@ -3414,6 +3428,9 @@ export default {
       configCopyOnSelectAlreadyEnabled: '选中即复制已开启。',
       configCopyOnSelectAlreadyDisabled: '选中即复制已关闭。',
       configCopyOnSelectSaveFailed: '保存选中即复制设置失败：{{error}}',
+      configScrollSpeedAlready: '滚动速度已是 {{label}}。',
+      configScrollSpeedSet: '滚动速度已设为 {{label}}。',
+      configScrollSpeedSaveFailed: '保存滚动速度设置失败：{{error}}',
       configFollowUpBehaviorAlready: '后续消息行为已经是 {{value}}。',
       configFollowUpBehaviorSet: '后续消息行为已设为 {{value}}。',
       configFollowUpBehaviorSaveFailed: '保存后续消息行为失败：{{error}}',

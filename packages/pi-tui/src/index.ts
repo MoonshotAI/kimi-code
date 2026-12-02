@@ -205,6 +205,7 @@ export {
 } from "./tui.ts";
 export { TuiAltScreen, type TuiAltScreenOptions } from "./tui-alt-screen.ts";
 export { TuiMainScreen, type TuiMainScreenRenderState } from "./tui-main-screen.ts";
+export type { WheelScrollLines } from "./wheel-scroll.ts";
 // Utilities
 export {
 	getOsc8LinkAtColumn,

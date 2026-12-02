@@ -4,7 +4,13 @@ import { TuiAltScreen } from '@moonshot-ai/pi-tui';
 import { setLocale, t } from '#/i18n';
 import { currentTheme, lightColors } from '#/tui/theme';
 
-import { DEFAULT_MARKDOWN_CONFIG, loadTuiConfig, resolveTuiMode, type TuiConfig } from '../config';
+import {
+  DEFAULT_MARKDOWN_CONFIG,
+  loadTuiConfig,
+  resolveTuiMode,
+  resolveWheelScrollLines,
+  type TuiConfig,
+} from '../config';
 import { getTuiModeRestartNotice } from '../constant/kimi-tui';
 import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
@@ -74,6 +80,7 @@ export async function applyReloadedTuiConfig(
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,
     copyOnSelect: config.copyOnSelect,
+    wheelScrollLines: config.wheelScrollLines,
     disablePasteBurst: config.disablePasteBurst,
     renderLatex: config.renderLatex,
     cacheExpiryHint: config.cacheExpiryHint,
@@ -98,6 +105,7 @@ export async function applyReloadedTuiConfig(
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
   if (host.state.ui instanceof TuiAltScreen) {
     host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
+    host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
   }
   if (resolveTuiMode(config.tuiMode).mode !== host.state.ui.mode) {
     host.showNotice(getTuiModeRestartNotice());

@@ -1,5 +1,10 @@
 import { t } from '#/i18n';
-import type { ThinkingDisplay, ToolCallDensity, TranscriptConfig } from '#/tui/config';
+import type {
+  ThinkingDisplay,
+  ToolCallDensity,
+  TranscriptConfig,
+  WheelScrollLines,
+} from '#/tui/config';
 
 import { isExperimentalFlagEnabled } from '../../commands/experimental-flags';
 import type { DockLayout } from '../chrome/dock-section';
@@ -17,6 +22,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'toolCallDensity',
   'thinking',
   'copyOnSelect',
+  'scrollSpeed',
   'mermaid',
   'editor',
   'followUpBehavior',
@@ -80,6 +86,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       value: 'copyOnSelect',
       label: t('tui.dialogs.settingsSelector.copyOnSelect'),
       description: t('tui.dialogs.settingsSelector.copyOnSelectDesc'),
+    },
+    {
+      value: 'scrollSpeed',
+      label: t('tui.dialogs.settingsSelector.scrollSpeed'),
+      description: t('tui.dialogs.settingsSelector.scrollSpeedDesc'),
     },
     {
       value: 'mermaid',
@@ -156,7 +167,8 @@ export class SettingsSelectorComponent extends ChoicePickerComponent {
           opts.fullscreen === true ||
           (option.value !== 'toolCallDensity' &&
             option.value !== 'thinking' &&
-            option.value !== 'copyOnSelect'),
+            option.value !== 'copyOnSelect' &&
+            option.value !== 'scrollSpeed'),
       ),
       onSelect: (value) => {
         if (isSettingsSelection(value)) opts.onSelect(value);
@@ -281,6 +293,72 @@ export class CopyOnSelectSelectorComponent extends ChoicePickerComponent {
       currentValue: opts.currentValue ? 'on' : 'off',
       onSelect: (value) => {
         if (value === 'on' || value === 'off') opts.onSelect(value === 'on');
+      },
+      onCancel: opts.onCancel,
+    });
+  }
+}
+
+export const WHEEL_SCROLL_PRESETS = [
+  'auto',
+  1,
+  2,
+  3,
+  5,
+  10,
+] as const satisfies readonly WheelScrollLines[];
+
+export function formatWheelScrollSpeedLabel(value: WheelScrollLines): string {
+  if (value === 'auto') return t('tui.dialogs.scrollSpeedSelector.auto');
+  return value === 1
+    ? t('tui.dialogs.scrollSpeedSelector.line', { count: value })
+    : t('tui.dialogs.scrollSpeedSelector.lines', { count: value });
+}
+
+export interface ScrollSpeedSelectorOptions {
+  readonly currentValue: WheelScrollLines;
+  readonly onSelect: (value: WheelScrollLines) => void;
+  readonly onCancel: () => void;
+}
+
+interface ScrollSpeedChoiceOption extends ChoiceOption {
+  readonly lines: WheelScrollLines;
+}
+
+function buildScrollSpeedOptions(
+  currentValue: WheelScrollLines,
+): readonly ScrollSpeedChoiceOption[] {
+  const options: ScrollSpeedChoiceOption[] = WHEEL_SCROLL_PRESETS.map((lines) => ({
+    value: String(lines),
+    lines,
+    label: formatWheelScrollSpeedLabel(lines),
+    ...(lines === 'auto'
+      ? { description: t('tui.dialogs.scrollSpeedSelector.autoDesc') }
+      : {}),
+  }));
+  if (!WHEEL_SCROLL_PRESETS.some((preset) => preset === currentValue)) {
+    options.push({
+      value: String(currentValue),
+      lines: currentValue,
+      label: t('tui.dialogs.scrollSpeedSelector.custom', {
+        label: formatWheelScrollSpeedLabel(currentValue),
+      }),
+      description: t('tui.dialogs.scrollSpeedSelector.customDesc'),
+    });
+  }
+  return options;
+}
+
+export class ScrollSpeedSelectorComponent extends ChoicePickerComponent {
+  constructor(opts: ScrollSpeedSelectorOptions) {
+    const options = buildScrollSpeedOptions(opts.currentValue);
+    super({
+      title: t('tui.dialogs.scrollSpeedSelector.title'),
+      options,
+      currentValue: String(opts.currentValue),
+      onSelect: (value) => {
+        const matched = options.find((option) => option.value === value);
+        if (matched !== undefined) opts.onSelect(matched.lines);
       },
       onCancel: opts.onCancel,
     });
