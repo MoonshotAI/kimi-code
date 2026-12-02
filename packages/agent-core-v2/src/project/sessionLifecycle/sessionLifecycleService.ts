@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'pathe';
 
 import type { IInstantiationService } from '#/_base/di/instantiation';
+import { SyncDescriptor } from '#/_base/di/descriptors';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding, type EnvironmentLease } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
@@ -91,7 +92,12 @@ import {
 } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import {
+  ISessionDisabledMcpSources,
+  sessionDisabledMcpSourcesSeed,
+  sessionMcpSourcesSeed,
+} from '#/session/mcp/mcpSource';
+import { ISessionMcpService, SessionMcpService } from '#/session/mcp/sessionMcpService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -371,6 +377,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
       const additionalDirs = [...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs];
       const mcpServers = { ...oldHandle.accessor.get(ISessionEphemeralMcpServers) };
+      const disabledMcpSources = [...oldHandle.accessor.get(ISessionDisabledMcpSources)];
       const hadMainAgent =
         oldMeta.agents?.[MAIN_AGENT_ID] !== undefined ||
         oldHandle.accessor.get(IAgentLifecycleService).get(MAIN_AGENT_ID) !== undefined;
@@ -405,6 +412,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           nextWorkdir,
           additionalDirs,
           mcpServers,
+          disabledMcpSources,
           hadMainAgent,
         });
       } catch (error) {
@@ -415,6 +423,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           relocation,
           additionalDirs,
           mcpServers,
+          disabledMcpSources,
         }).catch(() => {});
         throw error;
       }
@@ -485,6 +494,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     readonly nextWorkdir: WorkdirWithMcp;
     readonly additionalDirs: readonly string[];
     readonly mcpServers: ResumeSessionOptions['mcpServers'];
+    readonly disabledMcpSources: readonly string[];
     readonly hadMainAgent: boolean;
   }): Promise<ISessionScopeHandle> {
     const newHandle = await this.materializeSession(
@@ -493,6 +503,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         workDir: input.nextWorkDir,
         additionalDirs: [...input.additionalDirs],
         mcpServers: { ...input.mcpServers },
+        disabledMcpSources: [...input.disabledMcpSources],
       },
       input.nextEnv,
       input.nextWorkdir,
@@ -606,6 +617,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     readonly relocation: PreparedWorkdirRelocation;
     readonly additionalDirs: readonly string[];
     readonly mcpServers: ResumeSessionOptions['mcpServers'];
+    readonly disabledMcpSources: readonly string[];
   }): Promise<void> {
     const { sessionId, oldMeta, oldWorkDir } = input;
     const restoredMeta: SessionMeta = {
@@ -654,6 +666,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const resumed = await this.doResume(sessionId, 'reclaimed', {
       additionalDirs: [...input.additionalDirs],
       mcpServers: { ...input.mcpServers },
+      disabledMcpSources: [...input.disabledMcpSources],
     });
     const resumedMain = resumed?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (resumedMain !== undefined) {
@@ -786,7 +799,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
             }),
             [ISessionSkillCatalogData, workdir.skills.sessionData()],
             [ISessionInstructionsProvider, workdir.instructions.sessionProvider()],
-            [ISessionMcpHandle, workdir.mcp.sessionHandle()],
+            [ISessionMcpService, new SyncDescriptor(SessionMcpService)],
+            ...sessionMcpSourcesSeed(workdir.mcp.sources()),
+            ...sessionDisabledMcpSourcesSeed(opts.disabledMcpSources ?? []),
             [ISessionProjectInfo, dirs.sessionInfo()],
             [ISessionWorkdir, {
               _serviceBrand: undefined,
@@ -797,6 +812,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
             ...sessionEphemeralMcpServersSeed(opts.mcpServers ?? {}),
           ],
           configureContainer: (container) => {
+            container.invokeFunction((accessor) => {
+              accessor.get(ISessionMcpService);
+            });
             container.anchorKernelEntry(
               () => telemetryBinding.dispose(),
               'telemetry:session-context',
@@ -1034,6 +1052,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       workDir,
       additionalDirs: opts?.additionalDirs,
       mcpServers: opts?.mcpServers,
+      disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir));
     try {
       const agents = handle.accessor.get(IAgentLifecycleService);

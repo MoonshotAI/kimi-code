@@ -64,7 +64,7 @@ export class ProgramMcp {
   }
 
   private open(): McpSet {
-    const { bootstrap, config, configStore, identity, log, oauth, plugins, sessionManager, telemetry } = this.dependencies;
+    const { bootstrap, config, configStore, identity, log, oauth, plugins, telemetry } = this.dependencies;
     const mcpConfig = new WorkspaceMcpConfigService(
       this.dirs,
       bootstrap,
@@ -76,7 +76,6 @@ export class ProgramMcp {
       configStore,
     );
     const service = new WorkspaceMcpService(
-      this.context,
       this.dirs,
       this.environments,
       mcpConfig,
@@ -84,7 +83,6 @@ export class ProgramMcp {
       log,
       telemetry,
       identity,
-      sessionManager,
     );
     return { config: mcpConfig, service, references: 0 };
   }

@@ -32,7 +32,7 @@ describe('SessionLifecycleService', () => {
       fs: {},
       instructions: { sessionProvider: () => ({}) },
       agentProfiles: { ready },
-      mcp: { sessionHandle: () => ({}) },
+      mcp: { sources: () => [] },
       dispose: mock(),
     };
     const handle = {
@@ -144,7 +144,7 @@ describe('SessionLifecycleService', () => {
         explicitAgentProfiles: { ready },
         extraAgentProfiles: { ready },
       },
-      mcp: { sessionHandle: () => ({}) },
+      mcp: { sources: () => [] },
       dispose: mock(),
     };
     const handle = {
