@@ -139,6 +139,12 @@ export function registerBrowserIpc(): void {
     const id = asBrowserId(browserId);
     if (id !== null) suspendBrowser(id);
   });
+  ipcMain.handle(IPC.browserPeekState, (event, browserId: unknown) => {
+    if (!isMainRendererSender(event.sender)) throw new Error('browser-peek-state: unknown sender');
+    const id = asBrowserId(browserId);
+    if (id === null) throw new Error('browser-peek-state: invalid browser id');
+    return getBrowserState(id);
+  });
   ipcMain.handle(IPC.browserGetState, (event, browserId: unknown) => {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-get-state: unknown sender');
     const id = asBrowserId(browserId);

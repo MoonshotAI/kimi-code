@@ -101,6 +101,7 @@ const WHITELIST = [
   'downloadUpdate',
   'fetchProviderModels',
   'getCanaryInfo',
+  'peekBrowserState',
   'getBrowserState',
   'getPathForFile',
   'getScreenshotGuidance',
@@ -584,6 +585,9 @@ describe('kimiDesktop preload bridge', () => {
     await expect(exposed.browserSaveSessions([{ ...sessions[0], activeBrowserId: 'missing' }])).rejects.toThrow('invalid state');
     exposed.browserSuspend('browser-1');
     expect(send).toHaveBeenCalledWith('kimi:browser-suspend', 'browser-1');
+    invoke.mockResolvedValueOnce(browserState);
+    await expect(exposed.peekBrowserState('browser-1')).resolves.toEqual(browserState);
+    expect(invoke).toHaveBeenCalledWith('kimi:browser-peek-state', 'browser-1');
     invoke.mockResolvedValueOnce(browserState);
     await expect(exposed.getBrowserState('browser-1')).resolves.toEqual(browserState);
     expect(invoke).toHaveBeenCalledWith('kimi:browser-get-state', 'browser-1');

@@ -101,6 +101,7 @@ import {
 
 export type BrowserBridge = {
   browserOverlaySupported: boolean;
+  peekBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserOpenLocalFile: (browserId: BrowserId, target: string, urlSuffix?: string) => Promise<void>;
@@ -205,6 +206,12 @@ export const browserBridge: BrowserBridge = {
   browserSuspend: (browserId) => {
     const id = asBrowserId(browserId);
     if (id !== null) ipcRenderer.send('kimi:browser-suspend', id);
+  },
+  peekBrowserState: async (browserId) => {
+    const id = asBrowserId(browserId);
+    if (id === null) return { ...EMPTY_BROWSER_STATE };
+    const next: unknown = await ipcRenderer.invoke('kimi:browser-peek-state', id);
+    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
   },
   getBrowserState: async (browserId) => {
     const id = asBrowserId(browserId);

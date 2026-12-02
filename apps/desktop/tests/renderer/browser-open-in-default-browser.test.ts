@@ -33,6 +33,7 @@ beforeEach(async () => {
   bridge = { browserTabCommand: vi.fn(async () => ({ ...EMPTY_BROWSER_STATE })) };
   const methods = {
     ...bridge,
+    peekBrowserState: vi.fn(async () => ({ ...EMPTY_BROWSER_STATE })),
     getBrowserState: vi.fn(async () => ({ ...EMPTY_BROWSER_STATE })),
     onBrowserState: vi.fn((cb: (browserId: string, state: BrowserState) => void) => {
       pushState = (state) => cb('browser-1', state);

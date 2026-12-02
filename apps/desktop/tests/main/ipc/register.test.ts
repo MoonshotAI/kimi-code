@@ -67,6 +67,13 @@ const mocks = vi.hoisted(() => ({
     canGoBack: false,
     canGoForward: false,
   })),
+  browserPeekState: vi.fn((_browserId: string) => ({
+    url: '',
+    title: '',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+  })),
   browserNavigate: vi.fn(async (_browserId: string, address: string) => ({
     url: `https://${address}/`,
     title: '',
@@ -213,7 +220,7 @@ vi.mock('../../../src/main/browser/browser-view', () => ({
   openBrowserLocalFile: mocks.openBrowserLocalFile,
   isLocalFileUrl: (value: string) => value.startsWith('file:'),
   getBrowserGeneration: mocks.browserGeneration,
-  getBrowserState: mocks.browserGetState,
+  getBrowserState: mocks.browserPeekState,
   getBrowserPage: vi.fn(() => null),
   listBrowserStates: vi.fn(() => []),
   takeLocalLinkGrant: mocks.takeLocalLinkGrant,
@@ -807,6 +814,13 @@ describe('native browser IPC', () => {
     const mainSender = {};
     mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainSender });
 
+    expect(await handler(IPC.browserPeekState)({ sender: mainSender }, 'browser-1')).toEqual({
+      url: '',
+      title: '',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+    });
     expect(await handler(IPC.browserGetState)({ sender: mainSender }, 'browser-1')).toEqual({
       url: '',
       title: '',
@@ -814,6 +828,10 @@ describe('native browser IPC', () => {
       canGoBack: false,
       canGoForward: false,
     });
+    expect(mocks.browserPeekState).toHaveBeenCalledExactlyOnceWith('browser-1');
+    expect(mocks.browserGetState).toHaveBeenCalledExactlyOnceWith('browser-1');
+    expect(() => handler(IPC.browserPeekState)({ sender: {} }, 'browser-1')).toThrow('browser-peek-state: unknown sender');
+    expect(() => handler(IPC.browserPeekState)({ sender: mainSender }, '../browser')).toThrow('browser-peek-state: invalid browser id');
     await handler(IPC.browserNavigate)({ sender: mainSender }, { browserId: 'browser-1', address: 'example.com' });
     expect(mocks.browserNavigate).toHaveBeenCalledWith('browser-1', 'example.com');
     handler(IPC.browserClone)({ sender: mainSender }, { sourceId: 'browser-1', targetId: 'browser-copy', extra: 'discarded' });
