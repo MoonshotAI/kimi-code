@@ -2893,4 +2893,155 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     const fresh = await resolveMedia(serviceWith(blobs), messages, resolution);
     expect(firstPart(fresh)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
   });
+
+  it('persists only the sent media cohort when a singleton-rejected sibling was already omitted', async () => {
+    const aBytes = PNG_BYTES;
+    const bBytes = Buffer.concat([PNG_BYTES, Buffer.from([1, 2, 3, 4])]);
+    const bDataUrl = `data:image/png;base64,${bBytes.toString('base64')}`;
+    const files = new Map([
+      ['a', { name: 'a.png', bytes: aBytes }],
+      ['b', { name: 'b.png', bytes: bBytes }],
+    ]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    let uploads = 0;
+    const rejectAllMedia: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        uploads++;
+        const name = multipartFilename(await request.text());
+        return Response.json({ id: name === 'a.png' ? 'file-a' : 'file-b', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        return Response.json({ id: pathname.slice('/v1/files/'.length), status: 'ready' });
+      }
+      const body = await request.text();
+      if (!body.includes('omitted')) {
+        return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+
+    const firstService = newResolver();
+    const first = await generateKimiMediaRequest(
+      firstService,
+      [imageMessage(buildKimiFileUrl('a'))],
+      rejectAllMedia,
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(firstService),
+    );
+    expect(first.type).toBe('done');
+    await drainMediaMarkerWrites();
+
+    const secondBodies: string[] = [];
+    const rejectB: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files' || pathname.startsWith('/v1/files/')) return rejectAllMedia(input, init);
+      const body = await request.text();
+      secondBodies.push(body);
+      if (body.includes('file-b') || body.includes(bDataUrl)) {
+        return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+    const secondService = newResolver();
+    const pair = [imageMessage(buildKimiFileUrl('a')), imageMessage(buildKimiFileUrl('b'))];
+    const second = await generateKimiMediaRequest(
+      secondService,
+      pair,
+      rejectB,
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(secondService),
+    );
+    expect(second.type).toBe('done');
+    await drainMediaMarkerWrites();
+    expect(secondBodies.length).toBeGreaterThan(1);
+    expect(secondBodies[0]).not.toContain('file-a');
+
+    const thirdBodies: string[] = [];
+    const uploadsBeforeThird = uploads;
+    const thirdService = newResolver();
+    const third = await generateKimiMediaRequest(
+      thirdService,
+      pair,
+      async (input, init) => {
+        const request = new Request(input, init);
+        if (new URL(request.url).pathname.startsWith('/v1/files')) return rejectAllMedia(input, init);
+        thirdBodies.push(await request.text());
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(thirdService),
+    );
+    expect(third.type).toBe('done');
+    expect(thirdBodies).toHaveLength(1);
+    expect(uploads).toBe(uploadsBeforeThird);
+    expect(thirdBodies[0]).not.toContain('file-b');
+    expect(thirdBodies[0]).not.toContain(bDataUrl);
+  });
+
+  it('applies the request media budget to restored blobref audio without re-reading dropped blobs', async () => {
+    const blobs = blobStore();
+    const firstRef = await plantBlob(blobs, Buffer.alloc(12 * 1024 * 1024, 1), 'audio/wav');
+    const secondRef = await plantBlob(blobs, Buffer.alloc(6 * 1024 * 1024, 2), 'audio/wav');
+    const oversizedRef = await plantBlob(blobs, Buffer.alloc(16 * 1024 * 1024, 3), 'audio/wav');
+    const blobService = new AgentBlobServiceImpl(blobs, stubScopeContext);
+    const loadSpy = vi.spyOn(blobService, 'loadParts');
+    const events: Event2[] = [];
+    const service = new AgentMediaResolverService(
+      fileService(new Map()),
+      blobs,
+      telemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      {
+        _serviceBrand: undefined,
+        dispatch: async (event: Event2) => {
+          events.push(event);
+        },
+      } as unknown as IEventDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      blobService,
+    );
+    const resolution = requester({ audioIn: true });
+    const budgetText = { type: 'text', text: mediaPlaceholderText('audio', 'budget') };
+
+    const pair = await resolveMedia(service, [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: firstRef } }] },
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: secondRef } }] },
+    ], resolution);
+    expect(pair[0]!.content).toEqual([budgetText]);
+    expect(pair[1]!.content[0]!.type).toBe('audio_url');
+    expect(events.filter((event) => event.type === 'warning')).toEqual([
+      expect.objectContaining({ type: 'warning', code: 'media-budget-exceeded' }),
+    ]);
+
+    const loadsAfterFirst = loadSpy.mock.calls.length;
+    const again = await resolveMedia(service, [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: firstRef } }] },
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: secondRef } }] },
+    ], resolution);
+    expect(again[0]!.content).toEqual([budgetText]);
+    expect(loadSpy).toHaveBeenCalledTimes(loadsAfterFirst + 1);
+    expect(loadSpy.mock.calls.at(-1)![0]).toEqual([{ type: 'audio_url', audioUrl: { url: secondRef } }]);
+
+    const oversized = await resolveMedia(service, [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: oversizedRef } }] },
+    ], resolution);
+    expect(oversized[0]!.content).toEqual([budgetText]);
+  });
 });

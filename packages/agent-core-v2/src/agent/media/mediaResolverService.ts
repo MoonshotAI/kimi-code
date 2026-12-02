@@ -105,6 +105,7 @@ export const mediaBudgetDroppedKey = defineState<Set<string>>(
 );
 
 type ResolvedMediaKind = 'image' | 'video';
+type BudgetMediaKind = ResolvedMediaKind | 'audio';
 
 interface UploadCoords {
   readonly scope: string;
@@ -127,7 +128,7 @@ interface MediaBudgetEntry {
   readonly messageIndex: number;
   readonly slotIndex: number;
   readonly key: string;
-  readonly kind: ResolvedMediaKind;
+  readonly kind: BudgetMediaKind;
   readonly label: MediaLabel;
   readonly bytes: number;
 }
@@ -165,6 +166,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private imageMemoBytes = 0;
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
+  private readonly resolvedFingerprints = new WeakMap<ContentPart, string>();
   private readonly inlineOnlyUploads = new Set<string>();
   private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, UploadCoords>>();
   private readonly rejectedMedia = new Set<string>();
@@ -229,7 +231,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
             changedMessages.add(messageIndex);
             continue;
           }
-          if (this.blobService.isBlobRef(part.audioUrl.url)) {
+          const audioUrl = part.audioUrl.url;
+          if (this.blobService.isBlobRef(audioUrl)) {
             const audioUnsupported = !capabilityAccepts(requestModelOf(request).spec.capability, 'audio')
               ? 'unsupported'
               : mediaSupportForRequest(request, 'audio', position) === undefined
@@ -240,15 +243,23 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
               changedMessages.add(messageIndex);
               continue;
             }
+            if (this.budgetDropped.has(audioUrl)) {
+              messageSlots.push([{ type: 'text', text: mediaPlaceholderText('audio', 'budget') }]);
+              changedMessages.add(messageIndex);
+              continue;
+            }
             const [hydrated] = await this.blobService.loadParts([part]);
             signal?.throwIfAborted();
             const resolved = hydrated !== undefined && hydrated.type === 'audio_url' && inlineMediaOf(hydrated) !== undefined
               ? hydrated
               : { type: 'text' as const, text: mediaPlaceholderText('audio', 'unavailable') };
+            this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, audioUrl, 'audio', {}, part, position, resolved);
             messageSlots.push([resolved]);
             changedMessages.add(messageIndex);
             continue;
           }
+          const entry = inlineMediaBudgetEntry(part, 'audio', {}, messageIndex, messageSlots.length);
+          if (entry !== undefined) budgetEntries.push(entry);
           messageSlots.push([part]);
           continue;
         }
@@ -280,14 +291,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         }
         if (daemonRef === undefined && this.blobService.isBlobRef(mediaUrlOf(part))) {
           const resolved = await this.resolveBlobRefPart(part, kind, request, position, label, signal);
-          budgetEntries.push({
-            messageIndex,
-            slotIndex: messageSlots.length,
-            key: mediaUrlOf(part),
-            kind,
-            label,
-            bytes: inlinePartBytes(resolved),
-          });
+          this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, mediaUrlOf(part), kind, label, part, position, resolved);
           messageSlots.push(user && resolved.type !== 'text' ? labelledMedia(resolved, kind, label, previous) : [resolved]);
           changedMessages.add(messageIndex);
           continue;
@@ -304,14 +308,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           kind === 'video'
             ? await this.resolveVideoPart(daemonRef, request, position, label, signal)
             : await this.resolveImagePart(daemonRef, request, position, label, signal);
-        budgetEntries.push({
-          messageIndex,
-          slotIndex: messageSlots.length,
-          key: daemonRef.fileId,
-          kind,
-          label,
-          bytes: inlinePartBytes(resolved),
-        });
+        this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, daemonRef.fileId, kind, label, part, position, resolved);
         messageSlots.push(user && resolved.type !== 'text' ? labelledMedia(resolved, kind, label, previous) : [resolved]);
         changedMessages.add(messageIndex);
       }
@@ -412,7 +409,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const position = mediaPositionOfMessage(message);
       for (const part of message.content) {
         if (isMediaPart(part) && mediaOmissionOf(part) === undefined) {
-          fingerprints.push(mediaFingerprintOf(part, position));
+          fingerprints.push(this.resolvedFingerprints.get(part) ?? mediaFingerprintOf(part, position));
         }
       }
     }
@@ -523,6 +520,21 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     return kind === 'video'
       ? this.resolveVideoPart(ref, request, position, label, signal)
       : this.resolveImagePart(ref, request, position, label, signal);
+  }
+
+  private noteResolvedMedia(
+    entries: MediaBudgetEntry[],
+    messageIndex: number,
+    slotIndex: number,
+    key: string,
+    kind: BudgetMediaKind,
+    label: MediaLabel,
+    source: MediaPart,
+    position: MediaPosition,
+    resolved: ContentPart,
+  ): void {
+    if (isMediaPart(resolved)) this.resolvedFingerprints.set(resolved, mediaFingerprintOf(source, position));
+    entries.push({ messageIndex, slotIndex, key, kind, label, bytes: inlinePartBytes(resolved) });
   }
 
   private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined): void {
@@ -1074,18 +1086,18 @@ function labelledMedia(
   ];
 }
 
-function withMediaTag(text: string, kind: ResolvedMediaKind, label: MediaLabel): ContentPart {
+function withMediaTag(text: string, kind: BudgetMediaKind, label: MediaLabel): ContentPart {
   const tag = buildMediaTag(kind, label);
   return { type: 'text', text: tag === undefined ? text : `${text}\n${tag}` };
 }
 
-function pathTagOr(fallback: string, kind: ResolvedMediaKind, label: MediaLabel): ContentPart {
+function pathTagOr(fallback: string, kind: BudgetMediaKind, label: MediaLabel): ContentPart {
   if (label.path === undefined) return withMediaTag(fallback, kind, label);
   return { type: 'text', text: `${buildMediaOpenTag(kind, label)}</${kind}>` };
 }
 
 function omittedMediaText(
-  kind: ResolvedMediaKind,
+  kind: BudgetMediaKind,
   reason: MediaPlaceholderReason,
   label: MediaLabel,
 ): ContentPart {
@@ -1094,12 +1106,12 @@ function omittedMediaText(
 
 function inlineMediaBudgetEntry(
   part: ContentPart,
-  kind: ResolvedMediaKind,
+  kind: BudgetMediaKind,
   label: MediaLabel,
   messageIndex: number,
   slotIndex: number,
 ): MediaBudgetEntry | undefined {
-  if (part.type !== 'image_url' && part.type !== 'video_url') return undefined;
+  if (!isMediaPart(part)) return undefined;
   const url = mediaUrlOf(part);
   if (!isDataUrl(url)) return undefined;
   const hash = createHash('sha256').update(kind).update('\0').update(url).digest('hex');
@@ -1107,7 +1119,7 @@ function inlineMediaBudgetEntry(
 }
 
 function inlinePartBytes(part: ContentPart): number {
-  if (part.type !== 'image_url' && part.type !== 'video_url') return 0;
+  if (!isMediaPart(part)) return 0;
   const url = mediaUrlOf(part);
   return isDataUrl(url) ? url.length : 0;
 }

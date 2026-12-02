@@ -98,6 +98,7 @@ interface AttemptObservation {
   previousMediaCount?: number;
   previousMediaRecovery?: LlmRecoveryRecord;
   genericMediaBadRequest?: boolean;
+  rejectedMediaMessages?: readonly Message[];
   inlineOnlyFallback?: boolean;
 }
 
@@ -295,10 +296,14 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.reason !== 'recovery') return;
-    observation.media.genericMediaBadRequest =
+    const genericMediaBadRequest =
       event.strategy === 'media-degrade' &&
       event.action === 'stripped' &&
       isGenericMediaBadRequest(event.error);
+    observation.media.genericMediaBadRequest = genericMediaBadRequest;
+    observation.media.rejectedMediaMessages = genericMediaBadRequest
+      ? (observation.recorded?.messages ?? request.messages)
+      : undefined;
     observation.media.inlineOnlyFallback =
       event.strategy === MEDIA_UPLOAD_FAILED && isGenericMediaBadRequest(event.error);
     if (event.strategy === 'structure') {
@@ -349,7 +354,8 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     }
     observation.media.inlineOnlyFallback = false;
     if (observation.media.genericMediaBadRequest === true) {
-      void this.mediaResolver.persistRejectedMedia(request.messages, request.model).catch(() => undefined);
+      const rejectedMessages = observation.media.rejectedMediaMessages ?? request.messages;
+      void this.mediaResolver.persistRejectedMedia(rejectedMessages, request.model).catch(() => undefined);
     }
     const { message, usage, timing } = outcome;
     if (request.promptCacheProbe === 'compaction') {
