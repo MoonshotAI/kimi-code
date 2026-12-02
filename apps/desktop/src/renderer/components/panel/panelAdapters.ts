@@ -26,7 +26,6 @@ import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
   activeSessionId: Ref<string | null>;
-  historyNavigationPending: Ref<boolean>;
   activeWorkspaceId: Ref<string | null>;
   status: Ref<{ cwd: string }>;
   turns: Ref<ChatTurn[]>;
@@ -217,7 +216,6 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         turns: client.sideChatTurnsOf(payload.agentId),
         running,
         sending,
-        submitDisabled: client.historyNavigationPending.value,
         turnFailed: turnError !== null && !running && !sending,
         turnError,
         agentId: payload.agentId,

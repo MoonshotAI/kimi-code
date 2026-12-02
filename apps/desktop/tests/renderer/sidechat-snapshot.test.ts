@@ -42,11 +42,7 @@ it.each([true, false])('preserves the submitted snapshot when the editor remains
   app.unmount();
 });
 
-it.each([
-  { running: true, sending: false },
-  { running: false, sending: true },
-  { running: false, sending: false, submitDisabled: true },
-])('restores the draft without sending while the side chat cannot send: %o', async flags => {
+it.each([{ running: true, sending: false }, { running: false, sending: true }])('restores the draft without sending while the side chat is busy: %o', async flags => {
   persist.mockClear();
   const snapshot = { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reference' }] }] }, attachments: [], attachmentOrder: [] };
   const payload = { text: 'Reference', restoreText: 'Reference', attachments: [], restoreEntries: [], snapshot };

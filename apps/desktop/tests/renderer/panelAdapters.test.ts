@@ -119,23 +119,6 @@ afterEach(() => {
   setProductTracker(noopProductTracker);
 });
 
-it('blocks side chat sends while a back or forward step is still loading its session', () => {
-  const { ctx } = makeCtx();
-  const historyNavigationPending = ref(true);
-  Object.assign(ctx.client, {
-    historyNavigationPending,
-    sideChatTurnsOf: () => [],
-    sideChatRunningOf: () => false,
-    sideChatSendingOf: () => false,
-    sideChatTurnErrorOf: () => null,
-  });
-  const tab = { id: 'btw-1', type: 'btw', payload: { agentId: 'side', parentId: 's1' } } as PanelTab;
-
-  expect(panelTabProps(tab, ctx)).toMatchObject({ submitDisabled: true });
-  historyNavigationPending.value = false;
-  expect(panelTabProps(tab, ctx)).toMatchObject({ submitDisabled: false });
-});
-
 describe('desktop file preview panel adapter workspace roots', () => {
   it('provides and shares roots without changing the file payload on root selection', () => {
     const { tab, panel, ctx } = makeCtx();

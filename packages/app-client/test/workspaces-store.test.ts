@@ -1108,6 +1108,24 @@ describe('workspaces store session orchestration', () => {
     hostsStore().loaded = false;
   });
 
+  it('records the remaining project in the draft entry when the host of the draft goes away', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
+      makeWorkspace('wd_local', '/ws'),
+    ];
+    store.storedActiveWorkspaceId = 'wd_remote';
+    sessionsStore().setSessions([]);
+    sessionsStore().setActiveSessionId(undefined);
+    hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
+
+    store.handleUnavailableHosts(['devbox']);
+
+    expect(store.storedActiveWorkspaceId).toBe('wd_local');
+    expect(hooks.leaveToDraft).toHaveBeenCalled();
+    hostsStore().applySnapshot([]);
+  });
+
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
     const store = workspacesStore();
     store.workspaces = [

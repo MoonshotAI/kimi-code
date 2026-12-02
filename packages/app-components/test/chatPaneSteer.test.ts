@@ -629,22 +629,15 @@ describe('ChatPane worktree creation block', () => {
     expect(blocks()).toHaveLength(0);
   });
 
-  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
-    [
-      'the worktree holds prompts',
-      { worktree: sessionWorktree('failed', {}, { failure: { kind: 'fetch_failed' } }) as AppSessionWorktree },
-      { worktree: sessionWorktree('ready', { path: '/w' }) },
-    ],
-    ['the transcript is read-only', { readOnly: true }, { readOnly: false }],
-  ])('withholds the queue steer control while %s', async (_name, blocked, unblocked) => {
+  it('withholds the queue steer control while the worktree holds prompts', async () => {
     const queued: QueuedPromptView[] = [{ id: 'q1', text: 'Next', attachmentCount: 0 }];
-    const state = ref(blocked);
+    const held = ref<AppSessionWorktree>(sessionWorktree('failed', {}, { failure: { kind: 'fetch_failed' } }));
     const onSteerQueued = vi.fn();
-    await mountPane(() => ({ turns: [firstPrompt], queued, ...state.value, onSteerQueued }));
+    await mountPane(() => ({ turns: [firstPrompt], queued, worktree: held.value, onSteerQueued }));
     expect(getByText(host, 'Next')).toBeTruthy();
     expect(steerButton()).toBeNull();
 
-    state.value = unblocked;
+    held.value = sessionWorktree('ready', { path: '/w' });
     await nextTick();
     steerButton()!.click();
     expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(0);

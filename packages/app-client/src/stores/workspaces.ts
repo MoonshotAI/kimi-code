@@ -397,9 +397,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     excludedWorkspaceIds?: ReadonlySet<string>,
   ): void {
     if (selection.workspaceAffected) migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
-    if ((selection.sessionAffected || selection.workspaceAffected) && sessionsStore().activeSessionId !== undefined) {
-      workspacesHooks?.leaveToDraft();
-    }
+    if (selection.sessionAffected || selection.workspaceAffected) workspacesHooks?.leaveToDraft();
   }
 
   function handleUnavailableHosts(hostIds: readonly string[]): void {
