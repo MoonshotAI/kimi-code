@@ -37,7 +37,6 @@ export { default as Toast } from './components/ui/Toast.vue';
 export * from './components/ui/toastTypes';
 export { useToastTimer, type ToastTimer } from './components/ui/useToastTimer';
 export { default as Tooltip } from './components/ui/Tooltip.vue';
-export { default as OverflowTooltip } from './components/ui/OverflowTooltip.vue';
 
 export { openDialogCount, openSheetCount } from './composables/dialogStack';
 export {

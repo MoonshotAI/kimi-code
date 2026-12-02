@@ -162,14 +162,8 @@ describe('ModelQuickMenu states', () => {
     expect(host.querySelector('.mqm-flyout')).toBeNull();
   });
 
-  it('shows the full provider name in a tooltip on hover only when truncated', async () => {
-    const longLabel = 'openai-compatible-extra-long-provider-name-chat-completions';
-    const observerCallbacks: Array<() => void> = [];
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(cb: () => void) { observerCallbacks.push(cb); }
-      observe(): void {}
-      disconnect(): void {}
-    });
+  it('shows the provider name in a standard tooltip on hover', async () => {
+    const longLabel = 'openai-compatible-chat-completions-gateway';
     mountMenu(initialState({
       providers: [
         { id: 'managed:kimi-code', label: 'Kimi 订阅' },
@@ -181,31 +175,21 @@ describe('ModelQuickMenu states', () => {
     host.querySelector<HTMLElement>('[data-row-key="action:provider"]')!.click();
     await nextTick();
 
-    const setOverflow = (el: Element | null, overflow: boolean) => {
-      expect(el).not.toBeNull();
-      Object.defineProperties(el, {
-        scrollWidth: { configurable: true, value: overflow ? 260 : 100 },
-        clientWidth: { configurable: true, value: 120 },
-      });
-    };
     const names = [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-solo-name')];
-    expect(names).toHaveLength(2);
+    expect(names.map((el) => el.textContent)).toEqual(['Kimi 订阅', longLabel]);
     const actionValue = host.querySelector<HTMLElement>('.mqm-actions [data-row-key="action:provider"] .mqm-action-value');
-    const groupLabel = host.querySelector<HTMLElement>('.mqm-body > .mqm-label .ui-overflow-tip');
-    setOverflow(names[0]!, false);
-    setOverflow(names[1]!, true);
-    setOverflow(actionValue, true);
-    setOverflow(groupLabel, true);
-    for (const cb of observerCallbacks) cb();
-    await nextTick();
+    const groupLabel = host.querySelector<HTMLElement>('.mqm-body > .mqm-label .mqm-label-text');
+    expect(actionValue?.textContent).toBe(longLabel);
+    expect(groupLabel?.textContent).toBe(longLabel);
     expect(names.every((el) => !el.hasAttribute('title'))).toBe(true);
 
     document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
     names[0]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
     await vi.advanceTimersByTimeAsync(200);
     await nextTick();
-    expect(document.querySelector('.ui-tip__bubble')).toBeNull();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('Kimi 订阅');
     names[0]!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: names[1] }));
+    await nextTick();
 
     names[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 46 }));
     await vi.advanceTimersByTimeAsync(200);
