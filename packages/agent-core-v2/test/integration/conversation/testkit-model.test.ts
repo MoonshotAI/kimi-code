@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { call, held, say } from '@moonshot-ai/testkit/model';
@@ -6,11 +7,19 @@ import { expect, test as base } from 'vitest';
 
 import { Emitter } from '#/_base/event';
 import { IFlagService } from '#/app/flag/flag';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { stubFlag } from '../../app/flag/stubs';
-import { appService, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import {
+  InMemoryWireRecordPersistence,
+  appService,
+  createTestAgent,
+  permissionModeServices,
+  testkitAgentFixtures,
+  wireRecordPersistenceServices,
+  type TestkitAgentFixtures,
+} from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -69,54 +78,127 @@ mergedTest('starts a merged session without ReadMediaFile in wire tools', async 
   expect(agent.get(IAgentToolRegistryService).resolve('ReadMediaFile')).toBeDefined();
 });
 
+mergedTest('keeps Read text-only in wire tools when ReadMediaFile is disabled by tool policy', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  agent.get(IAgentLoopService).update({ disallowedTools: ['ReadMediaFile'] });
+  model.script(say('ready'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const request = model.requests('main')[0]!;
+  expect(request.tools).not.toContain('ReadMediaFile');
+  expect(request.tools).toContain('Read');
+  expect(request.view.tools.find((tool) => tool.name === 'Read')?.description)
+    .toContain('Read a UTF-8 or UTF-16 text file');
+  expect(JSON.stringify(request.view.tools.find((tool) => tool.name === 'Read')?.parameters))
+    .toContain('Path to a text file');
+});
+
 let mergedFlag = false;
 const mergedFlagChanges = new Emitter<void>();
 const flippingTest = base.extend<TestkitAgentFixtures>(
-  testkitAgentFixtures(appService(IFlagService, {
-    ...stubFlag(() => mergedFlag),
-    onDidChangeFlags: mergedFlagChanges.event,
-  })),
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    appService(IFlagService, {
+      ...stubFlag(() => mergedFlag),
+      onDidChangeFlags: mergedFlagChanges.event,
+    }),
+  ),
 );
 
-flippingTest('hard-switches ReadMediaFile visibility on flag flips while keeping the frozen baseline and executor', async ({ agent, model }) => {
+flippingTest('hard-switches Read schema and ReadMediaFile visibility on flag flips while keeping the frozen baseline and executor', async ({ agent, model }) => {
   mergedFlag = false;
   agent.configure({ modelCapabilities: visionCapabilities });
-  const notePath = join(agent.get(ISessionWorkspaceContext).workDir, 'note.txt');
-  writeFileSync(notePath, 'hello\n');
+  const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
+  try {
+    const notePath = join(tempDir, 'note.txt');
+    writeFileSync(notePath, 'hello\n');
 
-  model.script(say('first turn'));
-  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    model.script(say('first turn'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const first = model.requests('main')[0]!;
+    expect(first.tools).toContain('ReadMediaFile');
+    expect(first.view.tools.find((tool) => tool.name === 'Read')?.description)
+      .toContain('Read a UTF-8 or UTF-16 text file');
+    expect(JSON.stringify(first.view.tools.find((tool) => tool.name === 'Read')?.parameters))
+      .toContain('Path to a text file');
+
+    mergedFlag = true;
+    mergedFlagChanges.fire();
+    model.expectCacheBreak('read_media_merged ON rewrites Read schema and filters ReadMediaFile from tools', { at: 'header' });
+    model.script(call('Read', { path: notePath }), say('read via Read'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read note' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const second = model.requests('main')[1]!;
+    expect(second.tools).not.toContain('ReadMediaFile');
+    expect(second.view.tools.find((tool) => tool.name === 'Read')?.description)
+      .toContain('an image, or a video file');
+    expect(JSON.stringify(second.view.tools.find((tool) => tool.name === 'Read')?.parameters))
+      .toContain('Path to a text, image, or video file');
+    expect(second.rawBody).not.toContain('has an update, but the update is not applied');
+    expect(second.remindersSinceReply.join('\n')).not.toContain('read_media_merged');
+    expect(agent.get(IAgentToolRegistryService).resolve('ReadMediaFile')).toBeDefined();
+    expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('hello');
+
+    mergedFlag = false;
+    mergedFlagChanges.fire();
+    model.expectCacheBreak('read_media_merged OFF restores text Read schema and ReadMediaFile from the frozen baseline', { at: 'header' });
+    model.script(call('ReadMediaFile', { path: notePath }), say('ReadMediaFile still callable'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'check media tool' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const third = model.requests('main')[3]!;
+    expect(third.tools).toContain('ReadMediaFile');
+    expect(third.view.tools.find((tool) => tool.name === 'Read')?.description)
+      .toContain('Read a UTF-8 or UTF-16 text file');
+    expect(JSON.stringify(third.view.tools.find((tool) => tool.name === 'Read')?.parameters))
+      .toContain('Path to a text file');
+    expect(third.rawBody).not.toContain('has an update, but the update is not applied');
+    expect(third.remindersSinceReply.join('\n')).not.toContain('read_media_merged');
+    expect(model.requests('main')[4]!.texts('tool').join('\n'))
+      .toContain('is a text file. Use Read to read text files.');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('rewrites Read schema and omits ReadMediaFile without bogus tool update warnings on cold session resume', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  model.script(say('before resume'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'start session' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
-  const first = model.requests('main')[0]!;
-  expect(first.tools).toContain('ReadMediaFile');
-  expect(first.view.tools.find((tool) => tool.name === 'Read')?.description)
+
+  const initial = model.requests('main')[0]!;
+  expect(initial.tools).toContain('ReadMediaFile');
+  expect(initial.view.tools.find((tool) => tool.name === 'Read')?.description)
     .toContain('Read a UTF-8 or UTF-16 text file');
 
-  mergedFlag = true;
-  mergedFlagChanges.fire();
-  model.expectCacheBreak('read_media_merged ON filters ReadMediaFile from tools', { at: 'header' });
-  model.script(call('Read', { path: notePath }), say('read via Read'));
-  await agent.rpc.prompt({ input: [{ type: 'text', text: 'read note' }] });
-  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+  const persistence = new InMemoryWireRecordPersistence(await agent.persistedWireRecords());
+  const resumed = createTestAgent(
+    wireRecordPersistenceServices(persistence),
+    appService(IFlagService, stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID)),
+    { model },
+  );
+  try {
+    resumed.configure({ modelCapabilities: visionCapabilities });
+    await resumed.restorePersisted();
+    model.expectCacheBreak('cold resume with read_media_merged ON rewrites Read schema and hides ReadMediaFile', { at: 'header' });
+    model.script(say('after resume'));
+    await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue session' }] });
+    expect(await resumed.untilTurnEnd()).toContainEqual(completed);
 
-  const second = model.requests('main')[1]!;
-  expect(second.tools).not.toContain('ReadMediaFile');
-  expect(second.remindersSinceReply.join('\n')).toContain('read_media_merged experiment is now ON');
-  expect(agent.get(IAgentToolRegistryService).resolve('ReadMediaFile')).toBeDefined();
-  expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('hello');
-
-  mergedFlag = false;
-  mergedFlagChanges.fire();
-  model.expectCacheBreak('read_media_merged OFF restores ReadMediaFile from the frozen baseline', { at: 'header' });
-  model.script(call('ReadMediaFile', { path: notePath }), say('ReadMediaFile still callable'));
-  await agent.rpc.prompt({ input: [{ type: 'text', text: 'check media tool' }] });
-  expect(await agent.untilTurnEnd()).toContainEqual(completed);
-
-  const third = model.requests('main')[3]!;
-  expect(third.tools).toContain('ReadMediaFile');
-  expect(third.remindersSinceReply.join('\n')).toContain('read_media_merged experiment is now OFF');
-  expect(model.requests('main')[4]!.texts('tool').join('\n'))
-    .toContain('is a text file. Use Read to read text files.');
+    const resumedRequest = model.requests('main')[1]!;
+    expect(resumedRequest.tools).not.toContain('ReadMediaFile');
+    expect(resumedRequest.view.tools.find((tool) => tool.name === 'Read')?.description)
+      .toContain('an image, or a video file');
+    expect(JSON.stringify(resumedRequest.view.tools.find((tool) => tool.name === 'Read')?.parameters))
+      .toContain('Path to a text, image, or video file');
+    expect(resumedRequest.rawBody).not.toContain('has an update, but the update is not applied');
+  } finally {
+    await resumed.dispose();
+  }
 });
 
 test('refuses the built-in mock API on an agent driven by the testkit model', ({ agent }) => {

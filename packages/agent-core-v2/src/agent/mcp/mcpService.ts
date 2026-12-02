@@ -15,7 +15,11 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IFlagService } from '#/app/flag/flag';
+import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
@@ -68,6 +72,8 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
+    @IFlagService private readonly flags?: IFlagService,
+    @IAgentToolPolicyService private readonly toolPolicy?: IAgentToolPolicyService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -363,6 +369,9 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
+            mediaMerged: () =>
+              (this.flags?.enabled(READ_MEDIA_MERGED_FLAG_ID) ?? false) &&
+              (this.toolPolicy?.isToolActive(READ_MEDIA_FILE_TOOL_NAME) ?? true),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

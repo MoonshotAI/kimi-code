@@ -54,10 +54,6 @@ import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
 import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
-import type { IAgentLoopService } from '#/agent/loop/loop';
-import type { IAgentReminderService } from '#/features/reminder/reminderService';
-import type { IFlagService } from '#/app/flag/flag';
-import { stubFlag } from '../../../app/flag/stubs';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -919,11 +915,6 @@ describe('AgentMediaToolsRegistrar', () => {
   function createRegistrarHarness(
     files: Record<string, FakeFile> = {},
     attachmentStore?: ISessionMediaStore,
-    extras?: {
-      loop?: IAgentLoopService;
-      reminder?: IAgentReminderService;
-      flags?: IFlagService;
-    },
   ) {
     const registry = new AgentToolRegistryService();
     const eventBus = new EventBusService();
@@ -963,10 +954,6 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
-      undefined,
-      extras?.loop,
-      extras?.reminder,
-      extras?.flags,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
       state.alias = alias;
@@ -1008,57 +995,6 @@ describe('AgentMediaToolsRegistrar', () => {
     await onDidRestore.run({});
 
     expect(registry.resolve('ReadMediaFile')).toBe(first);
-  });
-
-  it('notifies once when read_media_merged flips in an initialized session and keeps ReadMediaFile executable', () => {
-    let merged = false;
-    const flagChanges = new Emitter<void>();
-    const flags = {
-      ...stubFlag(() => merged),
-      onDidChangeFlags: flagChanges.event,
-    };
-    const notify = vi.fn();
-    const { registry, registrar } = createRegistrarHarness({}, undefined, {
-      loop: { hasPersistedState: true } as unknown as IAgentLoopService,
-      reminder: { notify } as unknown as IAgentReminderService,
-      flags,
-    });
-    const tool = registry.resolve('ReadMediaFile');
-    expect(tool).toBeInstanceOf(ReadMediaFileTool);
-
-    flagChanges.fire();
-    expect(notify).not.toHaveBeenCalled();
-
-    merged = true;
-    flagChanges.fire();
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify.mock.calls[0]?.[0]).toContain('read_media_merged experiment is now ON');
-    expect(notify.mock.calls[0]?.[0]).toContain('call Read({ path }) directly for images and videos');
-    expect(notify.mock.calls[0]?.[1]).toEqual({ variant: 'read_media_merged' });
-    expect(registry.resolve('ReadMediaFile')).toBe(tool);
-
-    merged = false;
-    flagChanges.fire();
-    expect(notify).toHaveBeenCalledTimes(2);
-    expect(notify.mock.calls[1]?.[0]).toContain('read_media_merged experiment is now OFF');
-    expect(notify.mock.calls[1]?.[0]).toContain('Use ReadMediaFile for images and videos');
-    registrar.dispose();
-  });
-
-  it('does not notify on flag changes before the session has persisted state', () => {
-    let merged = false;
-    const flagChanges = new Emitter<void>();
-    const notify = vi.fn();
-    const { registrar } = createRegistrarHarness({}, undefined, {
-      loop: { hasPersistedState: false } as unknown as IAgentLoopService,
-      reminder: { notify } as unknown as IAgentReminderService,
-      flags: { ...stubFlag(() => merged), onDidChangeFlags: flagChanges.event },
-    });
-
-    merged = true;
-    flagChanges.fire();
-    expect(notify).not.toHaveBeenCalled();
-    registrar.dispose();
   });
 
   it('puts HEIC independently of the bound provider', async () => {

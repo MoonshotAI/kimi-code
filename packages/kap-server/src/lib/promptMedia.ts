@@ -5,8 +5,8 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
+  buildCompressedImageCaption,
   buildDaemonFileUrl,
-  buildImageCompressionCaption,
   buildUnsupportedImageNotice,
   compressBase64ForModel,
   compressImageForModel,
@@ -140,6 +140,7 @@ export interface ResolvePromptMediaOptions {
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
+  readonly mediaMerged?: boolean;
 }
 
 export interface PromptAttachmentsTarget {
@@ -323,20 +324,9 @@ export async function resolvePromptMediaFiles(
           );
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: part.source.media_type,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
+            text: buildCompressedImageCaption(compressed, part.source.media_type, {
               originalPath,
+              mediaMerged: options.mediaMerged,
             }),
           });
           content.push({
@@ -434,20 +424,9 @@ export async function resolvePromptMediaFiles(
         if (compressed.changed) {
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
+            text: buildCompressedImageCaption(compressed, mediaType, {
               originalPath: sourcePath,
+              mediaMerged: options.mediaMerged,
             }),
           });
         }
@@ -534,20 +513,9 @@ export async function resolvePromptMediaFiles(
           const originalPath = await persistOriginalImage(data, mediaType, { dir: originals?.dir, fs: originals?.fs, path: originals?.path });
           content.push({
             type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
+            text: buildCompressedImageCaption(compressed, mediaType, {
               originalPath,
+              mediaMerged: options.mediaMerged,
             }),
           });
         }

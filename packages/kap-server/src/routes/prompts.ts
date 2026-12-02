@@ -14,6 +14,9 @@ import {
   IEventBus,
   IEventService,
   IFileService,
+  IFlagService,
+  READ_MEDIA_MERGED_FLAG_ID,
+  READ_MEDIA_FILE_TOOL_NAME,
   ISessionManager,
   ISessionMediaStore,
   ISessionMetadata,
@@ -452,6 +455,9 @@ export async function runPromptSubmission(
           {
             telemetry,
             providerType: resolved.profile.getModelProviderType(body.model),
+            mediaMerged:
+              core.accessor.get(IFlagService).enabled(READ_MEDIA_MERGED_FLAG_ID) &&
+              resolved.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME),
             resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => {
               try {
                 const session = await resumeSessionById(core.accessor, session_id);

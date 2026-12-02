@@ -21,7 +21,9 @@ import { createToolSelectResolver } from './toolSelectPolicy';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -365,6 +367,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolSelectService));
   }
 
+  private get toolPolicy(): IAgentToolPolicyService {
+    return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolPolicyService));
+  }
+
   data(): ProfileData {
     return this.profileAdapter.data();
   }
@@ -695,7 +701,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
     loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
-    registerAgentMediaTools(loop.policy, () => this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID));
+    registerAgentMediaTools(
+      loop.policy,
+      () => this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID) && this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME),
+      this.config,
+    );
     loop.policy.addResolver(createStructureResolver(this.projector));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

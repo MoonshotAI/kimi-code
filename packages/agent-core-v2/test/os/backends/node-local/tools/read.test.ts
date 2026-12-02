@@ -920,8 +920,8 @@ describe('ReadTool', () => {
       stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
     );
 
-    expect(tool.description).toContain('an image, or a video file');
-    expect(JSON.stringify(tool.parameters)).toContain('Path to a text, image, or video file');
+    expect(tool.description).toContain('Read a UTF-8 or UTF-16 text file');
+    expect(JSON.stringify(tool.parameters)).toContain('Path to a text file');
 
     const result = await execute(tool, { path: '/tmp/sample.png' });
     expect(result.isError).not.toBe(true);
@@ -988,6 +988,78 @@ describe('ReadTool', () => {
 
     await expect(execute(tool, { path: '/tmp/sample.png' }, controller.signal)).rejects.toThrow();
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it('respects tool policy disabling ReadMediaFile even when read_media_merged is enabled', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const disallowReadMedia = {
+      isToolActive: (name: string) => name !== 'ReadMediaFile',
+    } as unknown as IAgentToolPolicyService;
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      disallowReadMedia,
+      undefined,
+      undefined,
+      { put } as unknown as ISessionMediaStore,
+      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+    );
+
+    expect(tool.description).not.toContain('an image, or a video file');
+    expect(JSON.stringify(tool.parameters)).toContain('Path to a text file');
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    expect(result.isError).toBe(true);
+    expect(toolContentString(result)).toBe('"/tmp/sample.png" is an image file. Only text files can be read.');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('reads binary video formats without magic headers in merged mode', async () => {
+    const mpegBytes = Buffer.from([0x00, 0x00, 0x01, 0xba, 0x44, 0x00, 0x04, 0x00]);
+    const quicktimeMoovBytes = Buffer.from([0x00, 0x00, 0x00, 0x10, 0x6d, 0x6f, 0x6f, 0x76, 0x00, 0x00, 0x00, 0x00]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/clip.mpg': { bytes: mpegBytes },
+      '/tmp/clip.mov': { bytes: quicktimeMoovBytes },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_video');
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      undefined,
+      undefined,
+      undefined,
+      { put } as unknown as ISessionMediaStore,
+      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+    );
+
+    const mpegResult = await execute(tool, { path: '/tmp/clip.mpg' });
+    expect(mpegResult.isError).not.toBe(true);
+    expect(mpegResult.output).toEqual([
+      { type: 'text', text: '<video path="/tmp/clip.mpg">' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://f_video' } },
+      { type: 'text', text: '</video>' },
+    ]);
+
+    const movResult = await execute(tool, { path: '/tmp/clip.mov' });
+    expect(movResult.isError).not.toBe(true);
+    expect(movResult.output).toEqual([
+      { type: 'text', text: '<video path="/tmp/clip.mov">' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://f_video' } },
+      { type: 'text', text: '</video>' },
+    ]);
+    expect(put).toHaveBeenCalledTimes(2);
   });
 
   it('rejects an image-extension file whose bytes are not an image as not readable', async () => {

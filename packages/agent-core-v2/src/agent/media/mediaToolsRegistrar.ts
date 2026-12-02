@@ -13,11 +13,7 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
-import { IFlagService } from '#/app/flag/flag';
-import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
 
-import { READ_MEDIA_MERGED_FLAG_ID } from './flag';
 import { IAgentMediaToolsRegistrar } from './mediaTools';
 import { registerMediaTools } from './registerMediaTools';
 import { ISessionMediaStore } from './sessionMediaStore';
@@ -42,28 +38,9 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
-    @IAgentLoopService private readonly loop?: IAgentLoopService,
-    @IAgentReminderService private readonly reminder?: IAgentReminderService,
-    @IFlagService private readonly flags?: IFlagService,
   ) {
     super();
     this.states.contributeState(mediaRegisteredKeyKey);
-    const flagService = this.flags;
-    if (flagService !== undefined) {
-      let merged = flagService.enabled(READ_MEDIA_MERGED_FLAG_ID);
-      this._register(flagService.onDidChangeFlags(() => {
-        const next = flagService.enabled(READ_MEDIA_MERGED_FLAG_ID);
-        if (next === merged) return;
-        merged = next;
-        if (this.loop?.hasPersistedState !== true) return;
-        this.reminder?.notify(
-          next
-            ? 'The read_media_merged experiment is now ON. ReadMediaFile is no longer exposed; call Read({ path }) directly for images and videos. This overrides any earlier tool description saying Read only supports text files.'
-            : 'The read_media_merged experiment is now OFF. Use ReadMediaFile for images and videos; Read only reads text files. This overrides any earlier tool description saying Read supports media files.',
-          { variant: 'read_media_merged' },
-        );
-      }));
-    }
     this.refresh();
     this._register(eventBus.subscribe(AgentStatusUpdated, () => this.refresh()));
     this._register(

@@ -356,20 +356,9 @@ export async function compressImageContentParts(
               }
             }
             captions.push(
-              buildImageCompressionCaption({
-                original: {
-                  width: result.originalWidth,
-                  height: result.originalHeight,
-                  byteLength: result.originalByteLength,
-                  mimeType: parsed.mimeType,
-                },
-                final: {
-                  width: result.width,
-                  height: result.height,
-                  byteLength: result.finalByteLength,
-                  mimeType: result.mimeType,
-                },
+              buildCompressedImageCaption(result, parsed.mimeType, {
                 originalPath,
+                mediaMerged: annotate.mediaMerged,
               }),
             );
           }
@@ -388,6 +377,7 @@ export async function compressImageContentParts(
 
 export interface CompressAnnotateOptions {
   readonly persistOriginal?: (bytes: Uint8Array, mimeType: string) => Promise<string | null>;
+  readonly mediaMerged?: boolean;
 }
 
 export interface ImageCropRegion {
@@ -561,6 +551,40 @@ export interface ImageCompressionCaptionInput {
   readonly original: ImageVariantDescription;
   readonly final: ImageVariantDescription;
   readonly originalPath?: string | null;
+  readonly mediaMerged?: boolean;
+}
+
+export interface CompressedImageSummary {
+  readonly width: number;
+  readonly height: number;
+  readonly originalWidth: number;
+  readonly originalHeight: number;
+  readonly originalByteLength: number;
+  readonly finalByteLength: number;
+  readonly mimeType: string;
+}
+
+export function buildCompressedImageCaption(
+  compressed: CompressedImageSummary,
+  originalMimeType: string,
+  options: { readonly originalPath?: string | null; readonly mediaMerged?: boolean } = {},
+): string {
+  return buildImageCompressionCaption({
+    original: {
+      width: compressed.originalWidth,
+      height: compressed.originalHeight,
+      byteLength: compressed.originalByteLength,
+      mimeType: originalMimeType,
+    },
+    final: {
+      width: compressed.width,
+      height: compressed.height,
+      byteLength: compressed.finalByteLength,
+      mimeType: compressed.mimeType,
+    },
+    originalPath: options.originalPath,
+    mediaMerged: options.mediaMerged,
+  });
 }
 
 export function buildImageCompressionCaption(input: ImageCompressionCaptionInput): string {
@@ -571,9 +595,13 @@ export function buildImageCompressionCaption(input: ImageCompressionCaptionInput
   ];
   if (typeof input.originalPath === 'string' && input.originalPath.length > 0) {
     sentences.push(
-      `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
-        '(e.g. small text), call ReadMediaFile on that path with the region parameter ' +
-        '(original-pixel coordinates) to view a crop at full fidelity.',
+      input.mediaMerged === true
+        ? `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
+            '(e.g. small text), use Bash or an available image-processing tool to crop the needed region ' +
+            '(original-pixel coordinates) into a separate image, then call Read on that file.'
+        : `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
+            '(e.g. small text), call ReadMediaFile on that path with the region parameter ' +
+            '(original-pixel coordinates) to view a crop at full fidelity.',
     );
   } else {
     sentences.push('The uncompressed original was not preserved.');

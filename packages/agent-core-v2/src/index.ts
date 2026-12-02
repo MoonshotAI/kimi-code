@@ -614,6 +614,7 @@ export * from '#/app/authLegacy/authLegacyService';
 export * from '#/app/file/fileService';
 export * from '#/app/file/fileServiceImpl';
 export {
+  buildCompressedImageCaption,
   buildImageCompressionCaption,
   compressBase64ForModel,
   compressImageForModel,
@@ -714,6 +715,7 @@ export * from '#/agent/media/flag';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
 export * from '#/agent/media/registerMediaTools';
+export { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 export {
   buildDaemonFileUrl,
   buildMediaPathTag,

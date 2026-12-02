@@ -2,8 +2,10 @@ import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
+import type { IConfigService } from '#/app/config/config';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
+import { mergedReadToolDefinition } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 
 const READ_TOOL_NAME = 'Read';
@@ -69,6 +71,7 @@ function hideReadMediaResults(messages: readonly Message[]): readonly Message[] 
 export function registerAgentMediaTools(
   policy: PolicyRegistry,
   isMediaMerged: () => boolean = () => false,
+  config?: IConfigService,
 ): () => void {
   return policy.addResolver({
     id: 'agent-media-tools',
@@ -80,6 +83,13 @@ export function registerAgentMediaTools(
       if (!merged && supportsMedia) {
         return current;
       }
+      const tools = current.profile?.tools
+        ?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME)
+        .map((tool) =>
+          merged && supportsMedia && tool.name === READ_TOOL_NAME
+            ? mergedReadToolDefinition(tool, config)
+            : tool,
+        );
       return {
         ...current,
         profile:
@@ -87,7 +97,7 @@ export function registerAgentMediaTools(
             ? undefined
             : {
                 ...current.profile,
-                tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
+                tools,
               },
         content: supportsMedia
           ? current.content

@@ -505,6 +505,28 @@ describe('resolveOriginalCaptions', () => {
     }
   });
 
+  it('directs compressed-image captions to Read when read_media_merged is enabled', () => {
+    const dir = makeTempDir();
+    setExperimentalFeatures([{ id: 'read_media_merged', enabled: true }]);
+    try {
+      const { store, att } = storeWithOriginal(
+        { bytes: new Uint8Array([9, 9]), width: 2600, height: 2600, byteLength: 2, mime: 'image/png' },
+        'file-merged',
+      );
+      const r = extractMediaAttachments(att.placeholder, store);
+
+      const resolved = resolveOriginalCaptions(r.parts, r.imageAttachmentIds, store, dir);
+
+      const caption = resolved[0];
+      if (caption?.type !== 'text') throw new Error('expected caption text part');
+      expect(caption.text).toContain('call Read on that file');
+      expect(caption.text).not.toContain('ReadMediaFile');
+    } finally {
+      setExperimentalFeatures([]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('refreshes an already-authored caption in place instead of duplicating it', () => {
     const dir = makeTempDir();
     try {

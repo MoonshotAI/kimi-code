@@ -35,6 +35,7 @@ export interface McpOutputOptions {
   readonly originals?: McpOriginalsTarget;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
+  readonly mediaMerged?: boolean;
 }
 
 export const MCP_MAX_BINARY_PART_BYTES = 10 * 1024 * 1024;
@@ -216,6 +217,7 @@ export async function mcpResultToExecutableOutput(
     telemetrySource: 'mcp_tool_result',
     providerType: options.providerType,
     annotate: {
+      mediaMerged: options.mediaMerged,
       persistOriginal: async (bytes, mimeType) => {
         if (options.attachmentStore !== undefined) {
           const saved = await saveAttachment(bytes, mimeType, options.attachmentStore, options.signal);

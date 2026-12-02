@@ -2220,9 +2220,13 @@ describe('registerAgentMediaTools', () => {
   it('keeps ReadMediaFile for vision models until the merged flag is enabled', async () => {
     const off = await resolveTools({ image_in: true, video_in: true }, []);
     expect(off.profile?.tools?.map((tool) => tool.name)).toEqual(['Read', 'ReadMediaFile']);
+    expect(off.profile?.tools?.find((tool) => tool.name === 'Read')?.description).toBe('read');
 
     const on = await resolveTools({ image_in: true, video_in: true }, [], true);
     expect(on.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
+    const mergedRead = on.profile?.tools?.find((tool) => tool.name === 'Read');
+    expect(mergedRead?.description).toContain('an image, or a video file');
+    expect(JSON.stringify(mergedRead?.parameters)).toContain('Path to a text, image, or video file');
   });
 
   it('keeps historical media visible for vision models when the merged flag is enabled', async () => {
@@ -2284,6 +2288,7 @@ describe('registerAgentMediaTools', () => {
     ];
     const out = await resolveTools({ image_in: false, video_in: false }, messages, true);
     expect(out.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
+    expect(out.profile?.tools?.find((tool) => tool.name === 'Read')?.description).toBe('read');
     expect(out.content.messages).toEqual([
       {
         role: 'assistant',

@@ -1050,6 +1050,18 @@ describe('buildImageCompressionCaption', () => {
     expect(caption).toContain('region');
   });
 
+  it('directs fine-detail crops through Bash and Read when mediaMerged is enabled', () => {
+    const caption = buildImageCompressionCaption({
+      original: { width: 5184, height: 3456, byteLength: 13002342, mimeType: 'image/png' },
+      final: { width: 2000, height: 1333, byteLength: 1153433, mimeType: 'image/jpeg' },
+      originalPath: '/tmp/originals/ab.png',
+      mediaMerged: true,
+    });
+    expect(caption).toContain('/tmp/originals/ab.png');
+    expect(caption).toContain('call Read on that file');
+    expect(caption).not.toContain('ReadMediaFile');
+  });
+
   it('omits dimensions when unknown and notes a missing original', () => {
     const caption = buildImageCompressionCaption({
       original: { width: 0, height: 0, byteLength: 5 * 1024 * 1024, mimeType: 'image/png' },

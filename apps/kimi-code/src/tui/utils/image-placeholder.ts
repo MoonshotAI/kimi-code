@@ -222,6 +222,7 @@ export function makeExtractionResendable(
           originalPath: originalReferences === undefined
             ? persistOriginalImageSync(original.bytes, original.mime, originalsDir)
             : originalReferences.get(imageIndex - 1),
+          mediaMerged: isExperimentalFlagEnabled('read_media_merged'),
         }),
       };
       const previous = parts.at(-1);
@@ -540,6 +541,7 @@ export function resolveOriginalCaptions(
         mimeType: attachment.mime,
       },
       originalPath: originalReferences === undefined ? original.path : originalReferences.get(attachment.id),
+      mediaMerged: isExperimentalFlagEnabled('read_media_merged'),
     });
     const previous = out.at(-1);
     if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
