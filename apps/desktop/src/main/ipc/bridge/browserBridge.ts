@@ -191,6 +191,13 @@ export type BrowserBridge = {
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
 };
 
+async function invokeBrowserState(channel: string, browserId: BrowserId): Promise<BrowserState> {
+  const id = asBrowserId(browserId);
+  if (id === null) return { ...EMPTY_BROWSER_STATE };
+  const next: unknown = await ipcRenderer.invoke(channel, id);
+  return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
+}
+
 export const browserBridge: BrowserBridge = {
   browserOverlaySupported: process.argv.includes('--kimi-native-overlay-host'),
   browserGetSessions: async () => {
@@ -207,18 +214,8 @@ export const browserBridge: BrowserBridge = {
     const id = asBrowserId(browserId);
     if (id !== null) ipcRenderer.send('kimi:browser-suspend', id);
   },
-  peekBrowserState: async (browserId) => {
-    const id = asBrowserId(browserId);
-    if (id === null) return { ...EMPTY_BROWSER_STATE };
-    const next: unknown = await ipcRenderer.invoke('kimi:browser-peek-state', id);
-    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
-  },
-  getBrowserState: async (browserId) => {
-    const id = asBrowserId(browserId);
-    if (id === null) return { ...EMPTY_BROWSER_STATE };
-    const next: unknown = await ipcRenderer.invoke('kimi:browser-get-state', id);
-    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
-  },
+  peekBrowserState: browserId => invokeBrowserState('kimi:browser-peek-state', browserId),
+  getBrowserState: browserId => invokeBrowserState('kimi:browser-get-state', browserId),
   browserNavigate: async (browserId, address) => {
     const request = asBrowserNavigateRequest({ browserId, address });
     if (request === null) throw new Error('browser-navigate: invalid address');
@@ -245,24 +242,9 @@ export const browserBridge: BrowserBridge = {
     if (!isBrowserState(next)) throw new Error('browser-clone: invalid response');
     return next;
   },
-  browserBack: async (browserId) => {
-    const id = asBrowserId(browserId);
-    if (id === null) return { ...EMPTY_BROWSER_STATE };
-    const next: unknown = await ipcRenderer.invoke('kimi:browser-back', id);
-    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
-  },
-  browserForward: async (browserId) => {
-    const id = asBrowserId(browserId);
-    if (id === null) return { ...EMPTY_BROWSER_STATE };
-    const next: unknown = await ipcRenderer.invoke('kimi:browser-forward', id);
-    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
-  },
-  browserReload: async (browserId) => {
-    const id = asBrowserId(browserId);
-    if (id === null) return { ...EMPTY_BROWSER_STATE };
-    const next: unknown = await ipcRenderer.invoke('kimi:browser-reload', id);
-    return isBrowserState(next) ? next : { ...EMPTY_BROWSER_STATE };
-  },
+  browserBack: browserId => invokeBrowserState('kimi:browser-back', browserId),
+  browserForward: browserId => invokeBrowserState('kimi:browser-forward', browserId),
+  browserReload: browserId => invokeBrowserState('kimi:browser-reload', browserId),
   browserFind: async (browserId, text, options) => {
     const request = pageValidators.find.Parse({ browserId, text, forward: options?.forward, findNext: options?.findNext });
     if (request === null) throw new Error('browser-find: invalid request');
