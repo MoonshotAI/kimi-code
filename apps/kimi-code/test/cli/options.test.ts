@@ -15,6 +15,7 @@ import {
   resolveOutputFormat,
   validateOptions,
 } from '#/cli/options';
+import { t } from '#/i18n';
 
 function parse(argv: string[]): CLIOptions {
   let captured: CLIOptions | undefined;
@@ -520,6 +521,45 @@ describe('CLI options parsing', () => {
     it('accepts --agent in prompt mode', () => {
       const opts = parse(['-p', 'hi', '--agent', 'reviewer']);
       expect(validateOptions(opts, {}).uiMode).toBe('print');
+    });
+  });
+
+  describe('-w/--worktree', () => {
+    it('parses an optional worktree name and a base', () => {
+      expect(parse(['-w']).worktree).toBe('');
+      expect(parse(['-w', 'fix-login']).worktree).toBe('fix-login');
+      expect(parse(['--worktree=fix-login', '--worktree-base', 'v1.2.0'])).toMatchObject({
+        worktree: 'fix-login',
+        worktreeBase: 'v1.2.0',
+      });
+      expect(parse([]).worktree).toBeUndefined();
+      expect(validateOptions(parse(['-w', 'fix-login']), {}).uiMode).toBe('shell');
+      expect(validateOptions(parse(['-p', 'hi', '-w']), {}).uiMode).toBe('print');
+    });
+
+    it('rejects --worktree-base without -w and an empty base', () => {
+      expect(() => validateOptions(parse(['--worktree-base', 'main']))).toThrow(
+        t('cli.errors.worktreeBaseRequiresWorktree'),
+      );
+      expect(() => validateOptions(parse(['-w', '--worktree-base', ' ']))).toThrow(
+        t('cli.errors.worktreeBaseEmpty'),
+      );
+    });
+
+    for (const resumeArgs of [['-c'], ['-r', 'ses_123'], ['-r'], ['--session', 'ses_123']]) {
+      it(`rejects -w with ${resumeArgs.join(' ')}`, () => {
+        const opts = parse(['-w', ...resumeArgs]);
+        expect(() => validateOptions(opts)).toThrow(OptionConflictError);
+        expect(() => validateOptions(opts)).toThrow(
+          t('cli.errors.cannotCombineWorktreeAndSession'),
+        );
+      });
+    }
+
+    it('rejects -w with --environment', () => {
+      expect(() => validateOptions(parse(['-w', '--environment', 'dev-box']))).toThrow(
+        t('cli.errors.cannotCombineWorktreeAndEnvironment'),
+      );
     });
   });
 

@@ -25,10 +25,11 @@ import { restoreTerminalModes } from '#/utils/terminal-restore';
 
 import { resolveAgentProfileSelection } from './agent-selection';
 import { createTelemetryHarness } from './harness';
-import { resolveLaunchPaths } from './launch-paths';
-import type { CLIOptions } from './options';
+import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
+import { worktreeFlagOffError, type CLIOptions } from './options';
 import { initializeCliTelemetry } from './telemetry';
 import { detectNativeInstall } from './update/source';
+import { describeWorktree, prepareLaunchWorktree, worktreeNotTrustedMessage } from './worktree';
 
 /** The `node:child_process` surface the shell startup touches `stty` through. */
 export interface RunShellChildProcess {
@@ -71,13 +72,14 @@ export async function runShell(
   });
 
   const workDir = process.cwd();
+  const launchPaths = resolveLaunchPaths(opts, workDir);
   // The agent-core-v2 route is the only engine (same engine as `kimi -p`):
   // the harness is the SDK's v2-backed client, so the whole TUI runs on the
   // agent-core-v2 engine.
   let tui!: KimiTUI;
   const { harness, telemetryBootstrap } = createTelemetryHarness({
     version,
-    skillDirs: resolveLaunchPaths(opts, workDir).skillDirs,
+    skillDirs: launchPaths.skillDirs,
     // The TUI renders the mid-turn update panel; declaring it here is what
     // makes the engine offer NotifyUser to this process and to no other host.
     uiCapabilities: TUI_HOST_UI_CAPABILITIES,
@@ -140,13 +142,61 @@ export async function runShell(
   }
   const config = loadedConfig ?? (await harness.getConfig());
   startupTrace('config:loaded');
+  // Apply the UI locale before the worktree block: its flag, trust and
+  // creation notices are written before KimiTUI starts.
+  setLocale(tuiConfig.locale);
+  let sessionWorkDir = workDir;
+  let worktreeNotice: string | undefined;
+  if (opts.worktree !== undefined) {
+    const features = await harness.getExperimentalFeatures();
+    if (!features.some((feature) => feature.id === 'worktree' && feature.enabled)) {
+      await harness.close();
+      throw worktreeFlagOffError();
+    }
+    let trusted: boolean;
+    try {
+      trusted = (await harness.getWorkspaceTrustInfo(workDir)).trusted;
+    } catch (error) {
+      process.stderr.write(
+        `${t('tui.statusMessages.mainError', {
+          message: error instanceof Error ? error.message : String(error),
+        })}\n`,
+      );
+      await harness.close();
+      process.exitCode = 1;
+      return;
+    }
+    if (!trusted) {
+      process.stderr.write(
+        `${t('tui.statusMessages.mainError', { message: worktreeNotTrustedMessage() })}\n`,
+      );
+      await harness.close();
+      process.exitCode = 1;
+      return;
+    }
+    const prepared = await prepareLaunchWorktree(
+      harness,
+      { name: opts.worktree, base: opts.worktreeBase },
+      workDir,
+      (text) => process.stderr.write(text),
+    );
+    if (!prepared.ready || prepared.created === undefined) {
+      if (prepared.created !== undefined) {
+        process.stderr.write(`${await describeWorktree(harness, prepared.created)}\n`);
+      }
+      await harness.close();
+      process.exitCode = 1;
+      return;
+    }
+    sessionWorkDir = prepared.created.cwd;
+    worktreeNotice = await describeWorktree(harness, prepared.created);
+  }
   // Config diagnostics (deprecated keys, invalid sections, ...) are surfaced
   // by the TUI itself at `finishStartup` via `showConfigWarningsIfAny` —
   // folded into the dim startup notice they were too easy to miss.
   const configMs = Date.now() - configStartedAt;
-  // Propagate locale from tui.toml to the CLI i18n engine, and to the engine's
-  // own translation instance so tool output and error copy follow the UI.
-  setLocale(tuiConfig.locale);
+  // Keep the engine's own translation instance in step with the UI locale so
+  // tool output and error copy follow it.
   harness.setEngineLocale(tuiConfig.locale);
 
   // Resolve --agent/--agent-file once for the startup session; validateOptions
@@ -159,20 +209,31 @@ export async function runShell(
   // is visible on screen instead of only in the trace file.
   const startupNotice = combineStartupNotice(
     combineStartupNotice(
-      configWarning,
-      runOptions.startupWarnings?.length ? runOptions.startupWarnings.join('\n') : undefined,
+      combineStartupNotice(
+        configWarning,
+        runOptions.startupWarnings?.length ? runOptions.startupWarnings.join('\n') : undefined,
+      ),
+      animationFrameRateResolution.warning,
     ),
-    animationFrameRateResolution.warning,
+    worktreeNotice,
   );
   tui = new KimiTUI(harness, {
-    cliOptions: opts,
+    cliOptions:
+      opts.worktree !== undefined
+        ? { ...opts, agentFiles: launchPaths.agentFiles, environment: 'local', environmentCwd: undefined }
+        : opts,
     agentProfile,
-    additionalDirs: opts.addDirs?.length ? opts.addDirs : undefined,
+    additionalDirs:
+      opts.worktree !== undefined
+        ? resolveAdditionalDirs(opts.addDirs, workDir)
+        : opts.addDirs?.length
+          ? opts.addDirs
+          : undefined,
     tuiConfig,
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
     version,
-    workDir,
+    workDir: sessionWorkDir,
     startupNotice,
     migrationPlan,
     migrateOnly: runOptions.migrateOnly,

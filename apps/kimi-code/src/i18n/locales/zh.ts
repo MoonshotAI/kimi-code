@@ -568,6 +568,8 @@ export default {
       agent:
         '本次调用使用的智能体配置文件（仅 v2 引擎）。从智能体目录自动发现或通过 --agent-file 加载。',
       agentFile: '从 Markdown 文件加载智能体定义并选用（仅 v2 引擎）。',
+      worktree: '在新的 git worktree 中启动新会话，可选指定名称 <name>。',
+      worktreeBase: '以 <ref> 而非 HEAD 为起点创建 -w 的 worktree。',
       exportOutput: '输出 ZIP 路径。',
       exportYes: '跳过上一个会话的确认。',
       exportSessionId: '要导出的会话 ID。默认为最近的会话。',
@@ -690,6 +692,12 @@ export default {
       sessionWithoutIdInPromptMode: '在提示模式下不能不带 ID 使用 --session。',
       cannotCombineContinueAndSession: '--continue 不能与 --session 同时使用。',
       cannotCombineYoloAndAuto: '--yolo 不能与 --auto 同时使用。',
+      worktreeBaseRequiresWorktree: '--worktree-base 需要同时指定 -w/--worktree。',
+      worktreeBaseEmpty: 'Worktree 起点不能为空。',
+      cannotCombineWorktreeAndSession:
+        '-w/--worktree 不能与 -c/--continue 或 -S/--session 同时使用：-w 会在新 worktree 中启动新会话。',
+      cannotCombineWorktreeAndEnvironment:
+        '-w/--worktree 不能与 --environment 同时使用：worktree 会话在本地检出中运行。',
       agentOnlyOnce: '--agent 只能指定一次。',
       agentFileOnlyOnce: '--agent-file 只能指定一次。',
       agentEmpty: 'Agent 不能为空。',
@@ -2669,6 +2677,21 @@ export default {
       // run-prompt.ts
       sessionNotFound: '会话 "{{sessionId}}" 未找到。',
       sessionDifferentDirectory: '会话 "{{sessionId}}" 是在其他目录下创建的。',
+      sessionDifferentDirectoryHint: '  cd "{{sessionDir}}" && kimi -r {{sessionId}}',
+      sessionMissingDirectory: '会话 "{{sessionId}}" 创建时所在的目录已不存在。',
+      sessionMissingDirectoryHint: '  {{sessionDir}}',
+      // CLI worktree (-w/--worktree)
+      worktreeNotTrusted:
+        '此项目未受信任，无法使用 -w/--worktree 创建 worktree。\n  请先在此目录运行 `kimi` 并选择“信任并继续”，或设置 KIMI_CODE_TRUST_WORKSPACE=1 完成信任。',
+      worktreeCopiedFiles: '已从 .worktreeinclude 复制 {{count}} 个文件：{{list}}',
+      worktreeCopiedFilesMore: '（另有 {{count}} 个）',
+      worktreeSourceDirty: '{{path}} 中未提交的改动会保留在原处。',
+      worktreeCwdFallback: '{{path}} 在此提交中不存在，因此会话将从 worktree 根目录启动。',
+      worktreeSetupFailed: 'Worktree 安装脚本 {{script}} 退出，退出码 {{code}}。',
+      worktreeCreated: 'Worktree：{{path}}（{{checkout}}）',
+      worktreeDetachedAt: '分离 HEAD 于 {{sha}}',
+      worktreeResumeSwitched: '已切换到 {{path}} 以恢复此会话。',
+      worktreeResumeMissingWorkdir: '工作目录 "{{path}}" 已不存在，仍继续。',
       noModelPrompt:
         '未配置模型。请运行 `kimi` 并使用 /login 登录后重试；或在 config.toml 中设置 default_model。',
       // sub/web/run.ts

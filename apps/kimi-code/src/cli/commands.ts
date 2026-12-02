@@ -126,6 +126,14 @@ export function createProgram(
         'Set the working directory on the environment selected by --environment.',
       ).hideHelp(),
     )
+    .addOption(
+      new Option('-w, --worktree [name]', t('cli.optionDescriptions.worktree'))
+        .hideHelp()
+        .argParser((val: string | boolean) => (val === true ? '' : (val as string))),
+    )
+    .addOption(
+      new Option('--worktree-base <ref>', t('cli.optionDescriptions.worktreeBase')).hideHelp(),
+    )
     .option('--plan', t('cli.optionDescriptions.plan'), false);
 
   registerExportCommand(program);
@@ -223,6 +231,8 @@ export function createProgram(
       addDirs: raw['addDir'] as string[],
       environment: raw['environment'] as string | undefined,
       environmentCwd: raw['environmentCwd'] as string | undefined,
+      worktree: raw['worktree'] === true ? '' : (raw['worktree'] as string | undefined),
+      worktreeBase: raw['worktreeBase'] as string | undefined,
     };
 
     onMain(opts);
