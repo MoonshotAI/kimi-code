@@ -142,6 +142,9 @@ export async function runShell(
   }
   const config = loadedConfig ?? (await harness.getConfig());
   startupTrace('config:loaded');
+  // Apply the UI locale before the worktree block: its flag, trust and
+  // creation notices are written before KimiTUI starts.
+  setLocale(tuiConfig.locale);
   let sessionWorkDir = workDir;
   let worktreeNotice: string | undefined;
   if (opts.worktree !== undefined) {
@@ -178,6 +181,9 @@ export async function runShell(
       (text) => process.stderr.write(text),
     );
     if (!prepared.ready || prepared.created === undefined) {
+      if (prepared.created !== undefined) {
+        process.stderr.write(`${await describeWorktree(harness, prepared.created)}\n`);
+      }
       await harness.close();
       process.exitCode = 1;
       return;
@@ -189,9 +195,8 @@ export async function runShell(
   // by the TUI itself at `finishStartup` via `showConfigWarningsIfAny` —
   // folded into the dim startup notice they were too easy to miss.
   const configMs = Date.now() - configStartedAt;
-  // Propagate locale from tui.toml to the CLI i18n engine, and to the engine's
-  // own translation instance so tool output and error copy follow the UI.
-  setLocale(tuiConfig.locale);
+  // Keep the engine's own translation instance in step with the UI locale so
+  // tool output and error copy follow it.
   harness.setEngineLocale(tuiConfig.locale);
 
   // Resolve --agent/--agent-file once for the startup session; validateOptions

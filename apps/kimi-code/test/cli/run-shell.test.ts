@@ -1248,6 +1248,51 @@ describe('runShell', () => {
       }
     });
 
+    it('reports the retained worktree path when the setup script fails', async () => {
+      stubTuiStartup();
+      const created = {
+        ...sampleCreated(),
+        setupScript: '/tmp/home/worktrees/wd_repo/fix-login/.kimi-code/worktree-setup.sh',
+      };
+      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
+      mocks.harnessCreateWorktree.mockResolvedValueOnce(created);
+      mocks.harnessRunWorktreeSetupScript.mockResolvedValueOnce({ exitCode: 2 });
+      mocks.harnessListWorktrees.mockResolvedValueOnce({
+        repoRoot: '/repo',
+        currentCheckoutRoot: '/repo',
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      const stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        await runShell({ ...minimalCliOptions, worktree: 'fix-login' }, '1.2.3-test');
+
+        expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
+        expect(process.exitCode).toBe(1);
+        expect(stderrSpy).toHaveBeenCalledWith(
+          expect.stringContaining(
+            t('tui.statusMessages.mainError', {
+              message: t('tui.statusMessages.worktreeSetupFailed', {
+                script: '.kimi-code/worktree-setup.sh',
+                code: 2,
+              }),
+            }),
+          ),
+        );
+        expect(stderrSpy).toHaveBeenCalledWith(
+          expect.stringContaining(
+            t('tui.statusMessages.worktreeCreated', {
+              path: created.worktree.path,
+              checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
+            }),
+          ),
+        );
+      } finally {
+        process.exitCode = 0;
+        stderrSpy.mockRestore();
+      }
+    });
+
     it('refuses -w when the project is not trusted', async () => {
       stubTuiStartup();
       mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
