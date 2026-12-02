@@ -37,7 +37,8 @@ const NESTED_TOOLTIP_SELECTOR = [
 function hasNestedEscapeOwner(node: EventTarget | null): boolean {
   if (!(node instanceof Element)) return false;
   if (node.closest(NESTED_TOOLTIP_SELECTOR) !== null) return true;
-  return node.closest('.appr')?.querySelector('.ab.has-feedback') != null;
+  const approval = node.closest('.appr');
+  return approval !== null && approval.querySelector('.ab.has-feedback') !== null;
 }
 
 function clearSelectedTableAt(...nodes: Array<EventTarget | null>): boolean {
