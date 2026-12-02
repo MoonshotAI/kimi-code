@@ -130,6 +130,7 @@ const ROUTES = {
   resumeSuperAgent: 'local',
   listSuperAgentSources: 'local',
   pollSuperAgentSource: 'local',
+  connectSuperAgentEvents: 'local',
   listDirectory: 'session',
   listWorkspaceDirectory: 'workspace',
   readFile: 'session',

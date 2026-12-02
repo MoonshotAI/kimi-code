@@ -344,7 +344,11 @@ const answerTicketRequestSchema = z
 const ticketActionRequestSchema = z.preprocess(
   (value) => (value === undefined ? {} : value),
   z
-    .object({ reason: z.string().min(1).optional(), answer: z.string().min(1).optional() })
+    .object({
+      reason: z.string().min(1).optional(),
+      answer: z.string().min(1).optional(),
+      attention_id: z.string().min(1).optional(),
+    })
     .strict(),
 );
 

@@ -113,7 +113,22 @@ const FEISHU_SECRET_ENV_NAME: Readonly<Record<FeishuSecretField, string>> = {
   encryptKey: FEISHU_ENCRYPT_KEY_ENV,
 };
 
+const FEISHU_TOKEN_CACHE_LIMIT = 64;
+
 const tenantTokens = new Map<string, { readonly token: string; readonly expiresAt: number }>();
+
+function storeTenantToken(key: string, token: string, expiresAt: number, now: number): void {
+  for (const [entryKey, entry] of tenantTokens) {
+    if (entry.expiresAt <= now) tenantTokens.delete(entryKey);
+  }
+  tenantTokens.delete(key);
+  while (tenantTokens.size >= FEISHU_TOKEN_CACHE_LIMIT) {
+    const oldest = tenantTokens.keys().next().value;
+    if (oldest === undefined) break;
+    tenantTokens.delete(oldest);
+  }
+  tenantTokens.set(key, { token, expiresAt });
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -598,11 +613,12 @@ async function tenantAccessToken(
   const expire = response.json['expire'];
   const ttlSeconds =
     typeof expire === 'number' && Number.isFinite(expire) && expire > 0 ? expire : 7200;
-  tenantTokens.set(key, {
+  storeTenantToken(
+    key,
     token,
-    expiresAt:
-      context.now + Math.max(FEISHU_MIN_TOKEN_TTL_MS, ttlSeconds * 1000 - FEISHU_TOKEN_SKEW_MS),
-  });
+    context.now + Math.max(FEISHU_MIN_TOKEN_TTL_MS, ttlSeconds * 1000 - FEISHU_TOKEN_SKEW_MS),
+    context.now,
+  );
   return token;
 }
 

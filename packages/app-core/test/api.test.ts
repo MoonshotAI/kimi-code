@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonHttpClient } from '../src/api/daemon/http';
 import { DaemonEventSocket } from '../src/api/daemon/ws';
+import { SuperAgentSocket } from '../src/api/daemon/superagentWs';
+import { buildSuperAgentWsUrl } from '../src/api/config';
 import type { CredentialStore, Tracer } from '../src/contracts';
 
 const identity = {
@@ -833,5 +835,49 @@ describe('DaemonHttpClient background requests', () => {
     await expect(client.get('/empty', { page_size: 10, id: ['a', 'b'] }, { background: true })).resolves.toBeNull();
     await expect(client.post('/abort', {}, { background: true, allowCodes: [40903] })).resolves.toEqual({ aborted: false });
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://test.local/api/v1/empty?page_size=10&id=a&id=b');
+  });
+});
+
+describe('SuperAgentSocket', () => {
+  it('builds ws URL and dispatches snapshot, attention, and unavailable frames', () => {
+    expect(buildSuperAgentWsUrl('https://kimi.example:8443')).toBe('wss://kimi.example:8443/api/v1/superagent/ws');
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const onSnapshot = vi.fn<(snapshot: unknown) => void>();
+    const onAttention = vi.fn<(attention: unknown) => void>();
+    const onUnavailable = vi.fn<(code: number) => void>();
+    const socket = new SuperAgentSocket({
+      wsUrl: buildSuperAgentWsUrl('http://test.local'),
+      credentialStore: {
+        getToken: () => 'tok-sa',
+        markAuthRequired: vi.fn<() => void>(),
+        onAuthRequired: () => () => {},
+      },
+      handlers: { onSnapshot, onAttention, onUnavailable },
+    });
+
+    socket.connect();
+    const ws = FakeWebSocket.last!;
+    expect(ws.protocols).toEqual(['kimi-code.bearer.tok-sa']);
+
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen?.({});
+    ws.onmessage?.({ data: JSON.stringify({ type: 'superagent.snapshot', data: { generated_at: 1 } }) });
+    ws.onmessage?.({
+      data: JSON.stringify({
+        type: 'superagent.attention',
+        data: { attention_id: 'a-1', ticket_id: 't-1', title: 'Fix', question: 'Confirm?' },
+      }),
+    });
+    ws.onmessage?.({ data: JSON.stringify({ type: 'superagent.unavailable', code: 40423 }) });
+
+    expect(onSnapshot).toHaveBeenCalledWith({ generated_at: 1 });
+    expect(onAttention).toHaveBeenCalledWith({
+      attention_id: 'a-1',
+      ticket_id: 't-1',
+      title: 'Fix',
+      question: 'Confirm?',
+    });
+    expect(onUnavailable).toHaveBeenCalledWith(40423);
+    socket.close();
   });
 });

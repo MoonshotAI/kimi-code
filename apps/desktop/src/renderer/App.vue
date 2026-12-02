@@ -52,14 +52,14 @@ import {
 import { MobileTopBar } from '@moonshot-ai/app-components';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
-import type { AppHelloWorldRunItemId, AppHelloWorldStage } from '@moonshot-ai/app-core/api';
+import type { AppHelloWorldRunItemId, AppHelloWorldStage, SuperAgentSocketConnection } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
@@ -817,6 +817,47 @@ onUnmounted(() => { stopBrowserPermissions?.(); sessionViews.localApprovalCounts
 let stopBrowserPageDialogs: (() => void) | undefined;
 onMounted(() => { stopBrowserPageDialogs = observeBrowserPageDialogs(); });
 onUnmounted(() => { stopBrowserPageDialogs?.(); });
+
+const superAgentActive = computed(() =>
+  configStore().experimentalFeatures.some((feature) => feature.id === 'superagent' && feature.active),
+);
+let superAgentWatchSocket: SuperAgentSocketConnection | null = null;
+const notifiedSuperAgentAttentionIds = new Set<string>();
+watch(
+  superAgentActive,
+  (active) => {
+    superAgentWatchSocket?.close();
+    superAgentWatchSocket = null;
+    if (!active) return;
+    const api = getKimiWebApi();
+    if (typeof api.connectSuperAgentEvents !== 'function') return;
+    superAgentWatchSocket = api.connectSuperAgentEvents({
+      onAttention: (attention) => {
+        if (notifiedSuperAgentAttentionIds.has(attention.attention_id)) return;
+        notifiedSuperAgentAttentionIds.add(attention.attention_id);
+        if (notifiedSuperAgentAttentionIds.size > 200) {
+          const oldest = notifiedSuperAgentAttentionIds.values().next().value;
+          if (oldest !== undefined) notifiedSuperAgentAttentionIds.delete(oldest);
+        }
+        client.notify({
+          severity: 'warning',
+          title: t('settings.superagent.attentionBannerTitle'),
+          message: `${attention.title}: ${attention.question}`,
+          position: 'bottom-right',
+        });
+      },
+      onUnavailable: () => {
+        superAgentWatchSocket?.close();
+        superAgentWatchSocket = null;
+      },
+    });
+  },
+  { immediate: true },
+);
+onUnmounted(() => {
+  superAgentWatchSocket?.close();
+  superAgentWatchSocket = null;
+});
 watchEffect(() => {
   const counts: Record<string, number> = {};
   for (const browserId of browserApprovalBrowserIds.value) {

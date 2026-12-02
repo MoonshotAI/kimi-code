@@ -594,6 +594,17 @@ describe('feishu config', () => {
   });
 });
 
+function createTokenResponder() {
+  let tokenCounter = 0;
+  return fakeFeishu((call) => {
+    if (call.url.includes(FEISHU_TENANT_TOKEN_PATH)) {
+      tokenCounter += 1;
+      return jsonResponse({ code: 0, tenant_access_token: `t-${tokenCounter}`, expire: 7200 });
+    }
+    return jsonResponse({ code: 0, data: { message_id: 'om_bound' } });
+  });
+}
+
 describe('feishu replies', () => {
   it('exchanges the app secret for a tenant token and sends a text reply', async () => {
     const { fetch, calls } = fakeFeishu((call) =>
@@ -647,6 +658,28 @@ describe('feishu replies', () => {
 
     expect(calls.filter((call) => call.url.includes(FEISHU_TENANT_TOKEN_PATH))).toHaveLength(1);
     expect(calls.filter((call) => call.url.includes('/open-apis/im/v1/messages'))).toHaveLength(2);
+  });
+
+  it('bounds the tenant token cache across distinct apps and evicts oldest entries', async () => {
+    const { fetch, calls } = createTokenResponder();
+    const send = feishuSource.send;
+    expect(send).toBeDefined();
+
+    for (let i = 0; i < 65; i += 1) {
+      await send!(
+        context({ fetch, config: { appId: `cli_bound_${i}`, appSecret: `sec_${i}` } }),
+        { threadKey: 'oc_1', body: 'hi', idempotencyKey: `k-${i}` },
+      );
+    }
+    const fetchesBeforeRepeat = calls.filter((c) => c.url.includes(FEISHU_TENANT_TOKEN_PATH)).length;
+    expect(fetchesBeforeRepeat).toBe(65);
+
+    await send!(
+      context({ fetch, config: { appId: 'cli_bound_0', appSecret: 'sec_0' } }),
+      { threadKey: 'oc_1', body: 'again', idempotencyKey: 'k-repeat' },
+    );
+    const fetchesAfterRepeat = calls.filter((c) => c.url.includes(FEISHU_TENANT_TOKEN_PATH)).length;
+    expect(fetchesAfterRepeat).toBe(66);
   });
 
   it('reports a rejected app secret without leaking it', async () => {

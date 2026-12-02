@@ -8,6 +8,8 @@ export { DaemonHttpClient, KIMI_AUTH_REJECTED_CODE, KIMI_AUTH_REQUIRED_CODE, SER
 export type { DaemonHttpClientOptions } from './daemon/http';
 export { DaemonEventSocket } from './daemon/ws';
 export type { DaemonEventSocketHandlers, DaemonEventSocketOptions } from './daemon/ws';
+export { SuperAgentSocket } from './daemon/superagentWs';
+export type { SuperAgentSocketOptions } from './daemon/superagentWs';
 export { toAppEvent, toAppSession, isPlaceholderSessionUsage } from './daemon/mappers';
 export type { WireMessageContent } from './daemon/wire';
 export {
@@ -21,7 +23,7 @@ export {
   type ReduceContext,
 } from './daemon/eventReducer';
 export { shallowEqualArray, shallowEqualRecord } from './daemon/sliceEquality';
-export { buildRestUrl, buildWsUrl } from './config';
+export { buildRestUrl, buildSuperAgentWsUrl, buildWsUrl } from './config';
 export {
   DaemonApiError,
   DaemonNetworkError,

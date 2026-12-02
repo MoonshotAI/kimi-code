@@ -61995,6 +61995,10 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "attention_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "reason": {
                     "minLength": 1,
                     "type": "string"

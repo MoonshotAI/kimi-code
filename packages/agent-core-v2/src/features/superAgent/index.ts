@@ -6,6 +6,7 @@ export * from './engine/runtime';
 export * from './execution';
 export * from './flag';
 export * from './mode/superAgentMode';
+export * from './mode/superAgentModeAssembled';
 export * from './profiles';
 export * from './superAgentFeature';
 export * from './tools';

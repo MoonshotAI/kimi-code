@@ -167,7 +167,12 @@ async fn serve(
             continue;
         }
         let (response, close) = match serde_json::from_slice::<Request>(trimmed) {
-            Ok(request) if request.auth.as_deref() == Some(key.as_str()) => (
+            Ok(request)
+                if request
+                    .auth
+                    .as_deref()
+                    .is_some_and(|provided| auth::constant_time_eq(provided, key.as_str())) =>
+            (
                 dispatch(
                     request,
                     &leases,

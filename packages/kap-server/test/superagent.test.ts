@@ -160,7 +160,7 @@ function makeService() {
     stop: [] as [string, string | undefined][],
     retry: [] as string[],
     resume: [] as string[],
-    answer: [] as [string, string][],
+    answer: [] as [string, string, string | undefined][],
     pause: 0,
     resumeAll: 0,
     poll: [] as string[],
@@ -222,8 +222,8 @@ function makeService() {
       calls.resume.push(ticketId);
       return Promise.resolve(true);
     },
-    answerAttention: (ticketId: string, answer: string) => {
-      calls.answer.push([ticketId, answer]);
+    answerAttention: (ticketId: string, answer: string, attentionId?: string) => {
+      calls.answer.push([ticketId, answer, attentionId]);
       return Promise.resolve(true);
     },
     intake: () => Promise.resolve({ outcome: 'ignored' as const }),
@@ -576,7 +576,20 @@ describe('POST /api/v1/superagent/tickets/{id}:action', () => {
     });
     const body = envelope<{ applied: boolean }>(res);
     expect(body.code).toBe(0);
-    expect(calls.answer).toEqual([['t2', 'v2']]);
+    expect(calls.answer).toEqual([['t2', 'v2', undefined]]);
+  });
+
+  it('forwards attention_id when answering a pending attention', async () => {
+    const { service, calls } = makeService();
+    const app = await makeApp(service);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/tickets/t2:answer',
+      payload: { answer: 'v2', attention_id: 'at1' },
+    });
+    const body = envelope<{ applied: boolean }>(res);
+    expect(body.code).toBe(0);
+    expect(calls.answer).toEqual([['t2', 'v2', 'at1']]);
   });
 
   it('rejects an empty answer', async () => {

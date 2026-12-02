@@ -1,7 +1,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { buildRestUrl, buildWsUrl } from '../config';
+import { buildRestUrl, buildSuperAgentWsUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type {
@@ -102,14 +102,18 @@ import type {
   AppGoalQueueMoveDirection,
   AppLocale,
   AppUpcomingGoal,
+  AppSuperAgentEvaluation,
   AppSuperAgentHealth,
   AppSuperAgentPolicy,
   AppSuperAgentSource,
   AppSuperAgentStatus,
   AppSuperAgentTicket,
+  SuperAgentSocketConnection,
+  SuperAgentSocketHandlers,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
+import { SuperAgentSocket } from './superagentWs';
 import { FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
@@ -2539,7 +2543,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   runSuperAgentTicketAction(
     id: string,
     action: 'stop' | 'retry' | 'resume' | 'answer',
-    body?: { answer?: string },
+    body?: { answer?: string; attention_id?: string },
   ): Promise<{ applied: boolean }> {
     return this.http.post<{ applied: boolean }>(
       `/superagent/tickets/${encodeURIComponent(id)}:${action}`,
@@ -2570,9 +2574,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.policy;
   }
 
-  async listSuperAgentEvaluations(): Promise<Record<string, unknown>[]> {
-    const data = await this.http.get<{ evaluations: Record<string, unknown>[] }>(
+  async listSuperAgentEvaluations(input?: {
+    decision?: string;
+    limit?: number;
+  }): Promise<AppSuperAgentEvaluation[]> {
+    const query: RestQuery = {};
+    if (input?.decision !== undefined) query['decision'] = input.decision;
+    if (input?.limit !== undefined) query['limit'] = input.limit;
+    const data = await this.http.get<{ evaluations: AppSuperAgentEvaluation[] }>(
       '/superagent/evaluations',
+      Object.keys(query).length > 0 ? query : undefined,
     );
     return data.evaluations;
   }
@@ -2595,6 +2606,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/superagent/sources/${encodeURIComponent(id)}:poll`,
       {},
     );
+  }
+
+  connectSuperAgentEvents(handlers: SuperAgentSocketHandlers): SuperAgentSocketConnection {
+    const socket = new SuperAgentSocket({
+      wsUrl: buildSuperAgentWsUrl(this.opts.origin),
+      handlers,
+      credentialStore: this.opts.credentialStore,
+    });
+    socket.connect();
+    return socket;
   }
 
   async uploadFile(input: { file: Blob; name?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }> {

@@ -4990,6 +4990,7 @@ POST /api/v1/superagent/sources/{tail} response 200<code=50001>: shape c8fef53e
 POST /api/v1/superagent/sources/{tail}: operation
 POST /api/v1/superagent/tickets/{tail} param path:tail: string minLength=1
 POST /api/v1/superagent/tickets/{tail} request.answer: string minLength=1 optional
+POST /api/v1/superagent/tickets/{tail} request.attention_id: string minLength=1 optional
 POST /api/v1/superagent/tickets/{tail} request.reason: string minLength=1 optional
 POST /api/v1/superagent/tickets/{tail} request: object closed
 POST /api/v1/superagent/tickets/{tail} response 200: oneOf

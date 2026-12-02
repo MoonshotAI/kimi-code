@@ -9,11 +9,14 @@ import {
   type AppMcpServerCreateInput,
   type AppMcpServerInspection,
   type AppMcpServerTestResult,
+  type AppSuperAgentEvaluation,
   type AppSuperAgentHealth,
   type AppSuperAgentPolicy,
+  type AppSuperAgentSnapshot,
   type AppSuperAgentSource,
   type AppSuperAgentStatus,
   type AppSuperAgentTicket,
+  type SuperAgentSocketHandlers,
 } from '@moonshot-ai/app-core/api';
 import McpPanel from '../src/settings/McpPanel.vue';
 import SuperAgentPanel from '../src/settings/SuperAgentPanel.vue';
@@ -29,10 +32,16 @@ const apiMocks = vi.hoisted(() => ({
   getSuperAgentPolicy: vi.fn<() => Promise<AppSuperAgentPolicy>>(),
   listSuperAgentTickets: vi.fn<() => Promise<AppSuperAgentTicket[]>>(),
   listSuperAgentSources: vi.fn<() => Promise<AppSuperAgentSource[]>>(),
+  listSuperAgentEvaluations: vi.fn<(input?: { decision?: string; limit?: number }) => Promise<AppSuperAgentEvaluation[]>>(),
+  pollSuperAgentSource: vi.fn<(id: string) => Promise<Record<string, unknown>>>(),
   pauseSuperAgent: vi.fn<() => Promise<{ paused: boolean }>>(),
   resumeSuperAgent: vi.fn<() => Promise<{ paused: boolean }>>(),
-  runSuperAgentTicketAction: vi.fn<(id: string, action: string, body?: { answer?: string }) => Promise<{ applied: boolean }>>(),
+  runSuperAgentTicketAction: vi.fn<
+    (id: string, action: string, body?: { answer?: string; attention_id?: string }) => Promise<{ applied: boolean }>
+  >(),
+  connectSuperAgentEvents: vi.fn<(handlers: SuperAgentSocketHandlers) => { close: () => void }>(),
   setExperimentalFlag: vi.fn<(id: string, on: boolean) => Promise<boolean>>(),
+  experimentalFeatures: [] as Array<{ id: string; enabled: boolean; active: boolean }>,
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -47,15 +56,21 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     getSuperAgentPolicy: apiMocks.getSuperAgentPolicy,
     listSuperAgentTickets: apiMocks.listSuperAgentTickets,
     listSuperAgentSources: apiMocks.listSuperAgentSources,
+    listSuperAgentEvaluations: apiMocks.listSuperAgentEvaluations,
+    pollSuperAgentSource: apiMocks.pollSuperAgentSource,
     pauseSuperAgent: apiMocks.pauseSuperAgent,
     resumeSuperAgent: apiMocks.resumeSuperAgent,
     runSuperAgentTicketAction: apiMocks.runSuperAgentTicketAction,
+    connectSuperAgentEvents: apiMocks.connectSuperAgentEvents,
   }),
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   configStore: () => ({
     setExperimentalFlag: apiMocks.setExperimentalFlag,
+    get experimentalFeatures() {
+      return apiMocks.experimentalFeatures;
+    },
   }),
 }));
 
@@ -160,14 +175,51 @@ describe('McpPanel', () => {
 });
 
 describe('SuperAgentPanel', () => {
-  it('shows enable action on 40423 and turns on the experimental flag', async () => {
-    apiMocks.getSuperAgentStatus.mockRejectedValueOnce(
+  beforeEach(() => {
+    apiMocks.experimentalFeatures = [];
+    apiMocks.listSuperAgentEvaluations.mockResolvedValue([]);
+    apiMocks.connectSuperAgentEvents.mockReturnValue({ close: () => {} });
+  });
+
+  it('shows restart hint when enabling flag still returns 40423 until restart', async () => {
+    apiMocks.getSuperAgentStatus.mockRejectedValue(
       new DaemonApiError({ code: 40423, msg: 'disabled', requestId: 'req-1' }),
     );
-    apiMocks.setExperimentalFlag.mockResolvedValue(true);
+    apiMocks.setExperimentalFlag.mockImplementation(() => {
+      apiMocks.experimentalFeatures = [{ id: 'superagent', enabled: true, active: false }];
+      return Promise.resolve(true);
+    });
+
+    mountComponent(SuperAgentPanel);
+    await flushUi();
+
+    expect(host?.textContent).toContain('SuperAgent experimental flag is currently disabled.');
+    const enableBtn = Array.from(host!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Enable SuperAgent'),
+    );
+    enableBtn?.click();
+    await flushUi();
+
+    expect(apiMocks.setExperimentalFlag).toHaveBeenCalledWith('superagent', true);
+    expect(host?.textContent).toContain('Restart Kimi Code to activate the background runtime.');
+  });
+
+  it('renders setup diagnostics, gates ticket actions by stage, forwards attention_id, filters evaluations, and reacts to WS snapshots', async () => {
+    let socketHandlers: SuperAgentSocketHandlers | undefined;
+    const closeMock = vi.fn<() => void>();
+    apiMocks.connectSuperAgentEvents.mockImplementation((handlers) => {
+      socketHandlers = handlers;
+      return { close: closeMock };
+    });
     apiMocks.getSuperAgentStatus.mockResolvedValue({
       paused: false,
-      tickets: { open: 1, attention: 1, working: 0 },
+      accept_mode: 'observe',
+      last_event_seq: 1,
+      setup: {
+        ready: false,
+        problems: [{ code: 'empty_allowlist', detail: 'Add allowed sender', setting: 'superagent.allowed' }],
+      },
+      tickets: { open: 2, ended: 1, attention: 1, review: 0, working: 1, idle: 0 },
     } as AppSuperAgentStatus);
     apiMocks.getSuperAgentHealth.mockResolvedValue({ entries: [] } as AppSuperAgentHealth);
     apiMocks.getSuperAgentPolicy.mockResolvedValue({ accept_mode: 'observe' } as AppSuperAgentPolicy);
@@ -175,40 +227,94 @@ describe('SuperAgentPanel', () => {
       {
         id: 't-1',
         title: 'Fix typo in docs',
-        stage: 'attention',
-        attention: { status: 'pending', question: 'Proceed with fix?' },
+        stage: 'person',
+        action: 'answer',
+        attention: { id: 'att-9', status: 'pending', question: 'Proceed with fix?' },
+      } as AppSuperAgentTicket,
+      {
+        id: 't-2',
+        title: 'Closed task',
+        stage: 'ended',
+        ended: { at: 10, outcome: 'stopped', reason: 'done' },
       } as AppSuperAgentTicket,
     ]);
     apiMocks.listSuperAgentSources.mockResolvedValue([
       { id: 'github', kind: 'github' } as AppSuperAgentSource,
     ]);
+    apiMocks.listSuperAgentEvaluations.mockResolvedValue([
+      {
+        id: 'ev-1',
+        thread_key: 'gh#12',
+        trigger_ids: ['tr-1'],
+        state: 'decided',
+        decision: { kind: 'ignore', reason: 'observe mode', would_accept: true, title: 'Fix typo' },
+      },
+    ]);
     apiMocks.runSuperAgentTicketAction.mockResolvedValue({ applied: true });
+    apiMocks.pollSuperAgentSource.mockRejectedValueOnce(new Error('network down'));
 
     mountComponent(SuperAgentPanel);
     await flushUi();
 
-    const enableBtn = Array.from(host!.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Enable SuperAgent'),
-    );
-    expect(enableBtn).toBeDefined();
-    enableBtn?.click();
-    await flushUi();
+    expect(host?.textContent).toContain('superagent.allowed');
+    expect(host?.textContent).toContain('Add allowed sender');
+    expect(host?.textContent).toContain('Fix typo');
+    expect(host?.textContent).toContain('would accept');
 
-    expect(apiMocks.setExperimentalFlag).toHaveBeenCalledWith('superagent', true);
-    expect(host?.textContent).toContain('Fix typo in docs');
+    const buttonsText = Array.from(host!.querySelectorAll('button')).map((b) => b.textContent?.trim());
+    expect(buttonsText).toContain('Stop');
+    expect(buttonsText).toContain('Resume');
+
+    const replyBtn = Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === 'Submit answer',
+    );
+    expect(replyBtn?.disabled).toBe(true);
 
     const answerInput = host!.querySelector<HTMLInputElement>('.sa-panel__answer-row input')!;
     answerInput.value = 'Yes, fix it';
     answerInput.dispatchEvent(new Event('input', { bubbles: true }));
     await flushUi();
 
-    const replyBtn = Array.from(host!.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Submit answer',
-    );
+    expect(replyBtn?.disabled).toBe(false);
     replyBtn?.click();
     await flushUi();
     expect(apiMocks.runSuperAgentTicketAction).toHaveBeenCalledWith('t-1', 'answer', {
       answer: 'Yes, fix it',
+      attention_id: 'att-9',
     });
+
+    const wouldAcceptBtn = Array.from(host!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Would accept',
+    );
+    wouldAcceptBtn?.click();
+    await flushUi();
+    expect(apiMocks.listSuperAgentEvaluations).toHaveBeenCalledWith({
+      decision: 'would_accept',
+      limit: 20,
+    });
+
+    const pollBtn = Array.from(host!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Poll now',
+    );
+    pollBtn?.click();
+    await flushUi();
+    expect(host?.textContent).toContain('network down');
+
+    const callsBeforeSnapshot = apiMocks.getSuperAgentStatus.mock.calls.length;
+    socketHandlers?.onSnapshot?.({
+      generated_at: 100,
+      status: {
+        paused: false,
+        accept_mode: 'observe',
+        last_event_seq: 2,
+        tickets: { open: 2, ended: 1, attention: 1, review: 0, working: 1, idle: 0 },
+      },
+    } as AppSuperAgentSnapshot);
+    await flushUi();
+    expect(apiMocks.getSuperAgentStatus.mock.calls.length).toBeGreaterThan(callsBeforeSnapshot);
+
+    app?.unmount();
+    app = undefined;
+    expect(closeMock).toHaveBeenCalledTimes(1);
   });
 });

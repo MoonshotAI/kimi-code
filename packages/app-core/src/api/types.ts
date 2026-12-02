@@ -1410,16 +1410,20 @@ export interface KimiWebApi {
   runSuperAgentTicketAction(
     id: string,
     action: 'stop' | 'retry' | 'resume' | 'answer',
-    body?: { answer?: string },
+    body?: { answer?: string; attention_id?: string },
   ): Promise<{ applied: boolean }>;
   getSuperAgentPolicy(): Promise<AppSuperAgentPolicy>;
   updateSuperAgentPolicy(policy: Record<string, unknown>): Promise<AppSuperAgentPolicy>;
   resetSuperAgentPolicy(): Promise<AppSuperAgentPolicy>;
-  listSuperAgentEvaluations(): Promise<Record<string, unknown>[]>;
+  listSuperAgentEvaluations(input?: {
+    decision?: string;
+    limit?: number;
+  }): Promise<AppSuperAgentEvaluation[]>;
   pauseSuperAgent(): Promise<{ paused: boolean }>;
   resumeSuperAgent(): Promise<{ paused: boolean }>;
   listSuperAgentSources(): Promise<AppSuperAgentSource[]>;
   pollSuperAgentSource(id: string): Promise<Record<string, unknown>>;
+  connectSuperAgentEvents?(handlers: SuperAgentSocketHandlers): SuperAgentSocketConnection;
 }
 
 export type AppSpecStage = 'specify' | 'plan' | 'tasks' | 'implement';
@@ -1650,6 +1654,57 @@ export interface AppSuperAgentSource {
   last_polled_at?: number;
   last_error?: string;
   cursor?: Record<string, unknown>;
+}
+
+export interface AppSuperAgentEvaluation {
+  id: string;
+  thread_key: string;
+  trigger_ids: string[];
+  state: 'queued' | 'running' | 'decided';
+  decision?: {
+    kind: string;
+    reason: string;
+    would_accept?: boolean;
+    title?: string;
+    scope?: string;
+    rules?: string[];
+  };
+  [key: string]: unknown;
+}
+
+export interface AppSuperAgentAttentionEvent {
+  attention_id: string;
+  ticket_id: string;
+  title: string;
+  question: string;
+}
+
+export interface AppSuperAgentSnapshot {
+  generated_at: number;
+  status: AppSuperAgentStatus;
+  policy: { version: string; accept_mode: AppSuperAgentStatus['accept_mode'] };
+  tickets: Array<{
+    id: string;
+    title: string;
+    stage: AppSuperAgentTicket['stage'];
+    action?: string;
+    worker_session_id?: string;
+    attention_id?: string;
+    attention_question?: string;
+  }>;
+  sources: Array<{ id: string; state: 'ready' | 'error' | 'disabled'; failures: number }>;
+  health: AppSuperAgentHealth;
+}
+
+export interface SuperAgentSocketHandlers {
+  onSnapshot?(snapshot: AppSuperAgentSnapshot): void;
+  onAttention?(attention: AppSuperAgentAttentionEvent): void;
+  onUnavailable?(code: number): void;
+  onError?(error: unknown): void;
+}
+
+export interface SuperAgentSocketConnection {
+  close(): void;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';

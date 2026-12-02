@@ -1,5 +1,7 @@
 import { type FlagDefinitionInput, registerFlagDefinition } from '#/app/flag/flagRegistry';
 
+import { isSuperAgentFeatureAssembled } from './mode/superAgentModeAssembled';
+
 export const SUPERAGENT_FLAG_ID = 'superagent';
 export const SUPERAGENT_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_SUPERAGENT';
 
@@ -14,6 +16,8 @@ export const superAgentFlag: FlagDefinitionInput = {
     desktop: 'experimental',
     web: 'experimental',
   },
+  effectTiming: 'restart',
+  isExposed: (flags) => isSuperAgentFeatureAssembled(flags),
 };
 
 registerFlagDefinition(superAgentFlag);

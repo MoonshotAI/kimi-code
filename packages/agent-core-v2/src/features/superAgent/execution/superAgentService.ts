@@ -476,7 +476,7 @@ export class SuperAgentService implements ISuperAgentService {
     const issues: SetupProblem[] = [];
     const hasEnv = (name: string | undefined): boolean => {
       if (name === undefined) return false;
-      const value = process.env[name];
+      const value = this.bootstrap.getEnv(name);
       return value !== undefined && value.length > 0;
     };
     const github = config.github;

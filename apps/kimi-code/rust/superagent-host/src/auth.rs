@@ -1,29 +1,24 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn generate_key() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_nanos())
-        .unwrap_or(0);
-    let mut bytes: Vec<u8> = Vec::with_capacity(32);
-    while bytes.len() < 32 {
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
-        hasher.write_u128(nanos);
-        hasher.write_u32(std::process::id());
-        bytes.extend_from_slice(&hasher.finish().to_le_bytes());
-    }
-    bytes.truncate(32);
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).expect("OS CSPRNG unavailable");
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    let max_len = left_bytes.len().max(right_bytes.len());
+    let mut diff = left_bytes.len() ^ right_bytes.len();
+    for index in 0..max_len {
+        let a = left_bytes.get(index).copied().unwrap_or(0);
+        let b = right_bytes.get(index).copied().unwrap_or(0);
+        diff |= usize::from(a ^ b);
+    }
+    diff == 0
 }
 
 pub fn write_key_file(path: &str, key: &str) -> io::Result<()> {
@@ -55,6 +50,14 @@ mod tests {
         assert_eq!(key.len(), 64);
         assert!(key.chars().all(|value| value.is_ascii_hexdigit()));
         assert_ne!(key, generate_key());
+    }
+
+    #[test]
+    fn compares_keys_in_constant_time() {
+        assert!(constant_time_eq("secret-1", "secret-1"));
+        assert!(!constant_time_eq("secret-1", "secret-2"));
+        assert!(!constant_time_eq("secret-1", "secret-10"));
+        assert!(!constant_time_eq("", "a"));
     }
 
     #[test]

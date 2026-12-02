@@ -22,8 +22,10 @@ import { FeatureAssemblyService } from '#/features/featureAssemblyService';
 import { _clearFeatureRecipesForTests, registerFeature } from '#/features/featureRegistry';
 import {
   ISuperAgentService,
-  SuperAgentFeature,
+  isSuperAgentFeatureAssembled,
   SUPERAGENT_TOOL_NAMES,
+  superAgentFlag,
+  SuperAgentFeature,
 } from '#/features/superAgent/index';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 
@@ -70,6 +72,50 @@ function appSeeds(enabled: boolean, homeDir: string): ReadonlyArray<readonly [ne
     [ISessionManager as never, sessions],
     [IProjectInstanceManager as never, projects],
   ];
+}
+
+function createEnvHost(home: string, envName: string) {
+  const project = { id: 'ws-1', root: '/repo' };
+  const envMap: Record<string, string | undefined> = { [envName]: 'secret-token' };
+  const configMap: Record<string, unknown> = {
+    superagent: { allowed: ['alice'], github: { repo: 'owner/repo', tokenEnv: envName } },
+  };
+  return createScopedTestHost([
+    [IFlagService as never, flagService(true)],
+    [
+      IBootstrapService as never,
+      {
+        homeDir: home,
+        cwd: '/repo',
+        getEnv: (name: string) => envMap[name],
+      },
+    ],
+    [
+      IConfigService as never,
+      {
+        ready: Promise.resolve(),
+        get: (section: string) => configMap[section],
+      },
+    ],
+    [
+      ISessionManager as never,
+      {
+        create: () => Promise.reject(new Error('not used')),
+        resume: () => Promise.resolve(undefined),
+        get: () => undefined,
+        close: () => Promise.resolve(),
+      },
+    ],
+    [
+      IProjectInstanceManager as never,
+      {
+        get: (id: string) => (id === 'ws-1' ? project : undefined),
+        list: () => [project],
+        findContaining: (cwd: string) => (cwd === '/repo' ? project : undefined),
+        findByRoot: (root: string) => (root === '/repo' ? project : undefined),
+      },
+    ],
+  ]);
 }
 
 describe('SuperAgentFeature assembly', () => {
@@ -166,6 +212,46 @@ describe('SuperAgentFeature assembly', () => {
       expect(collectionViewOf(agent, AgentToolContribution).items).toHaveLength(0);
       expect(collectionViewOf(host.app, AgentProfileContribution).items).toHaveLength(0);
       expect(() => host.app.accessor.get(ISuperAgentService)).toThrow();
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('marks superAgentFlag restart-required and checks assembled state in isExposed', async () => {
+    expect(superAgentFlag.effectTiming).toBe('restart');
+    registerFeature(SuperAgentFeature);
+    const offHome = await tempHome();
+    const offSeeds = appSeeds(false, offHome);
+    const offFlags = offSeeds[0]?.[1] as IFlagService;
+    const offHost = createScopedTestHost(offSeeds);
+    try {
+      expect(isSuperAgentFeatureAssembled(offFlags)).toBe(false);
+      expect(superAgentFlag.isExposed?.(offFlags)).toBe(false);
+    } finally {
+      offHost.dispose();
+    }
+
+    const onHome = await tempHome();
+    const onSeeds = appSeeds(true, onHome);
+    const onFlags = onSeeds[0]?.[1] as IFlagService;
+    const onHost = createScopedTestHost(onSeeds);
+    try {
+      expect(isSuperAgentFeatureAssembled(onFlags)).toBe(true);
+      expect(superAgentFlag.isExposed?.(onFlags)).toBe(true);
+    } finally {
+      onHost.dispose();
+    }
+  });
+
+  it('uses bootstrap.getEnv when checking source setup problems', async () => {
+    registerFeature(SuperAgentFeature);
+    const home = await tempHome();
+    const envName = 'CUSTOM_GH_TOKEN_FOR_TEST';
+    delete process.env[envName];
+    const host = createEnvHost(home, envName);
+    try {
+      const service = host.app.accessor.get(ISuperAgentService);
+      expect(service.status().setup.problems).toEqual([]);
     } finally {
       host.dispose();
     }
