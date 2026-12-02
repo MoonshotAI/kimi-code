@@ -28,6 +28,7 @@ const TUI_FULLSCREEN_UNSUPPORTED = [
   'scenarios/shell/backgrounded-command-reports-back-when-it-finishes.spec.ts',
   'scenarios/shell/command-card-survives-restart.spec.ts',
   'scenarios/shell/failing-command-shows-its-output.spec.ts',
+  'scenarios/shell/read-workspace-and-home.spec.ts',
   'scenarios/shell/reject-command.spec.ts',
   'scenarios/shell/run-command.spec.ts',
   'scenarios/terminal/command-output-cannot-switch-the-terminal-screen.spec.ts',
