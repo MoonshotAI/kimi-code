@@ -5,8 +5,7 @@ import type { AppDevice } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, isLongOffline, LONG_OFFLINE_DAYS } from '@moonshot-ai/app-core/lib';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { authStore, devicesStore, type MyDevice } from '@moonshot-ai/app-client/stores';
-import { Banner, Button, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
-import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import { Banner, Button, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
 import { useDeviceRowReveal } from '../composables/useDeviceRowReveal';
 import AccountDeviceRow from './AccountDeviceRow.vue';
 import SshDeviceEditor from './SshDeviceEditor.vue';
@@ -41,12 +40,10 @@ const { t } = useI18n();
 const store = devicesStore();
 const signedIn = computed(() => authStore().signedIn);
 const rootEl = ref<HTMLElement>();
-const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
-const { open: addMenuOpen, menuStyle: addMenuStyle, showAnchored: showAddMenu, close: closeAddMenu } = useAnchoredMenu(addMenuRef);
 const { flashId, reveal } = useDeviceRowReveal(rootEl);
 const editor = ref<{ deviceId?: string } | null>(null);
 const expandedId = ref('');
-const accountGuide = ref(false);
+const helpOpen = ref(false);
 const commandCopied = ref(false);
 const foldOpen = ref(false);
 const error = ref('');
@@ -133,19 +130,6 @@ function refresh(): void {
   void reload();
 }
 
-async function toggleAddMenu(event: MouseEvent): Promise<void> {
-  if (addMenuOpen.value) {
-    closeAddMenu();
-    return;
-  }
-  await showAddMenu(event, 'right');
-}
-
-function showAccountGuide(): void {
-  closeAddMenu();
-  accountGuide.value = true;
-}
-
 async function copyCommand(): Promise<void> {
   if (!await copyTextToClipboard(RC_COMMAND)) return;
   commandCopied.value = true;
@@ -156,7 +140,6 @@ async function copyCommand(): Promise<void> {
 }
 
 function openEditor(deviceId?: string): void {
-  closeAddMenu();
   error.value = '';
   editor.value = deviceId === undefined ? {} : { deviceId };
 }
@@ -191,11 +174,16 @@ function showError(message: string): void {
       @close="editor = null"
       @saved="onSaved"
     />
-    <section v-else class="dp-section dp-others" :aria-label="t('settings.devices.otherDevices')">
+    <section v-else class="dp-section dp-others" :aria-label="t('settings.devices.myDevices')">
       <div class="dp-head">
         <span class="dp-head-copy">
-          <h3 class="dp-title">{{ t('settings.devices.otherDevices') }}</h3>
-          <span class="dp-hint">{{ t('settings.devices.otherDevicesHint') }}</span>
+          <h3 class="dp-title">{{ t('settings.devices.myDevices') }}</h3>
+          <span class="dp-hint">
+            {{ t('settings.devices.myDevicesHint') }}
+            <button type="button" class="dp-help-toggle" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">
+              <Link>{{ t('settings.devices.howToTurnOn') }}</Link>
+            </button>
+          </span>
         </span>
         <span class="dp-head-actions">
           <span v-if="usage" class="dp-usage">{{ usage }}</span>
@@ -210,25 +198,22 @@ function showError(message: string): void {
             <Spinner v-if="store.registrationsLoading" size="xs" />
             <Icon v-else name="refresh" />
           </IconButton>
-          <Button class="dp-add" variant="secondary" size="sm" aria-haspopup="menu" :aria-expanded="addMenuOpen" @click.stop="toggleAddMenu">
-            <Icon name="plus" size="sm" />{{ t('settings.devices.addDevice') }}
+          <Button class="dp-add" variant="secondary" size="sm" @click="openEditor()">
+            <Icon name="plus" size="sm" />{{ t('settings.devices.add') }}
           </Button>
         </span>
       </div>
 
-      <div v-if="accountGuide" class="dp-guide" role="note">
-        <span class="dp-guide-copy">
-          <span class="dp-guide-title">{{ t('settings.devices.addViaAccount') }}</span>
-          <i18n-t keypath="settings.devices.accountGuide" tag="span" class="dp-guide-text">
-            <template #command><code class="dp-command">{{ RC_COMMAND }}</code></template>
-          </i18n-t>
-        </span>
-        <Button class="dp-guide-command" variant="secondary" size="xs" @click="copyCommand">
+      <div v-if="helpOpen" class="dp-help">
+        <span class="dp-help-label">{{ t('settings.devices.howToDesktop') }}</span>
+        <span class="dp-help-text dp-help-text--wide">{{ t('settings.devices.howToDesktopSteps') }}</span>
+        <span class="dp-help-label">{{ t('settings.devices.howToCli') }}</span>
+        <i18n-t keypath="settings.devices.howToCliSteps" tag="span" class="dp-help-text">
+          <template #command><code class="dp-command">{{ RC_COMMAND }}</code></template>
+        </i18n-t>
+        <Button class="dp-help-copy" variant="secondary" size="xs" @click="copyCommand">
           <Icon :name="commandCopied ? 'check' : 'copy'" size="sm" />{{ t(commandCopied ? 'settings.copied' : 'settings.devices.copyCommand') }}
         </Button>
-        <IconButton class="dp-guide-close" size="sm" :label="t('common.close')" @click="accountGuide = false">
-          <Icon name="close" />
-        </IconButton>
       </div>
 
       <div class="settings-group dp-list">
@@ -293,19 +278,6 @@ function showError(message: string): void {
       <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
       <Banner v-if="loadFailed" variant="warning">{{ t('settings.devices.statusFailed') }}</Banner>
     </section>
-
-    <Transition name="ui-menu-pop">
-      <Menu v-if="addMenuOpen" ref="addMenuRef" class="ui-menu-floating dp-add-menu" :style="addMenuStyle" @click.stop>
-        <MenuItem class="dp-add-account" :description="t('settings.devices.addViaAccountHint')" @click="showAccountGuide">
-          <template #icon><Icon name="device-desktop" size="sm" /></template>
-          {{ t('settings.devices.addViaAccount') }}
-        </MenuItem>
-        <MenuItem class="dp-add-ssh" :description="t('settings.devices.addViaSshHint')" @click="openEditor()">
-          <template #icon><Icon name="server" size="sm" /></template>
-          {{ t('settings.devices.addViaSsh') }}
-        </MenuItem>
-      </Menu>
-    </Transition>
   </div>
 </template>
 
@@ -319,13 +291,13 @@ function showError(message: string): void {
 .dp-head-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dp-hint, .dp-usage { color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
 .dp-head-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
-.dp-guide { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4); border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-xl); font-family: var(--font-ui); }
-.dp-guide-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.dp-guide-title { color: var(--color-text); font-size: var(--text-sm); font-weight: var(--weight-medium); }
-.dp-guide-text { color: var(--color-text-muted); font-size: var(--text-xs); line-height: var(--leading-normal); }
+.dp-help-toggle { padding: 0; border: none; background: none; font: inherit; cursor: pointer; }
+.dp-help-toggle:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
+.dp-help { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-xl); font-family: var(--font-ui); font-size: var(--text-xs); }
+.dp-help-label { color: var(--color-text); font-weight: var(--weight-medium); }
+.dp-help-text { color: var(--color-text-muted); line-height: var(--leading-normal); }
+.dp-help-text--wide { grid-column: 2 / -1; }
 .dp-command { font-family: var(--font-mono); white-space: nowrap; }
-.dp-guide-command { flex: none; }
-.dp-guide-close { flex: none; color: var(--color-text-faint); }
 .dp-notice { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); color: var(--color-text-muted); font-family: var(--font-ui); font-size: var(--text-sm); }
 .dp-notice-text { flex: 1; overflow: hidden; min-width: 0; text-overflow: ellipsis; }
 .dp-notice--center { justify-content: center; }

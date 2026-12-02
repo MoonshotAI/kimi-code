@@ -180,15 +180,8 @@ function saveButton(): HTMLButtonElement {
   return host.querySelector<HTMLButtonElement>('.re-foot .re-save')!;
 }
 
-async function openAddMenu(): Promise<HTMLButtonElement[]> {
-  host.querySelector<HTMLButtonElement>('.dp-add')!.click();
-  await vi.waitFor(() => expect(host.querySelector('.dp-add-menu')).not.toBeNull());
-  return [...host.querySelectorAll<HTMLButtonElement>('.dp-add-menu .ui-menu-item')];
-}
-
 async function openSshAdd(): Promise<void> {
-  await openAddMenu();
-  host.querySelector<HTMLButtonElement>('.dp-add-ssh')!.click();
+  host.querySelector<HTMLButtonElement>('.dp-add')!.click();
   await flush();
 }
 
@@ -1056,10 +1049,10 @@ describe('DevicesPanel layout', () => {
     return [...host.querySelectorAll('h3')].map((title) => title.textContent);
   }
 
-  it('shows this computer above the other devices, and only the SSH page while it is open', async () => {
+  it('shows this computer above my devices, and only the SSH page while it is open', async () => {
     mountPanel({ thisDevice: true, devices: [sshDevice('devbox')] });
     await flush();
-    expect(titles()).toEqual(['This computer', 'Other devices']);
+    expect(titles()).toEqual(['This computer', 'My devices']);
     expect(host.querySelector('.this-device-probe')?.textContent).toBe('Remote Control');
     expect(groups()).toEqual([{ label: 'In use', names: ['devbox'] }]);
 
@@ -1077,7 +1070,7 @@ describe('DevicesPanel layout', () => {
     mountPanel();
     await flush();
     expect(host.querySelector('.dp-this-device')).toBeNull();
-    expect(titles()).toEqual(['Other devices']);
+    expect(titles()).toEqual(['My devices']);
   });
 
   it('groups account and SSH devices by whether they are in use and names how each one connects', async () => {
@@ -1105,24 +1098,31 @@ describe('DevicesPanel layout', () => {
     expect(rowByName('GPU box').querySelector('.dr-use')).toBeNull();
   });
 
-  it('adds a device through the Kimi account guide or the SSH page', async () => {
+  it('explains how to turn on Remote Control behind a help link and adds SSH devices directly', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     mountPanel();
     await flush();
 
-    const items = await openAddMenu();
-    expect(items.map((item) => item.querySelector('.ui-menu-item__label')?.textContent?.trim())).toEqual(['With your Kimi account', 'Over SSH']);
-    host.querySelector<HTMLButtonElement>('.dp-add-account')!.click();
-    await flush();
-    expect(host.querySelector('.dp-guide-text')?.textContent).toContain('run kimi rc --background in a terminal');
-    host.querySelector<HTMLButtonElement>('.dp-guide-command')!.click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi rc --background'));
-    await vi.waitFor(() => expect(host.querySelector('.dp-guide-command')?.textContent).toContain('Copied'));
-    host.querySelector<HTMLButtonElement>('.dp-guide-close')!.click();
-    await flush();
-    expect(host.querySelector('.dp-guide')).toBeNull();
+    expect(host.querySelector('.dp-hint')?.textContent).toContain('Devices signed in to the same Kimi account with Remote Control on show up here');
+    const toggle = host.querySelector<HTMLButtonElement>('.dp-help-toggle')!;
+    expect(toggle.textContent?.trim()).toBe('How do I turn it on?');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.dp-help')).toBeNull();
 
+    toggle.click();
+    await flush();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect([...host.querySelectorAll('.dp-help-label')].map((node) => node.textContent)).toEqual(['Desktop App', 'CLI']);
+    expect(host.querySelector('.dp-help')?.textContent).toContain('Run kimi rc --background in a terminal');
+    host.querySelector<HTMLButtonElement>('.dp-help-copy')!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi rc --background'));
+    await vi.waitFor(() => expect(host.querySelector('.dp-help-copy')?.textContent).toContain('Copied'));
+    toggle.click();
+    await flush();
+    expect(host.querySelector('.dp-help')).toBeNull();
+
+    expect(host.querySelector('.dp-add')?.textContent?.trim()).toBe('Add SSH device');
     await openSshAdd();
     expect(host.querySelector('.re-page-title')?.textContent).toBe('Add SSH device');
   });
