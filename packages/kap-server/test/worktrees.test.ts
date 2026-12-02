@@ -107,7 +107,7 @@ describe('server-v2 session worktrees', () => {
 
     expect(await branchOf(created.id)).toBe(worktree.branch);
     const agent = agentState(created.id);
-    expect(agent).toMatchObject({ cwd: slashPathOf(worktree.path!), workDir: worktree.path, prompt: promptBefore });
+    expect(agent).toMatchObject({ cwd: slashPathOf(worktree.path!), workDir: slashPathOf(worktree.path!), prompt: promptBefore });
     const live = getLiveSessionById(fixture.server.core.accessor, created.id)!;
     expect(live.accessor.get(IProjectTrust).isTrusted()).toBe(true);
 
@@ -416,7 +416,7 @@ describe('server-v2 session worktrees', () => {
     expect(session.worktree?.setup).toMatchObject({ status: 'stopped', stopped_step: 'create' });
     expect(session.worktree?.path).toBeUndefined();
     expect(session.cwd).toBe(slashPathOf(root));
-    expect(agentState(sessionId)).toMatchObject({ cwd: undefined, workDir: root });
+    expect(agentState(sessionId)).toMatchObject({ cwd: undefined, workDir: slashPathOf(root) });
     await expectNothingLeft(root, before);
   });
 
@@ -785,7 +785,7 @@ describe('server-v2 session worktrees', () => {
     expect(local.data.worktree?.branch).toBeUndefined();
     expect(local.data.worktree?.missing).toBeUndefined();
     const agent = agentState(session.id);
-    expect(agent).toMatchObject({ cwd: undefined, workDir: root });
+    expect(agent).toMatchObject({ cwd: undefined, workDir: slashPathOf(root) });
     expect(agent.prompt).not.toContain(path);
     expect(await branchOf(session.id)).toBe('main');
   });
