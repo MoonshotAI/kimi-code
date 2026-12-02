@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppDevice } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, isLongOffline, LONG_OFFLINE_DAYS } from '@moonshot-ai/app-core/lib';
+import { isLongOffline, LONG_OFFLINE_DAYS } from '@moonshot-ai/app-core/lib';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { authStore, devicesStore, type MyDevice } from '@moonshot-ai/app-client/stores';
-import { Banner, Button, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Banner, Button, Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
 import { useDeviceRowReveal } from '../composables/useDeviceRowReveal';
 import AccountDeviceRow from './AccountDeviceRow.vue';
+import DeviceHelpPopover from './DeviceHelpPopover.vue';
 import SshDeviceEditor from './SshDeviceEditor.vue';
 import SshDeviceRow from './SshDeviceRow.vue';
 
@@ -34,7 +35,6 @@ interface DeviceGroup {
 type ListNotice = 'signedOut' | 'loading' | 'loadFailed' | 'empty' | 'noneRecent';
 
 const RC_COMMAND = 'kimi rc --background';
-const COPIED_MS = 1200;
 
 const { t } = useI18n();
 const store = devicesStore();
@@ -43,13 +43,10 @@ const rootEl = ref<HTMLElement>();
 const { flashId, reveal } = useDeviceRowReveal(rootEl);
 const editor = ref<{ deviceId?: string } | null>(null);
 const expandedId = ref('');
-const helpOpen = ref(false);
-const commandCopied = ref(false);
 const foldOpen = ref(false);
 const error = ref('');
 const loadFailed = ref(false);
 const now = ref(Date.now());
-let commandCopiedTimer = 0;
 
 const accountRows = computed(() => (signedIn.value ? store.myDevices : []));
 const folded = computed(() => accountRows.value.filter((row) => (
@@ -90,8 +87,6 @@ onMounted(() => {
   if (signedIn.value) void store.loadRegistrations();
 });
 
-onUnmounted(() => window.clearTimeout(commandCopiedTimer));
-
 watch(signedIn, (value) => {
   if (value) void store.loadRegistrations();
 });
@@ -128,15 +123,6 @@ function refresh(): void {
   now.value = Date.now();
   if (signedIn.value) void store.loadRegistrations();
   void reload();
-}
-
-async function copyCommand(): Promise<void> {
-  if (!await copyTextToClipboard(RC_COMMAND)) return;
-  commandCopied.value = true;
-  window.clearTimeout(commandCopiedTimer);
-  commandCopiedTimer = window.setTimeout(() => {
-    commandCopied.value = false;
-  }, COPIED_MS);
 }
 
 function openEditor(deviceId?: string): void {
@@ -176,14 +162,9 @@ function showError(message: string): void {
     />
     <section v-else class="dp-section dp-others" :aria-label="t('settings.devices.myDevices')">
       <div class="dp-head">
-        <span class="dp-head-copy">
+        <span class="dp-title-row">
           <h3 class="dp-title">{{ t('settings.devices.myDevices') }}</h3>
-          <span class="dp-hint">
-            {{ t('settings.devices.myDevicesHint') }}
-            <button type="button" class="dp-help-toggle" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">
-              <Link>{{ t('settings.devices.howToTurnOn') }}</Link>
-            </button>
-          </span>
+          <DeviceHelpPopover :command="RC_COMMAND" />
         </span>
         <span class="dp-head-actions">
           <span v-if="usage" class="dp-usage">{{ usage }}</span>
@@ -202,18 +183,6 @@ function showError(message: string): void {
             <Icon name="plus" size="sm" />{{ t('settings.devices.add') }}
           </Button>
         </span>
-      </div>
-
-      <div v-if="helpOpen" class="dp-help">
-        <span class="dp-help-label">{{ t('settings.devices.howToDesktop') }}</span>
-        <span class="dp-help-text dp-help-text--wide">{{ t('settings.devices.howToDesktopSteps') }}</span>
-        <span class="dp-help-label">{{ t('settings.devices.howToCli') }}</span>
-        <i18n-t keypath="settings.devices.howToCliSteps" tag="span" class="dp-help-text">
-          <template #command><code class="dp-command">{{ RC_COMMAND }}</code></template>
-        </i18n-t>
-        <Button class="dp-help-copy" variant="secondary" size="xs" @click="copyCommand">
-          <Icon :name="commandCopied ? 'check' : 'copy'" size="sm" />{{ t(commandCopied ? 'settings.copied' : 'settings.devices.copyCommand') }}
-        </Button>
       </div>
 
       <div class="settings-group dp-list">
@@ -287,17 +256,10 @@ function showError(message: string): void {
 .dp { display: flex; flex-direction: column; gap: var(--space-8); }
 .dp-section { display: flex; flex-direction: column; gap: var(--space-3); }
 .dp-title { margin: 0; color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); font-weight: var(--weight-medium); }
-.dp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
-.dp-head-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dp-hint, .dp-usage { color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
+.dp-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.dp-title-row { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.dp-usage { color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
 .dp-head-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
-.dp-help-toggle { padding: 0; border: none; background: none; font: inherit; cursor: pointer; }
-.dp-help-toggle:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
-.dp-help { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-xl); font-family: var(--font-ui); font-size: var(--text-xs); }
-.dp-help-label { color: var(--color-text); font-weight: var(--weight-medium); }
-.dp-help-text { color: var(--color-text-muted); line-height: var(--leading-normal); }
-.dp-help-text--wide { grid-column: 2 / -1; }
-.dp-command { font-family: var(--font-mono); white-space: nowrap; }
 .dp-notice { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); color: var(--color-text-muted); font-family: var(--font-ui); font-size: var(--text-sm); }
 .dp-notice-text { flex: 1; overflow: hidden; min-width: 0; text-overflow: ellipsis; }
 .dp-notice--center { justify-content: center; }

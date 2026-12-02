@@ -1098,29 +1098,29 @@ describe('DevicesPanel layout', () => {
     expect(rowByName('GPU box').querySelector('.dr-use')).toBeNull();
   });
 
-  it('explains how to turn on Remote Control behind a help link and adds SSH devices directly', async () => {
+  it('explains where account devices come from behind a small link next to the title and adds SSH devices directly', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     mountPanel();
     await flush();
 
-    expect(host.querySelector('.dp-hint')?.textContent).toContain('Devices signed in to the same Kimi account with Remote Control on show up here');
-    const toggle = host.querySelector<HTMLButtonElement>('.dp-help-toggle')!;
-    expect(toggle.textContent?.trim()).toBe('How do I turn it on?');
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(host.querySelector('.dp-help')).toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>('.dp-title-row .dhp-trigger')!;
+    expect(trigger.textContent?.trim()).toBe("Don't see your computer?");
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.dhp')).toBeNull();
 
-    toggle.click();
-    await flush();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect([...host.querySelectorAll('.dp-help-label')].map((node) => node.textContent)).toEqual(['Desktop App', 'CLI']);
-    expect(host.querySelector('.dp-help')?.textContent).toContain('Run kimi rc --background in a terminal');
-    host.querySelector<HTMLButtonElement>('.dp-help-copy')!.click();
+    trigger.click();
+    await vi.waitFor(() => expect(host.querySelector('.dhp')).not.toBeNull());
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.dhp-lead')?.textContent).toBe('Devices signed in to the same Kimi account with Remote Control on show up here');
+    expect([...host.querySelectorAll('.dhp-label')].map((node) => node.textContent)).toEqual(['Desktop App', 'CLI']);
+    host.querySelector<HTMLButtonElement>('.dhp-command')!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi rc --background'));
-    await vi.waitFor(() => expect(host.querySelector('.dp-help-copy')?.textContent).toContain('Copied'));
-    toggle.click();
-    await flush();
-    expect(host.querySelector('.dp-help')).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('.dhp-command [data-icon="check"]')).not.toBeNull());
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await vi.waitFor(() => expect(host.querySelector('.dhp')).toBeNull());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
     expect(host.querySelector('.dp-add')?.textContent?.trim()).toBe('Add SSH device');
     await openSshAdd();
