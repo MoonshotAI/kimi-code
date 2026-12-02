@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useConfirmDialog, usePanelTabDrag } from '@moonshot-ai/app-client/composables';
 import { panelCloseTargets } from '@moonshot-ai/app-client/panel';
 import { PanelContextMenu } from '@moonshot-ai/app-components';
+import { nativePath } from '@moonshot-ai/app-core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
@@ -205,7 +206,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
             role="tab"
             :aria-selected="tab.id === store.activeTabId.value"
             :tabindex="tab.id === store.activeTabId.value ? 0 : -1"
-            :title="tab.cwd"
+            :title="nativePath(tab.cwd)"
             @click="activateFromClick(tab.id)"
             @pointerdown="drag.onPointerDown($event, tab.id)"
             @dragstart.prevent
