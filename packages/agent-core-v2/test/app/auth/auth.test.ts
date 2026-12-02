@@ -641,9 +641,33 @@ describe('OAuthService', () => {
 
     await svc.startLogin(OAUTH_PROVIDER);
 
-    expect(changed).toHaveBeenCalledExactlyOnceWith({
+    expect(changed).toHaveBeenNthCalledWith(1, {
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
+    expect(changed).toHaveBeenNthCalledWith(2, {
       provider: OAUTH_PROVIDER,
       kind: 'authenticated',
+    });
+  });
+
+  it('clears the previous identity when login provisioning fails after token grant', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    providerSet.mockRejectedValue(new Error('config is read-only'));
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
     });
   });
 

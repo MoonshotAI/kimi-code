@@ -124,6 +124,12 @@ export class KimiAuthFacade {
       oauthHost: loginAuth.oauthHost,
       oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
       provisionConfig: true,
+      onTokenGranted: () => {
+        this.options.onIdentityChanged?.({
+          providerName,
+          kind: 'logged_out',
+        });
+      },
     });
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');

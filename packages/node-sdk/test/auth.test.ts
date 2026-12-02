@@ -38,23 +38,50 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('notifies after login provisions the managed config', async () => {
-    vi.spyOn(toolkit, 'login').mockResolvedValue({
-      providerName: KIMI_CODE_PROVIDER_NAME,
-      ok: true,
-      provision: {
+    vi.spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+      (options as { onTokenGranted?: () => void }).onTokenGranted?.();
+      return {
         providerName: KIMI_CODE_PROVIDER_NAME,
-        defaultModel: 'model',
-        defaultThinking: false,
-        models: [],
-      },
+        ok: true,
+        provision: {
+          providerName: KIMI_CODE_PROVIDER_NAME,
+          defaultModel: 'model',
+          defaultThinking: false,
+          models: [],
+        },
+      };
     });
 
     await facade.login();
 
-    expect(onIdentityChanged).toHaveBeenCalledExactlyOnceWith({
+    expect(onIdentityChanged).toHaveBeenNthCalledWith(1, {
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      kind: 'logged_out',
+    });
+    expect(onIdentityChanged).toHaveBeenNthCalledWith(2, {
       providerName: KIMI_CODE_PROVIDER_NAME,
       kind: 'authenticated',
     });
+  });
+
+  it('clears the previous identity when login provisioning fails after token grant', async () => {
+    vi.spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+      (options as { onTokenGranted?: () => void }).onTokenGranted?.();
+      throw new Error('config is read-only');
+    });
+
+    await expect(facade.login()).rejects.toThrow('config is read-only');
+    expect(onIdentityChanged).toHaveBeenCalledExactlyOnceWith({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      kind: 'logged_out',
+    });
+  });
+
+  it('keeps the previous identity when login fails before token grant', async () => {
+    vi.spyOn(toolkit, 'login').mockRejectedValue(new Error('device authorization expired'));
+
+    await expect(facade.login()).rejects.toThrow('device authorization expired');
+    expect(onIdentityChanged).not.toHaveBeenCalled();
   });
 
   it('notifies after logout removes the managed token', async () => {

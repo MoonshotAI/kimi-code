@@ -665,6 +665,8 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async provisionAfterSuccess(state: FlowState): Promise<void> {
     try {
+      if (this.flows.get(state.provider) !== state) return;
+      this.notifyIdentityChanged({ provider: state.provider, kind: 'logged_out' });
       await this.provisionProvider(state.provider, state.oauthRef, state.loginBaseUrl);
       if (this.flows.get(state.provider) !== state) return;
       this.notifyIdentityChanged({ provider: state.provider, kind: 'authenticated' });
