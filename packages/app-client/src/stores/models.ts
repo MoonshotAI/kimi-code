@@ -270,6 +270,20 @@ export const useModelsStore = defineStore('kimi.models', () => {
     return request.promise;
   }
 
+  function ensureSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {
+    if (Object.prototype.hasOwnProperty.call(skillsBySession.value, sessionId)) return Promise.resolve(true);
+    const existing = skillsFetchInflightSession.get(sessionId);
+    if (existing && !existing.signal?.aborted) return existing.promise;
+    return loadSkillsForSession(sessionId, options);
+  }
+
+  function ensureSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<boolean> {
+    if (Object.prototype.hasOwnProperty.call(skillsByWorkspace.value, workspaceId)) return Promise.resolve(true);
+    const existing = skillsFetchInflightWorkspace.get(workspaceId);
+    if (existing && !existing.signal?.aborted) return existing.promise;
+    return loadSkillsForWorkspace(workspaceId, options);
+  }
+
   return {
     models,
     recentModelIds,
@@ -306,6 +320,8 @@ export const useModelsStore = defineStore('kimi.models', () => {
     noteRecentModel,
     loadSkillsForSession,
     loadSkillsForWorkspace,
+    ensureSkillsForSession,
+    ensureSkillsForWorkspace,
   };
 });
 

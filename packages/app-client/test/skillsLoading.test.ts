@@ -38,6 +38,9 @@ describe.each(['session', 'workspace'] as const)('models store — %s skills can
     return {
       list: scope === 'session' ? listSkills : listSkillsForWorkspace,
       load: scope === 'session' ? store.loadSkillsForSession : store.loadSkillsForWorkspace,
+      ensure: scope === 'session' ? store.ensureSkillsForSession : store.ensureSkillsForWorkspace,
+      invalidate: scope === 'session' ? store.invalidateSkillsForSession : store.invalidateSkillsForWorkspace,
+      set: scope === 'session' ? store.setSkillsForSession : store.setSkillsForWorkspace,
       skills: () => scope === 'session' ? store.skillsBySession : store.skillsByWorkspace,
       fetched: () => scope === 'session' ? store.skillsFetchedBySession : store.skillsFetchedByWorkspace,
     };
@@ -155,6 +158,53 @@ describe.each(['session', 'workspace'] as const)('models store — %s skills can
     observedRequest.resolve([{ name: 'old' } as AppSkill]);
     await observed;
     expect(skills().a?.map((skill) => skill.name)).toEqual(['explicit']);
+    expect(fetched().a).toBe(true);
+  });
+
+  it('reloads a list that an invalidated read never stored', async () => {
+    const { list, load, ensure, invalidate, skills } = setupScope();
+    const dropped = deferred<AppSkill[]>();
+    const owner = new AbortController();
+    list.mockReturnValueOnce(dropped.promise).mockResolvedValueOnce([{ name: 'release-notes' } as AppSkill]);
+    const first = load('a', { signal: owner.signal });
+    invalidate('a');
+    dropped.resolve([{ name: 'release-notes' } as AppSkill]);
+    await first;
+    expect(skills().a).toBeUndefined();
+    await ensure('a', { signal: owner.signal });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(skills().a?.map((skill) => skill.name)).toEqual(['release-notes']);
+  });
+
+  it('retries a list that a failed read left missing', async () => {
+    const { list, load, ensure, skills, fetched } = setupScope();
+    list.mockRejectedValueOnce(new Error('unreachable')).mockResolvedValueOnce([{ name: 'release-notes' } as AppSkill]);
+    await load('a');
+    expect(fetched().a).toBe(true);
+    expect(skills().a).toBeUndefined();
+    await ensure('a');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(skills().a?.map((skill) => skill.name)).toEqual(['release-notes']);
+  });
+
+  it('keeps a stored list without reading again', async () => {
+    const { list, ensure, set, skills } = setupScope();
+    set('a', [{ name: 'stored' } as AppSkill]);
+    await expect(ensure('a', { signal: new AbortController().signal })).resolves.toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(skills().a?.map((skill) => skill.name)).toEqual(['stored']);
+  });
+
+  it('joins a live read owned by another observer instead of replacing it', async () => {
+    const { list, load, ensure, skills, fetched } = setupScope();
+    const request = deferred<AppSkill[]>();
+    list.mockReturnValueOnce(request.promise);
+    const observed = load('a', { signal: new AbortController().signal });
+    const ensured = ensure('a', { signal: new AbortController().signal });
+    expect(list).toHaveBeenCalledTimes(1);
+    request.resolve([{ name: 'shared' } as AppSkill]);
+    await expect(Promise.all([observed, ensured])).resolves.toEqual([true, true]);
+    expect(skills().a?.map((skill) => skill.name)).toEqual(['shared']);
     expect(fetched().a).toBe(true);
   });
 });

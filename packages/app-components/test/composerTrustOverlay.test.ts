@@ -34,6 +34,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       starredModelIds: vue.ref([]),
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
+      ensureSkillsLoaded: () => {},
       chatGateVerdict: vue.ref('ok'),
       experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),

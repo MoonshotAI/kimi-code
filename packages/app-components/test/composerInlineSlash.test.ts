@@ -6,6 +6,7 @@ import type { AppSkill } from '@moonshot-ai/app-core/api';
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | Ref<string | null>,
   skills: null as null | Ref<AppSkill[]>,
+  ensureSkillsLoaded: vi.fn<() => void>(),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
@@ -38,6 +39,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       recentModelIds: vue.ref([]),
       skills: clientState.skills!,
       skillsLoaded: vue.ref(true),
+      ensureSkillsLoaded: () => clientState.ensureSkillsLoaded(),
       sessionMentionCandidates: vue.ref([]),
       searchSessionMentions: vi.fn(async () => []),
       chatGateVerdict: vue.ref(null),
@@ -152,6 +154,7 @@ beforeEach(() => {
   currentSid = `sess-inline-${++sessionSeq}`;
   clientState.activeSessionId!.value = currentSid;
   clientState.skills!.value = [...SKILLS];
+  clientState.ensureSkillsLoaded.mockReset();
   initClientApi({} as never);
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   host = document.createElement('div');
@@ -170,6 +173,20 @@ afterEach(() => {
 });
 
 describe('Composer inline slash menu', () => {
+  it('reloads the skills when the slash menu opens without them and then offers the skill', async () => {
+    clientState.skills!.value = [];
+    clientState.ensureSkillsLoaded.mockImplementation(() => {
+      clientState.skills!.value = [...SKILLS];
+    });
+    const ed = editorApi();
+    ed.replaceTextRange({ start: 0, end: 0 }, '/skill:release');
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.ensureSkillsLoaded).toHaveBeenCalledTimes(1);
+    expect(optionNames()).toContain('release-notes');
+  });
+
   it('opens a skills-only menu after a Chinese draft and / and inserts the pill mid-draft', async () => {
     const ed = editorApi();
     ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查一下');

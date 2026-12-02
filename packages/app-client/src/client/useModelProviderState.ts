@@ -611,6 +611,8 @@ export function useModelProviderState(
     skillsFetchedByWorkspace: computed(() => store.skillsFetchedByWorkspace),
     loadSkillsForSession: store.loadSkillsForSession,
     loadSkillsForWorkspace: store.loadSkillsForWorkspace,
+    ensureSkillsForSession: store.ensureSkillsForSession,
+    ensureSkillsForWorkspace: store.ensureSkillsForWorkspace,
     invalidateSkillsForSession: store.invalidateSkillsForSession,
     invalidateSkillsForWorkspace: store.invalidateSkillsForWorkspace,
     loadModels,

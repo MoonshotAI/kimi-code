@@ -1395,3 +1395,25 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 });
+
+it('reloads the active session skills on demand after the stored list was dropped', async () => {
+  const h = await setup();
+  const { modelsStore } = await import('../src/stores/models');
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+  await vi.waitFor(() => expect(modelsStore().skillsFetchedBySession['a']).toBe(true));
+  modelsStore().invalidateSkillsForSession('a');
+  h.api.listSkills.mockClear();
+  h.api.listSkills.mockResolvedValue([{ name: 'release-notes', description: '', source: 'project' } as AppSkill]);
+  expect(h.client.skills.value).toEqual([]);
+
+  h.client.ensureSkillsLoaded();
+
+  await vi.waitFor(() => expect(h.client.skills.value.map((skill) => skill.name)).toEqual(['release-notes']));
+  expect(h.api.listSkills).toHaveBeenCalledExactlyOnceWith('a', expect.anything());
+  const options = h.api.listSkills.mock.calls[0]![1] as ReadRequestOptions;
+  expect(options.signal).toBe(h.scopes.sessionReadScope.options('a').signal);
+
+  h.client.ensureSkillsLoaded();
+  expect(h.api.listSkills).toHaveBeenCalledOnce();
+});

@@ -1063,6 +1063,7 @@ const mentionSheetQuery = computed<string>({
 const slashSearchRef = ref<InstanceType<typeof Input> | null>(null);
 const mentionSearchRef = ref<InstanceType<typeof Input> | null>(null);
 watch(slashOpen, (open) => {
+  if (open) client.ensureSkillsLoaded();
   if (open && isMobile.value) void nextTick(() => slashSearchRef.value?.focus());
 });
 watch(mentionOpen, (open) => {

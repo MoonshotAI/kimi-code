@@ -1729,6 +1729,18 @@ const skillsLoaded = computed<boolean>(() => {
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
 
+function ensureSkillsLoaded(): void {
+  const sid = rawState.activeSessionId;
+  if (sid) {
+    void modelProvider.ensureSkillsForSession(sid, sessionReadScope.options(sid));
+    return;
+  }
+  const wid = activeWorkspaceId.value;
+  if (wid && activeWorkspaceTrust.value === true) {
+    void modelProvider.ensureSkillsForWorkspace(wid, workspaceReadScope.options(wid));
+  }
+}
+
 const inFlight = computed<boolean>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return false;
@@ -3858,6 +3870,7 @@ export function useKimiWebClient() {
     loadProviders: modelProvider.loadProviders,
     skills,
     skillsLoaded,
+    ensureSkillsLoaded,
     activateSkill: promptPipeline.activateSkill,
     selectModel,
     setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
