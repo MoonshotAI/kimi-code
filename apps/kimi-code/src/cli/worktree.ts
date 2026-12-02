@@ -9,6 +9,7 @@ import type {
 import { isAbsolute, relative } from 'pathe';
 
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
+import { t } from '#/i18n';
 
 export interface WorktreeLaunchClient {
   createWorktree(input: CreateWorktreeInput, options?: CreateWorktreeOptions): Promise<CreatedWorktree>;
@@ -30,10 +31,7 @@ export interface PreparedLaunchWorktree {
 }
 
 export function worktreeNotTrustedMessage(): string {
-  return (
-    'This project is not trusted; cannot create a worktree with -w/--worktree.\n' +
-    '  Run `kimi` here and choose "Trust and continue", or set KIMI_CODE_TRUST_WORKSPACE=1, to trust it first.'
-  );
+  return t('tui.statusMessages.worktreeNotTrusted');
 }
 
 export async function prepareLaunchWorktree(
@@ -46,7 +44,7 @@ export async function prepareLaunchWorktree(
   try {
     created = await client.createWorktree({ cwd, name: request.name, base: request.base });
   } catch (error) {
-    write(`error: ${errorMessage(error)}\n`);
+    write(`${t('tui.statusMessages.mainError', { message: errorMessage(error) })}\n`);
     return { ready: false };
   }
   reportCreation(created, cwd, write);
@@ -62,9 +60,13 @@ export async function prepareLaunchWorktree(
       },
     );
     if (exitCode === 0) return { created, ready: true };
-    write(`error: The worktree setup script ${script} exited with code ${String(exitCode)}.\n`);
+    write(
+      `${t('tui.statusMessages.mainError', {
+        message: t('tui.statusMessages.worktreeSetupFailed', { script, code: exitCode }),
+      })}\n`,
+    );
   } catch (error) {
-    write(`error: ${errorMessage(error)}\n`);
+    write(`${t('tui.statusMessages.mainError', { message: errorMessage(error) })}\n`);
   }
   return { created, ready: false };
 }
@@ -76,8 +78,12 @@ export async function describeWorktree(
   const listing = await client.listWorktrees(created.repoRoot).catch(() => null);
   const current = listing?.worktrees.find((entry) => entry.path === created.worktree.path) ?? created.worktree;
   const head = current.head ?? created.worktree.head ?? '';
-  const checkout = current.branch ?? `detached at ${head.slice(0, WORKTREE_SHORT_SHA_LENGTH)}`;
-  return `Worktree: ${current.path} (${checkout})`;
+  const checkout =
+    current.branch ??
+    t('tui.statusMessages.worktreeDetachedAt', {
+      sha: head.slice(0, WORKTREE_SHORT_SHA_LENGTH),
+    });
+  return t('tui.statusMessages.worktreeCreated', { path: current.path, checkout });
 }
 
 function reportCreation(created: CreatedWorktree, cwd: string, write: (text: string) => void): void {
@@ -86,18 +92,24 @@ function reportCreation(created: CreatedWorktree, cwd: string, write: (text: str
     const listed = copied.slice(0, WORKTREE_LISTED_FILES).join(', ');
     const more =
       copied.length > WORKTREE_LISTED_FILES
-        ? ` +${String(copied.length - WORKTREE_LISTED_FILES)} more`
+        ? t('tui.statusMessages.worktreeCopiedFilesMore', {
+            count: copied.length - WORKTREE_LISTED_FILES,
+          })
         : '';
     write(
-      `Copied ${String(copied.length)} ${copied.length === 1 ? 'file' : 'files'} from .worktreeinclude: ${listed}${more}\n`,
+      `${t('tui.statusMessages.worktreeCopiedFiles', {
+        count: copied.length,
+        plural: copied.length === 1 ? '' : 's',
+        list: `${listed}${more}`,
+      })}\n`,
     );
   }
   if (created.sourceDirty) {
-    write(`Uncommitted changes in ${created.sourceRoot} stay there.\n`);
+    write(`${t('tui.statusMessages.worktreeSourceDirty', { path: created.sourceRoot })}\n`);
   }
   if (created.cwdFallback) {
     const subdir = relative(created.sourceRoot, cwd);
-    write(`${subdir} doesn't exist at this commit, so the session starts at the worktree root.\n`);
+    write(`${t('tui.statusMessages.worktreeCwdFallback', { path: subdir })}\n`);
   }
 }
 

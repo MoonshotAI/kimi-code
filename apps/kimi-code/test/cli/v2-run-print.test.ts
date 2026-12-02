@@ -8,6 +8,7 @@ import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk
 import { normalize } from 'pathe';
 
 import { OptionConflictError } from '#/cli/options';
+import { t } from '#/i18n';
 
 import { setEnv, restoreEnvs } from '../helpers/stubs';
 
@@ -1376,11 +1377,22 @@ describe('runV2Print', () => {
         expect(runSetup).toHaveBeenCalledTimes(1);
         const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof jest.fn> };
         expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ workDir: created.cwd }));
-        expect(stderr.text()).toContain('Copied 1 file from .worktreeinclude: .env');
-        expect(stderr.text()).toContain('Uncommitted changes in /tmp/repo stay there.');
+        expect(stderr.text()).toContain(
+          t('tui.statusMessages.worktreeCopiedFiles', {
+            count: 1,
+            plural: '',
+            list: '.env',
+          }),
+        );
+        expect(stderr.text()).toContain(
+          t('tui.statusMessages.worktreeSourceDirty', { path: '/tmp/repo' }),
+        );
         expect(stderr.text()).toContain('setup ok\n');
         expect(stderr.text()).toContain(
-          'Worktree: /tmp/home/worktrees/wd_repo/fix-login (detached at 1234567)',
+          t('tui.statusMessages.worktreeCreated', {
+            path: '/tmp/home/worktrees/wd_repo/fix-login',
+            checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
+          }),
         );
       } finally {
         createWt.mockRestore();
@@ -1413,7 +1425,7 @@ describe('runV2Print', () => {
         expect(process.exitCode).toBe(1);
         expect(createWt).not.toHaveBeenCalled();
         expect(stderr.text()).toContain(
-          'This project is not trusted; cannot create a worktree with -w/--worktree.',
+          t('tui.statusMessages.worktreeNotTrusted'),
         );
         expect(stdout.text()).toBe('');
       } finally {
@@ -1441,7 +1453,7 @@ describe('runV2Print', () => {
           { stdout: writer(), stderr: stderrSame },
         );
         expect(stderrSame.text()).toContain(
-          `Switched to ${existingOtherDir} to resume this session.`,
+          t('tui.statusMessages.worktreeResumeSwitched', { path: existingOtherDir }),
         );
 
         const missingDir = join(existingOtherDir, 'deleted');
@@ -1457,7 +1469,11 @@ describe('runV2Print', () => {
           { stdout: writer(), stderr: stderrGone },
         );
         expect(stderrGone.text()).toContain(
-          `working directory "${missingDir}" no longer exists; continuing anyway.`,
+          t('tui.statusMessages.warningPrefix', {
+            message: t('tui.statusMessages.worktreeResumeMissingWorkdir', {
+              path: missingDir,
+            }),
+          }),
         );
 
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
@@ -1471,7 +1487,9 @@ describe('runV2Print', () => {
           { stdout: writer(), stderr: writer() },
         ).catch((error: unknown) => error);
         expect((refusal as Error).message).toContain(
-          'Session "ses_other_project" was created under a different directory.',
+          t('tui.statusMessages.sessionDifferentDirectory', {
+            sessionId: 'ses_other_project',
+          }),
         );
       } finally {
         await rm(existingOtherDir, { recursive: true, force: true });
@@ -1567,7 +1585,9 @@ describe('runV2Print', () => {
         });
         expect(process.exitCode).toBe(1);
         expect(createWt).not.toHaveBeenCalled();
-        expect(stderr.text()).toContain('error: trust store unreadable');
+        expect(stderr.text()).toContain(
+          t('tui.statusMessages.mainError', { message: 'trust store unreadable' }),
+        );
       } finally {
         process.exitCode = previousExitCode;
         createWt.mockRestore();
@@ -1608,9 +1628,19 @@ describe('runV2Print', () => {
         });
         expect(process.exitCode).toBe(1);
         expect(stderr.text()).toContain(
-          'error: The worktree setup script .kimi-code/worktree-setup.sh exited with code 2.',
+          t('tui.statusMessages.mainError', {
+            message: t('tui.statusMessages.worktreeSetupFailed', {
+              script: '.kimi-code/worktree-setup.sh',
+              code: 2,
+            }),
+          }),
         );
-        expect(stderr.text()).toContain('Worktree: /tmp/home/worktrees/wd_repo/fix-login');
+        expect(stderr.text()).toContain(
+          t('tui.statusMessages.worktreeCreated', {
+            path: '/tmp/home/worktrees/wd_repo/fix-login',
+            checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
+          }),
+        );
       } finally {
         process.exitCode = previousExitCode;
         createWt.mockRestore();

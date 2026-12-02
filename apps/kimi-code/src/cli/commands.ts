@@ -127,15 +127,12 @@ export function createProgram(
       ).hideHelp(),
     )
     .addOption(
-      new Option(
-        '-w, --worktree [name]',
-        'Start a new session in a new git worktree, optionally named <name>.',
-      )
+      new Option('-w, --worktree [name]', t('cli.optionDescriptions.worktree'))
         .hideHelp()
         .argParser((val: string | boolean) => (val === true ? '' : (val as string))),
     )
     .addOption(
-      new Option('--worktree-base <ref>', 'Create the -w worktree from <ref> instead of HEAD.').hideHelp(),
+      new Option('--worktree-base <ref>', t('cli.optionDescriptions.worktreeBase')).hideHelp(),
     )
     .option('--plan', t('cli.optionDescriptions.plan'), false);
 

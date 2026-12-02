@@ -154,13 +154,19 @@ export async function runShell(
     try {
       trusted = (await harness.getWorkspaceTrustInfo(workDir)).trusted;
     } catch (error) {
-      process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(
+        `${t('tui.statusMessages.mainError', {
+          message: error instanceof Error ? error.message : String(error),
+        })}\n`,
+      );
       await harness.close();
       process.exitCode = 1;
       return;
     }
     if (!trusted) {
-      process.stderr.write(`error: ${worktreeNotTrustedMessage()}\n`);
+      process.stderr.write(
+        `${t('tui.statusMessages.mainError', { message: worktreeNotTrustedMessage() })}\n`,
+      );
       await harness.close();
       process.exitCode = 1;
       return;

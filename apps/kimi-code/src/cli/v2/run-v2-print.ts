@@ -421,11 +421,17 @@ async function preparePrintWorktree(
   try {
     trusted = await isProjectTrusted(services, cwd);
   } catch (error) {
-    stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    stderr.write(
+      `${t('tui.statusMessages.mainError', {
+        message: error instanceof Error ? error.message : String(error),
+      })}\n`,
+    );
     return { ready: false };
   }
   if (!trusted) {
-    stderr.write(`error: ${worktreeNotTrustedMessage()}\n`);
+    stderr.write(
+      `${t('tui.statusMessages.mainError', { message: worktreeNotTrustedMessage() })}\n`,
+    );
     return { ready: false };
   }
   return prepareLaunchWorktree(
@@ -555,9 +561,13 @@ async function resolveNativeSession(
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
       if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
         if (await isDirectoryAsync(target.cwd)) {
-          stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
+          stderr.write(`${t('tui.statusMessages.worktreeResumeSwitched', { path: target.cwd })}\n`);
         } else {
-          stderr.write(`Warning: working directory "${target.cwd}" no longer exists; continuing anyway.\n`);
+          stderr.write(
+            `${t('tui.statusMessages.warningPrefix', {
+              message: t('tui.statusMessages.worktreeResumeMissingWorkdir', { path: target.cwd }),
+            })}\n`,
+          );
         }
       } else {
         const hint = resumeElsewhereHint(opts.session, target.cwd);

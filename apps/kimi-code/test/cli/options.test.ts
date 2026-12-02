@@ -15,6 +15,7 @@ import {
   resolveOutputFormat,
   validateOptions,
 } from '#/cli/options';
+import { t } from '#/i18n';
 
 function parse(argv: string[]): CLIOptions {
   let captured: CLIOptions | undefined;
@@ -538,10 +539,10 @@ describe('CLI options parsing', () => {
 
     it('rejects --worktree-base without -w and an empty base', () => {
       expect(() => validateOptions(parse(['--worktree-base', 'main']))).toThrow(
-        '--worktree-base requires -w/--worktree.',
+        t('cli.errors.worktreeBaseRequiresWorktree'),
       );
       expect(() => validateOptions(parse(['-w', '--worktree-base', ' ']))).toThrow(
-        'Worktree base cannot be empty.',
+        t('cli.errors.worktreeBaseEmpty'),
       );
     });
 
@@ -550,14 +551,14 @@ describe('CLI options parsing', () => {
         const opts = parse(['-w', ...resumeArgs]);
         expect(() => validateOptions(opts)).toThrow(OptionConflictError);
         expect(() => validateOptions(opts)).toThrow(
-          'Cannot combine -w/--worktree with -c/--continue or -S/--session',
+          t('cli.errors.cannotCombineWorktreeAndSession'),
         );
       });
     }
 
     it('rejects -w with --environment', () => {
       expect(() => validateOptions(parse(['-w', '--environment', 'dev-box']))).toThrow(
-        'Cannot combine -w/--worktree with --environment',
+        t('cli.errors.cannotCombineWorktreeAndEnvironment'),
       );
     });
   });

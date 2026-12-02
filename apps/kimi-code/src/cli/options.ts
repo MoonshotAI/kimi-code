@@ -147,20 +147,16 @@ export function validateOptions(
     throw new OptionConflictError(t('cli.errors.cannotCombineYoloAndAuto'));
   }
   if (opts.worktreeBase !== undefined && opts.worktree === undefined) {
-    throw new OptionConflictError('--worktree-base requires -w/--worktree.');
+    throw new OptionConflictError(t('cli.errors.worktreeBaseRequiresWorktree'));
   }
   if (opts.worktreeBase !== undefined && opts.worktreeBase.trim().length === 0) {
-    throw new OptionConflictError('Worktree base cannot be empty.');
+    throw new OptionConflictError(t('cli.errors.worktreeBaseEmpty'));
   }
   if (opts.worktree !== undefined && (opts.session !== undefined || opts.continue)) {
-    throw new OptionConflictError(
-      'Cannot combine -w/--worktree with -c/--continue or -S/--session: -w starts a new session in a new worktree.',
-    );
+    throw new OptionConflictError(t('cli.errors.cannotCombineWorktreeAndSession'));
   }
   if (opts.worktree !== undefined && opts.environment !== undefined) {
-    throw new OptionConflictError(
-      'Cannot combine -w/--worktree with --environment: a worktree session runs in a local checkout.',
-    );
+    throw new OptionConflictError(t('cli.errors.cannotCombineWorktreeAndEnvironment'));
   }
   // Validate `KIMI_MODEL_OUTPUT_FORMAT` eagerly in prompt mode so a typo fails
   // fast through the friendly `error:` path instead of mid-run.

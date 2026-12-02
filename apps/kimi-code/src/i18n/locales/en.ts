@@ -595,6 +595,8 @@ export default {
       agent:
         'Agent profile to use for this invocation (v2 engine only). Custom profiles are discovered from agent directories or loaded via --agent-file.',
       agentFile: 'Load an agent definition from a Markdown file and select it (v2 engine only).',
+      worktree: 'Start a new session in a new git worktree, optionally named <name>.',
+      worktreeBase: 'Create the -w worktree from <ref> instead of HEAD.',
       exportOutput: 'Output ZIP path.',
       exportYes: 'Skip previous-session confirmation.',
       exportSessionId: 'Session id to export. Defaults to the most recent session.',
@@ -723,6 +725,12 @@ export default {
       sessionWithoutIdInPromptMode: 'Cannot use --session without an id in prompt mode.',
       cannotCombineContinueAndSession: 'Cannot combine --continue, --session.',
       cannotCombineYoloAndAuto: 'Cannot combine --yolo with --auto.',
+      worktreeBaseRequiresWorktree: '--worktree-base requires -w/--worktree.',
+      worktreeBaseEmpty: 'Worktree base cannot be empty.',
+      cannotCombineWorktreeAndSession:
+        'Cannot combine -w/--worktree with -c/--continue or -S/--session: -w starts a new session in a new worktree.',
+      cannotCombineWorktreeAndEnvironment:
+        'Cannot combine -w/--worktree with --environment: a worktree session runs in a local checkout.',
       agentOnlyOnce: '--agent may only be specified once.',
       agentFileOnlyOnce: '--agent-file may only be specified once.',
       agentEmpty: 'Agent cannot be empty.',
@@ -2786,6 +2794,24 @@ export default {
       // run-prompt.ts
       sessionNotFound: 'Session "{{sessionId}}" not found.',
       sessionDifferentDirectory: 'Session "{{sessionId}}" was created under a different directory.',
+      sessionDifferentDirectoryHint: '  cd "{{sessionDir}}" && kimi -r {{sessionId}}',
+      sessionMissingDirectory:
+        'Session "{{sessionId}}" was created in a directory that no longer exists.',
+      sessionMissingDirectoryHint: '  {{sessionDir}}',
+      // CLI worktree (-w/--worktree)
+      worktreeNotTrusted:
+        'This project is not trusted; cannot create a worktree with -w/--worktree.\n  Run `kimi` here and choose "Trust and continue", or set KIMI_CODE_TRUST_WORKSPACE=1, to trust it first.',
+      worktreeCopiedFiles: 'Copied {{count}} file{{plural}} from .worktreeinclude: {{list}}',
+      worktreeCopiedFilesMore: ' +{{count}} more',
+      worktreeSourceDirty: 'Uncommitted changes in {{path}} stay there.',
+      worktreeCwdFallback:
+        "{{path}} doesn't exist at this commit, so the session starts at the worktree root.",
+      worktreeSetupFailed: 'The worktree setup script {{script}} exited with code {{code}}.',
+      worktreeCreated: 'Worktree: {{path}} ({{checkout}})',
+      worktreeDetachedAt: 'detached at {{sha}}',
+      worktreeResumeSwitched: 'Switched to {{path}} to resume this session.',
+      worktreeResumeMissingWorkdir:
+        'working directory "{{path}}" no longer exists; continuing anyway.',
       noModelPrompt:
         'No model configured. Run `kimi` and use /login to sign in, then retry; or set default_model in config.toml.',
       // sub/web/run.ts

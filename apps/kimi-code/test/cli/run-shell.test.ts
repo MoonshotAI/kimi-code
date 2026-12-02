@@ -9,6 +9,7 @@ import { normalize } from 'pathe';
 
 import { runShell, type RunShellChildProcess } from '#/cli/run-shell';
 import { OptionConflictError } from '#/cli/options';
+import { t } from '#/i18n';
 import { resetKimiRegionCache } from '#/utils/region';
 
 import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
@@ -1156,7 +1157,9 @@ describe('runShell', () => {
         '1.2.3-test',
       ).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(OptionConflictError);
-      expect((failure as Error).message).toContain('Worktrees are disabled');
+      expect((failure as Error).message).toBe(
+        `${t('errorCodes.worktreeDisabled')}. ${t('errorCodes.worktreeDisabledAction')}`,
+      );
       expect(mocks.harnessClose).toHaveBeenCalledTimes(1);
       expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
       expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
@@ -1216,7 +1219,10 @@ describe('runShell', () => {
         ]);
         expect(startupInput.additionalDirs).toEqual([normalize(join(launchDir, '../shared'))]);
         expect(startupInput.startupNotice).toContain(
-          `Worktree: ${created.worktree.path} (detached at 1234567)`,
+          t('tui.statusMessages.worktreeCreated', {
+            path: created.worktree.path,
+            checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
+          }),
         );
       } finally {
         cwdSpy.mockRestore();
@@ -1251,7 +1257,9 @@ describe('runShell', () => {
         await runShell({ ...minimalCliOptions, worktree: 'fix-login' }, '1.2.3-test');
 
         expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
-        expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('not trusted'));
+        expect(stderrSpy).toHaveBeenCalledWith(
+          expect.stringContaining(t('tui.statusMessages.worktreeNotTrusted')),
+        );
         expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
         expect(process.exitCode).toBe(1);
       } finally {
