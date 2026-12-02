@@ -1035,6 +1035,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :turn-active="turnActive"
               :working="working"
               :session-loading="sessionLoading"
+              :read-only="historyNavigationPending"
               :compaction="compaction"
               :has-more-messages="hasMoreMessages"
               :loading-more="loadingMore"
