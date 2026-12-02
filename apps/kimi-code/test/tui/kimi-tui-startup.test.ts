@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -257,6 +257,9 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     createSession: mock(async () => session),
     resumeSession: mock(async () => session),
     listSessions: mock(async () => []),
+    resolveWorkLocation: mock((cwd: string) =>
+      Promise.resolve({ cwd, projectRoot: cwd, isGitRepo: false }),
+    ),
     close: mock(async () => {}),
     track: mock(),
     setTelemetryContext: mock(),
@@ -1015,7 +1018,7 @@ describe('KimiTUI startup', () => {
 
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(session.setPermission).toHaveBeenCalledWith('auto');
     expect(driver.state.appState.permissionMode).toBe('auto');
@@ -1059,7 +1062,7 @@ describe('KimiTUI startup', () => {
 
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(session.setPlanMode).not.toHaveBeenCalled();
     expect(driver.state.appState.planMode).toBe(true);
@@ -1089,7 +1092,7 @@ describe('KimiTUI startup', () => {
     await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\u0001');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(listSessions).toHaveBeenNthCalledWith(1, { workDir: '/tmp/proj-a' });
     expect(listSessions).toHaveBeenNthCalledWith(2, {});
@@ -1126,12 +1129,12 @@ describe('KimiTUI startup', () => {
       handleInput(data: string): void;
     };
     firstPicker.handleInput('\u0001');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     const allPicker = driver.state.editorContainer.children[0] as {
       handleInput(data: string): void;
     };
     allPicker.handleInput('\u0001');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(listSessions).toHaveBeenNthCalledWith(3, { workDir: '/tmp/proj-a' });
     expect(driver.state.sessionsScope).toBe('cwd');
@@ -1177,7 +1180,7 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u0001');
     (driver as unknown as { hideSessionPicker(): void }).hideSessionPicker();
     resolveAllSessions?.([currentWorkDirSession, otherWorkDirSession]);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(driver.state.activeDialog).toBeNull();
     expect(mountSessionPicker).toHaveBeenCalledTimes(1);
@@ -1332,7 +1335,7 @@ describe('KimiTUI startup', () => {
     expect(firstPicker.render(160).join('\n')).toContain('Search: cwd');
 
     firstPicker.handleInput('\u0001');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     const allPicker = driver.state.editorContainer.children[0] as {
       handleInput(data: string): void;
@@ -1685,7 +1688,7 @@ describe('KimiTUI startup', () => {
     });
 
     resolveAllSessions?.([sesA, sesB]);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(mountSessionPicker).toHaveBeenCalledTimes(1);
     expect(driver.state.editorContainer.children[0]).toBe(picker as EditorChild);
@@ -1744,7 +1747,7 @@ describe('KimiTUI startup', () => {
     });
 
     resolveAllSessions?.([ses2]);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(mountSessionPicker).toHaveBeenCalledTimes(1);
     expect(driver.state.editorContainer.children[0]).toBe(picker as EditorChild);
@@ -1867,7 +1870,7 @@ describe('KimiTUI startup', () => {
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
@@ -1905,7 +1908,7 @@ describe('KimiTUI startup', () => {
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(resumeSession).not.toHaveBeenCalled();
     const expectedResumeCmd = `cd ${quoteShellArg(otherWorkDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
@@ -1946,7 +1949,7 @@ describe('KimiTUI startup', () => {
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(resumeSession).not.toHaveBeenCalled();
     expect(copyTextToClipboardMock).not.toHaveBeenCalled();
@@ -1980,7 +1983,7 @@ describe('KimiTUI startup', () => {
     await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(driver.state.appState.sessionId).toBe('ses-2');
     expect(picked.setPermission).not.toHaveBeenCalled();
@@ -2014,7 +2017,7 @@ describe('KimiTUI startup', () => {
     const picker = driver.state.editorContainer.children[0] as { handleInput(data: string): void };
     picker.handleInput('\u0003');
     picker.handleInput('\r');
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     driver.state.editor.onCtrlC?.();
 
@@ -3144,5 +3147,193 @@ describe('survey telemetry gate wiring', () => {
     } finally {
       restoreEnvs();
     }
+  });
+});
+
+const TRUSTED_INFO = {
+  trusted: true,
+  gatedMcpServers: [],
+  gatedAdditionalDirs: [],
+  additionalDirSources: [],
+  warnings: [],
+  instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+};
+
+describe('KimiTUI worktree startup', () => {
+  it('switches to a sibling worktree before the trust prompt when resuming kimi -S', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'kimi-worktree-resume-'));
+    const worktreePath = join(root, 'worktrees', 'fix-login');
+    mkdirSync(join(root, 'worktrees'), { recursive: true });
+    mkdirSync(worktreePath, { recursive: true });
+    const target = {
+      id: 'ses-wt',
+      workDir: worktreePath,
+      projectWorkDir: root,
+    };
+    const session = makeSession({ id: 'ses-wt' });
+    const order: string[] = [];
+    const harness = makeHarness(session, {
+      listSessions: mock(() => Promise.resolve([target])),
+      resolveWorkLocation: mock((cwd: string) => {
+        order.push('resolve');
+        return Promise.resolve({
+          cwd,
+          projectRoot: root,
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'fix-login', repoRoot: root },
+        });
+      }),
+      getWorkspaceTrustInfo: mock((workDir: string) => {
+        order.push(`trust:${workDir}`);
+        return Promise.resolve(TRUSTED_INFO);
+      }),
+    });
+    const driver = makeDriver(harness, {
+      ...makeStartupInput({ session: 'ses-wt' }),
+      workDir: root,
+    }) as unknown as StartupDriver & { start(): Promise<void>; init(): Promise<boolean> };
+    const internal = driver as unknown as {
+      maybeRunMsys2Prompt(): Promise<boolean>;
+      initMainTui(): Promise<boolean>;
+      finishStartup(replay: boolean): Promise<void>;
+      startEventLoop(): void;
+    };
+    spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    spyOn(internal, 'maybeRunMsys2Prompt').mockResolvedValue(false);
+    spyOn(internal, 'startEventLoop').mockImplementation(() => {});
+    spyOn(internal, 'initMainTui').mockResolvedValue(false);
+    spyOn(internal, 'finishStartup').mockResolvedValue();
+
+    await driver.start();
+    await driver.init();
+    rmSync(root, { recursive: true, force: true });
+
+    expect(order).toEqual(['resolve', `trust:${worktreePath}`]);
+    expect(harness.resumeSession).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ses-wt' }),
+    );
+    expect(driver.state.appState.workDir).toBe(worktreePath);
+    expect(driver.state.appState.projectRoot).toBe(root);
+    expect(driver.state.appState.worktree).toEqual({
+      root: worktreePath,
+      name: 'fix-login',
+      repoRoot: root,
+    });
+  });
+
+  it('creates a -w worktree only after the workspace trust prompt', async () => {
+    const events: string[] = [];
+    const created = {
+      worktree: {
+        path: '/tmp/proj-a/worktrees/fix-login',
+        name: 'fix-login',
+        head: 'abcdef123456',
+        branch: undefined,
+        missing: false,
+        managed: true,
+      },
+      repoRoot: '/tmp/proj-a',
+      sourceRoot: '/tmp/proj-a',
+      cwd: '/tmp/proj-a/worktrees/fix-login',
+      cwdFallback: false,
+      copiedFiles: [],
+      sourceDirty: false,
+      setupScript: undefined,
+    };
+    const harness = makeHarness(makeSession(), {
+      getWorkspaceTrustInfo: mock(() => {
+        events.push('trust');
+        return Promise.resolve(TRUSTED_INFO);
+      }),
+      createWorktree: mock(() => {
+        events.push('create');
+        return Promise.resolve(created);
+      }),
+      resolveWorkLocation: mock((cwd: string) =>
+        Promise.resolve({ cwd, projectRoot: '/tmp/proj-a', isGitRepo: true }),
+      ),
+      getExperimentalFeatures: mock(() => Promise.resolve([{ id: 'worktree', enabled: true }])),
+    });
+    const driver = makeDriver(harness, makeStartupInput({ worktree: '', model: 'k2' })) as unknown as StartupDriver & { start(): Promise<void> };
+    const createWorktree = (harness as unknown as { createWorktree: Mock<(input: unknown) => Promise<unknown>> }).createWorktree;
+    const internal = driver as unknown as {
+      maybeRunMsys2Prompt(): Promise<boolean>;
+      initMainTui(): Promise<boolean>;
+      startEventLoop(): void;
+    };
+    spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    spyOn(internal, 'maybeRunMsys2Prompt').mockResolvedValue(false);
+    spyOn(internal, 'startEventLoop').mockImplementation(() => {});
+    spyOn(internal, 'initMainTui').mockResolvedValue(false);
+
+    await driver.start();
+    await waitForAssertion(() => {
+      expect(events).toContain('create');
+    });
+
+    expect(events.indexOf('trust')).toBeLessThan(events.indexOf('create'));
+    expect(createWorktree).toHaveBeenCalledWith(
+      { cwd: '/tmp/proj-a', name: '', base: undefined },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    await waitForAssertion(() => {
+      expect(driver.state.appState.workDir).toBe('/tmp/proj-a/worktrees/fix-login');
+    });
+  });
+});
+
+describe('KimiTUI same-project resume', () => {
+  it('resumes a sibling-worktree session from /sessions by switching the work location', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'kimi-same-project-'));
+    const worktreePath = join(root, 'worktrees', 'fix-login');
+    mkdirSync(join(root, 'worktrees'), { recursive: true });
+    mkdirSync(worktreePath, { recursive: true });
+    const target = {
+      id: 'ses-wt',
+      title: 'Worktree session',
+      workDir: worktreePath,
+      projectWorkDir: root,
+      updatedAt: Date.now(),
+    };
+    const session = makeSession({ id: 'ses-wt' });
+    const resumeSession = mock(() => Promise.resolve(session));
+    const harness = makeHarness(session, {
+      listSessions: mock(() => Promise.resolve([target])),
+      resumeSession,
+      resolveWorkLocation: mock((cwd: string) =>
+        Promise.resolve({
+          cwd,
+          projectRoot: root,
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'fix-login', repoRoot: root },
+        }),
+      ),
+    });
+    const driver = makeDriver(harness, {
+      ...makeStartupInput(),
+      workDir: root,
+    }) as unknown as StartupDriver & { showSessionPicker(): Promise<void> };
+
+    await driver.init();
+    await driver.showSessionPicker();
+    const picker = driver.state.editorContainer.children[0] as {
+      handleInput(data: string): void;
+    };
+    picker.handleInput('\r');
+    await waitForAssertion(() => {
+      expect(resumeSession).toHaveBeenCalledWith({
+        id: 'ses-wt',
+        replayTurnLimit: REPLAY_TURN_LIMIT,
+      });
+    });
+
+    expect(driver.state.appState.workDir).toBe(worktreePath);
+    expect(driver.state.appState.projectRoot).toBe(root);
+    expect(driver.state.appState.worktree).toEqual({
+      root: worktreePath,
+      name: 'fix-login',
+      repoRoot: root,
+    });
+    rmSync(root, { recursive: true, force: true });
   });
 });

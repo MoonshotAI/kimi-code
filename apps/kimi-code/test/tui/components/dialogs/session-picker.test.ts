@@ -5,53 +5,6 @@ import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { SessionPickerComponent } from '#/tui/components/dialogs/session-picker';
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
 
-void mock.module('#/i18n', () => ({
-  t: (key: string, params?: Record<string, string>) => {
-    const translations: Record<string, string> = {
-      'tui.migration.badgeImported': '[imported]',
-      'tui.dialogs.sessionPicker.titleCwd': 'Sessions',
-      'tui.dialogs.sessionPicker.titleAll': 'All sessions',
-      'tui.dialogs.sessionPicker.loading': 'Loading sessions…',
-      'tui.dialogs.sessionPicker.empty': 'No sessions found.',
-      'tui.dialogs.sessionPicker.scopeHintAll': 'Ctrl+A all',
-      'tui.dialogs.sessionPicker.scopeHintCwd': 'Ctrl+A current cwd',
-      'tui.dialogs.sessionPicker.justNow': 'just now',
-      'tui.dialogs.sessionPicker.minutesAgo': '{{minutes}}m ago',
-      'tui.dialogs.sessionPicker.hoursAgo': '{{hours}}h ago',
-      'tui.dialogs.sessionPicker.daysAgo': '{{days}}d ago',
-      'tui.dialogs.sessionPicker.searchLabel': 'Search: ',
-      'tui.dialogs.sessionPicker.footerShowing': 'Showing {{from}}-{{to}} of {{totalSuffix}}',
-      'tui.dialogs.sessionPicker.footerLoadedMatches': '{{loaded}} loaded / {{total}} matches',
-      'tui.dialogs.sessionPicker.footerSessions': '{{count}} sessions',
-      'tui.dialogs.sessionPicker.footerLoadedSessions': '{{loaded}} loaded / {{total}} sessions',
-      'tui.dialogs.sessionPicker.deletePrefix': 'Delete session "',
-      'tui.dialogs.sessionPicker.deletingPrefix': 'Deleting session "',
-      'tui.dialogs.sessionPicker.deleteConfirmSuffix': '"? [y/N]',
-      'tui.dialogs.sessionPicker.deletingSuffix': '"…',
-      'tui.dialogs.sessionPicker.hintDelete': 'Ctrl+X delete',
-      'tui.dialogs.sessionPicker.moreLoading': 'loading more…',
-      'tui.dialogs.sessionPicker.moreSearching': 'searching all…',
-      'tui.dialogs.sessionPicker.moreScroll': 'scroll for more',
-      'tui.dialogs.modelSelector.searchHint': '(type to search)',
-      'tui.dialogs.modelSelector.hintNavigate': '↑↓ navigate',
-      'tui.dialogs.modelSelector.hintBackspace': 'Backspace clear',
-      'tui.dialogs.modelSelector.hintSelect': 'Enter select',
-      'tui.dialogs.modelSelector.hintCancel': 'Esc cancel',
-      'tui.dialogs.modelSelector.noMatches': 'No matches',
-      'tui.labels.current': '← current',
-    };
-    let value = translations[key] ?? key;
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        value = value.replace(`{{${k}}}`, v);
-      }
-    }
-    return value;
-  },
-  setLocale: mock(),
-  getLocale: () => 'en',
-}));
-
 function stripAnsi(text: string): string {
   return text.replaceAll(/\[[0-?]*[ -/]*[@-~]/g, '');
 }
@@ -1249,5 +1202,119 @@ describe('SessionPickerComponent — mouse', () => {
       component.handleMouse(mouse(type, row));
     }
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'ses_second' }));
+  });
+});
+
+describe('SessionPickerComponent — tabs', () => {
+  const sessions = [
+    {
+      id: 'ses_a',
+      title: 'Session A',
+      work_dir: '/tmp/project-a',
+      project_work_dir: '/repo',
+      worktree: 'fix-login',
+      missing: false,
+      updated_at: 1,
+    },
+    {
+      id: 'ses_b',
+      title: 'Session B',
+      work_dir: '/tmp/gone',
+      project_work_dir: '/repo',
+      missing: true,
+      updated_at: 2,
+    },
+  ];
+
+  it('renders the Cwd / Project / All strip and cycles it with Tab', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+
+    const output = renderPlain(component);
+    expect(output).toContain('Cwd');
+    expect(output).toContain('Project');
+    expect(output).toContain('All');
+
+    component.handleInput('\t');
+    expect(onSelectScope).toHaveBeenLastCalledWith('project', 'ses_a');
+  });
+
+  it('cycles back to Cwd with Shift+Tab from the last tab', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'all',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+
+    component.handleInput('\u001B[Z');
+    expect(onSelectScope).toHaveBeenLastCalledWith('project', 'ses_a');
+  });
+
+  it('renders the project scope title', () => {
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'project',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope: mock(),
+    });
+
+    expect(renderPlain(component)).toContain('Project sessions');
+  });
+
+  it('tags sessions that live in a worktree or whose directory is missing', () => {
+    const output = renderPlain(
+      new SessionPickerComponent({
+        sessions,
+        loading: false,
+        currentSessionId: '',
+        onSelect: mock(),
+        onCancel: mock(),
+      }),
+    );
+
+    expect(output).toContain('worktree fix-login');
+    expect(output).toContain('missing');
+  });
+
+  it('switches scope when the Project tab is clicked', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+    pastSettlingWindow();
+    component.focused = true;
+    const lines = component.render(120).map(stripAnsi);
+    const stripRow = lines.findIndex((line) => line.includes('Project'));
+    expect(stripRow).toBeGreaterThan(-1);
+
+    component.handleMouse(mouse('click', stripRow, undefined, 8));
+
+    expect(onSelectScope).toHaveBeenCalledWith('project', 'ses_a');
   });
 });

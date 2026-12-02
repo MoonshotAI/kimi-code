@@ -24,6 +24,7 @@ import { BtwPanelComponent } from './components/panes/btw-panel';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER } from './constant/rendering';
 import { CLICK_GUARD_MS } from './constant/terminal';
+import type { SessionsScope } from './components/dialogs/session-picker';
 import type { TUIState } from './state';
 import { currentTheme } from './theme';
 import { INITIAL_LIVE_PANE, type KimiTUIOptions } from './types';
@@ -270,7 +271,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     loadingSessions: false,
     sessionsNextCursor: undefined,
     sessionsLoadingMore: false,
-    sessionsScope: 'cwd',
+    sessionsScope: 'cwd' as SessionsScope,
     activeDialog: null,
     editorReplacementMounted: false,
     tasksBrowser: undefined,

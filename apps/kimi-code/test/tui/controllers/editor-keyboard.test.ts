@@ -42,7 +42,7 @@ interface Harness {
     readonly promptOptimizerEnabled: Mock<(...args: any[]) => any>;
     readonly cancelInFlight: Mock<(...args: any[]) => any>;
   };
-  readonly stop: Mock<(...args: any[]) => any>;
+  readonly requestExit: Mock<(...args: any[]) => any>;
   readonly survey: {
     readonly handlePreInput: Mock<(data: string) => boolean>;
     readonly handleSubmit: Mock<(text: string) => boolean>;
@@ -109,7 +109,7 @@ function createHarness(
     track: mock(),
     openExternalEditor: mock(),
     showError: mock(),
-    stop,
+    requestExit: stop,
   } as unknown as EditorKeyboardHost;
 
   const controller = new EditorKeyboardController(
@@ -130,7 +130,7 @@ function createHarness(
     btwCloseOrCancel,
     footerHint,
     promptOptimizer,
-    stop,
+    requestExit: stop,
     survey,
   };
 }
@@ -279,7 +279,7 @@ describe('EditorKeyboardController btw panel priority', () => {
 
 describe('EditorKeyboardController disposal', () => {
   it('consumes every key after dispose so shutdown feedback is not clobbered', () => {
-    const { editor, controller, footerHint, stop } = createHarness();
+    const { editor, controller, footerHint, requestExit } = createHarness();
 
     pressCtrlC(editor);
     expect(footerHint).toHaveBeenCalledWith(getCtrlCHint());
@@ -293,7 +293,7 @@ describe('EditorKeyboardController disposal', () => {
     expect((onPreInput as (data: string) => boolean)('\u001B')).toBe(true);
     expect((onPreInput as (data: string) => boolean)('a')).toBe(true);
 
-    expect(stop).not.toHaveBeenCalled();
+    expect(requestExit).not.toHaveBeenCalled();
     expect(footerHint).not.toHaveBeenCalled();
   });
 });
@@ -862,7 +862,7 @@ describe('EditorKeyboardController survey wiring', () => {
     onPreInput('\u001B');
     pressCtrlD(editor);
 
-    expect(host.stop).not.toHaveBeenCalled();
+    expect(host.requestExit).not.toHaveBeenCalled();
   });
 
   it('routes raw keys to the survey pre-input hook first', () => {
@@ -1038,7 +1038,7 @@ describe('EditorKeyboardController fullscreen selection copy', () => {
     expect(harness.footerHint).toHaveBeenLastCalledWith(null);
     onCtrlC();
 
-    expect(harness.stop).not.toHaveBeenCalled();
+    expect(harness.requestExit).not.toHaveBeenCalled();
     ui.stop();
   });
 

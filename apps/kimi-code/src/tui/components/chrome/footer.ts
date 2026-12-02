@@ -11,6 +11,7 @@
  */
 
 import { homedir } from 'node:os';
+import { relative } from 'node:path';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
@@ -30,7 +31,7 @@ import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { AppState, EnvironmentSlotState } from '#/tui/types';
 import { permissionModeDisplayName } from '#/tui/utils/permission-mode';
-import { sessionWorkDir } from '#/tui/utils/session-work-dir';
+import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
 import { ButtonRow, type ButtonRowItem } from './button';
 import { formatContextStatus } from '#/tui/utils/session-stats';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
@@ -235,8 +236,26 @@ function renderSwarmPlanBadge(text: string): string {
  * back to the precomputed ratio. Counts use the shared 1024-based
  * formatter.
  */
+function formatWorktreeCwd(
+  worktree: NonNullable<AppState['worktree']>,
+  cwd: string,
+  colors: ColorPalette,
+): string {
+  const subdir = relative(worktree.root, cwd).replaceAll('\\', '/');
+  const label = `${chalk.hex(colors.textDim)(t('tui.chrome.footer.worktree'))} ${chalk.hex(colors.accent)(worktree.name)}`;
+  const outside =
+    subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');
+  return outside ? label : `${label}${chalk.hex(colors.textDim)(`/${subdir}`)}`;
+}
+
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {
-  const base = chalk.hex(colors.textDim)(formatGitBadgeBase(status));
+  const base = chalk.hex(colors.textDim)(
+    formatGitBadgeBase(
+      status.branch === ''
+        ? { ...status, branch: t('tui.chrome.footer.detached') }
+        : status,
+    ),
+  );
   if (status.pullRequest === null) return base;
 
   const pullRequest = chalk.hex(colors.primary)(
@@ -765,25 +784,29 @@ export class FooterComponent implements Component {
     // surface (getEnvironment/listEnvironments) does not carry the remote home dir,
     // so the remote path shortens by segments only and never claims ~ — a
     // wrong ~ would be worse than a full path.
-    const bindingCwd = remote ? environment.cwd : undefined;
-    const cwd =
-      bindingCwd !== undefined
-        ? shortenCwd(bindingCwd)
-        : shortenCwd(state.workDir);
-    if (cwd) slots['cwd'] = [chalk.hex(colors.textDim)(cwd)];
+    const worktree = sessionWorktree(state);
+    const cwd = shortenCwd(sessionWorkDir(state));
+    if (worktree !== undefined) {
+      slots['cwd'] = [formatWorktreeCwd(worktree, state.workDir, colors)];
+    } else if (cwd) {
+      slots['cwd'] = [chalk.hex(colors.textDim)(cwd)];
+    }
 
     const git = this.gitCache?.getStatus() ?? null;
-    if (git !== null) slots['git'] = [formatFooterGitBadge(git, colors)];
+    if (git !== null && (git.branch !== '' || worktree !== undefined)) {
+      slots['git'] = [formatFooterGitBadge(git, colors)];
+    }
 
     return slots;
   }
 
   private statusLinePayload(): StatusLinePayload {
     const state = this.state;
+    const gitBranch = this.gitCache?.getStatus()?.branch;
     return {
       model: modelDisplayName(state),
       cwd: sessionWorkDir(state),
-      gitBranch: this.gitCache?.getStatus()?.branch ?? null,
+      gitBranch: gitBranch === undefined || gitBranch === '' ? null : gitBranch,
       permissionMode: state.permissionMode,
       planMode: state.planMode,
       specMode: state.specMode,

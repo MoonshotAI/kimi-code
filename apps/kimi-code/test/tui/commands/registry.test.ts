@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { t } from '#/i18n';
+
 import {
   BUILTIN_SLASH_COMMANDS,
   findBuiltInSlashCommand,
@@ -207,6 +209,7 @@ describe('built-in slash command registry', () => {
         'undo',
         'usage',
         'version',
+        'worktree',
         'yolo',
         'auto',
       ]),
@@ -228,6 +231,12 @@ describe('built-in slash command registry', () => {
     expect(command).toBeDefined();
     expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
+  });
+
+  it('gates the worktree panel behind the worktree experiment', () => {
+    const command = findBuiltInSlashCommand('worktree');
+    expect((command as KimiSlashCommand).experimentalFlag).toBe('worktree');
+    expect(command?.description).toBe(t('tui.slashCommands.worktree'));
   });
 
   it('gates tower behind the tower experiment', () => {

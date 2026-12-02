@@ -1,74 +1,64 @@
-/**
- * SessionPicker — pi-tui version of the session selection dialog.
- */
-
 import {
-  Container,
   matchesKey,
   Key,
   truncateToWidth,
   visibleWidth,
   type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import { formatSessionLabel } from '#/migration/index';
+import {
+  DockSection,
+  type DockLayout,
+  type DockPart,
+} from '#/tui/components/chrome/dock-section';
 import { getCurrentMark, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import {
-  mouseDispatch,
-  ListMouseRouter,
-  type ListRowRegion,
-  searchableListCursor,
-} from '#/tui/utils/mouse';
+  focusOnUnfocusedMouse,
+  handleSelectableListMouse,
+  type MouseRowRegion,
+} from '#/tui/utils/dialog-mouse';
 import { printableChar } from '#/tui/utils/printable-key';
+import { formatRelativeTime } from '#/tui/utils/relative-time';
 import { SearchableList } from '#/tui/utils/searchable-list';
+import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
+import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
+import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { abbreviateHome } from '#/utils/paths';
+
+export type SessionsScope = 'cwd' | 'project' | 'all';
 
 export interface SessionRow {
   readonly id: string;
   readonly title: string | null;
   readonly last_prompt?: string | null;
   readonly work_dir: string;
+  readonly project_work_dir?: string;
+  readonly worktree?: string;
+  readonly missing?: boolean;
   readonly updated_at: number;
   readonly metadata?: Readonly<Record<string, unknown>> | undefined;
 }
 
 const ELLIPSIS = '…';
+const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly labelKey: string }[] = [
+  { scope: 'cwd', labelKey: 'tui.dialogs.sessionPicker.tabCwd' },
+  { scope: 'project', labelKey: 'tui.dialogs.sessionPicker.tabProject' },
+  { scope: 'all', labelKey: 'tui.dialogs.sessionPicker.tabAll' },
+];
 
-function formatRelativeTime(ts: number, nowMs: number): string {
-  // SessionSummary timestamps come from filesystem stat `*timeMs`,
-  // so they use the same millisecond unit as `Date.now()`.
-  if (!Number.isFinite(ts) || ts <= 0) return '';
-  const diffSec = Math.floor(Math.max(0, nowMs - ts) / 1000);
-  if (diffSec < 60) return t('tui.dialogs.sessionPicker.justNow');
-  const minutes = Math.floor(diffSec / 60);
-  if (minutes < 60) return t('tui.dialogs.sessionPicker.minutesAgo', { minutes: String(minutes) });
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t('tui.dialogs.sessionPicker.hoursAgo', { hours: String(hours) });
-  const days = Math.floor(hours / 24);
-  return t('tui.dialogs.sessionPicker.daysAgo', { days: String(days) });
-}
-
-function homeAlias(path: string): string {
-  const home = process.env['HOME'] ?? '';
-  if (home && path.startsWith(home)) return '~' + path.slice(home.length);
-  return path;
-}
-
-// Truncates from the LEFT (keeps the tail), prefixing an ellipsis when clipped.
-// Paths typically carry the relevant info near the end, so we drop the prefix.
-function truncatePathLeft(path: string, maxWidth: number): string {
+export function truncatePathLeft(path: string, maxWidth: number): string {
   if (maxWidth <= 0) return '';
   if (visibleWidth(path) <= maxWidth) return path;
   if (maxWidth === 1) return ELLIPSIS;
-  // Walk graphemes from the end accumulating width, keep the longest tail
-  // whose width + ellipsis fits.
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const segments = [...segmenter.segment(path)].map((s) => s.segment);
   let used = 0;
-  const budget = maxWidth - 1; // reserve 1 column for ellipsis
+  const budget = maxWidth - 1;
   let i = segments.length - 1;
   while (i >= 0) {
     const seg = segments[i];
@@ -89,23 +79,37 @@ function sessionSearchText(session: SessionRow): string {
   return singleLine((session.title ?? session.id).trim() || session.id);
 }
 
-export class SessionPickerComponent extends Container implements Focusable {
+export class SessionPickerComponent extends DockSection implements Focusable {
   private sessions: SessionRow[];
   private currentSessionId: string;
   private onSelect: (session: SessionRow) => void | Promise<void>;
   private onCancel: () => void;
   private onToggleScope?: (selectedSessionId: string) => void;
+  private onSelectScope?: (scope: SessionsScope, selectedSessionId: string) => void;
+  private requestRender?: () => void;
   private maxVisibleSessions: number;
   private pageSize: number;
   private visibleCount: number;
-  private scope: 'cwd' | 'all';
+  private scope: SessionsScope;
+  private readonly showTabs: boolean;
   private loading: boolean;
   private hasMore: boolean;
   private loadingMore: boolean;
   private list: SearchableList<SessionRow>;
-  private readonly mouse: ListMouseRouter<SessionRow>;
   private deleteState?: { session: SessionRow; phase: 'confirm' | 'deleting' };
   private selectInFlight = false;
+  private readonly shownAt = Date.now();
+  private cardRegions: readonly MouseRowRegion[] = [];
+  private tabStripRow: number | undefined;
+  private tabHitRanges: readonly TabStripSpan[] = [];
+  private lastVisibleRange: { readonly start: number; readonly count: number } = {
+    start: 0,
+    count: 0,
+  };
+  private readonly spinner = new SpinnerTicker(() => {
+    this.invalidate();
+    this.requestRender?.();
+  });
 
   focused = false;
 
@@ -113,7 +117,9 @@ export class SessionPickerComponent extends Container implements Focusable {
     sessions: SessionRow[];
     loading: boolean;
     currentSessionId: string;
-    scope?: 'cwd' | 'all';
+    scope?: SessionsScope;
+    showTabs?: boolean;
+    layout?: DockLayout;
     initialSelectedSessionId?: string;
     pageSize?: number;
     onSelect: (session: SessionRow) => void | Promise<void>;
@@ -121,6 +127,8 @@ export class SessionPickerComponent extends Container implements Focusable {
     onCtrlC?: () => void;
     onCtrlD?: () => void;
     onToggleScope?: (selectedSessionId: string) => void;
+    onSelectScope?: (scope: SessionsScope, selectedSessionId: string) => void;
+    requestRender?: () => void;
     maxVisibleSessions?: number;
     /** More pages exist on the backend (keyset paging). */
     hasMore?: boolean;
@@ -135,15 +143,18 @@ export class SessionPickerComponent extends Container implements Focusable {
     /** Wall clock used for the relative "updated" times; defaults to `Date.now`. */
     now?: () => number;
   }) {
-    super();
+    super(opts.layout);
     this.now = opts.now ?? Date.now;
     this.sessions = opts.sessions;
     this.loading = opts.loading;
     this.currentSessionId = opts.currentSessionId;
     this.scope = opts.scope ?? 'cwd';
+    this.showTabs = opts.showTabs === true;
     this.onSelect = opts.onSelect;
     this.onCancel = opts.onCancel;
     this.onToggleScope = opts.onToggleScope;
+    this.onSelectScope = opts.onSelectScope;
+    this.requestRender = opts.requestRender;
     this.maxVisibleSessions = opts.maxVisibleSessions ?? 4;
     this.pageSize = Math.max(1, opts.pageSize ?? 50);
     this.hasMore = opts.hasMore ?? false;
@@ -163,13 +174,6 @@ export class SessionPickerComponent extends Container implements Focusable {
     this.onCtrlC = opts.onCtrlC;
     this.onCtrlD = opts.onCtrlD;
     this.onDeleteRequest = opts.onDeleteRequest;
-    this.mouse = new ListMouseRouter(
-      searchableListCursor(() => this.list),
-      (session) => this.selectSession(session),
-      {
-        isFocused: () => this.focused,
-      },
-    );
   }
 
   private readonly onCtrlC?: () => void;
@@ -183,12 +187,11 @@ export class SessionPickerComponent extends Container implements Focusable {
   appendSessions(rows: SessionRow[]): void {
     this.sessions = [...this.sessions, ...rows];
     this.list.setItems(this.sessions);
-    // Rows arriving while a query is active must become visible without
-    // waiting for the next keypress; only grow, never shrink the window.
-    this.visibleCount = Math.max(
-      this.visibleCount,
-      Math.min(this.list.view().items.length, this.pageSize),
-    );
+    const filteredCount = this.list.view().items.length;
+    this.visibleCount =
+      this.layout === undefined
+        ? Math.max(this.visibleCount, Math.min(filteredCount, this.pageSize))
+        : filteredCount;
   }
 
   /** Updates the backend-paging facts after an in-flight fetch settles. */
@@ -215,8 +218,7 @@ export class SessionPickerComponent extends Container implements Focusable {
     const view = this.list.view();
     if (view.query !== previousQuery) {
       this.visibleCount = Math.min(view.items.length, this.pageSize);
-      // A fresh query only searches the pages fetched so far; ask the host to
-      // drain the rest in the background so search covers every session.
+      this.scrollBodyToTop();
       if (view.query.length > 0 && previousQuery.length === 0 && this.hasMore) {
         this.onSearchDrain?.();
       }
@@ -227,7 +229,6 @@ export class SessionPickerComponent extends Container implements Focusable {
     if (view.selectedIndex >= loadedCount - 1 && loadedCount < view.items.length) {
       this.visibleCount = Math.min(view.items.length, this.visibleCount + this.pageSize);
     }
-    // The cursor reached the end of everything fetched: pull the next page.
     if (
       this.hasMore &&
       !this.loadingMore &&
@@ -238,6 +239,35 @@ export class SessionPickerComponent extends Container implements Focusable {
     }
   }
 
+  private pendingScope: SessionsScope | undefined;
+
+  clearPendingScope(): void {
+    this.pendingScope = undefined;
+  }
+
+  private activeScope(): SessionsScope {
+    return this.pendingScope ?? this.scope;
+  }
+
+  private switchScope(scope: SessionsScope): void {
+    if (scope === this.activeScope()) return;
+    this.pendingScope = scope;
+    const selectedId = this.list.selected()?.id ?? this.currentSessionId;
+    if (this.onSelectScope !== undefined) {
+      this.onSelectScope(scope, selectedId);
+    } else {
+      this.onToggleScope?.(selectedId);
+    }
+  }
+
+  private cycleTab(delta: -1 | 1): void {
+    const currentIndex = SESSION_TABS.findIndex((tab) => tab.scope === this.activeScope());
+    const nextIndex =
+      (Math.max(0, currentIndex) + delta + SESSION_TABS.length) % SESSION_TABS.length;
+    const nextTab = SESSION_TABS[nextIndex];
+    if (nextTab !== undefined) this.switchScope(nextTab.scope);
+  }
+
   handleInput(data: string): void {
     if (this.deleteState !== undefined) {
       this.handleDeleteInput(data);
@@ -246,6 +276,14 @@ export class SessionPickerComponent extends Container implements Focusable {
     // A selection runs resume/switch asynchronously; input during that window
     // (e.g. Ctrl+X delete) would race the session swap.
     if (this.selectInFlight) return;
+    if (this.list.isPasting()) {
+      const previousQuery = this.list.view().query;
+      if (this.list.handleKey(data)) {
+        this.syncVisibleCount(previousQuery);
+        this.ensureSelectedVisible();
+      }
+      return;
+    }
     if (matchesKey(data, Key.ctrl('c'))) {
       this.onCtrlC?.();
       return;
@@ -254,8 +292,16 @@ export class SessionPickerComponent extends Container implements Focusable {
       this.onCtrlD?.();
       return;
     }
+    if (this.showTabs && matchesKey(data, Key.tab)) {
+      this.cycleTab(1);
+      return;
+    }
+    if (this.showTabs && matchesKey(data, Key.shift('tab'))) {
+      this.cycleTab(-1);
+      return;
+    }
     if (matchesKey(data, Key.ctrl('a'))) {
-      this.onToggleScope?.(this.list.selected()?.id ?? this.currentSessionId);
+      this.switchScope(this.activeScope() === 'all' ? 'cwd' : 'all');
       return;
     }
     if (matchesKey(data, Key.ctrl('x'))) {
@@ -269,6 +315,7 @@ export class SessionPickerComponent extends Container implements Focusable {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) {
         this.visibleCount = Math.min(this.filteredSessions().length, this.pageSize);
+        this.scrollBodyToTop();
         return;
       }
       this.onCancel();
@@ -276,29 +323,30 @@ export class SessionPickerComponent extends Container implements Focusable {
     }
     if (matchesKey(data, Key.enter)) {
       const session = this.list.selected();
-      if (session) this.selectSession(session);
+      if (session !== undefined) this.triggerSelect(session);
       return;
     }
 
     const previousQuery = this.list.view().query;
     if (this.list.handleKey(data)) {
       this.syncVisibleCount(previousQuery);
+      this.ensureSelectedVisible();
     }
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    return mouseDispatch(this, event, this.mouse.handleMouse(event));
-  }
-
-  /** Commit a session the way Enter does, and keep the picker honest while the
-   * switch is in flight. */
-  private selectSession(session: SessionRow): void {
+  private triggerSelect(session: SessionRow): void {
     if (this.deleteState !== undefined || this.selectInFlight) return;
     const selection = this.onSelect(session);
     if (selection === undefined) return;
     this.selectInFlight = true;
+    this.spinner.start();
+    this.invalidate();
+    this.requestRender?.();
     const clear = (): void => {
       this.selectInFlight = false;
+      this.spinner.stop();
+      this.invalidate();
+      this.requestRender?.();
     };
     void selection.then(clear, clear);
   }
@@ -343,8 +391,6 @@ export class SessionPickerComponent extends Container implements Focusable {
         : t('tui.dialogs.sessionPicker.deletingSuffix');
     const labelBudget = Math.max(0, width - visibleWidth(prefix) - visibleWidth(suffix));
     const shown = truncateToWidth(label, labelBudget, ELLIPSIS);
-    // The suffix carries the confirm/cancel keys: it survives by truncating
-    // the head (prefix + label) instead of the composed line.
     const head = truncateToWidth(
       prefix + shown,
       Math.max(0, width - visibleWidth(suffix)),
@@ -357,57 +403,128 @@ export class SessionPickerComponent extends Container implements Focusable {
     return truncateToWidth(styled, width, ELLIPSIS);
   }
 
-  override render(width: number): string[] {
-    return this.renderLines(width).map((line) => truncateToWidth(line, width, ELLIPSIS));
+  dispose(): void {
+    this.spinner.dispose();
   }
 
-  // Builds the raw lines; `render()` applies a final width clamp so no line
-  // can ever exceed the terminal width. The per-line budgets below keep the
-  // layout tidy at normal widths, but on a very narrow terminal those budgets
-  // floor at a minimum and the trailing time/badge are appended in full, so
-  // the clamp in `render()` is what guarantees the renderer's invariant and
-  // prevents the "Rendered line exceeds terminal width" crash (issue #240).
-  private renderLines(width: number): string[] {
+  protected override onBodyScrolled(): void {
+    if (!this.isBodyScrolledNearEnd()) return;
+    const filteredCount = this.list.view().items.length;
+    if (this.visibleCount < filteredCount) {
+      this.visibleCount = Math.min(filteredCount, this.visibleCount + this.pageSize);
+      this.invalidate();
+      this.requestRender?.();
+    }
+    if (this.hasMore && !this.loadingMore) {
+      this.onLoadMore?.();
+    }
+  }
+
+  protected override handlePartMouse(
+    part: DockPart,
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (this.deleteState !== undefined || this.selectInFlight) return undefined;
+    if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (part === 'head') {
+      if (
+        !this.showTabs ||
+        this.tabStripRow === undefined ||
+        event.y !== this.tabStripRow
+      ) {
+        return undefined;
+      }
+      if (event.button !== 'left') return undefined;
+      const hit = this.tabHitRanges.find(
+        (range) => event.x >= range.start && event.x < range.end,
+      );
+      if (hit === undefined) return undefined;
+      if (event.type === 'press') return { handled: true };
+      if (event.type === 'click' && !isSettlingClick(this.shownAt)) {
+        const target = SESSION_TABS[hit.index];
+        if (target !== undefined) this.switchScope(target.scope);
+        return { handled: true, render: true };
+      }
+      return undefined;
+    }
+    if (part !== 'body') return undefined;
+    return handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: this.cardRegions,
+      select: (index) => this.selectIndex(index),
+      activate: (index) => {
+        const session = this.list.view().items[index];
+        if (session !== undefined) this.triggerSelect(session);
+      },
+    });
+  }
+
+  private selectIndex(index: number): boolean {
+    const changed = this.list.view().selectedIndex !== index;
+    this.list.moveTo(index);
+    return changed;
+  }
+
+  private ensureSelectedVisible(): void {
+    if (this.layout === undefined) return;
+    const selected = this.list.view().selectedIndex;
+    const region = this.cardRegions.find((item) => item.index === selected);
+    if (region !== undefined) {
+      this.ensureBodyVisible(region.start, region.end);
+    }
+  }
+
+  private scopeTitle(): string {
+    if (this.scope === 'all') return t('tui.dialogs.sessionPicker.titleAll');
+    if (this.scope === 'project') return t('tui.dialogs.sessionPicker.titleProject');
+    return t('tui.dialogs.sessionPicker.titleCwd');
+  }
+
+  private scopeHint(): string | undefined {
+    if (this.onSelectScope === undefined && this.onToggleScope === undefined) return undefined;
+    return this.scope === 'all'
+      ? t('tui.dialogs.sessionPicker.scopeHintCwd')
+      : t('tui.dialogs.sessionPicker.scopeHintAll');
+  }
+
+  protected override renderPart(part: DockPart, width: number): string[] {
+    switch (part) {
+      case 'head':
+        return this.renderHead(width).map((line) => truncateToWidth(line, width, ELLIPSIS));
+      case 'body':
+        return this.renderBody(width).map((line) => truncateToWidth(line, width, ELLIPSIS));
+      case 'foot':
+        return this.renderFoot(width).map((line) => truncateToWidth(line, width, ELLIPSIS));
+    }
+  }
+
+  private renderHead(width: number): string[] {
     const lines: string[] = [currentTheme.fg('primary', '─'.repeat(width))];
-    const title =
-      this.scope === 'all'
-        ? t('tui.dialogs.sessionPicker.titleAll')
-        : t('tui.dialogs.sessionPicker.titleCwd');
-    const scopeHint =
-      this.onToggleScope === undefined
-        ? undefined
-        : this.scope === 'all'
-          ? t('tui.dialogs.sessionPicker.scopeHintCwd')
-          : t('tui.dialogs.sessionPicker.scopeHintAll');
+    const title = this.scopeTitle();
+    const scopeHint = this.scopeHint();
+    this.tabStripRow = undefined;
+    this.tabHitRanges = [];
 
     if (this.loading) {
       lines.push(currentTheme.boldFg('primary', truncateToWidth(title, width, ELLIPSIS)));
-      lines.push(
-        currentTheme.fg(
-          'textMuted',
-          truncateToWidth(t('tui.dialogs.sessionPicker.loading'), width, ELLIPSIS),
-        ),
-      );
-      lines.push(currentTheme.fg('primary', '─'.repeat(width)));
+      if (this.showTabs) this.pushTabStrip(lines, width);
       return lines;
     }
 
     if (this.sessions.length === 0) {
-      const hintParts = [scopeHint, t('tui.dialogs.modelSelector.hintCancel')].filter(
-        (item): item is string => item !== undefined,
-      );
+      const hintParts = [
+        this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
+        scopeHint,
+        t('tui.dialogs.modelSelector.hintCancel'),
+      ].filter((item): item is string => item !== undefined);
       lines.push(currentTheme.boldFg('primary', truncateToWidth(title, width, ELLIPSIS)));
+      if (this.showTabs) this.pushTabStrip(lines, width);
       lines.push(
         currentTheme.fg('textMuted', truncateToWidth(hintParts.join(' · '), width, ELLIPSIS)),
       );
       lines.push('');
-      lines.push(
-        currentTheme.fg(
-          'textMuted',
-          truncateToWidth(t('tui.dialogs.sessionPicker.empty'), width, ELLIPSIS),
-        ),
-      );
-      lines.push(currentTheme.fg('primary', '─'.repeat(width)));
       return lines;
     }
 
@@ -419,6 +536,7 @@ export class SessionPickerComponent extends Container implements Focusable {
     const hintParts = [
       ...(view.query.length > 0 ? [t('tui.dialogs.modelSelector.hintBackspace')] : []),
       t('tui.dialogs.modelSelector.hintNavigate'),
+      this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
       scopeHint,
       ...(this.onDeleteRequest !== undefined ? [t('tui.dialogs.sessionPicker.hintDelete')] : []),
       t('tui.dialogs.modelSelector.hintSelect'),
@@ -426,7 +544,16 @@ export class SessionPickerComponent extends Container implements Focusable {
     ].filter((item): item is string => item !== undefined);
 
     lines.push(currentTheme.boldFg('primary', title) + titleSuffix);
+    if (this.showTabs) this.pushTabStrip(lines, width);
     lines.push(currentTheme.fg('textMuted', hintParts.join(' · ')));
+    if (this.selectInFlight) {
+      lines.push(
+        currentTheme.fg(
+          'textMuted',
+          `${this.spinner.current} ${t('tui.dialogs.sessionPicker.resuming')}`,
+        ),
+      );
+    }
     lines.push('');
 
     if (view.query.length > 0) {
@@ -435,81 +562,144 @@ export class SessionPickerComponent extends Container implements Focusable {
           currentTheme.fg('text', view.query),
       );
     }
+    return lines;
+  }
 
+  private pushTabStrip(lines: string[], width: number): void {
+    const activeIndex = Math.max(
+      0,
+      SESSION_TABS.findIndex((tab) => tab.scope === this.scope),
+    );
+    const strip = layoutTabStrip({
+      labels: SESSION_TABS.map((tab) => t(tab.labelKey)),
+      activeIndex,
+      width,
+      colors: currentTheme.palette,
+    });
+    this.tabStripRow = lines.length;
+    this.tabHitRanges = strip.spans.map((span) => ({
+      index: span.index,
+      start: span.start,
+      end: span.end,
+    }));
+    lines.push(strip.text);
+  }
+
+  private renderBody(width: number): string[] {
+    this.cardRegions = [];
+    if (this.loading) {
+      return [
+        currentTheme.fg(
+          'textMuted',
+          truncateToWidth(t('tui.dialogs.sessionPicker.loading'), width, ELLIPSIS),
+        ),
+      ];
+    }
+    if (this.sessions.length === 0) {
+      return [
+        currentTheme.fg(
+          'textMuted',
+          truncateToWidth(t('tui.dialogs.sessionPicker.empty'), width, ELLIPSIS),
+        ),
+      ];
+    }
+
+    const view = this.list.view();
     const loadedSessions = this.loadedSessions(view.items);
     if (loadedSessions.length === 0) {
-      lines.push(
+      this.lastVisibleRange = { start: 0, count: 0 };
+      return [
         currentTheme.fg(
           'textMuted',
           truncateToWidth(t('tui.dialogs.modelSelector.noMatches'), width, ELLIPSIS),
         ),
-      );
-      lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-      return lines;
+      ];
     }
-    const selectedIndex = view.selectedIndex;
-    const visibleStart = Math.max(
-      0,
-      Math.min(
-        selectedIndex - Math.floor(this.maxVisibleSessions / 2),
-        Math.max(0, loadedSessions.length - this.maxVisibleSessions),
-      ),
-    );
-    const visibleSessions = loadedSessions.slice(
-      visibleStart,
-      visibleStart + this.maxVisibleSessions,
-    );
 
-    const regions: ListRowRegion[] = [];
+    const selectedIndex = view.selectedIndex;
+    const visibleStart =
+      this.layout === undefined
+        ? Math.max(
+            0,
+            Math.min(
+              selectedIndex - Math.floor(this.maxVisibleSessions / 2),
+              Math.max(0, loadedSessions.length - this.maxVisibleSessions),
+            ),
+          )
+        : 0;
+    const visibleSessions =
+      this.layout === undefined
+        ? loadedSessions.slice(visibleStart, visibleStart + this.maxVisibleSessions)
+        : loadedSessions;
+    this.lastVisibleRange = { start: visibleStart, count: visibleSessions.length };
+
+    const lines: string[] = [];
+    const regions: MouseRowRegion[] = [];
     for (const [vi, session] of visibleSessions.entries()) {
       const index = visibleStart + vi;
       const isSelected = index === selectedIndex;
       const isCurrent = session.id === this.currentSessionId;
-      const card = this.renderSessionCard(width, session, isSelected, isCurrent);
       const start = lines.length;
+      const card = this.renderSessionCard(width, session, isSelected, isCurrent);
       lines.push(...card);
       regions.push({ start, end: lines.length, index });
       if (vi < visibleSessions.length - 1) lines.push('');
     }
-    this.mouse.setRegions(regions);
+    this.cardRegions = regions;
+    return lines;
+  }
 
-    const filteredCount = view.items.length;
-    if (
-      loadedSessions.length > visibleSessions.length ||
-      view.query.length > 0 ||
-      this.hasMore ||
-      this.loadingMore
-    ) {
-      lines.push('');
-      const moreSuffix = this.loadingMore
-        ? ` · ${t('tui.dialogs.sessionPicker.moreLoading')}`
-        : this.hasMore
-          ? view.query.length > 0
-            ? ` · ${t('tui.dialogs.sessionPicker.moreSearching')}`
-            : ` · ${t('tui.dialogs.sessionPicker.moreScroll')}`
-          : '';
-      const totalSuffix =
-        view.query.length > 0
-          ? t('tui.dialogs.sessionPicker.footerLoadedMatches', {
-              loaded: String(loadedSessions.length),
-              total: String(filteredCount),
-            })
-          : this.hasMore || this.loadingMore
-            ? t('tui.dialogs.sessionPicker.footerLoaded', { count: String(loadedSessions.length) })
-            : loadedSessions.length === this.sessions.length
-              ? t('tui.dialogs.sessionPicker.footerSessions', {
-                  count: String(loadedSessions.length),
-                })
-              : t('tui.dialogs.sessionPicker.footerLoadedSessions', {
+  private renderFoot(width: number): string[] {
+    const lines: string[] = [];
+    if (!this.loading && this.sessions.length > 0) {
+      const view = this.list.view();
+      const loadedSessions = this.loadedSessions(view.items);
+      if (loadedSessions.length > 0) {
+        const filteredCount = view.items.length;
+        const { start: visibleStart, count: visibleCount } = this.lastVisibleRange;
+        if (
+          loadedSessions.length > visibleCount ||
+          view.query.length > 0 ||
+          this.hasMore ||
+          this.loadingMore
+        ) {
+          lines.push('');
+          const moreSuffix = this.loadingMore
+            ? ` · ${t('tui.dialogs.sessionPicker.moreLoading')}`
+            : this.hasMore
+              ? view.query.length > 0
+                ? ` · ${t('tui.dialogs.sessionPicker.moreSearching')}`
+                : ` · ${t('tui.dialogs.sessionPicker.moreScroll')}`
+              : '';
+          const totalSuffix =
+            view.query.length > 0
+              ? t('tui.dialogs.sessionPicker.footerLoadedMatches', {
                   loaded: String(loadedSessions.length),
-                  total: String(this.sessions.length),
+                  total: String(filteredCount),
+                })
+              : this.hasMore || this.loadingMore
+                ? t('tui.dialogs.sessionPicker.footerLoaded', {
+                    count: String(loadedSessions.length),
+                  })
+                : loadedSessions.length === this.sessions.length
+                  ? t('tui.dialogs.sessionPicker.footerSessions', {
+                      count: String(loadedSessions.length),
+                    })
+                  : t('tui.dialogs.sessionPicker.footerLoadedSessions', {
+                      loaded: String(loadedSessions.length),
+                      total: String(this.sessions.length),
+                    });
+          const footer =
+            this.layout !== undefined
+              ? `${totalSuffix}${moreSuffix}`
+              : t('tui.dialogs.sessionPicker.footerShowing', {
+                  from: String(visibleStart + 1),
+                  to: String(visibleStart + visibleCount),
+                  totalSuffix: totalSuffix + moreSuffix,
                 });
-      const footer = t('tui.dialogs.sessionPicker.footerShowing', {
-        from: String(visibleStart + 1),
-        to: String(visibleStart + visibleSessions.length),
-        totalSuffix: totalSuffix + moreSuffix,
-      });
-      lines.push(currentTheme.fg('textMuted', truncateToWidth(footer, width, ELLIPSIS)));
+          lines.push(currentTheme.fg('textMuted', truncateToWidth(footer, width, ELLIPSIS)));
+        }
+      }
     }
 
     if (this.deleteState !== undefined) {
@@ -539,11 +729,10 @@ export class SessionPickerComponent extends Container implements Focusable {
     const rawTitle = (session.title ?? session.id).trim() || session.id;
     const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
 
-    // Inline trailing parts after the title: "<title>  <time>  ← current".
     const trailingParts = [time, badge].filter((p) => p.length > 0);
     const trailingText = trailingParts.length > 0 ? '  ' + trailingParts.join('  ') : '';
     const trailingWidth = visibleWidth(trailingText);
-    const headerPrefixWidth = visibleWidth(pointer) + 1; // pointer + space
+    const headerPrefixWidth = visibleWidth(pointer) + 1;
     const titleBudget = Math.max(8, width - headerPrefixWidth - trailingWidth);
     const shownTitle = truncateToWidth(singleLine(titleSource), titleBudget, ELLIPSIS);
 
@@ -553,27 +742,36 @@ export class SessionPickerComponent extends Container implements Focusable {
     if (badge.length > 0) header += '  ' + currentTheme.fg('success', badge);
     const card: string[] = [header];
 
-    // Session id is rendered in full at normal widths (the final clamp in
-    // `render()` truncates it only when the terminal is narrower than the id).
-    // The directory wraps to its own line if it would push past the edge.
     const fullId = session.id;
     const idWidth = visibleWidth(fullId);
     const metaGap = '   ';
     const metaGapWidth = visibleWidth(metaGap);
     const idLineWidth = indentWidth + idWidth;
-    const aliasedDir = homeAlias(session.work_dir);
+    const aliasedDir = abbreviateHome(session.work_dir);
     const dirWidth = visibleWidth(aliasedDir);
+    const tags = [
+      session.worktree === undefined
+        ? ''
+        : currentTheme.fg(
+            'accent',
+            t('tui.dialogs.sessionPicker.worktreeTag', { name: session.worktree }),
+          ),
+      session.missing === true
+        ? currentTheme.fg('warning', t('tui.dialogs.sessionPicker.missingTag'))
+        : '',
+    ].filter((tag) => tag.length > 0);
+    const tagText = tags.length === 0 ? '' : metaGap + tags.join(' ');
+    const tagWidth = visibleWidth(tagText);
 
-    if (idLineWidth + metaGapWidth + dirWidth <= width) {
+    if (idLineWidth + metaGapWidth + dirWidth + tagWidth <= width) {
       card.push(
         indent +
           currentTheme.fg('textMuted', fullId) +
           currentTheme.fg('textDim', metaGap) +
-          currentTheme.fg('textMuted', aliasedDir),
+          currentTheme.fg('textMuted', aliasedDir) +
+          tagText,
       );
     } else {
-      // Not enough room for both on one line — keep the id intact and put the
-      // directory on the next line (left-truncated only if it still doesn't fit).
       card.push(
         indent +
           currentTheme.fg(
@@ -581,9 +779,9 @@ export class SessionPickerComponent extends Container implements Focusable {
             truncateToWidth(fullId, Math.max(idWidth, width - indentWidth), ELLIPSIS),
           ),
       );
-      const dirBudget = Math.max(8, width - indentWidth);
+      const dirBudget = Math.max(8, width - indentWidth - tagWidth);
       const dir = truncatePathLeft(aliasedDir, dirBudget);
-      card.push(indent + currentTheme.fg('textMuted', dir));
+      card.push(indent + currentTheme.fg('textMuted', dir) + tagText);
     }
 
     const rawPrompt = session.last_prompt?.trim();
@@ -592,8 +790,7 @@ export class SessionPickerComponent extends Container implements Focusable {
       const promptMarkerWidth = visibleWidth(promptMarker);
       const promptBudget = Math.max(8, width - indentWidth - promptMarkerWidth);
       const promptText = truncateToWidth(singleLine(rawPrompt), promptBudget, ELLIPSIS);
-      const promptLine = indent + currentTheme.fg('textDim', promptMarker + promptText);
-      card.push(promptLine);
+      card.push(indent + currentTheme.fg('textDim', promptMarker + promptText));
     }
 
     return card;

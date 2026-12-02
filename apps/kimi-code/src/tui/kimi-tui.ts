@@ -16,6 +16,7 @@ import type {
   PluginCommandDef,
   PromptPart,
   Session,
+  SessionSummary,
   SkillSummary,
   ThinkingEffort,
   TokenUsage,
@@ -38,6 +39,7 @@ import {
   TuiMainScreen,
 } from '@moonshot-ai/pi-tui';
 
+import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import {
   createMsys2PromptDeps,
   installMsys2,
@@ -62,7 +64,7 @@ import { getInputHistoryFile } from '#/utils/paths';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
-import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
+import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
 import { quoteShellArg } from '#/utils/shell-quote';
 import { startupTrace } from '#/utils/startup-trace';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
@@ -97,7 +99,7 @@ import type { StatusSurfaceKey } from './components/chrome/status-surface/region
 import { WelcomeComponent } from './components/chrome/welcome';
 import { CompactionComponent } from './components/dialogs/compaction';
 import { Msys2PromptComponent, type Msys2PromptChoice } from './components/dialogs/msys2-prompt';
-import type { SessionRow } from './components/dialogs/session-picker';
+import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
 import { SuperAgentAttentionDialogComponent } from './components/dialogs/superagent-attention-dialog';
 import { TrustPromptComponent, type TrustPromptChoice } from './components/dialogs/trust-prompt';
 import {
@@ -178,6 +180,9 @@ import { SuperAgentRuntimeHost } from './controllers/superagent-runtime';
 import { SurveyController, type SurveyControllerDeps } from './controllers/survey-controller';
 import { TasksBrowserController } from './controllers/tasks-browser';
 import { TranscriptRendererController } from './controllers/transcript-renderer';
+import { WorktreeCreationController } from './controllers/worktree-creation';
+import { WorktreeExitController } from './controllers/worktree-exit';
+import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -210,6 +215,7 @@ import {
   type TranscriptEntry,
   type TUIStartupOptions,
   type TUIStartupState,
+  type WorkLocation,
 } from './types';
 import { hasDispose } from './utils/component-capabilities';
 import { isDeadTerminalError } from './utils/dead-terminal';
@@ -235,6 +241,13 @@ import { REPLAY_TURN_LIMIT } from './utils/message-replay';
 import { lazyModelSelection } from './utils/model-switch';
 import { hasPatchChanges } from './utils/object-patch';
 import { sessionRowsForPicker } from './utils/session-picker-rows';
+import {
+  missingWorkdirNotice,
+  planResume,
+  sessionLocationTags,
+  switchedNotice,
+  type ResumePlan,
+} from './utils/session-location';
 import {
   accumulateStepCompleted,
   accumulateToolDuration,
@@ -291,6 +304,9 @@ export interface KimiTUIStartupInput {
   readonly animationFrameRate?: number;
   readonly version: string;
   readonly workDir: string;
+  readonly projectRoot?: string;
+  readonly isGitRepo?: boolean;
+  readonly worktree?: AppState['worktree'];
   readonly startupNotice?: string;
   readonly migrationPlan?: MigrationPlan | null;
   /** When true, run only the migration screen, then exit (the `kimi migrate` command). */
@@ -345,6 +361,9 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
   return {
     model: '',
     workDir: input.workDir,
+    projectRoot: input.projectRoot,
+    isGitRepo: input.isGitRepo,
+    worktree: input.worktree,
     additionalDirs: [...(input.additionalDirs ?? [])],
     sessionId: '',
     permissionMode: startupPermission,
@@ -506,6 +525,8 @@ export class KimiTUI {
   private readonly migrateOnly: boolean;
   private readonly telemetryDisabled: boolean;
   private startupNotice: string | undefined;
+  private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
+  private resolvedStartupAdditionalDirs?: readonly string[];
   private lastActivityMode: string | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
@@ -534,6 +555,9 @@ export class KimiTUI {
   readonly editorKeyboard: EditorKeyboardController;
   readonly modelMigration: ModelMigrationController;
   readonly promptPredictionController: PromptPredictionController;
+  readonly worktreeCreation: WorktreeCreationController;
+  readonly worktreePanel: WorktreePanelController;
+  readonly worktreeExit: WorktreeExitController;
   private readonly superAgentWatch: SuperAgentWatchController;
   private readonly superAgentRuntime: SuperAgentRuntimeHost;
   private editorReplacementOnDisplaced: (() => void) | undefined;
@@ -550,6 +574,9 @@ export class KimiTUI {
 
   /** URL opened in the browser just before exit (e.g. by `/web`); printed by onExit. */
   public exitOpenUrl: string | undefined;
+
+  /** Fatal error to print after the TUI has shut down (e.g. a failed worktree creation). */
+  public exitError: string | undefined;
 
   /**
    * Task that takes over the process after the TUI shuts down, instead of
@@ -600,8 +627,22 @@ export class KimiTUI {
         model: startupInput.cliOptions.model,
         agentProfile: startupInput.agentProfile,
         agentFiles: startupInput.cliOptions.agentFiles,
-        environment: startupInput.cliOptions.environment,
-        environmentCwd: startupInput.cliOptions.environmentCwd,
+        additionalDirs: startupInput.additionalDirs,
+        environment:
+          startupInput.cliOptions.worktree !== undefined
+            ? 'local'
+            : startupInput.cliOptions.environment,
+        environmentCwd:
+          startupInput.cliOptions.worktree !== undefined
+            ? undefined
+            : startupInput.cliOptions.environmentCwd,
+        worktree:
+          startupInput.cliOptions.worktree === undefined
+            ? undefined
+            : {
+                name: startupInput.cliOptions.worktree,
+                base: startupInput.cliOptions.worktreeBase,
+              },
         startupNotice: startupInput.startupNotice,
       },
     };
@@ -709,6 +750,9 @@ export class KimiTUI {
     });
     this.modelMigration = new ModelMigrationController(this);
     this.promptPredictionController = new PromptPredictionController(this);
+    this.worktreeCreation = new WorktreeCreationController(this);
+    this.worktreePanel = new WorktreePanelController(this);
+    this.worktreeExit = new WorktreeExitController(this);
     this.superAgentRuntime = new SuperAgentRuntimeHost({
       harness: this.harness,
       workDir: () => this.state.appState.workDir,
@@ -1010,7 +1054,10 @@ export class KimiTUI {
       // The workspace trust gate must run before anything else in startup —
       // including the migration branch: a workspace that needs migration is
       // not implicitly trusted, and later startup steps spawn child processes.
+      // Resolving the startup session first may move the launch directory
+      // (cross-worktree `kimi -S`), so the trust prompt must see the final one.
       startupTrace('trustPrompt:begin');
+      await this.locateStartupSession();
       const trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
       startupTrace('trustPrompt:end');
       const msys2PromptStartedLoop = await this.maybeRunMsys2Prompt(trustPromptStartedLoop);
@@ -1296,6 +1343,21 @@ export class KimiTUI {
       await this.sessionReplay.hydrateFromReplay(this.requireSession());
       this.applyStartupPermissionAndPlanToAppState();
     }
+    if (this.startupResume?.plan.kind === 'switch') {
+      this.showStatus(switchedNotice(this.startupResume.plan.location.cwd));
+      if (this.startupResume.plan.missing) {
+        this.showStatus(
+          missingWorkdirNotice(this.startupResume.plan.location.cwd),
+          'warning',
+        );
+      }
+    } else if (this.startupResume?.plan.kind === 'here' && this.startupResume.plan.missing) {
+      this.showStatus(
+        missingWorkdirNotice(this.startupResume.target.workDir),
+        'warning',
+      );
+    }
+    this.startupResume = undefined;
     const resumeState = this.session?.getResumeState();
     this.surveyController.seedFromResumedAgents(resumeState?.sessionMetadata.agents ?? {});
     if (resumeState?.warning !== undefined) {
@@ -1317,6 +1379,54 @@ export class KimiTUI {
     void this.backgroundRefreshPromise?.then(() => {
       this.modelMigration.request();
     });
+    if (this.options.startup.worktree !== undefined) {
+      void this.worktreeCreation.run(this.options.startup.worktree, {
+        enter: (location) => this.startSessionAt(location),
+      });
+    }
+  }
+
+  private async locateStartupSession(): Promise<void> {
+    const id = this.options.startup.sessionFlag;
+    if (id === undefined || id === '') return;
+    const [target] = await this.harness.listSessions({ sessionId: id });
+    if (target !== undefined) await this.planStartupResume(target);
+  }
+
+  private resolveStartupPathsForLocationChange(launchDir: string): void {
+    const additionalDirs = resolveAdditionalDirs(
+      this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs,
+      launchDir,
+    );
+    if (additionalDirs !== undefined) this.resolvedStartupAdditionalDirs = additionalDirs;
+    const agentFiles =
+      this.state.appState.agentFiles !== undefined && this.state.appState.agentFiles.length > 0
+        ? resolveLaunchPaths(
+            { agentFiles: [...this.state.appState.agentFiles], skillsDirs: [] },
+            launchDir,
+          ).agentFiles
+        : undefined;
+    if (additionalDirs !== undefined || agentFiles !== undefined) {
+      this.setAppState({
+        ...(additionalDirs === undefined ? {} : { additionalDirs }),
+        ...(agentFiles === undefined ? {} : { agentFiles }),
+      });
+    }
+  }
+
+  private async planStartupResume(target: SessionSummary): Promise<void> {
+    const launchDir = this.state.appState.workDir;
+    const plan = await planResume(this.harness, target, this.state.appState);
+    this.startupResume = { target, plan };
+    if (plan.kind === 'switch') {
+      this.resolveStartupPathsForLocationChange(launchDir);
+      this.setAppState({
+        workDir: plan.location.cwd,
+        projectRoot: plan.location.projectRoot,
+        isGitRepo: plan.location.isGitRepo,
+        worktree: plan.location.worktree,
+      });
+    }
   }
 
   private async showSessionWarnings(session: Session): Promise<void> {
@@ -1370,6 +1480,11 @@ export class KimiTUI {
     if (this.state.appState.additionalDirs.length > 0) {
       createSessionOptions.additionalDirs = [...this.state.appState.additionalDirs];
     }
+    const startupAdditionalDirs =
+      this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [];
+    if (startupAdditionalDirs.length > 0) {
+      createSessionOptions.additionalDirs = [...startupAdditionalDirs];
+    }
 
     try {
       if (isResumeStartup) {
@@ -1379,15 +1494,23 @@ export class KimiTUI {
         }
 
         if (startup.sessionFlag !== undefined) {
-          const sessions = await this.harness.listSessions({ sessionId: startup.sessionFlag });
+          const sessions =
+            this.startupResume === undefined
+              ? await this.harness.listSessions({ sessionId: startup.sessionFlag })
+              : [this.startupResume.target];
           const target = sessions[0];
           if (target === undefined) {
             throw new Error(`Session "${startup.sessionFlag}" not found.`);
           }
-          if (!sameDir(target.workDir, workDir)) {
+          if (
+            this.startupResume?.plan.kind === 'other-project' ||
+            (this.startupResume === undefined && !sameDir(target.workDir, workDir))
+          ) {
             this.state.ui.stop();
             const hint = resumeElsewhereHint(startup.sessionFlag, target.workDir);
-            process.stderr.write(`${currentTheme.fg('warning', `${hint.summary}\n${hint.detail}`)}\n\n`);
+            process.stderr.write(
+              `${currentTheme.fg('warning', `${hint.summary}\n${hint.detail}`)}\n\n`,
+            );
             throw new Error(hint.summary);
           }
           session = await this.harness.resumeSession({
@@ -1402,6 +1525,7 @@ export class KimiTUI {
           const page = await this.harness.listSessionsPage({ workDir, limit: 1 });
           const target = page.items[0];
           if (target !== undefined) {
+            await this.planStartupResume(target);
             session = await this.harness.resumeSession({
               id: target.id,
               additionalDirs: createSessionOptions.additionalDirs,
@@ -1448,6 +1572,10 @@ export class KimiTUI {
     this.state.startupState = 'ready';
     this.startSuperAgent();
     return shouldReplayHistory;
+  }
+
+  requestExit(): Promise<void> {
+    return this.worktreeExit.exit();
   }
 
   async stop(exitCode?: number): Promise<void> {
@@ -1503,6 +1631,7 @@ export class KimiTUI {
       this.track('superagent_runtime_stop_failed', { message: formatErrorMessage(error) });
     }
     this.editorKeyboard.dispose();
+    this.worktreeCreation.dispose();
     this.surveyController.dispose();
     this.surveySettingSubscription?.();
     this.surveySettingSubscription = undefined;
@@ -1526,6 +1655,8 @@ export class KimiTUI {
       this.staging.releaseAll();
       this.staging.deleteStaged(this.imageStore.clear());
       await this.staging.drain();
+      await this.worktreePanel.waitForPendingDeletes();
+      await this.worktreeExit.finishShutdown();
       await this.harness.close();
     } finally {
       this.state.footer.setTransientHint(null);
@@ -1738,6 +1869,11 @@ export class KimiTUI {
   }
 
   handleUserInput(text: string, delivery: FollowUpDelivery = 'default'): void {
+    if (this.worktreeCreation.busy && text.trim().length > 0) {
+      this.state.editor.setText(text);
+      this.showStatus(t('tui.worktree.status.waitForSetup'));
+      return;
+    }
     const wasBashMode = this.state.appState.inputMode === 'bash';
     if (wasBashMode) {
       // A submit always exits bash mode (the `!` is consumed by this command).
@@ -3595,6 +3731,65 @@ export class KimiTUI {
     this.state.ui.requestRender();
   }
 
+  async refreshWorkLocation(): Promise<void> {
+    const { workDir } = this.state.appState;
+    const location = await this.harness.resolveWorkLocation(workDir);
+    await this.applyWorkLocation(location);
+  }
+
+  async applyWorkLocation(location: WorkLocation): Promise<void> {
+    const workDirChanged = !sameDir(location.cwd, this.state.appState.workDir);
+    this.setAppState({
+      workDir: location.cwd,
+      projectRoot: location.projectRoot,
+      isGitRepo: location.isGitRepo,
+      worktree: location.worktree,
+    });
+    this.setupAutocomplete();
+    await this.refreshSkillCommands(this.session);
+    if (workDirChanged) {
+      this.inputHistoryEntries = [];
+      this.lastHistoryEntry = undefined;
+      await this.loadPersistedInputHistory();
+    }
+  }
+
+  private currentWorkLocation(): WorkLocation {
+    return {
+      cwd: this.state.appState.workDir,
+      projectRoot: this.state.appState.projectRoot ?? this.state.appState.workDir,
+      isGitRepo: this.state.appState.isGitRepo ?? false,
+      worktree: this.state.appState.worktree,
+    };
+  }
+
+  private async applyWorkLocationOrRollback(location: WorkLocation): Promise<boolean> {
+    const previous = this.currentWorkLocation();
+    try {
+      await this.applyWorkLocation(location);
+      return true;
+    } catch (error) {
+      await this.applyWorkLocation(previous).catch(() => {});
+      this.showError(formatErrorMessage(error));
+      return false;
+    }
+  }
+
+  async startSessionAt(location: WorkLocation): Promise<boolean> {
+    await this.waitForSessionAssembly();
+    const previous = this.currentWorkLocation();
+    const replaced = this.session;
+    if (replaced === undefined && !sameDir(previous.cwd, location.cwd)) {
+      this.resolveStartupPathsForLocationChange(previous.cwd);
+    }
+    if (!(await this.applyWorkLocationOrRollback(location))) return false;
+    if (replaced === undefined) return true;
+    await this.createNewSession({ environmentId: 'local' });
+    if (this.session !== replaced) return true;
+    await this.applyWorkLocation(previous).catch(() => {});
+    return false;
+  }
+
   patchLivePane(patch: Partial<LivePaneState>): void {
     if (!hasPatchChanges(this.state.livePane, patch)) return;
     Object.assign(this.state.livePane, patch);
@@ -3760,6 +3955,10 @@ export class KimiTUI {
    * first one mid-dispatch.
    */
   async ensureSession(): Promise<Session | undefined> {
+    if (this.session === undefined && this.worktreeCreation.busy) {
+      this.showStatus(t('tui.worktree.status.waitForSetup'));
+      return undefined;
+    }
     // Even when a session is already assigned, a previous lazy creation may
     // still be finishing its assembly (runtime sync, command refresh,
     // subscription). Wait for it so callers never dispatch against a
@@ -3999,29 +4198,83 @@ export class KimiTUI {
     );
   }
 
-  async fetchSessions(scope: 'cwd' | 'all' = this.state.sessionsScope): Promise<void> {
-    this.state.loadingSessions = true;
-    this.state.sessionsScope = scope;
-    this.state.sessionsNextCursor = undefined;
-    this.state.sessionsLoadingMore = false;
-    try {
-      const page = await this.harness.listSessionsPage({
-        workDir: scope === 'all' ? undefined : this.state.appState.workDir,
-        limit: SESSION_LIST_PAGE_SIZE,
-      });
-      this.state.sessionsNextCursor = page.nextCursor;
-      this.state.sessions = sessionRowsForPicker(
+  private async loadSessionPickerPage(
+    scope: SessionsScope,
+    requestToken: number,
+    before?: string,
+  ): Promise<{ readonly rows: SessionRow[]; readonly nextCursor?: string } | undefined> {
+    const projectQueryDir =
+      scope !== 'project' ||
+      this.state.appState.projectRoot === undefined ||
+      (await isDirectoryAsync(this.state.appState.workDir))
+        ? this.state.appState.workDir
+        : this.state.appState.projectRoot;
+    if (requestToken !== this.dialogController.sessionPickerRequestToken) return undefined;
+    const query =
+      scope === 'project'
+        ? {
+            workDir: projectQueryDir,
+            scope: 'project' as const,
+            limit: SESSION_LIST_PAGE_SIZE,
+            ...(before === undefined ? {} : { before }),
+          }
+        : {
+            workDir: scope === 'all' ? undefined : this.state.appState.workDir,
+            limit: SESSION_LIST_PAGE_SIZE,
+            ...(before === undefined ? {} : { before }),
+          };
+    const page = await this.harness.listSessionsPage(query);
+    if (requestToken !== this.dialogController.sessionPickerRequestToken) return undefined;
+    const locations =
+      scope !== 'cwd' || isExperimentalFlagEnabled('worktree')
+        ? await sessionLocationTags(this.harness, page.items, {
+            isCancelled: () =>
+              requestToken !== this.dialogController.sessionPickerRequestToken,
+          })
+        : undefined;
+    if (requestToken !== this.dialogController.sessionPickerRequestToken) return undefined;
+    return {
+      nextCursor: page.nextCursor,
+      rows: sessionRowsForPicker(
         page.items,
         this.state.appState.sessionId,
         this.hasSessionContent(),
-      );
+        locations,
+      ),
+    };
+  }
+
+  planResumeForSession(session: SessionRow): Promise<ResumePlan> {
+    return planResume(
+      this.harness,
+      {
+        workDir: session.work_dir,
+        projectWorkDir: session.project_work_dir,
+      },
+      this.state.appState,
+    );
+  }
+
+  async fetchSessions(
+    scope: SessionsScope = this.state.sessionsScope,
+    requestToken: number = this.dialogController.sessionPickerRequestToken,
+  ): Promise<boolean> {
+    this.state.loadingSessions = true;
+    try {
+      const result = await this.loadSessionPickerPage(scope, requestToken);
+      if (result === undefined) return false;
+      this.state.sessionsScope = scope;
+      this.state.sessionsNextCursor = result.nextCursor;
+      this.state.sessionsLoadingMore = false;
+      this.state.sessions = result.rows;
+      return true;
     } catch (error) {
-      // The picker must keep working (it renders the empty state), but a
-      // swallowed failure surfaces as a misleading "No sessions found." —
-      // keep a log trail so the real error stays discoverable.
       log.warn(t('tui.statusMessages.failedToFetchSessions'), { error: String(error) });
+      return false;
     } finally {
-      this.state.loadingSessions = false;
+      if (requestToken === this.dialogController.sessionPickerRequestToken) {
+        this.state.loadingSessions = false;
+      }
     }
   }
 
@@ -4035,18 +4288,28 @@ export class KimiTUI {
    * continue with the next page, so a query typed mid-fetch still ends up
    * covering every session.
    */
-  async fetchMoreSessions(waitForInFlight = false): Promise<boolean> {
+  async fetchMoreSessions(
+    waitForInFlight = false,
+    expectedScope: SessionsScope = this.state.sessionsScope,
+    expectedToken: number = this.dialogController.sessionPickerRequestToken,
+  ): Promise<boolean> {
     while (this.sessionsPageFetchInFlight !== undefined) {
       if (!waitForInFlight) return false;
       await this.sessionsPageFetchInFlight;
     }
+    if (
+      this.state.loadingSessions ||
+      expectedToken !== this.dialogController.sessionPickerRequestToken ||
+      expectedScope !== this.state.sessionsScope
+    ) {
+      return false;
+    }
     const cursor = this.state.sessionsNextCursor;
     if (cursor === undefined) return false;
-    const requestToken = this.dialogController.sessionPickerRequestToken;
     this.state.sessionsLoadingMore = true;
     this.dialogController.setSessionPickerPaging(true, true);
     this.state.ui.requestRender();
-    const run = this.appendNextSessionPage(cursor, requestToken);
+    const run = this.appendNextSessionPage(cursor, expectedScope, expectedToken);
     this.sessionsPageFetchInFlight = run;
     try {
       return await run;
@@ -4055,29 +4318,27 @@ export class KimiTUI {
     }
   }
 
-  private async appendNextSessionPage(cursor: string, requestToken: number): Promise<boolean> {
+  private async appendNextSessionPage(
+    cursor: string,
+    scope: SessionsScope,
+    requestToken: number,
+  ): Promise<boolean> {
     try {
-      const page = await this.harness.listSessionsPage({
-        workDir: this.state.sessionsScope === 'all' ? undefined : this.state.appState.workDir,
-        limit: SESSION_LIST_PAGE_SIZE,
-        before: cursor,
-      });
-      if (requestToken !== this.dialogController.sessionPickerRequestToken) return false;
-      this.state.sessionsNextCursor = page.nextCursor;
-      const rows = sessionRowsForPicker(
-        page.items,
-        this.state.appState.sessionId,
-        this.hasSessionContent(),
-      );
-      this.state.sessions = [...this.state.sessions, ...rows];
-      this.dialogController.appendSessionPickerRows(rows);
-      this.dialogController.setSessionPickerPaging(page.nextCursor !== undefined, false);
+      const result = await this.loadSessionPickerPage(scope, requestToken, cursor);
+      if (result === undefined || scope !== this.state.sessionsScope) return false;
+      this.state.sessionsNextCursor = result.nextCursor;
+      this.state.sessions = [...this.state.sessions, ...result.rows];
+      this.dialogController.appendSessionPickerRows(result.rows);
+      this.dialogController.setSessionPickerPaging(result.nextCursor !== undefined, false);
       return true;
     } catch (error) {
       log.warn(t('tui.statusMessages.failedToFetchMoreSessions'), { error: String(error) });
       return false;
     } finally {
-      if (requestToken === this.dialogController.sessionPickerRequestToken) {
+      if (
+        requestToken === this.dialogController.sessionPickerRequestToken &&
+        scope === this.state.sessionsScope
+      ) {
         this.state.sessionsLoadingMore = false;
         this.dialogController.setSessionPickerPaging(
           this.state.sessionsNextCursor !== undefined,
@@ -4093,13 +4354,17 @@ export class KimiTUI {
    * all remaining pages, drained one at a time in the background. A failed or
    * superseded fetch stops the drain (the next fresh query re-triggers it).
    */
-  async drainSessionsForSearch(): Promise<void> {
-    const requestToken = this.dialogController.sessionPickerRequestToken;
+  async drainSessionsForSearch(
+    scope: SessionsScope = this.state.sessionsScope,
+    requestToken: number = this.dialogController.sessionPickerRequestToken,
+  ): Promise<void> {
     while (
       this.state.sessionsNextCursor !== undefined &&
-      requestToken === this.dialogController.sessionPickerRequestToken
+      !this.state.loadingSessions &&
+      requestToken === this.dialogController.sessionPickerRequestToken &&
+      scope === this.state.sessionsScope
     ) {
-      if (!(await this.fetchMoreSessions(true))) return;
+      if (!(await this.fetchMoreSessions(true, scope, requestToken))) return;
     }
   }
 
@@ -4144,7 +4409,7 @@ export class KimiTUI {
 
   async showResumeOtherWorkDirHint(session: SessionRow): Promise<void> {
     this.hideSessionPicker();
-    if (!isDirectory(session.work_dir)) {
+    if (!(await isDirectoryAsync(session.work_dir))) {
       this.showStatus(`Selected session's working directory no longer exists:\n  ${session.work_dir}`, 'warning');
       return;
     }
@@ -4167,7 +4432,7 @@ export class KimiTUI {
     }
   }
 
-  resumeSession(targetSessionId: string): Promise<boolean> {
+  resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       // A first-use lazy creation may still be in flight: wait it out so the
       // checks below see settled state — the pending prompt would otherwise
@@ -4211,10 +4476,24 @@ export class KimiTUI {
         return false;
       }
 
+      if (plan?.kind === 'switch') {
+        if (!(await this.applyWorkLocationOrRollback(plan.location))) {
+          await Promise.resolve(session.close?.()).catch(() => {});
+          return false;
+        }
+        await this.switchToSession(session, switchedNotice(plan.location.cwd));
+        if (plan.missing) {
+          this.showStatus(missingWorkdirNotice(plan.location.cwd), 'warning');
+        }
+        return true;
+      }
       await this.switchToSession(
         session,
         t('tui.statusMessages.resumedSession', { sessionId: session.id }),
       );
+      if (plan?.kind === 'here' && plan.missing) {
+        this.showStatus(missingWorkdirNotice(this.state.appState.workDir), 'warning');
+      }
       return true;
     });
   }
@@ -4328,6 +4607,37 @@ export class KimiTUI {
     }
   }
 
+  private async fallbackToExistingProjectRootIfMissing(
+    environmentId?: string,
+  ): Promise<boolean> {
+    const resolvedEnvironmentId =
+      environmentId ?? this.environmentIdOf(this.state.appState.environment);
+    if (resolvedEnvironmentId !== 'local') return false;
+    const { workDir, projectRoot } = this.state.appState;
+    if (
+      projectRoot === undefined ||
+      sameDir(workDir, projectRoot) ||
+      (await isDirectoryAsync(workDir)) ||
+      !(await isDirectoryAsync(projectRoot))
+    ) {
+      return false;
+    }
+    let resolved: WorkLocation | undefined;
+    try {
+      resolved = await this.harness.resolveWorkLocation(projectRoot);
+    } catch {
+      resolved = undefined;
+    }
+    await this.applyWorkLocation(
+      resolved ?? {
+        cwd: projectRoot,
+        projectRoot,
+        isGitRepo: this.state.appState.isGitRepo ?? false,
+      },
+    );
+    return true;
+  }
+
   private async assembleNewSession(inherited?: {
     readonly environmentId: string;
     readonly environmentCwd?: string;
@@ -4335,7 +4645,13 @@ export class KimiTUI {
     let session: Session;
     try {
       const environment = inherited ?? (await this.environmentForNewSession());
-      session = await this.createSessionFromCurrentState(false, environment);
+      const fellBack = await this.fallbackToExistingProjectRootIfMissing(
+        environment?.environmentId,
+      );
+      session = await this.createSessionFromCurrentState(
+        false,
+        fellBack ? { environmentId: 'local' } : environment,
+      );
     } catch (error) {
       const msg = formatErrorMessage(error);
       this.showError(t('tui.statusMessages.failedToStartNewSession', { message: msg }));
@@ -4906,6 +5222,11 @@ export class KimiTUI {
     this.state.transcriptContainer.replaceChildren(newChildren);
   }
 
+  exitWithError(message: string): void {
+    this.exitError = message;
+    void this.stop(1);
+  }
+
   showStatus(message: string, color?: ColorToken): void {
     this.state.transcriptContainer.addChild(new StatusMessageComponent(message, color));
     this.state.ui.requestRender();
@@ -5464,6 +5785,14 @@ export class KimiTUI {
   }
 
   private sessionsPageFetchInFlight: Promise<boolean> | undefined;
+
+  async showWorktreePanel(): Promise<void> {
+    if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
+      this.showStatus(t('tui.worktree.status.notAvailableRemote'), 'warning');
+      return;
+    }
+    await this.worktreePanel.open();
+  }
 
   showSessionPicker(): Promise<void> {
     return this.dialogController.showSessionPicker();

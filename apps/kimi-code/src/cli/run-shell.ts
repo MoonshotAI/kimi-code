@@ -15,6 +15,7 @@ import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from 
 import type { TuiConfig } from '#/tui/config';
 import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
@@ -29,7 +30,6 @@ import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
 import { worktreeFlagOffError, type CLIOptions } from './options';
 import { initializeCliTelemetry } from './telemetry';
 import { detectNativeInstall } from './update/source';
-import { describeWorktree, prepareLaunchWorktree, worktreeNotTrustedMessage } from './worktree';
 
 /** The `node:child_process` surface the shell startup touches `stty` through. */
 export interface RunShellChildProcess {
@@ -142,55 +142,20 @@ export async function runShell(
   }
   const config = loadedConfig ?? (await harness.getConfig());
   startupTrace('config:loaded');
-  // Apply the UI locale before the worktree block: its flag, trust and
-  // creation notices are written before KimiTUI starts.
+  // Apply the UI locale before the worktree flag check: its error is written
+  // before KimiTUI starts.
   setLocale(tuiConfig.locale);
-  let sessionWorkDir = workDir;
-  let worktreeNotice: string | undefined;
   if (opts.worktree !== undefined) {
     const features = await harness.getExperimentalFeatures();
     if (!features.some((feature) => feature.id === 'worktree' && feature.enabled)) {
       await harness.close();
       throw worktreeFlagOffError();
     }
-    let trusted: boolean;
-    try {
-      trusted = (await harness.getWorkspaceTrustInfo(workDir)).trusted;
-    } catch (error) {
-      process.stderr.write(
-        `${t('tui.statusMessages.mainError', {
-          message: error instanceof Error ? error.message : String(error),
-        })}\n`,
-      );
-      await harness.close();
-      process.exitCode = 1;
-      return;
-    }
-    if (!trusted) {
-      process.stderr.write(
-        `${t('tui.statusMessages.mainError', { message: worktreeNotTrustedMessage() })}\n`,
-      );
-      await harness.close();
-      process.exitCode = 1;
-      return;
-    }
-    const prepared = await prepareLaunchWorktree(
-      harness,
-      { name: opts.worktree, base: opts.worktreeBase },
-      workDir,
-      (text) => process.stderr.write(text),
-    );
-    if (!prepared.ready || prepared.created === undefined) {
-      if (prepared.created !== undefined) {
-        process.stderr.write(`${await describeWorktree(harness, prepared.created)}\n`);
-      }
-      await harness.close();
-      process.exitCode = 1;
-      return;
-    }
-    sessionWorkDir = prepared.created.cwd;
-    worktreeNotice = await describeWorktree(harness, prepared.created);
   }
+  // The launch location is resolved before the TUI so it can render the
+  // worktree a resumed session belongs to; -w creation itself happens inside
+  // the TUI, after the workspace trust prompt has run.
+  const workLocation = await harness.resolveWorkLocation(workDir);
   // Config diagnostics (deprecated keys, invalid sections, ...) are surfaced
   // by the TUI itself at `finishStartup` via `showConfigWarningsIfAny` —
   // folded into the dim startup notice they were too easy to miss.
@@ -209,13 +174,10 @@ export async function runShell(
   // is visible on screen instead of only in the trace file.
   const startupNotice = combineStartupNotice(
     combineStartupNotice(
-      combineStartupNotice(
-        configWarning,
-        runOptions.startupWarnings?.length ? runOptions.startupWarnings.join('\n') : undefined,
-      ),
-      animationFrameRateResolution.warning,
+      configWarning,
+      runOptions.startupWarnings?.length ? runOptions.startupWarnings.join('\n') : undefined,
     ),
-    worktreeNotice,
+    animationFrameRateResolution.warning,
   );
   tui = new KimiTUI(harness, {
     cliOptions:
@@ -233,7 +195,10 @@ export async function runShell(
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
     version,
-    workDir: sessionWorkDir,
+    workDir: workLocation.cwd,
+    projectRoot: workLocation.projectRoot,
+    isGitRepo: workLocation.isGitRepo,
+    worktree: workLocation.worktree,
     startupNotice,
     migrationPlan,
     migrateOnly: runOptions.migrateOnly,
@@ -353,7 +318,19 @@ export async function runShell(
       await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     } catch {}
     const gutter = ' '.repeat(CHROME_GUTTER);
-    process.stdout.write(`${gutter}${t('tui.statusMessages.shellBye')}\n`);
+    const worktreeExit = tui.worktreeExit.outcome;
+    if (worktreeExit !== undefined) {
+      process.stderr.write(
+        formatWorktreeExit(worktreeExit)
+          .map((line) => `${gutter}${line}\n`)
+          .join(''),
+      );
+    }
+    if (tui.exitError === undefined) {
+      process.stdout.write(`${gutter}${t('tui.statusMessages.shellBye')}\n`);
+    } else {
+      process.stderr.write(`${tui.exitError}\n`);
+    }
     const hints: string[] = [];
     if (sessionId !== '' && hasContent) {
       hints.push(`${gutter}${t('tui.statusMessages.shellResumeHint', { sessionId })}`);

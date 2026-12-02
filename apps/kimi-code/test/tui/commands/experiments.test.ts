@@ -64,6 +64,7 @@ function makeHost() {
     session,
     refreshSlashCommandAutocomplete: mock(),
     reloadCurrentSessionView: mock(async () => {}),
+    refreshWorkLocation: mock(async () => {}),
     mountEditorReplacement: mock(),
     restoreEditor: mock(),
     showStatus: mock(),
@@ -78,6 +79,7 @@ function makeHost() {
     };
     refreshSlashCommandAutocomplete: Mock<(...args: any[]) => any>;
     reloadCurrentSessionView: Mock<(...args: any[]) => any>;
+    refreshWorkLocation: Mock<(...args: any[]) => any>;
     mountEditorReplacement: Mock<(...args: any[]) => any>;
     restoreEditor: Mock<(...args: any[]) => any>;
     showStatus: Mock<(...args: any[]) => any>;
@@ -254,5 +256,15 @@ describe('experimental feature command handlers', () => {
     await applyExperimentalFeatureChanges(host, [{ id: 'micro_compaction', enabled: false }]);
 
     expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it('re-resolves the working directory only when the worktree flag changes', async () => {
+    const host = makeHost();
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'micro_compaction', enabled: false }]);
+    expect(host.refreshWorkLocation).not.toHaveBeenCalled();
+
+    await applyExperimentalFeatureChanges(host, [{ id: 'worktree', enabled: true }]);
+    expect(host.refreshWorkLocation).toHaveBeenCalledTimes(1);
   });
 });

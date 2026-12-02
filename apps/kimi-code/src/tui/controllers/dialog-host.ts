@@ -1,10 +1,13 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 import { isKittyProtocolActive, type Component, type Focusable } from '@moonshot-ai/pi-tui';
-import { resolve } from 'pathe';
 
 import { t } from '#/i18n';
 import { resolveFollowUpBehavior } from '#/tui/config';
-import { DOCK_APPROVAL_ROWS, DOCK_QUESTION_ROWS } from '#/tui/constant/rendering';
+import {
+  DOCK_APPROVAL_ROWS,
+  DOCK_QUESTION_ROWS,
+  DOCK_SESSION_PICKER_ROWS,
+} from '#/tui/constant/rendering';
 import { setEditorSlot } from '#/tui/tui-state';
 
 import type { KimiSlashCommand } from '../commands';
@@ -18,7 +21,11 @@ import {
 } from '../components/dialogs/approval-preview';
 import { getDefaultKeyboardShortcuts, HelpPanelComponent } from '../components/dialogs/help-panel';
 import { QuestionDialogComponent } from '../components/dialogs/question-dialog';
-import { SessionPickerComponent, type SessionRow } from '../components/dialogs/session-picker';
+import {
+  SessionPickerComponent,
+  type SessionRow,
+  type SessionsScope,
+} from '../components/dialogs/session-picker';
 import { SESSION_LIST_PAGE_SIZE } from '../constant/kimi-tui';
 import { adaptPanelResponse } from '../reverse-rpc/approval/adapter';
 import type { ApprovalController } from '../reverse-rpc/approval/controller';
@@ -27,6 +34,7 @@ import type { ApprovalPanelData, QuestionPanelData } from '../reverse-rpc/types'
 import type { TUIState } from '../state';
 import type { LivePaneState } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
+import type { ResumePlan } from '../utils/session-location';
 import {
   beginScreenTakeover,
   endScreenTakeover,
@@ -44,10 +52,15 @@ export interface DialogHost {
   readonly state: TUIState;
   readonly editorKeyboard: EditorKeyboardController;
   getSlashCommands(): readonly KimiSlashCommand[];
-  fetchSessions(scope?: 'cwd' | 'all'): Promise<void>;
-  fetchMoreSessions(waitForInFlight?: boolean): Promise<boolean>;
-  drainSessionsForSearch(): Promise<void>;
-  resumeSession(targetSessionId: string): Promise<boolean>;
+  fetchSessions(scope?: SessionsScope, requestToken?: number): Promise<boolean>;
+  fetchMoreSessions(
+    waitForInFlight?: boolean,
+    scope?: SessionsScope,
+    requestToken?: number,
+  ): Promise<boolean>;
+  drainSessionsForSearch(scope?: SessionsScope, requestToken?: number): Promise<void>;
+  planResumeForSession(session: SessionRow): Promise<ResumePlan>;
+  resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean>;
   requireSession(): Session;
   stop(exitCode?: number): Promise<void>;
   applyStartupModesToResumedSession(session: Session): Promise<void>;
@@ -191,15 +204,35 @@ export class DialogHostController {
     readonly forwardEditorExit: boolean;
   }): Promise<void> {
     this.sessionPickerOptions = options;
-    await this.host.fetchSessions('cwd');
+    const requestToken = ++this.sessionPickerScopeRequestToken;
+    const loaded = await this.host.fetchSessions('cwd', requestToken);
+    if (!loaded && requestToken !== this.sessionPickerScopeRequestToken) return;
+    if (!loaded) {
+      this.host.state.sessionsScope = 'cwd';
+      this.host.state.sessionsNextCursor = undefined;
+      this.host.state.sessions = [];
+      this.host.showError(t('tui.statusMessages.failedToLoadSessions'));
+    }
     this.remountSessionPicker();
   }
 
-  private async toggleSessionPickerScope(selectedSessionId: string): Promise<void> {
+  private async selectSessionPickerScope(
+    nextScope: SessionsScope,
+    selectedSessionId: string,
+  ): Promise<void> {
     const requestToken = ++this.sessionPickerScopeRequestToken;
-    const nextScope = this.host.state.sessionsScope === 'cwd' ? 'all' : 'cwd';
-    await this.host.fetchSessions(nextScope);
-    if (requestToken !== this.sessionPickerScopeRequestToken) return;
+    if (!(await this.host.fetchSessions(nextScope, requestToken))) {
+      if (
+        requestToken === this.sessionPickerScopeRequestToken &&
+        this.host.state.activeDialog === 'session-picker'
+      ) {
+        this.sessionPickerComponent?.clearPendingScope();
+        this.host.showError(
+          t('tui.statusMessages.failedToLoadScopeSessions', { scope: nextScope }),
+        );
+      }
+      return;
+    }
     if (this.host.state.activeDialog !== 'session-picker') return;
     this.remountSessionPicker(selectedSessionId);
   }
@@ -253,20 +286,27 @@ export class DialogHostController {
     readonly applyStartupModes?: boolean;
   }): void {
     this.host.state.activeDialog = 'session-picker';
+    const pickerScope = this.host.state.sessionsScope;
+    const pickerToken = this.sessionPickerScopeRequestToken;
     const picker = new SessionPickerComponent({
       sessions: this.host.state.sessions,
       loading: this.host.state.loadingSessions,
       currentSessionId: this.host.state.appState.sessionId,
-      scope: this.host.state.sessionsScope,
+      scope: pickerScope,
+      showTabs: this.host.state.appState.isGitRepo === true,
+      layout:
+        this.host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_SESSION_PICKER_ROWS },
       initialSelectedSessionId: options.initialSelectedSessionId,
       pageSize: SESSION_LIST_PAGE_SIZE,
       hasMore: this.host.state.sessionsNextCursor !== undefined,
       loadingMore: this.host.state.sessionsLoadingMore,
       onLoadMore: () => {
-        void this.host.fetchMoreSessions();
+        void this.host.fetchMoreSessions(false, pickerScope, pickerToken);
       },
       onSearchDrain: () => {
-        void this.host.drainSessionsForSearch();
+        void this.host.drainSessionsForSearch(pickerScope, pickerToken);
       },
       onSelect: (session: SessionRow) =>
         this.handleSessionPickerSelect(session, options.applyStartupModes === true).catch(
@@ -281,8 +321,17 @@ export class DialogHostController {
       onCancel: options.onCancel,
       onCtrlC: options.onCtrlC,
       onCtrlD: options.onCtrlD,
+      onSelectScope: (scope: SessionsScope, selectedSessionId: string) => {
+        void this.selectSessionPickerScope(scope, selectedSessionId);
+      },
       onToggleScope: (selectedSessionId: string) => {
-        void this.toggleSessionPickerScope(selectedSessionId);
+        void this.selectSessionPickerScope(
+          this.host.state.sessionsScope === 'all' ? 'cwd' : 'all',
+          selectedSessionId,
+        );
+      },
+      requestRender: () => {
+        this.host.state.ui.requestRender();
       },
       onDeleteRequest: (session: SessionRow) => this.host.deleteSessionFromPicker(session),
     });
@@ -297,13 +346,14 @@ export class DialogHostController {
     // Invalidate any pending scope-toggle remount: it would replace the picker
     // and drop the selection lock.
     this.sessionPickerScopeRequestToken += 1;
-    if (resolve(session.work_dir) !== resolve(this.host.state.appState.workDir)) {
+    const plan = await this.host.planResumeForSession(session);
+    if (plan.kind === 'other-project') {
       await this.host.showResumeOtherWorkDirHint(session);
       if (applyStartupModes) await this.host.stop(0);
       return;
     }
 
-    const switched = await this.host.resumeSession(session.id);
+    const switched = await this.host.resumeSession(session.id, plan);
     if (!switched) return;
     if (applyStartupModes) {
       await this.host.applyStartupModesToResumedSession(this.host.requireSession());

@@ -9,7 +9,7 @@ import type { ApprovalRegion } from './components/chrome/status-surface/regions/
 import type { StatsRegion } from './components/chrome/status-surface/regions/stats-region';
 import type { SuperAgentRegion } from './components/chrome/status-surface/regions/superagent-region';
 import type { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
-import type { SessionRow } from './components/dialogs/session-picker';
+import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
 import type { CustomEditor } from './components/editor/custom-editor';
 import type { TranscriptContainer } from './components/messages/transcript-container';
 import type { TranscriptView } from './components/messages/transcript-view';
@@ -91,7 +91,7 @@ export interface TUIState {
   sessionsNextCursor: string | undefined;
   /** A follow-up session page fetch is in flight. */
   sessionsLoadingMore: boolean;
-  sessionsScope: 'cwd' | 'all';
+  sessionsScope: SessionsScope;
   activeDialog:
     | 'session-picker'
     | 'help'
