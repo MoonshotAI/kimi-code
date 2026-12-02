@@ -1,10 +1,11 @@
 
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { cpus, homedir, release, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { app, dialog } from 'electron';
+import { RotatingFileWriter } from '@moonshot-ai/agent-core-v2/_base/log/fileLog';
 
 import { signatureOf } from '../../shared/error-signature';
 import { releaseChannelName, type ReleaseChannelName } from '../release/release-channel';
@@ -28,7 +29,9 @@ const MAIN_LOG_SOURCE = `m${process.pid}`;
 const LAUNCH_ID = randomUUID().replaceAll('-', '').slice(0, 12);
 
 let logFilePath: string | null = null;
-let logFileBytes = 0;
+let logWriter: RotatingFileWriter | null = null;
+const logWriters = new Set<RotatingFileWriter>();
+let exitFlushInstalled = false;
 let guardsInstalled = false;
 let consoleMirror = true;
 let mainWindowCreated = false;
@@ -114,15 +117,18 @@ export function initMainLogging(path: string = defaultMainLogPath()): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     rotateIfOversized(path);
-    let size = 0;
-    try {
-      size = statSync(path).size;
-    } catch {}
     logFilePath = path;
-    logFileBytes = size;
+    logWriter = new RotatingFileWriter({
+      path,
+      maxBytes: MAX_LOG_BYTES,
+      files: MAX_ROTATED_LOGS + 1,
+    });
+    logWriters.add(logWriter);
     addDiagnosticRoot(dirname(path));
+    installExitFlush();
   } catch {
     logFilePath = null;
+    logWriter = null;
   }
   installCrashGuards();
 }
@@ -134,14 +140,26 @@ function formatError(error: unknown): string {
 
 let lastLineWritten = false;
 
-function rotateAfterGrowth(path: string): void {
-  const actualBytes = statSync(path).size;
-  if (actualBytes > MAX_LOG_BYTES) {
-    rotateLogFiles(path);
-    logFileBytes = 0;
-  } else {
-    logFileBytes = actualBytes;
+export async function flushMainLogging(): Promise<void> {
+  const writers = [...logWriters];
+  const results = await Promise.all(writers.map((writer) => writer.flush()));
+  for (const [index, writer] of writers.entries()) {
+    if (writer !== logWriter && results[index] === true) logWriters.delete(writer);
+    if (writer === logWriter) lastLineWritten = results[index] === true;
   }
+}
+
+function flushMainLoggingSync(): void {
+  for (const writer of logWriters) writer.flushSync();
+}
+
+function installExitFlush(): void {
+  if (exitFlushInstalled) return;
+  exitFlushInstalled = true;
+  process.once('exit', () => {
+    flushRepeats();
+    flushMainLoggingSync();
+  });
 }
 
 function emitLine(level: LogLevel, source: string, message: string): void {
@@ -149,14 +167,7 @@ function emitLine(level: LogLevel, source: string, message: string): void {
   recentLines.push(line.length > 2_000 ? `${line.slice(0, 2_000)}…\n` : line);
   if (recentLines.length > RECENT_LINES) recentLines.shift();
   lastLineWritten = false;
-  if (logFilePath !== null) {
-    try {
-      appendFileSync(logFilePath, line);
-      lastLineWritten = true;
-      logFileBytes += Buffer.byteLength(line);
-      if (logFileBytes > MAX_LOG_BYTES) rotateAfterGrowth(logFilePath);
-    } catch {}
-  }
+  logWriter?.enqueue(line);
   if (!consoleMirror) return;
   try {
     (level === 'info' ? process.stdout : process.stderr).write(line);
@@ -193,7 +204,6 @@ export function writeLog(level: LogLevel, message: string, source: string = MAIN
   const now = Date.now();
   if (repeat !== null && repeat.key === key && now - repeat.firstAt < REPEAT_WINDOW_MS) {
     repeat.count += 1;
-    lastLineWritten = true;
     if (repeat.timer === null) {
       repeat.timer = setTimeout(flushRepeats, repeat.firstAt + REPEAT_WINDOW_MS - now);
       repeat.timer.unref?.();

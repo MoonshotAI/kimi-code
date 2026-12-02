@@ -8,7 +8,7 @@ import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron';
 import { ZipFile } from 'yazl';
 
 import { collectDiagnosticsSnapshot } from './collector';
-import { CRASH_DUMPS_DIR, INCIDENTS_DIR, MAIN_LOG_FILE, diagnosticRoots, log, logsDir, systemVersion, tildify } from './log';
+import { CRASH_DUMPS_DIR, INCIDENTS_DIR, MAIN_LOG_FILE, diagnosticRoots, flushMainLogging, log, logsDir, systemVersion, tildify } from './log';
 import { DIAGNOSTICS_RETENTION_MS, listCrashDumps, rotatedLogIndex } from './log-retention';
 import type { TrayLocale } from '../shell/tray';
 import { getMainWindow } from '../window/window-registry';
@@ -165,6 +165,7 @@ export async function collectFeedbackDiagnosticsArchive(): Promise<FeedbackDiagn
   const fileName = diagnosticsFileName();
   const target = join(scratch, fileName);
   try {
+    await flushMainLogging();
     const dir = logsDir();
     const entries = (await sortedNames(dir)).filter(isRuntimeLogName).map((name) => ({ source: join(dir, name), name: `logs/${name}` }));
     const snapshot = { version: app.getVersion(), os: systemVersion(), platform: process.platform, arch: process.arch };
@@ -203,6 +204,7 @@ async function buildDiagnosticsArchive(): Promise<ExportOutcome> {
   let scratch: string | null = null;
   try {
     log.info('[diag] export requested');
+    await flushMainLogging();
     target = join(app.getPath('downloads'), diagnosticsFileName());
     const [entries, snapshot] = await Promise.all([
       collectDiagnosticsEntries(diagnosticRoots()),
