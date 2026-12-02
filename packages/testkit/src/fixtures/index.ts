@@ -34,6 +34,7 @@ export {
   fakeMcpServer,
   fakeMcpServerName,
   readMcpCalls,
+  readMcpLeftChildren,
   readMcpStarts,
   writeMcpConfig,
   type FakeMcpCatalog,
