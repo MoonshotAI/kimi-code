@@ -11,6 +11,7 @@ export type ResponsesInputItem =
   | { type: 'function_call_output'; call_id: string; output: string | ResponsesInputContentItem[] }
   | {
       type: 'reasoning';
+      content: { type: 'reasoning_text'; text: string }[];
       summary: { type: 'summary_text'; text: string }[];
       encrypted_content?: string;
     };

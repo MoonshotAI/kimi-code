@@ -183,6 +183,9 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       if (part.type === 'think') {
         flushPendingParts();
         const encryptedValue = part.encrypted;
+        const contents: { type: 'reasoning_text'; text: string }[] = [
+          { type: 'reasoning_text', text: part.think },
+        ];
         const summaries: { type: 'summary_text'; text: string }[] = [
           { type: 'summary_text', text: part.think },
         ];
@@ -192,10 +195,12 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
           if (nextPart.encrypted !== encryptedValue) break;
+          contents.push({ type: 'reasoning_text', text: nextPart.think });
           summaries.push({ type: 'summary_text', text: nextPart.think });
           i += 1;
         }
         result.push({
+          content: contents,
           summary: summaries,
           type: 'reasoning',
           encrypted_content: encryptedValue,
