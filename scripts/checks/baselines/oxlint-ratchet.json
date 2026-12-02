@@ -6694,7 +6694,6 @@
     "scripts/prompt-optimizer/src/ab-test/statistics.ts": 2,
     "scripts/prompt-optimizer/src/llm-caller.ts": 8,
     "scripts/scan-hardcoded-v2.mjs": 2,
-    "scripts/upstream-ledger.mjs": 1,
     "scripts/verify-packages.mjs": 4,
     "scripts/workbuddy-experts/import-all.mjs": 55,
     "scripts/workbuddy-experts/import.mjs": 29,
