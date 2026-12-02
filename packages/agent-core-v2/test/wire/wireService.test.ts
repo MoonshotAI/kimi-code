@@ -1091,6 +1091,18 @@ describe('WireService tree projection', () => {
     };
   }
 
+  function turnPrompt(text: string, promptId: string, turnId: number): WireRecord {
+    return {
+      type: 'turn.prompt',
+      input: [{ type: 'text', text }],
+      origin: { kind: 'user' },
+      promptId,
+      turnId,
+      trigger: 'normal',
+      time: turnId,
+    };
+  }
+
   it('writes the undo switch triple with paired physical line numbers after re-reading a rewritten journal', async () => {
     const enc = new TextEncoder();
     const seed = [
@@ -1297,6 +1309,128 @@ describe('WireService tree projection', () => {
       'context.undo',
       'context.undone',
     ]);
+  });
+
+  function oneTurnJournal(): WireRecord[] {
+    return [
+      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      turnPrompt('first', 'p1', 0),
+      { type: 'context.append_message', message: userPrompt('first', 'p1'), time: 1 },
+      {
+        type: 'context.append_message',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+        time: 2,
+      },
+    ];
+  }
+
+  function wireWritingMidRead(
+    records: WireRecord[],
+    key: string,
+    write: (target: IWireService) => void,
+  ): IWireService {
+    let written = false;
+    const stubLog = recordingWireLog(records);
+    const target = wireOverLog(stubLog, key);
+    stubLog.read = function <R>(): AsyncIterable<R> {
+      const snapshot = [...records];
+      return (async function* () {
+        for await (const [index, record] of snapshot.entries()) {
+          yield record as R;
+          if (index === 1 && !written) {
+            written = true;
+            write(target);
+          }
+        }
+      })();
+    };
+    return target;
+  }
+
+  function wireWritingAfterTripleFlush(
+    records: WireRecord[],
+    key: string,
+    after: WireRecord,
+  ): IWireService {
+    let written = false;
+    const stubLog = recordingWireLog(records);
+    const target = wireOverLog(stubLog, key);
+    stubLog.flushLog = () => {
+      if (written || records.at(-1)?.type !== 'context.undone') return Promise.resolve();
+      written = true;
+      target.appendRecord(after);
+      return Promise.resolve();
+    };
+    return target;
+  }
+
+  it.each([
+    {
+      kind: 'written at once',
+      write: (target: IWireService) => {
+        target.appendRecord({ type: 'wire.test.concurrent', time: 9 });
+      },
+    },
+    {
+      kind: 'still being dehydrated',
+      write: (target: IWireService) => {
+        target.appendRecord({ type: 'wire.test.concurrent', time: 9 }, (record) => record);
+      },
+    },
+    {
+      kind: 'still queued when the undo read ends',
+      write: (target: IWireService) => {
+        target.appendRecord({ type: 'wire.test.concurrent', time: 9 }, async (record) => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return record;
+        });
+      },
+    },
+  ])(
+    'places the undo records after a record $kind in the middle of the undo read',
+    async ({ write }) => {
+      const records = oneTurnJournal();
+      const midRead = wireWritingMidRead(records, 'mid-read', write);
+
+      const switched = await midRead.switchBranch({ turns: 1 });
+
+      expect(records.map((record) => record.type)).toEqual([
+        'metadata',
+        'turn.prompt',
+        'context.append_message',
+        'context.append_message',
+        'wire.test.concurrent',
+        'agent.switched',
+        'context.undo',
+        'context.undone',
+      ]);
+      expect(switched).toMatchObject({ edgeLine: 6, forkLine: 1 });
+      expect(records[5]).toMatchObject({ type: 'agent.switched', legacyUndoLine: 7 });
+      expect(midRead.lineCount()).toBe(8);
+    },
+  );
+
+  it('keeps the undo when another record is written right after the undo records', async () => {
+    const records = oneTurnJournal();
+    const afterTriple = wireWritingAfterTripleFlush(records, 'after-triple', {
+      type: 'wire.test.after',
+      time: 9,
+    });
+
+    const switched = await afterTriple.switchBranch({ turns: 1 });
+
+    expect(switched).toMatchObject({ edgeLine: 5, forkLine: 1 });
+    expect(records.map((record) => record.type)).toEqual([
+      'metadata',
+      'turn.prompt',
+      'context.append_message',
+      'context.append_message',
+      'agent.switched',
+      'context.undo',
+      'context.undone',
+      'wire.test.after',
+    ]);
+    expect(afterTriple.lineCount()).toBe(8);
   });
 });
 
