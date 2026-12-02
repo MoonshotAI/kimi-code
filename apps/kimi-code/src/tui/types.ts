@@ -10,6 +10,7 @@ import type {
   ThinkingEffort,
   TokenUsage,
   ToolInputDisplay,
+  WorkLocation,
 } from '@moonshot-ai/kimi-code-sdk';
 
 import type {
@@ -25,6 +26,8 @@ import type {
 import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
+
+export type { WorkLocation };
 
 export type BannerDisplay = 'always' | 'once' | 'cooldown';
 
@@ -48,6 +51,9 @@ export interface EnvironmentSlotState {
 export interface AppState {
   model: string;
   workDir: string;
+  projectRoot?: string;
+  isGitRepo?: boolean;
+  worktree?: WorkLocation['worktree'];
   additionalDirs: readonly string[];
   sessionId: string;
   permissionMode: PermissionMode;
@@ -498,6 +504,8 @@ export interface TUIStartupOptions {
   readonly environment?: string;
   /** --environment-cwd <path> override for the startup binding. */
   readonly environmentCwd?: string;
+  readonly additionalDirs?: readonly string[];
+  readonly worktree?: { readonly name: string; readonly base?: string };
   readonly startupNotice?: string;
 }
 

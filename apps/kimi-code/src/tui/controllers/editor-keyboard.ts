@@ -56,6 +56,7 @@ import type { ModelMigrationController } from './model-migration';
 import type { PromptOptimizerController } from './prompt-optimizer';
 import type { PromptPredictionController } from './prompt-prediction';
 import type { SurveyController } from './survey-controller';
+import type { WorktreeCreationController } from './worktree-creation';
 
 export interface EditorKeyboardHost {
   state: TUIState;
@@ -74,6 +75,7 @@ export interface EditorKeyboardHost {
   readonly surveyController: SurveyController;
   readonly promptOptimizer: PromptOptimizerController;
   readonly modelMigration?: ModelMigrationController;
+  readonly worktreeCreation?: Pick<WorktreeCreationController, 'busy' | 'cancel'>;
   readonly skillCommandMap: Map<string, string>;
   readonly pluginCommandMap: Map<string, string>;
   readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
@@ -93,6 +95,7 @@ export interface EditorKeyboardHost {
   recallLastQueued(): QueuedMessage | undefined;
   isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
+  showStatus?(msg: string): void;
   track(event: string, props?: Record<string, unknown>): void;
   updateEditorBorderHighlight(text?: string): void;
   /** `undefined` means the input cannot be a `/goal` command (clear without measuring). */
@@ -113,7 +116,7 @@ export interface EditorKeyboardHost {
   cancelRunningShellCommand(): void;
   hideSessionPicker(): void;
   openUndoSelector(): void;
-  stop(exitCode?: number): Promise<void>;
+  requestExit(): Promise<void>;
   ensureSession(): Promise<Session | undefined>;
   handlePlanToggle(next: boolean): void;
   /** Leave whichever exclusive review mode is active (spec/swarm/tower/plan). */
@@ -279,6 +282,14 @@ export class EditorKeyboardController {
         return;
       }
 
+      if (
+        host.worktreeCreation?.busy === true &&
+        (this.clearEditorTextIfPresent() || host.worktreeCreation.cancel())
+      ) {
+        this.clearPendingExit();
+        return;
+      }
+
       if (host.state.appState.isCompacting) {
         this.clearPendingExit();
 
@@ -299,7 +310,7 @@ export class EditorKeyboardController {
 
       if (this.pendingExit?.kind === 'ctrl-c') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
 
@@ -312,7 +323,7 @@ export class EditorKeyboardController {
     editor.onCtrlD = () => {
       if (this.pendingExit?.kind === 'ctrl-d') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
       this.armPendingExit('ctrl-d', getCtrlDHint());
@@ -328,6 +339,10 @@ export class EditorKeyboardController {
       // The btw panel stacks above the transcript, so Esc dismisses it before
       // touching an in-flight compaction or stream.
       if (host.btwPanelController.closeOrCancel()) {
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.worktreeCreation?.cancel() === true) {
         this.clearPendingUndoEsc();
         return;
       }
@@ -351,6 +366,10 @@ export class EditorKeyboardController {
     };
 
     editor.onShiftTab = () => {
+      if (host.worktreeCreation?.busy === true) {
+        host.showStatus?.(t('tui.worktree.status.waitForSetup'));
+        return;
+      }
       // Shift-Tab cycles plan and spec: none → plan → spec → none. A single
       // press always lands on a stable endpoint, which is what makes it
       // predictable — the previous "leave when active, else enter plan" rule

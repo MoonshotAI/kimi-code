@@ -44,14 +44,23 @@ export interface ChoiceOption {
   readonly descriptionTone?: ColorToken;
 }
 
+export interface ChoiceNoticeLine {
+  readonly text: string;
+  readonly tone: ColorToken;
+}
+
 export interface ChoicePickerOptions {
   readonly title: string;
   readonly hint?: string;
   readonly formatHint?: (text: string) => string;
-  /** Plain text shown in `noticeTone`, or Markdown rendered with the Markdown theme. */
-  readonly notice?: string | { readonly markdown: string };
+  /** Plain text shown in `noticeTone`, Markdown rendered with the Markdown theme,
+   *  or pre-styled lines from the caller. */
+  readonly notice?:
+    | string
+    | { readonly markdown: string }
+    | { readonly lines: readonly ChoiceNoticeLine[] };
   /** Color tone for a plain-text notice. Defaults to 'success'. */
-  readonly noticeTone?: 'success' | 'warning';
+  readonly noticeTone?: 'success' | 'warning' | 'text';
   readonly options: readonly ChoiceOption[];
   readonly currentValue?: string;
   readonly initialValue?: string;
@@ -65,6 +74,8 @@ export interface ChoicePickerOptions {
    * onSelect — used to apply the choice to the current session only. */
   readonly onSessionOnlySelect?: (value: string) => void;
   readonly onCancel: () => void;
+  /** When provided, Ctrl+C/Ctrl+D invoke this instead of being ignored. */
+  readonly onExitKey?: () => void;
 }
 
 export class ChoicePickerComponent implements Component, Focusable {
@@ -99,6 +110,13 @@ export class ChoicePickerComponent implements Component, Focusable {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
+      return;
+    }
+    if (
+      this.opts.onExitKey !== undefined &&
+      (matchesKey(data, Key.ctrl('c')) || matchesKey(data, Key.ctrl('d')))
+    ) {
+      this.opts.onExitKey();
       return;
     }
     if (matchesKey(data, Key.alt('s')) && this.opts.onSessionOnlySelect !== undefined) {
@@ -169,7 +187,14 @@ export class ChoicePickerComponent implements Component, Focusable {
       );
     }
     const notice = this.opts.notice;
-    if (typeof notice === 'object') {
+    if (typeof notice === 'object' && 'lines' in notice) {
+      const noticeWidth = Math.max(1, width - 1);
+      for (const noticeLine of notice.lines) {
+        for (const wrapped of wrapDescription(noticeLine.text, noticeWidth)) {
+          lines.push(currentTheme.fg(noticeLine.tone, ` ${wrapped}`));
+        }
+      }
+    } else if (typeof notice === 'object') {
       const markdown = new Markdown(
         notice.markdown,
         0,

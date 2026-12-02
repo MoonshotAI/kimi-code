@@ -4092,7 +4092,6 @@
     "apps/kimi-code/src/tui/components/dialogs/model-selector.ts": 1,
     "apps/kimi-code/src/tui/components/dialogs/msys2-prompt.ts": 1,
     "apps/kimi-code/src/tui/components/dialogs/provider-manager.ts": 1,
-    "apps/kimi-code/src/tui/components/dialogs/session-picker.ts": 1,
     "apps/kimi-code/src/tui/components/dialogs/start-permission-prompt.ts": 1,
     "apps/kimi-code/src/tui/components/dialogs/tasks-browser.ts": 1,
     "apps/kimi-code/src/tui/components/dialogs/trust-prompt.ts": 1,

@@ -439,15 +439,16 @@ export function createGitStatusCache(
   }
 
   function currentStatus(): GitStatus | null {
-    if (!status.loaded || status.branch === null) return null;
+    if (!status.loaded) return null;
     return {
-      branch: status.branch,
+      branch: status.branch ?? '',
       dirty: status.dirty,
       ahead: status.ahead,
       behind: status.behind,
       diffAdded: status.diffAdded,
       diffDeleted: status.diffDeleted,
-      pullRequest: pullRequest.branch === status.branch ? pullRequest.value : null,
+      pullRequest:
+        status.branch !== null && pullRequest.branch === status.branch ? pullRequest.value : null,
     };
   }
 

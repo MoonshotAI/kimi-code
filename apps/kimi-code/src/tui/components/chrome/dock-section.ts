@@ -161,6 +161,9 @@ export abstract class DockSection extends VStack {
     }
     this.bodyScroll = new OverflowScrollView(padded(view('body')), {
       follow: layout.follow,
+      onScroll: () => {
+        this.onBodyScrolled();
+      },
       onLayout: () => {
         const range = this.pendingEnsureRange;
         if (range === undefined) return;
@@ -287,6 +290,16 @@ export abstract class DockSection extends VStack {
     this.pendingEnsureRange = undefined;
     this.bodyScroll?.scrollToStart();
   }
+
+  protected isBodyScrolledNearEnd(thresholdRows = 3): boolean {
+    const scroll = this.bodyScroll;
+    if (scroll === undefined || !scroll.canScroll) return false;
+    return (
+      scroll.scrollTop + scroll.viewportHeight + thresholdRows >= scroll.measuredContentHeight
+    );
+  }
+
+  protected onBodyScrolled(): void {}
 
   consumeOverflowChange(): boolean {
     return this.bodyScroll?.consumeOverflowChange() ?? false;

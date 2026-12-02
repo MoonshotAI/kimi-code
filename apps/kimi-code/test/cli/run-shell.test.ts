@@ -62,6 +62,9 @@ const mocks = (() => {
         worktrees: [] as unknown[],
       }),
     ),
+    harnessResolveWorkLocation: jest.fn((cwd: string) =>
+      Promise.resolve({ cwd, projectRoot: cwd, isGitRepo: true }),
+    ),
     harnessGetCachedAccessToken: jest.fn(),
     harnessClose: jest.fn(),
     detectPendingMigration: jest.fn<() => Promise<unknown>>(async () => null),
@@ -117,6 +120,7 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
       createWorktree: mocks.harnessCreateWorktree,
       runWorktreeSetupScript: mocks.harnessRunWorktreeSetupScript,
       listWorktrees: mocks.harnessListWorktrees,
+      resolveWorkLocation: mocks.harnessResolveWorkLocation,
       close: mocks.harnessClose,
       track: mocks.harnessTrack,
       setEngineLocale: mocks.harnessSetEngineLocale,
@@ -163,6 +167,8 @@ jest.mock('../../src/tui/index', () => ({
     onExit?: () => Promise<void>;
 
     readonly state = { ui: { mode: 'regular' as const } };
+
+    readonly worktreeExit = { outcome: undefined };
 
     constructor(...args: unknown[]) {
       mocks.kimiTuiConstructor(this, ...args);
@@ -1128,26 +1134,6 @@ describe('runShell', () => {
   });
 
   describe('-w/--worktree', () => {
-    function sampleCreated() {
-      return {
-        worktree: {
-          path: '/tmp/home/worktrees/wd_repo/fix-login',
-          name: 'fix-login',
-          head: '1234567890abcdef',
-          branch: undefined,
-          missing: false,
-          managed: true,
-        },
-        repoRoot: '/repo',
-        sourceRoot: '/repo',
-        cwd: '/tmp/home/worktrees/wd_repo/fix-login',
-        cwdFallback: false,
-        copiedFiles: [],
-        sourceDirty: false,
-        setupScript: undefined,
-      };
-    }
-
     it('rejects -w before starting the TUI while the worktree flag is off', async () => {
       stubTuiStartup();
       mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: false }]);
@@ -1165,7 +1151,7 @@ describe('runShell', () => {
       expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
     });
 
-    it('creates a worktree and starts the TUI in its cwd with launch-relative paths', async () => {
+    it('hands the worktree request to the TUI instead of creating it before startup', async () => {
       stubTuiStartup();
       const launchDir = await mkdtemp(join(tmpdir(), 'kimi-shell-worktree-launch-'));
       await writeFile(
@@ -1173,15 +1159,7 @@ describe('runShell', () => {
         '---\nname: local-agent\ndescription: Local.\n---\n\nPrompt.\n',
       );
       const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(launchDir);
-      const created = sampleCreated();
       mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
-      mocks.harnessCreateWorktree.mockResolvedValueOnce(created);
-      mocks.harnessListWorktrees.mockResolvedValueOnce({
-        repoRoot: '/repo',
-        currentCheckoutRoot: '/repo',
-        bare: false,
-        worktrees: [created.worktree],
-      });
 
       try {
         await runShell(
@@ -1195,121 +1173,42 @@ describe('runShell', () => {
           '1.2.3-test',
         );
 
-        expect(mocks.harnessCreateWorktree).toHaveBeenCalledWith({
-          cwd: launchDir,
-          name: '',
-          base: 'v1.2.0',
-        });
+        expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
+        expect(mocks.harnessRunWorktreeSetupScript).not.toHaveBeenCalled();
+        expect(mocks.harnessResolveWorkLocation).toHaveBeenCalledWith(launchDir);
         const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]! as [
           unknown,
           unknown,
           {
             workDir: string;
+            projectRoot: string;
+            isGitRepo: boolean;
             agentProfile?: string;
             startupNotice?: string;
             additionalDirs?: readonly string[];
-            cliOptions: { agentFiles: readonly string[]; environment?: string };
+            cliOptions: {
+              agentFiles: readonly string[];
+              environment?: string;
+              worktree?: string;
+              worktreeBase?: string;
+            };
           },
         ];
-        expect(startupInput.workDir).toBe(created.cwd);
+        expect(startupInput.workDir).toBe(launchDir);
+        expect(startupInput.projectRoot).toBe(launchDir);
+        expect(startupInput.isGitRepo).toBe(true);
         expect(startupInput.agentProfile).toBe('local-agent');
         expect(startupInput.cliOptions.environment).toBe('local');
+        expect(startupInput.cliOptions.worktree).toBe('');
+        expect(startupInput.cliOptions.worktreeBase).toBe('v1.2.0');
         expect(startupInput.cliOptions.agentFiles).toEqual([
           normalize(join(launchDir, 'local.md')),
         ]);
         expect(startupInput.additionalDirs).toEqual([normalize(join(launchDir, '../shared'))]);
-        expect(startupInput.startupNotice).toContain(
-          t('tui.statusMessages.worktreeCreated', {
-            path: created.worktree.path,
-            checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
-          }),
-        );
+        expect(startupInput.startupNotice).toBeUndefined();
       } finally {
         cwdSpy.mockRestore();
         await rm(launchDir, { recursive: true, force: true });
-      }
-    });
-
-    it('reports a creation failure and exits without starting the TUI', async () => {
-      stubTuiStartup();
-      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
-      mocks.harnessCreateWorktree.mockRejectedValueOnce(new Error('git worktree add failed'));
-      const stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-      try {
-        await runShell({ ...minimalCliOptions, worktree: 'fix-login' }, '1.2.3-test');
-
-        expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('error: git worktree add failed'));
-        expect(mocks.harnessClose).toHaveBeenCalledTimes(1);
-        expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
-        expect(process.exitCode).toBe(1);
-      } finally {
-        process.exitCode = 0;
-        stderrSpy.mockRestore();
-      }
-    });
-
-    it('reports the retained worktree path when the setup script fails', async () => {
-      stubTuiStartup();
-      const created = {
-        ...sampleCreated(),
-        setupScript: '/tmp/home/worktrees/wd_repo/fix-login/.kimi-code/worktree-setup.sh',
-      };
-      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
-      mocks.harnessCreateWorktree.mockResolvedValueOnce(created);
-      mocks.harnessRunWorktreeSetupScript.mockResolvedValueOnce({ exitCode: 2 });
-      mocks.harnessListWorktrees.mockResolvedValueOnce({
-        repoRoot: '/repo',
-        currentCheckoutRoot: '/repo',
-        bare: false,
-        worktrees: [created.worktree],
-      });
-      const stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-      try {
-        await runShell({ ...minimalCliOptions, worktree: 'fix-login' }, '1.2.3-test');
-
-        expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
-        expect(process.exitCode).toBe(1);
-        expect(stderrSpy).toHaveBeenCalledWith(
-          expect.stringContaining(
-            t('tui.statusMessages.mainError', {
-              message: t('tui.statusMessages.worktreeSetupFailed', {
-                script: '.kimi-code/worktree-setup.sh',
-                code: 2,
-              }),
-            }),
-          ),
-        );
-        expect(stderrSpy).toHaveBeenCalledWith(
-          expect.stringContaining(
-            t('tui.statusMessages.worktreeCreated', {
-              path: created.worktree.path,
-              checkout: t('tui.statusMessages.worktreeDetachedAt', { sha: '1234567' }),
-            }),
-          ),
-        );
-      } finally {
-        process.exitCode = 0;
-        stderrSpy.mockRestore();
-      }
-    });
-
-    it('refuses -w when the project is not trusted', async () => {
-      stubTuiStartup();
-      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
-      mocks.harnessGetWorkspaceTrustInfo.mockResolvedValueOnce({ trusted: false });
-      const stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-      try {
-        await runShell({ ...minimalCliOptions, worktree: 'fix-login' }, '1.2.3-test');
-
-        expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
-        expect(stderrSpy).toHaveBeenCalledWith(
-          expect.stringContaining(t('tui.statusMessages.worktreeNotTrusted')),
-        );
-        expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
-        expect(process.exitCode).toBe(1);
-      } finally {
-        process.exitCode = 0;
-        stderrSpy.mockRestore();
       }
     });
 

@@ -15,7 +15,7 @@ import { getTuiModeRestartNotice } from '../constant/kimi-tui';
 import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
 import { applyTranscriptPresentation } from './config';
-import { setExperimentalFeatures } from './experimental-flags';
+import { isExperimentalFlagEnabled, setExperimentalFeatures } from './experimental-flags';
 
 export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<void> {
   const tuiConfig = await loadTuiConfig(undefined, (message) =>
@@ -40,7 +40,11 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   }
 
   const config = await host.harness.getConfig({ reload: true });
+  const worktreeWasEnabled = isExperimentalFlagEnabled('worktree');
   setExperimentalFeatures(await host.harness.getExperimentalFeatures());
+  if (isExperimentalFlagEnabled('worktree') !== worktreeWasEnabled) {
+    await host.refreshWorkLocation();
+  }
   if (session === undefined) {
     // Session-less v2: rebuild the workspace-level dynamic commands too, so
     // skill/plugin changes apply before the first session exists.

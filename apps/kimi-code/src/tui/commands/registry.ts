@@ -371,6 +371,15 @@ export const BUILTIN_SLASH_COMMANDS = [
     priority: 80,
   },
   {
+    name: 'worktree',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.worktree');
+    },
+    priority: 80,
+    experimentalFlag: 'worktree',
+  },
+  {
     name: 'tasks',
     aliases: ['task'],
     get description() {

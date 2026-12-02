@@ -12,7 +12,8 @@ import { t } from '#/i18n';
 import { isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
 import { currentTheme } from '#/tui/theme';
 import type { AppState } from '#/tui/types';
-import { sessionWorkDir } from '#/tui/utils/session-work-dir';
+import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
+import { abbreviateHome } from '#/utils/paths';
 
 export class WelcomeComponent implements Component {
   private state: AppState;
@@ -80,8 +81,15 @@ export class WelcomeComponent implements Component {
       ? chalk.hex(currentTheme.palette.warning)(t('tui.chrome.welcome.modelNotSet'))
       : (effectiveActiveModel?.displayName ?? effectiveActiveModel?.model ?? this.state.model);
 
+    const worktree = sessionWorktree(this.state);
     const infoLines = [
       labelStyle(t('tui.chrome.welcome.directory')) + sessionWorkDir(this.state),
+      ...(worktree === undefined
+        ? []
+        : [
+            labelStyle(t('tui.chrome.welcome.worktree')) +
+              `${worktree.name} ${t('tui.chrome.welcome.worktreeOf')} ${abbreviateHome(worktree.repoRoot)}`,
+          ]),
       labelStyle(t('tui.chrome.welcome.session')) + this.state.sessionId,
       labelStyle(t('tui.chrome.welcome.model')) + modelValue,
       labelStyle(t('tui.chrome.welcome.version')) + this.state.version,
