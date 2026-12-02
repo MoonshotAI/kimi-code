@@ -24,7 +24,6 @@ export default {
       type: 'failed',
       error: {
         kind: 'rate_limit',
-        route: '/chat/completions',
         message: 'slow down',
         statusCode: 429,
         requestId: 'req-rate-limit',

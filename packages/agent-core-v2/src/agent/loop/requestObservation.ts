@@ -12,7 +12,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
 import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import { errorRoute } from '@moonshot-ai/core/llm/protocol/errors';
+import { errorRequestType } from '@moonshot-ai/core/llm/protocol/errors';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
@@ -268,7 +268,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     if (event.type !== 'llm.retry') return;
     if (event.reason === 'backoff') {
       if (infiniteRetry) {
-        this.log.warn('llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)', {
+        this.log.warn(`${errorRequestType(event.error)} request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)`, {
           model: request.model.spec.name,
           ...request.logFields,
           attempt: event.failedAttempt,
@@ -500,7 +500,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
 
   private logRequestFailure(observation: AgentRequestObservation, error: unknown): void {
     const modelAlias = observation.context?.modelAlias ?? 'unknown';
-    this.log.warn('llm request failed', {
+    this.log.warn(`${errorRequestType(error)} request failed`, {
       ...agentLLMRequestLogFields(observation.source),
       model: modelAlias,
       ...requestErrorLogFields(error),
@@ -673,7 +673,7 @@ function projectionNameOf(
 }
 
 function requestErrorLogFields(error: unknown) {
-  return { ...retryErrorFields(error), route: errorRoute(error) };
+  return { ...retryErrorFields(error), requestType: errorRequestType(error) };
 }
 
 function fingerprint(content: string): string {

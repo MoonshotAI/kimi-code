@@ -304,6 +304,7 @@ describe('isModelTurnErrorNotice', () => {
       'provider.overloaded',
       'provider.filtered',
       'provider.api_error',
+      'provider.files_error',
       'context.overflow',
     ]) {
       expect(isModelTurnErrorNotice({ level: 'error', title: 'boom', code })).toBe(true);

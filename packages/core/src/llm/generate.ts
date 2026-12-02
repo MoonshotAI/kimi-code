@@ -1,5 +1,5 @@
 import { resolveEndpoint } from '#/llm/endpoint';
-import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
+import { errorRequestType, isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import type { LlmRequest } from '#/llm/request';
 import type {
@@ -44,8 +44,8 @@ function remoteErrorOf(
 ): LlmRemoteErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
   const decoded = request.protocol.base.decodeError(error, source);
-  const route = request.protocol.base.errorRoute;
-  return route === undefined ? decoded : { ...decoded, route };
+  const requestType = errorRequestType(error);
+  return requestType === 'llm' ? decoded : { ...decoded, requestType };
 }
 
 interface EventSink extends DecodeSink {

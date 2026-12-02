@@ -13,6 +13,7 @@ export default {
     overloaded: 'Model overloaded',
     filtered: 'Response filtered by the provider',
     api: 'Model API error',
+    files: 'File upload failed',
     contextOverflow: 'Context size exceeded',
     compactionFailed: 'Context compaction failed',
   },

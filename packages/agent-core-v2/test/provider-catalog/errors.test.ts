@@ -316,6 +316,27 @@ describe('model error HTTP status source', () => {
     expect(isRetryableGenerateError(error)).toBe(false);
   });
 
+  it('uses a distinct files error code without losing HTTP details', () => {
+    const error = errorFromLlmMessage({
+      kind: 'status',
+      message: 'upload denied',
+      statusCode: 403,
+      requestId: 'req-upload',
+      retryAfterMs: null,
+      headers: null,
+      retryable: false,
+      requestType: 'files',
+    });
+
+    expect(error).toMatchObject({
+      code: 'provider.files_error',
+      requestType: 'files',
+      statusCode: 403,
+      requestId: 'req-upload',
+      retryable: false,
+    });
+  });
+
   it('does not apply message recovery patterns without a real HTTP status', () => {
     const structural = new APIStatusError(undefined, 'tool_use followed by tool_result', false);
     const image = new APIStatusError(undefined, 'unsupported image format', false);

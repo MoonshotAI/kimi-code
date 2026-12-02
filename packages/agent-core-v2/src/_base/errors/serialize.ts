@@ -123,6 +123,7 @@ function isLlmErrorMessage(error: unknown): error is LlmErrorMessage {
 }
 
 function llmErrorCode(error: LlmErrorMessage): ErrorCode | undefined {
+  if (error.requestType === 'files') return 'provider.files_error' as ErrorCode;
   if (llmStatusErrorMessage(error) === null && 'code' in error && isErrorCode(error.code)) {
     return error.code as ErrorCode;
   }

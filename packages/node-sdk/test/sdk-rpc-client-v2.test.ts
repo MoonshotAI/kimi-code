@@ -956,6 +956,25 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('preserves the files error code in SDK payloads', () => {
+    const error = new APIStatusError(
+      403,
+      'upload denied',
+      false,
+      null,
+      null,
+      undefined,
+      'provider.files_error',
+    );
+
+    expect(toKimiErrorPayload(error)).toMatchObject({
+      code: ErrorCodes.PROVIDER_FILES_ERROR,
+      message: 'upload denied',
+      details: { statusCode: 403 },
+      retryable: false,
+    });
+  });
+
   it('restates engine MCP management Error2s as KimiError, undeclared codes as internal', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);

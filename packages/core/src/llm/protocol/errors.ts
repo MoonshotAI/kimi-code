@@ -20,15 +20,16 @@ export function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
-export function errorRoute(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const route = (error as { route?: unknown }).route;
-  return typeof route === 'string' ? route : undefined;
+export function errorRequestType(error: unknown): 'files' | 'llm' {
+  if (typeof error === 'object' && error !== null && (error as { requestType?: unknown }).requestType === 'files') {
+    return 'files';
+  }
+  return 'llm';
 }
 
-export function withErrorRoute<T>(error: T, route: string): T {
+export function withFilesRequestType<T>(error: T): T {
   if (typeof error !== 'object' || error === null || !Object.isExtensible(error)) return error;
-  (error as { route?: string }).route = route;
+  (error as { requestType?: 'files' }).requestType = 'files';
   return error;
 }
 
@@ -129,6 +130,6 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
     retryable: false,
     code: code ?? causeCode,
     name: error instanceof Error ? error.name : undefined,
-    route: errorRoute(error),
+    requestType: errorRequestType(error),
   };
 }

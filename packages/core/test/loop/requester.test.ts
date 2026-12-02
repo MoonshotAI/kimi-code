@@ -55,14 +55,14 @@ const executor: LoopToolExecutor = {
 };
 
 describe('loop request errors', () => {
-  it('preserves the relative route when normalizing a thrown upload failure', () => {
-    const thrown = Object.assign(new Error('upload denied'), { route: '/files' });
+  it('preserves the files request type when normalizing a thrown upload failure', () => {
+    const thrown = Object.assign(new Error('upload denied'), { requestType: 'files' });
     const outcome = outcomeForError(new AbortController().signal, thrown);
 
     expect(outcome).toMatchObject({
       type: 'failed',
-      error: { message: 'upload denied', route: '/files' },
-      rawError: { route: '/files' },
+      error: { message: 'upload denied', requestType: 'files' },
+      rawError: { requestType: 'files' },
     });
   });
 });

@@ -121,6 +121,5 @@ export const anthropicProtocol = defineProtocol<
   decoder: (_module, sink) => createDecoder(sink),
   replay: (response: RawResponse) => replay(response),
   requestId: requestIdFromHeader('request-id'),
-  errorRoute: '/messages',
   decodeError,
 });

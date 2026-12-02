@@ -4,9 +4,12 @@ import type {
   StreamedMessagePart,
   ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
+import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IInstantiationService } from '#/_base/di/instantiation';
+import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/provider-catalog/errors';
@@ -472,50 +475,61 @@ describe('LLMRequester service migration coverage', () => {
       }
     });
 
-    it('logs request failures with route but without payloads, base URLs or stacks', async () => {
-      const entries: unknown[] = [];
+    it.each(['files', 'llm'] as const)('logs %s request failures without payloads, base URLs or stacks', async (requestType) => {
+      const entries: { message: string; payload: LogPayload | undefined }[] = [];
       const logger: Logger = {
-        warn: (_message: string, payload?: LogPayload) => entries.push(payload),
+        warn: (message: string, payload?: LogPayload) => entries.push({ message, payload }),
         error: () => undefined,
         info: () => undefined,
         debug: () => undefined,
         child: () => logger,
       };
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          throw Object.assign(new Error('temporary provider failure'), {
-            route: '/chat/completions',
-            baseUrl: 'https://example.test/coding/v1',
-          });
-        })),
-        logServices(logger),
-      );
-      const llmRequester = ctx.get(IAgentLoopService);
-
-      await expect(
-        requestCore(llmRequester, {
-          source: {
-            type: 'operation',
-            requestKind: 'direct_test',
-            logFields: { turnStep: '0.1' },
-          },
-        }),
-      ).rejects.toMatchObject({ message: 'temporary provider failure' });
+      ctx = createTestAgent(logServices(logger));
+      const observer = ctx.get(IInstantiationService).createInstance(AgentLoopRequestObserver);
+      const observation = observer.start({
+        model: { spec: { provider: 'mock', name: 'mock-model' } },
+        protocol: { base: openAIProtocol },
+        content: { messages: [] },
+        attributes: {
+          kind: 'direct_test',
+          modelAlias: 'mock-model',
+          logFields: { turnStep: '0.1' },
+        },
+      });
+      const rawError = Object.assign(new Error('temporary provider failure'), {
+        requestType,
+        baseUrl: 'https://example.test/coding/v1',
+      });
+      observation.settle({
+        type: 'failed',
+        error: {
+          kind: 'unknown',
+          name: 'Error',
+          message: rawError.message,
+          retryable: false,
+          requestType,
+        },
+        rawError,
+      }, new AbortController().signal);
 
       expect(entries).toEqual([
         expect.objectContaining({
-          requestKind: 'direct_test',
-          turnStep: '0.1',
-          model: expect.any(String),
-          errorName: 'Error',
-          errorMessage: 'temporary provider failure',
-          route: '/chat/completions',
+          message: `${requestType} request failed`,
+          payload: expect.objectContaining({
+            requestKind: 'direct_test',
+            turnStep: '0.1',
+            model: expect.any(String),
+            errorName: 'Error',
+            errorMessage: 'temporary provider failure',
+            requestType,
+          }),
         }),
       ]);
       expect(JSON.stringify(entries)).not.toContain('messages');
       expect(JSON.stringify(entries)).not.toContain('stack');
       expect(JSON.stringify(entries)).not.toContain('baseUrl');
       expect(JSON.stringify(entries)).not.toContain('example.test');
+      expect(JSON.stringify(entries)).not.toContain('"route"');
     });
 
     it('fails a retryable provider error on the first attempt — retries are the loop\u2019s concern', async () => {

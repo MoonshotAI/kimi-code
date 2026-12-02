@@ -76,6 +76,5 @@ export const openAIResponsesProtocol = defineProtocol<
   decoder: (_module, sink) => createDecoder(sink),
   replay: (response: RawResponse) => replay(response),
   requestId: requestIdFromHeader('x-request-id'),
-  errorRoute: '/responses',
   decodeError,
 });

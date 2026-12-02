@@ -136,6 +136,14 @@ describe('ChatPane turn failure', () => {
     expect(host.querySelector('.tf-details')).toBeNull();
   });
 
+  it('shows the files error code separately from provider API errors', async () => {
+    mount({ code: 'provider.files_error', message: 'upload denied', statusCode: 403 });
+    await nextTick();
+
+    expect(host.querySelector('.tf-sub')?.textContent).toBe('upload denied');
+    expect(host.querySelector('.tf-meta')?.textContent).toBe('provider.files_error · HTTP 403');
+  });
+
   it('keeps plain and malformed errors unchanged', async () => {
     for (const message of ['stub error 500', '{not json']) {
       app?.unmount();

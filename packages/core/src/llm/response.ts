@@ -77,7 +77,7 @@ export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> = (
             readonly code?: string;
             readonly name?: string;
           }
-) & { readonly route?: string };
+) & { readonly requestType?: 'files' | 'llm' };
 
 export type LlmRemoteErrorMessage = LlmErrorMessage<LlmRemoteErrorKind>;
 

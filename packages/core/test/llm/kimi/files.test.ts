@@ -90,7 +90,7 @@ describe('Kimi file uploads', () => {
     expect(responses).toHaveLength(0);
   });
 
-  it('tags upload HTTP failures with the relative files route', async () => {
+  it('tags upload HTTP failures as files requests', async () => {
     const mockFetch: typeof fetch = async (input) => {
       if (new Request(input).url === 'data:,') return new Response();
       return Response.json({ error: { message: 'IP not allowed', type: 'forbidden' } }, { status: 403 });
@@ -103,7 +103,7 @@ describe('Kimi file uploads', () => {
       },
     ).catch((caught: unknown) => caught);
 
-    expect(error).toMatchObject({ route: '/files' });
+    expect(error).toMatchObject({ requestType: 'files' });
   });
 
   it('queries file status through the upload endpoint and credentials', async () => {

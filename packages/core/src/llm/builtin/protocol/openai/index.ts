@@ -84,6 +84,5 @@ export const openAIProtocol = defineProtocol<
     createDecoder(sink, module.options?.reasoningKey, module.options?.onReasoningKey),
   replay: (response: RawResponse) => replay(response),
   requestId: requestIdFromHeader('x-request-id'),
-  errorRoute: '/chat/completions',
   decodeError,
 });

@@ -1,5 +1,5 @@
 import { Error2, type Error2Options } from '#/_base/errors/errors';
-import { isAbortError } from '@moonshot-ai/core/llm/protocol/errors';
+import { isAbortError, withFilesRequestType } from '@moonshot-ai/core/llm/protocol/errors';
 import {
   appendThinkingEffortConfigHint,
   isContextOverflowStatusError,
@@ -24,6 +24,7 @@ export { parseRetryAfterMs } from '@moonshot-ai/core/llm/protocol/kit/http';
 export const CONFIG_INVALID_ERROR_CODE = 'config.invalid';
 
 export const PROVIDER_API_ERROR_CODE = 'provider.api_error';
+export const PROVIDER_FILES_ERROR_CODE = 'provider.files_error';
 export const PROVIDER_FILTERED_ERROR_CODE = 'provider.filtered';
 export const PROVIDER_RATE_LIMIT_ERROR_CODE = 'provider.rate_limit';
 export const PROVIDER_AUTH_ERROR_CODE = 'provider.auth_error';
@@ -33,6 +34,7 @@ export const CONTEXT_OVERFLOW_ERROR_CODE = 'context.overflow';
 
 export type ProviderErrorCode =
   | typeof PROVIDER_API_ERROR_CODE
+  | typeof PROVIDER_FILES_ERROR_CODE
   | typeof PROVIDER_FILTERED_ERROR_CODE
   | typeof PROVIDER_RATE_LIMIT_ERROR_CODE
   | typeof PROVIDER_AUTH_ERROR_CODE
@@ -43,6 +45,7 @@ export type ProviderErrorCode =
 function isProviderErrorCode(value: string): value is ProviderErrorCode {
   switch (value) {
     case PROVIDER_API_ERROR_CODE:
+    case PROVIDER_FILES_ERROR_CODE:
     case PROVIDER_FILTERED_ERROR_CODE:
     case PROVIDER_RATE_LIMIT_ERROR_CODE:
     case PROVIDER_AUTH_ERROR_CODE:
@@ -578,6 +581,14 @@ export function errorFromLlmMessage(
   error: LlmErrorMessage,
   diagnostics?: LlmErrorDiagnostics,
 ): Error {
+  if (error.requestType === 'files') {
+    const converted = errorFromLlmMessage({ ...error, requestType: 'llm' }, diagnostics);
+    withFilesRequestType(converted);
+    if (converted instanceof ChatProviderError) {
+      (converted as { code: ProviderErrorCode }).code = PROVIDER_FILES_ERROR_CODE;
+    }
+    return converted;
+  }
   switch (error.kind) {
     case 'abort':
       return createAbortError();
