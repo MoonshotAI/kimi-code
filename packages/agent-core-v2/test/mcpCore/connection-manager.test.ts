@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, spyOn } from 'bun:test';
+import { describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -41,8 +41,9 @@ import {
 } from '#/mcpCore/connection-manager';
 import type { StoredMcpOAuthTokens } from '#/mcpCore/oauth/provider';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
+import type { MCPClient } from '#/mcpCore/types';
 
-import { waitForAssertion } from '../helpers/waitFor';
+import { advanceTimersByTimeAsync, waitForAssertion } from '../helpers/waitFor';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import { HostProcessError, HostProcessErrorCode } from '#/os/interface/hostProcess';
 
@@ -102,6 +103,35 @@ function stdioConfig(args: string[] = [stdioFixture]) {
     command: process.execPath,
     args,
   };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) await Promise.resolve();
+}
+
+function advanceTimers(ms: number): void {
+  jest.advanceTimersByTime(ms);
+}
+
+function requireResolvedClient(cm: McpConnectionManager, name: string): MCPClient {
+  const client = cm.resolved(name)?.client;
+  if (client === undefined) throw new Error(`expected a connected client for ${name}`);
+  return client;
+}
+
+function firstClient(clients: readonly Client[]): Client {
+  const client = clients[0];
+  if (client === undefined) throw new Error('expected a connected client');
+  return client;
+}
+
+function dropClient(client: Client): void {
+  client.onclose?.();
+}
+
+function maybeHang(hang: boolean): Promise<void> {
+  if (hang) return new Promise<void>(() => {});
+  return Promise.resolve();
 }
 
 function createPerSessionMcpHandler(name: string) {
@@ -582,12 +612,26 @@ describe('McpConnectionManager', () => {
     try {
       await cm.connectAll({
         plain: stdioConfig(),
-        pinned: { ...stdioConfig(), deferred: true },
+        optedOut: { ...stdioConfig(), deferred: false },
       });
-      expect(cm.resolved('plain')?.deferred).toBe(false);
-      expect(cm.resolved('pinned')?.deferred).toBe(true);
+      expect(cm.resolved('plain')?.deferred).toBe(true);
+      expect(cm.resolved('optedOut')?.deferred).toBe(false);
     } finally {
       await cm.shutdown();
+    }
+
+    const inlineDefault = createManager({
+      resolveDefaults: () => ({ defaultDeferred: false }),
+    });
+    try {
+      await inlineDefault.connectAll({
+        plain: stdioConfig(),
+        pinned: { ...stdioConfig(), deferred: true },
+      });
+      expect(inlineDefault.resolved('plain')?.deferred).toBe(false);
+      expect(inlineDefault.resolved('pinned')?.deferred).toBe(true);
+    } finally {
+      await inlineDefault.shutdown();
     }
 
     const defaulted = createManager({
@@ -1040,6 +1084,162 @@ describe('McpConnectionManager', () => {
     },
   );
 
+  it.each([
+    ['stdio', stdioConfig()],
+    ['http', { transport: 'http' as const, url: 'https://example.test/mcp' }],
+    ['sse', { transport: 'sse' as const, url: 'https://example.test/sse' }],
+  ])(
+    'applies the built-in 30s startup timeout without narrowing tool calls or liveness pings over %s',
+    async (_transport, config) => {
+      const connect = spyOn(Client.prototype, 'connect').mockResolvedValue();
+      const listTools = spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+      const callTool = spyOn(Client.prototype, 'callTool').mockResolvedValue({ content: [] });
+      const ping = spyOn(Client.prototype, 'ping').mockResolvedValue({});
+      const cm = createManager();
+      try {
+        await cm.connectAll({ server: config });
+        expect(connect).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ timeout: 30_000 }),
+        );
+        expect(listTools).toHaveBeenCalledWith(
+          undefined,
+          expect.objectContaining({ timeout: 30_000 }),
+        );
+
+        const client = requireResolvedClient(cm, 'server');
+        await client.callTool('echo', { text: 'hi' });
+        await client.ping();
+        expect(callTool).toHaveBeenCalledWith(
+          { name: 'echo', arguments: { text: 'hi' } },
+          undefined,
+          undefined,
+        );
+        expect(ping).toHaveBeenCalledWith(expect.objectContaining({ timeout: 5_000 }));
+      } finally {
+        await cm.shutdown();
+        connect.mockRestore();
+        listTools.mockRestore();
+        callTool.mockRestore();
+        ping.mockRestore();
+      }
+    },
+  );
+
+  it.each(['connect', 'listTools'] as const)(
+    'keeps an unconfigured server hanging in %s pending past 2s until the 30s startup deadline',
+    async (phase) => {
+      jest.useFakeTimers();
+      const connect = spyOn(Client.prototype, 'connect');
+      const listTools = spyOn(Client.prototype, 'listTools');
+      const hang = {
+        connect: () => {
+          connect.mockReturnValue(new Promise<void>(() => {}));
+        },
+        listTools: () => {
+          connect.mockResolvedValue();
+          listTools.mockReturnValue(new Promise(() => {}));
+        },
+      }[phase];
+      hang();
+      const close = spyOn(Client.prototype, 'close').mockResolvedValue();
+      const cm = createManager({ reconnectRetryEnabled: true });
+      try {
+        const connecting = cm.connect('slow', {
+          transport: 'http',
+          url: 'https://example.test/mcp',
+        });
+        await flushMicrotasks();
+        await advanceTimersByTimeAsync(advanceTimers, 2_000);
+        expect(cm.get('slow')?.status).toBe('pending');
+        expect(close).not.toHaveBeenCalled();
+
+        await advanceTimersByTimeAsync(advanceTimers, 28_000);
+        await connecting;
+        const entry = cm.get('slow');
+        expect(entry?.status).toBe('failed');
+        expect(entry?.error).toContain('Timed out after 30000ms');
+        expect(entry?.nextRetryAt).toBeDefined();
+      } finally {
+        jest.useRealTimers();
+        connect.mockRestore();
+        listTools.mockRestore();
+        close.mockRestore();
+        await cm.shutdown();
+      }
+    },
+  );
+
+  it('marks a stdio startup timeout as failed without background retries until manually reconnected', async () => {
+    jest.useFakeTimers();
+    let failNext = true;
+    const connect = spyOn(Client.prototype, 'connect').mockImplementation(() => maybeHang(failNext));
+    const listTools = spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    const close = spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 5_000 }),
+    });
+    try {
+      const connecting = cm.connect('slow', { ...stdioConfig(), startupTimeoutMs: 3_000 });
+      await flushMicrotasks();
+      await advanceTimersByTimeAsync(advanceTimers, 3_000);
+      await connecting;
+      expect(cm.get('slow')?.status).toBe('failed');
+      expect(cm.get('slow')?.error).toContain('Timed out after 3000ms');
+      expect(cm.get('slow')?.nextRetryAt).toBeUndefined();
+      expect(connect).toHaveBeenCalledTimes(1);
+
+      await advanceTimersByTimeAsync(advanceTimers, 120_000);
+      expect(cm.get('slow')?.status).toBe('failed');
+      expect(connect).toHaveBeenCalledTimes(1);
+
+      failNext = false;
+      await cm.reconnect('slow');
+      expect(cm.get('slow')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      connect.mockRestore();
+      listTools.mockRestore();
+      close.mockRestore();
+      await cm.shutdown();
+    }
+  });
+
+  it('still auto-reconnects an established stdio server after it drops', async () => {
+    jest.useFakeTimers();
+    const clients: Client[] = [];
+    const connect = spyOn(Client.prototype, 'connect').mockImplementation(function (this: Client) {
+      clients.push(this);
+      return Promise.resolve();
+    });
+    const listTools = spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    const close = spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 2_000 }),
+    });
+    try {
+      await cm.connectAll({ live: stdioConfig() });
+      dropClient(firstClient(clients));
+
+      const dropped = cm.get('live');
+      expect(dropped?.status).toBe('failed');
+      expect(dropped?.nextRetryAt).toBeDefined();
+
+      await advanceTimersByTimeAsync(advanceTimers, 2_000);
+      expect(cm.get('live')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      connect.mockRestore();
+      listTools.mockRestore();
+      close.mockRestore();
+      await cm.shutdown();
+    }
+  });
+
   it('applies the resolved default tool timeout when the server entry omits toolTimeoutMs', async () => {
     const cm = createManager({
       resolveDefaults: () => ({ toolTimeoutMs: 100 }),
@@ -1232,11 +1432,9 @@ describe('McpConnectionManager', () => {
     try {
       await stdio.connectAll({ resource: stdioConfig() });
       expect(stdio.get('resource')?.status).toBe('failed');
-      expect(stdio.get('resource')?.nextRetryAt).toBeDefined();
-      for (let i = 0; i < 100; i++) {
-        if (stdio.get('resource')?.status === 'connected') break;
-        await sleep(25);
-      }
+      expect(stdio.get('resource')?.nextRetryAt).toBeUndefined();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      await stdio.reconnect('resource');
       expect(stdio.get('resource')?.status).toBe('connected');
       expect(spawn).toHaveBeenCalledTimes(2);
     } finally {
