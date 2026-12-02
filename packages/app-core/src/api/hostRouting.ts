@@ -16,7 +16,6 @@ const ROUTES = {
   dispose: 'custom',
   getHealth: 'local',
   getMeta: 'local',
-  listExperiments: 'local',
   getRemoteControlStatus: 'local',
   setRemoteControlEnabled: 'local',
   listRemoteControlDevices: 'local',

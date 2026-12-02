@@ -9,8 +9,11 @@ export const lspFlag: FlagDefinitionInput = {
   description:
     'Expose the lsp tool for go-to-definition, find-references, implementation, and hover queries through language servers configured in the [lsp] config section.',
   env: LSP_FLAG_ENV,
-  default: false,
-  surface: 'core',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(lspFlag);

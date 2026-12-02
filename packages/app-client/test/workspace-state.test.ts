@@ -5912,10 +5912,69 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
   });
 });
 
-describe('setNotifyUserEnabled', () => {
+function serverExperimentalFeature(
+  id: string,
+  overrides: Partial<{
+    stage: 'experimental' | 'beta' | 'ga';
+    effectTiming: 'immediate' | 'next-session' | 'restart';
+    enabled: boolean;
+    active: boolean;
+    source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+    configValue: boolean;
+  }> = {},
+) {
+  return {
+    id,
+    title: id,
+    description: id,
+    stage: 'experimental' as const,
+    effectTiming: 'immediate' as const,
+    env: `KIMI_CODE_EXPERIMENTAL_${id.toUpperCase()}`,
+    enabled: false,
+    active: false,
+    source: 'default' as const,
+    ...overrides,
+  };
+}
+
+function serverMeta(
+  overrides: Partial<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    serverVersion: '1.0.0',
+    serverId: 'srv_t',
+    startedAt: '2026-01-01T00:00:00Z',
+    homeDir: '/home',
+    capabilities: {},
+    openInApps: [],
+    dangerousBypassAuth: false,
+    experimentalFlags: {},
+    backend: 'v2',
+    webTitle: '',
+    ...overrides,
+  };
+}
+
+const desktopBeta = {
+  profile: 'desktop' as const,
+  enabled: false,
+  source: 'default' as const,
+  env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+};
+
+describe('setExperimentalFlag', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
     configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
+  });
+
+  it('writes nothing when no experimental profile is known', async () => {
+    configStore().experimentalBeta = null;
+    expect(await configStore().setNotifyUserEnabled(true)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
   });
 
   it('does not update notify_user flag when the config write fails', async () => {
@@ -5924,73 +5983,265 @@ describe('setNotifyUserEnabled', () => {
     expect(configStore().experimentalFlags['notify_user']).toBeUndefined();
   });
 
-  it('updates notify_user flag only after a successful write', async () => {
+  it('writes notify_user into the active profile bucket', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { notify_user: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('notify_user', {
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
     expect(await configStore().setNotifyUserEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { notify_user: true } },
+    });
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
-});
 
-describe('setPromptPredictionEnabled', () => {
-  beforeEach(() => {
-    apiMock.setConfig.mockReset();
-    configStore().experimentalFlags = {};
-  });
-
-  it('does not update prompt_prediction flag when the config write fails', async () => {
-    apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
-    expect(await configStore().setPromptPredictionEnabled(true)).toBe(false);
-    expect(configStore().experimentalFlags['prompt_prediction']).toBeUndefined();
-  });
-
-  it('updates prompt_prediction flag only after a successful write', async () => {
+  it('writes prompt_prediction into the active profile bucket', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { prompt_prediction: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
     expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { prompt_prediction: true } },
+    });
     expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
   });
+
+  it('writes the beta master switch into the active profile bucket', async () => {
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: { ...desktopBeta, enabled: true, source: 'config', configValue: true },
+        experimentalFeatures: [
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'beta-config',
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setBetaFeaturesEnabled(true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
+  });
+
+  it('detaches one beta flag while keeping the other enabled beta features on', async () => {
+    const master = { ...desktopBeta, enabled: true, source: 'config' as const, configValue: true };
+    configStore().experimentalBeta = master;
+    configStore().experimentalFeatures = [
+      serverExperimentalFeature('context_inspector', {
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+      }),
+      serverExperimentalFeature('prompt_prediction', {
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+      }),
+      serverExperimentalFeature('session_mentions', {
+        enabled: true,
+        active: true,
+        source: 'config',
+        configValue: true,
+      }),
+    ];
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: { ...master, enabled: false, source: 'config', configValue: false },
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: false,
+            source: 'config',
+            configValue: false,
+          }),
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            source: 'config',
+            configValue: true,
+          }),
+          serverExperimentalFeature('session_mentions', {
+            enabled: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setExperimentalFlag('context_inspector', false)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: {
+        desktop: { beta: false, context_inspector: false, prompt_prediction: true },
+      },
+    });
+  });
+
+  it('refuses to detach a beta flag when the master is forced by the environment', async () => {
+    configStore().experimentalBeta = { ...desktopBeta, enabled: true, source: 'env' };
+    configStore().experimentalFeatures = [
+      serverExperimentalFeature('context_inspector', {
+        stage: 'beta',
+        enabled: true,
+        source: 'env',
+      }),
+    ];
+
+    expect(await configStore().setExperimentalFlag('context_inspector', false)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+  });
 });
 
-describe('setContextInspectorEnabled', () => {
+describe('legacy local experimental migration', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
+    localStorage.removeItem('kimi-web.sidebar-multi-tab');
     configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
+  });
+
+  it('does not write server config when the flag is on without a local opt-in', async () => {
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { sidebar_multi_tab: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('sidebar_multi_tab', {
+            enabled: true,
+            active: true,
+            source: 'env',
+          }),
+        ],
+      }),
+    );
+
+    await configStore().refreshServerMeta();
+
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+  });
+
+  it('migrates a legacy local opt-in into the active profile bucket and clears the key', async () => {
+    localStorage.setItem('kimi-web.sidebar-multi-tab', '1');
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [serverExperimentalFeature('sidebar_multi_tab')],
+      }),
+    );
+
+    await configStore().refreshServerMeta();
+
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { sidebar_multi_tab: true } },
+    });
+    expect(localStorage.getItem('kimi-web.sidebar-multi-tab')).toBeNull();
+  });
+});
+
+describe('context_inspector through setExperimentalFlag', () => {
+  beforeEach(() => {
+    apiMock.setConfig.mockReset();
+    apiMock.getMeta.mockReset();
+    configStore().experimentalFlags = {};
+    configStore().experimentalFeatures = [];
+    configStore().experimentalBeta = desktopBeta;
     safeRemove(STORAGE_KEYS.contextInspector);
     useContextInspector().setContextInspectorEnabled(false);
   });
 
   it('does not update the context_inspector flag when the config write fails', async () => {
     apiMock.setConfig.mockRejectedValueOnce(new Error('write conflict'));
-    expect(await configStore().setContextInspectorEnabled(true)).toBe(false);
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(false);
     expect(configStore().experimentalFlags['context_inspector']).toBeUndefined();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });
 
-  it('updates the context_inspector flag and the inspector state only after a successful write', async () => {
+  it('writes into the active profile bucket and updates the inspector state', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
-    expect(await configStore().setContextInspectorEnabled(true)).toBe(true);
-    expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { context_inspector: true } });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalFlags: { context_inspector: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setExperimentalFlag('context_inspector', true)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { context_inspector: true } },
+    });
     expect(configStore().experimentalFlags['context_inspector']).toBe(true);
     expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
   });
 
-  it('syncs the inspector state from refreshed server meta', async () => {
-    apiMock.getMeta.mockResolvedValueOnce({
-      serverVersion: '1.0.0',
-      openInApps: [],
-      dangerousBypassAuth: false,
-      experimentalFlags: { context_inspector: true },
-      backend: 'v2',
-    });
+  it('syncs the inspector state from the server feature list', async () => {
+    apiMock.getMeta.mockResolvedValueOnce(
+      serverMeta({
+        experimentalFlags: { context_inspector: true },
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: true,
+            active: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
     await configStore().refreshServerMeta();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
 
-    apiMock.getMeta.mockResolvedValueOnce({
-      serverVersion: '1.0.0',
-      openInApps: [],
-      dangerousBypassAuth: false,
-      experimentalFlags: {},
-      backend: 'v2',
-    });
+    apiMock.getMeta.mockResolvedValueOnce(
+      serverMeta({
+        experimentalBeta: desktopBeta,
+        experimentalFeatures: [serverExperimentalFeature('context_inspector', { stage: 'beta' })],
+      }),
+    );
     await configStore().refreshServerMeta();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });

@@ -107,9 +107,10 @@ describe('session mentions lab switch', () => {
     expect(await client.searchSessionMentions('found', { signal })).toEqual([]);
     expect(listSessions).not.toHaveBeenCalled();
 
+    const mirrorBefore = localStorage.getItem('kimi-web.session-mentions');
     useSessionMentions().setSessionMentions(true);
 
-    expect(localStorage.getItem('kimi-web.session-mentions')).toBe('1');
+    expect(localStorage.getItem('kimi-web.session-mentions')).toBe(mirrorBefore);
     expect(client.sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
     expect((await client.searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);
     expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ query: 'found', localOnly: true }), { signal });

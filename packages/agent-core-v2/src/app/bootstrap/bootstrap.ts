@@ -18,6 +18,7 @@ import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService, type ILogger } from '#/_base/log/log';
 import { ILogOptions, logSeed, resolveLoggingConfig } from '#/_base/log/logConfig';
 import { AppLogService } from '#/_base/log/logService';
+import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
 import { LifecycleScope } from '#/app/scopes';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
@@ -42,6 +43,8 @@ export interface HostArgs {
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly pluginNodeRunner?: PluginNodeRunner;
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
 }
 
 export interface HostArgsInput {
@@ -53,9 +56,35 @@ export interface HostArgsInput {
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly pluginNodeRunner?: PluginNodeRunner;
+  readonly surface?: ExperimentalSurface;
+  readonly experimentalProfile?: ExperimentalProfile;
 }
 
-export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
+export function resolveExperimentalSurface(
+  identity?: KimiHostIdentity,
+  explicit?: ExperimentalSurface,
+): ExperimentalSurface {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop') return 'desktop';
+  if (identity?.userAgentSuffix === 'web') return 'web';
+  return 'tui';
+}
+
+export function resolveExperimentalProfile(
+  identity?: KimiHostIdentity,
+  surface?: ExperimentalSurface,
+  explicit?: ExperimentalProfile,
+): ExperimentalProfile {
+  if (explicit !== undefined) return explicit;
+  if (identity?.platform === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
+  return 'cli';
+}
+
+export function resolveHostArgs(
+  input: HostArgsInput | undefined,
+  identity?: KimiHostIdentity,
+): HostArgs {
+  const surface = resolveExperimentalSurface(identity, input?.surface);
   return {
     agentFiles: input?.agentFiles,
     skillDirs: input?.skillDirs,
@@ -65,6 +94,12 @@ export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
     pluginNodeRunner: input?.pluginNodeRunner,
+    surface,
+    experimentalProfile: resolveExperimentalProfile(
+      identity,
+      surface,
+      input?.experimentalProfile,
+    ),
   };
 }
 
@@ -142,7 +177,7 @@ export function resolveBootstrapOptions(input: BootstrapInput): IBootstrapOption
     cwd: input.cwd ?? process.cwd(),
     env,
     clientIdentity: input.clientIdentity,
-    args: resolveHostArgs(input.args),
+    args: resolveHostArgs(input.args, input.clientIdentity),
   };
 }
 

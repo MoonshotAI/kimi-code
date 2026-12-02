@@ -21,9 +21,10 @@ function feature(overrides: Partial<ExperimentalFeatureState> = {}): Experimenta
     id: 'micro_compaction',
     title: 'Micro compaction',
     description: 'Trim older tool results.',
-    surface: 'core',
     env: 'KIMI_CODE_EXPERIMENTAL_MICRO_COMPACTION',
-    defaultEnabled: true,
+    stage: 'experimental',
+    effectTiming: 'immediate',
+    active: true,
     enabled: true,
     source: 'default',
     ...overrides,
@@ -52,6 +53,54 @@ describe('ExperimentsSelectorComponent', () => {
     );
     expect(out).toContain('    After a prompt-cache miss');
     expect(out).toContain(' [ Apply changes and reload ]  no changes');
+  });
+
+  it('lists a ga flag and lets the user turn it off through config', () => {
+    const onApply = mock<(changes: readonly ExperimentalFeatureDraftChange[]) => void>();
+    const selector = new ExperimentsSelectorComponent({
+      features: [
+        feature({ id: 'wait_for', stage: 'ga', enabled: true, active: true }),
+        feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config', enabled: true }),
+      ],
+      onApply,
+      onCancel: mock(),
+    });
+
+    expect(text(selector)).toContain('wait_for');
+    expect(text(selector)).toContain('prompt_prediction');
+
+    selector.handleInput(' ');
+    expect(onApply).not.toHaveBeenCalled();
+    selector.handleInput(ENTER);
+    expect(onApply).toHaveBeenCalledWith([{ id: 'wait_for', enabled: false }]);
+  });
+
+  it('locks a beta flag the Beta switch turned on', () => {
+    const selector = new ExperimentsSelectorComponent({
+      features: [
+        feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config', enabled: true }),
+      ],
+      onApply: mock(),
+      onCancel: mock(),
+    });
+
+    expect(text(selector)).toContain('prompt_prediction');
+
+    selector.handleInput(' ');
+    expect(text(selector)).toContain('no changes');
+  });
+
+  it('renders a source label for a flag turned on by the Beta switch', () => {
+    const selector = new ExperimentsSelectorComponent({
+      features: [feature({ id: 'prompt_prediction', stage: 'beta', source: 'beta-config' })],
+      onApply: mock(),
+      onCancel: mock(),
+    });
+
+    const out = text(selector);
+
+    expect(out).toContain('on through the Beta switch');
+    expect(out).toContain('KIMI_CODE_EXPERIMENTAL_MICRO_COMPACTION');
   });
 
   it('drafts changes with Space and applies them with Enter', () => {

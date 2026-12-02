@@ -9,8 +9,11 @@ export const superAgentFlag: FlagDefinitionInput = {
   description:
     'Run a resident, event-driven agent: external events pass a deterministic gate and a model assessment, accepted work becomes a durable ticket, and each ticket runs in its own worker session and git worktree. Router and worker sessions stay out of the normal session list.',
   env: SUPERAGENT_FLAG_ENV,
-  default: false,
-  surface: 'core',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(superAgentFlag);

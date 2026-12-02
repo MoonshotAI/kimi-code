@@ -9,8 +9,11 @@ export const microCompactionFlag: FlagDefinitionInput = {
   description:
     'After a prompt-cache miss, replace old oversized tool results in the outgoing request with a marker so the rebuilt prefix stays small.',
   env: MICRO_COMPACTION_FLAG_ENV,
-  default: false,
-  surface: 'core',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(microCompactionFlag);

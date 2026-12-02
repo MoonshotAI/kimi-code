@@ -67,7 +67,7 @@ async function refresh(): Promise<void> {
 }
 
 async function enableSuperAgentFlag(): Promise<void> {
-  await config.setExperimentFlag('superagent', true);
+  await config.setExperimentalFlag('superagent', true);
   await refresh();
 }
 

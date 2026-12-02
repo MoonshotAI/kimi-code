@@ -1,12 +1,12 @@
 import KAP_SPEC_MARKDOWN from '../../docs/kap.md?raw';
 import { okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
-import {
-  listExperimentsResponseSchema,
-  metaResponseSchema,
-  type ExperimentalFlagStateWire,
-  type MetaFeature,
-  type MetaResponse,
+import { metaResponseSchema } from '../protocol/rest-meta';
+import type {
+  MetaExperimentalBeta,
+  MetaExperimentalFeature,
+  MetaFeature,
+  MetaResponse,
 } from '../protocol/rest-meta';
 
 interface RouteHost {
@@ -29,7 +29,10 @@ export interface MetaRouteOptions {
   readonly dangerousBypassAuth: boolean;
   readonly webTitle?: string;
   readonly getExperimentalFlags: () => Record<string, boolean> | Promise<Record<string, boolean>>;
-  readonly getExperiments?: () => ExperimentalFlagStateWire[] | Promise<ExperimentalFlagStateWire[]>;
+  readonly getExperimentalBeta?: () => MetaExperimentalBeta | Promise<MetaExperimentalBeta>;
+  readonly getExperimentalFeatures?: () =>
+    | MetaExperimentalFeature[]
+    | Promise<MetaExperimentalFeature[]>;
   readonly getFeatures: () => MetaFeature[] | Promise<MetaFeature[]>;
 }
 
@@ -74,35 +77,16 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
       const data: MetaResponse = {
         ...staticData,
         experimental_flags: await opts.getExperimentalFlags(),
+        experimental_beta: opts.getExperimentalBeta ? await opts.getExperimentalBeta() : undefined,
+        experimental_features: opts.getExperimentalFeatures
+          ? await opts.getExperimentalFeatures()
+          : undefined,
         features: await opts.getFeatures(),
       };
       reply.send(okEnvelope(data, req.id));
     },
   );
   app.get(route.path, route.options, route.handler as Parameters<RouteHost['get']>[2]);
-
-  if (opts.getExperiments !== undefined) {
-    const getExperiments = opts.getExperiments;
-    const experimentsRoute = defineRoute(
-      {
-        method: 'GET',
-        path: '/experiments',
-        success: { data: listExperimentsResponseSchema },
-        description: 'List all experimental feature flags and their resolution state',
-        tags: ['meta'],
-        operationId: 'listExperiments',
-      },
-      async (req, reply) => {
-        const experiments = await getExperiments();
-        reply.send(okEnvelope({ experiments }, req.id));
-      },
-    );
-    app.get(
-      experimentsRoute.path,
-      experimentsRoute.options,
-      experimentsRoute.handler as Parameters<RouteHost['get']>[2],
-    );
-  }
 
   const kapSpecBytes = Buffer.from(KAP_SPEC_MARKDOWN, 'utf8');
   app.get(
@@ -121,4 +105,3 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
     },
   );
 }
-

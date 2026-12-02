@@ -1253,7 +1253,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.title).toBe('string');
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
-        expect(typeof feature.defaultEnabled).toBe('boolean');
+        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
       }
     } finally {
       await harness.close();
@@ -2305,7 +2305,7 @@ key = "${titleOAuthRef.key}"
           },
           models: { stub: { provider: 'stub', model: 'stub', maxContextSize: 32000 } },
           defaultModel: 'stub',
-          experimental: { notify_user: enabled },
+          experimental: { cli: { notify_user: enabled } },
         });
         await client.createSession({ id: 'ses_notify', workDir });
         const session = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -2349,7 +2349,7 @@ key = "${titleOAuthRef.key}"
         );
         let sessionNotifyOn = enabled && panel;
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
-          await client.setConfig({ experimental: { notify_user: nextEnabled } });
+          await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           let currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
           if (index === 0) {
@@ -2413,7 +2413,7 @@ key = "${titleOAuthRef.key}"
           ).toBe(sessionNotifyOn);
         }
         await client.createSession({ id: 'ses_notify_fresh', workDir });
-        await client.setConfig({ experimental: { notify_user: enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: enabled } } });
         await client.getStatus({ sessionId: 'ses_notify_fresh' });
         const fresh = getLiveSessionById(client.engineAccessor, 'ses_notify_fresh')!
           .accessor.get(IAgentLifecycleService)
@@ -2438,7 +2438,7 @@ key = "${titleOAuthRef.key}"
             JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
           ).not.toContain('NotifyUser');
         }
-        await client.setConfig({ experimental: { notify_user: !enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
         const legacy = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
         await legacy.accessor
           .get(IAtomicDocumentStore)

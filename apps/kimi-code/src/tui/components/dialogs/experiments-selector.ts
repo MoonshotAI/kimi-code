@@ -240,7 +240,11 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
 }
 
 function isLocked(feature: ExperimentalFeatureState): boolean {
-  return feature.source === 'env' || feature.source === 'master-env';
+  return (
+    feature.source === 'env' ||
+    feature.source === 'master-env' ||
+    feature.source === 'beta-config'
+  );
 }
 
 function featureDetail(feature: ExperimentalFeatureState): string {
@@ -260,6 +264,8 @@ function sourceLabel(feature: ExperimentalFeatureState): string {
       return t('tui.dialogs.experimentsSelector.lockedBy', { env: feature.env });
     case 'config':
       return t('tui.dialogs.experimentsSelector.sourceConfig');
+    case 'beta-config':
+      return t('tui.dialogs.experimentsSelector.sourceBetaConfig');
     case 'default':
       return t('tui.dialogs.experimentsSelector.sourceDefault');
   }

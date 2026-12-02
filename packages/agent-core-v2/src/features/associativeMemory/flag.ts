@@ -9,8 +9,11 @@ export const associativeMemoryFlag: FlagDefinitionInput = {
   description:
     'Encode experience into atoms, learn weighted associations, and inject related memories on each turn.',
   env: ASSOCIATIVE_MEMORY_FLAG_ENV,
-  default: false,
-  surface: 'both',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(associativeMemoryFlag);

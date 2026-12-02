@@ -9,6 +9,10 @@
  * Import adaptations: `#/errors` and `#/utils/fs` are the SDK's own copies
  * (`pathe` → `node:path`).
  */
+import {
+  experimentalFromToml,
+  experimentalToToml as coreExperimentalToToml,
+} from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -351,7 +355,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'image' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'experimental' && isRecord(value)) {
-      result[targetKey] = cloneRecord(value);
+      result[targetKey] = experimentalFromToml(value);
     } else if (targetKey === 'environments' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
@@ -813,13 +817,9 @@ function modelCatalogToToml(
 
 function experimentalToToml(
   experimental: ExperimentalConfig,
-  _rawExperimental: unknown,
+  rawExperimental: unknown,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(experimental)) {
-    setDefined(out, key, value);
-  }
-  return out;
+  return coreExperimentalToToml(experimental, rawExperimental) as Record<string, unknown>;
 }
 
 function githubToToml(github: GithubConfig, _rawGithub: unknown): Record<string, unknown> {

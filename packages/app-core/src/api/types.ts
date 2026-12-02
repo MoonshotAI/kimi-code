@@ -829,6 +829,13 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export type ExperimentalProfile = 'cli' | 'desktop';
+
+export interface AppExperimentalConfig {
+  cli?: Record<string, boolean>;
+  desktop?: Record<string, boolean>;
+}
+
 export interface AppConfig {
   providers: Record<string, AppConfigProvider>;
   defaultProvider?: string;
@@ -855,7 +862,7 @@ export interface AppConfig {
   extraSkillDirs?: string[];
   loopControl?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: AppExperimentalConfig;
   promptOptimizer?: { timeoutMs?: number; effort?: string };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
@@ -1090,10 +1097,47 @@ export type PromptPredictionCancelReason =
   | 'visibility'
   | 'shutdown';
 
+export interface ServerExperimentalBeta {
+  profile: ExperimentalProfile;
+  enabled: boolean;
+  source: 'env' | 'config' | 'default';
+  env: string;
+  configValue?: boolean;
+}
+
+export interface ServerExperimentalFeature {
+  id: string;
+  title: string;
+  description: string;
+  stage: 'experimental' | 'beta' | 'ga';
+  effectTiming: 'immediate' | 'next-session' | 'restart';
+  env: string;
+  enabled: boolean;
+  active: boolean;
+  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  configValue?: boolean;
+}
+
+export interface ServerMeta {
+  protocolVersion: string;
+  serverVersion: string;
+  serverId: string;
+  startedAt: string;
+  homeDir: string;
+  capabilities: Record<string, boolean>;
+  openInApps: string[];
+  dangerousBypassAuth: boolean;
+  experimentalFlags: Record<string, boolean>;
+  experimentalBeta?: ServerExperimentalBeta;
+  experimentalFeatures?: ServerExperimentalFeature[];
+  backend: 'v1' | 'v2';
+  webTitle: string;
+}
+
 export interface KimiWebApi {
   dispose(): void;
   getHealth(): Promise<{ status: 'ok'; uptimeSec: number }>;
-  getMeta(): Promise<{ protocolVersion: string; serverVersion: string; serverId: string; startedAt: string; homeDir: string; capabilities: Record<string, boolean>; openInApps: string[]; dangerousBypassAuth: boolean; experimentalFlags: Record<string, boolean>; backend: 'v1' | 'v2'; webTitle: string }>;
+  getMeta(): Promise<ServerMeta>;
   getRemoteControlStatus(): Promise<RemoteControlStatus>;
   setRemoteControlEnabled(enabled: boolean): Promise<RemoteControlStatus>;
   listRemoteControlDevices(): Promise<RcDeviceList>;
@@ -1276,7 +1320,6 @@ export interface KimiWebApi {
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
 
-  listExperiments(): Promise<AppExperimentalFeatureState[]>;
   getSessionSpec(sessionId: string): Promise<AppSpecStatus>;
   getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
   appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
@@ -1377,18 +1420,6 @@ export interface KimiWebApi {
   resumeSuperAgent(): Promise<{ paused: boolean }>;
   listSuperAgentSources(): Promise<AppSuperAgentSource[]>;
   pollSuperAgentSource(id: string): Promise<Record<string, unknown>>;
-}
-
-export interface AppExperimentalFeatureState {
-  id: string;
-  title: string;
-  description: string;
-  surface: 'core' | 'tui' | 'both';
-  env: string;
-  defaultEnabled: boolean;
-  enabled: boolean;
-  source: 'master-env' | 'env' | 'config' | 'default';
-  configValue?: boolean;
 }
 
 export type AppSpecStage = 'specify' | 'plan' | 'tasks' | 'implement';

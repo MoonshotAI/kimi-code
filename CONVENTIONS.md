@@ -193,11 +193,17 @@ metrics, with the commands above as the evidence.
 
 ## Experimental Feature Rules
 
-- Gate a not-yet-public feature behind an experimental flag. Register the flag from the owning domain's own module (definitions are contributed **decentrally** — each domain calls `registerFlagDefinition` at its module's top level, e.g. `packages/agent-core-v2/src/features/tower/flag.ts`; there is no central catalog to edit by hand), then check it with `flags.enabled('my-feature')`.
-- Flags are env-driven; precedence is per-flag env > `[experimental]` config > master env > the flag's `default`; the `default` is chosen per flag as needed (e.g. the tower flag defaults to `false`, while `tool_select`, `wait_for`, and `xunfei_coding_plan` default to `true`):
-  - `KIMI_CODE_EXPERIMENTAL_<NAME>` toggles one
-  - `KIMI_CODE_EXPERIMENTAL_FLAG` enables all
-- Release by flipping the flag's `default` to `true`.
+- Gate a not-yet-public feature behind an experimental flag. Register the flag from the owning domain's own module (definitions are contributed **decentrally** — each domain calls `registerFlagDefinition` at its module's top level, e.g. `packages/agent-core-v2/src/features/tower/flag.ts`; there is no central catalog to edit by hand), then check it with `flags.enabled('my-feature')`. A flag module that nothing imports never registers, so export it from `packages/agent-core-v2/src/index.ts` when no engine service consumes it.
+- A flag declares a **stage per surface** (`tui`, `desktop`, `web`) and an optional **effect timing** (`immediate`, `next-session`, `restart`):
+  - `experimental` — off unless something turns it on.
+  - `beta` — off unless the Beta master switch is on, or something turns it on individually.
+  - `ga` — on. An explicit config value still wins, so a shipped feature can be turned off.
+  - A surface with no declared stage does not see the flag: `explainAll()` omits it and `enabled()` treats it as `experimental`.
+- The **profile** (`cli` or `desktop`) selects which `[experimental.<profile>]` bucket the flag's overrides are read from and written to. It is derived from the host identity: the desktop app is `desktop`, everything else — the CLI and `kimi web` — is `cli`.
+- Precedence is per-flag env > the Beta master for `beta` flags > `[experimental.<profile>]` config > master env for `experimental` flags > the stage's default:
+  - `KIMI_CODE_EXPERIMENTAL_<NAME>` toggles one and always wins.
+  - `KIMI_CODE_EXPERIMENTAL_FLAG` enables every stage, and is also what the Beta master switch reads; `[experimental.<profile>] beta = true` is the persistent form. For a `beta` flag the master beats the per-flag config value, so turning one beta feature off while the master is on detaches it: the write sets `beta = false` and pins the other enabled beta flags to `true`. The settings UI refuses that detach when the master itself comes from the environment.
+- Release a flag by moving its stage to `ga`, not by flipping a default.
 
 ---
 

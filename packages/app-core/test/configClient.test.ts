@@ -141,6 +141,85 @@ describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
     expect(meta.experimentalFlags).toEqual({});
   });
 
+  it('maps experimental_beta when the server reports it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        envelope({
+          ...wireMeta,
+          experimental_beta: {
+            profile: 'desktop',
+            enabled: true,
+            source: 'config',
+            env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+            config_value: true,
+          },
+        }),
+      ),
+    );
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.experimentalBeta).toEqual({
+      profile: 'desktop',
+      enabled: true,
+      source: 'config',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      configValue: true,
+    });
+  });
+
+  it('maps experimental_features when the server reports it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        envelope({
+          ...wireMeta,
+          experimental_features: [
+            {
+              id: 'context_inspector',
+              title: 'Context usage',
+              description: 'Show context usage.',
+              stage: 'beta',
+              effect_timing: 'immediate',
+              env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+              enabled: true,
+              active: true,
+              source: 'beta-config',
+              config_value: false,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.experimentalFeatures).toEqual([
+      {
+        id: 'context_inspector',
+        title: 'Context usage',
+        description: 'Show context usage.',
+        stage: 'beta',
+        effectTiming: 'immediate',
+        env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+        configValue: false,
+      },
+    ]);
+  });
+
+  it('leaves experimentalBeta and experimentalFeatures undefined when omitted', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope(wireMeta)));
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.experimentalBeta).toBeUndefined();
+    expect(meta.experimentalFeatures).toBeUndefined();
+  });
+
   it('maps web_title when the server reports it', async () => {
     vi.stubGlobal(
       'fetch',

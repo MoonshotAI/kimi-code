@@ -8,8 +8,11 @@ export const promptOptimizerFlag: FlagDefinitionInput = {
   description:
     'Let the input box rewrite a drafted prompt through the current model, reaching it from the TUI shortcut and the session API.',
   env: PROMPT_OPTIMIZER_FLAG_ENV,
-  default: false,
-  surface: 'both',
+  stages: {
+    tui: 'experimental',
+    desktop: 'experimental',
+    web: 'experimental',
+  },
 };
 
 registerFlagDefinition(promptOptimizerFlag);

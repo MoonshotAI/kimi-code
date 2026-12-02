@@ -135,11 +135,29 @@ describe('server-v2 /api/v1/config', () => {
   it('merges official raw config fields into their domains without persisting a raw wrapper', async () => {
     await boot();
     const cfg = await patchConfig({
-      raw: { auto_session_title: false, experimental: { example_flag: true } },
+      raw: { auto_session_title: false, experimental: { cli: { example_flag: true } } },
     });
     expect(cfg.auto_session_title).toBe(false);
-    expect(cfg.experimental?.['example_flag']).toBe(true);
+    expect(cfg.experimental?.cli?.['example_flag']).toBe(true);
     expect(cfg.raw).toBeUndefined();
+  });
+
+  it('rejects a flat experimental patch and accepts the profile buckets', async () => {
+    await boot();
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ experimental: { notify_user: true } }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Envelope<unknown>;
+    expect(body.code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(JSON.stringify(body)).toContain('experimental');
+
+    const cfg = await patchConfig({ experimental: { cli: { notify_user: true } } });
+    expect(cfg.experimental?.cli?.['notify_user']).toBe(true);
+    const after = await getConfig();
+    expect(after.experimental?.cli?.['notify_user']).toBe(true);
   });
 
   it('rejects an unknown key instead of dropping it and reporting success', async () => {

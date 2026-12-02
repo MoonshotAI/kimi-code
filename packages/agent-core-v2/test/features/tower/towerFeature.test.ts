@@ -215,7 +215,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
     expect(manager.units().map((unit) => unit.name)).toEqual(['tower']);
     expect(isTowerFeatureAssembled(flags)).toBe(false);
 
-    await config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(flags.enabled(TOWER_FLAG_ID)).toBe(true);
@@ -255,7 +255,7 @@ describe('tower flag — resolution', () => {
     expect(flags.explain(TOWER_FLAG_ID)).toMatchObject({
       id: TOWER_FLAG_ID,
       env: TOWER_FLAG_ENV,
-      defaultEnabled: false,
+      stage: 'experimental',
       enabled: false,
       source: 'default',
     });
@@ -271,7 +271,7 @@ describe('tower flag — resolution', () => {
 
   it('uses config unless the dedicated env overrides it', async () => {
     const configured = makeFlags();
-    await configured.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await configured.config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     expect(configured.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: true,
       source: 'config',
@@ -279,7 +279,7 @@ describe('tower flag — resolution', () => {
     });
 
     const overridden = makeFlags({ [TOWER_FLAG_ENV]: 'false' });
-    await overridden.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: true });
+    await overridden.config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: true } });
     expect(overridden.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: false,
       source: 'env',
@@ -295,7 +295,7 @@ describe('tower flag — resolution', () => {
     });
 
     const configured = makeFlags({ [MASTER_ENV]: 'true' });
-    await configured.config.set(EXPERIMENTAL_SECTION, { [TOWER_FLAG_ID]: false });
+    await configured.config.set(EXPERIMENTAL_SECTION, { cli: { [TOWER_FLAG_ID]: false } });
     expect(configured.flags.explain(TOWER_FLAG_ID)).toMatchObject({
       enabled: false,
       source: 'config',
