@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 66 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -59,10 +59,14 @@
 //     fileHistory                                     src/features/fileHistory/fileHistoryOps.ts
 //     fullCompaction                                  src/agent/fullCompaction/compactionOps.ts
 //     fullCompaction.activeTurnId                     src/agent/fullCompaction/fullCompactionService.ts
+//     fullCompaction.autoCompactionDisabled           src/agent/fullCompaction/fullCompactionService.ts
+//     fullCompaction.autoCompactionScope              src/agent/fullCompaction/fullCompactionService.ts
 //     fullCompaction.compactionCountInTurn            src/agent/fullCompaction/fullCompactionService.ts
 //     fullCompaction.consecutiveOverflowCompactions   src/agent/fullCompaction/fullCompactionService.ts
+//     fullCompaction.ineffectiveAutoCompactions       src/agent/fullCompaction/fullCompactionService.ts
 //     fullCompaction.lastCompactedTokenCount          src/agent/fullCompaction/fullCompactionService.ts
 //     fullCompaction.observedMaxContextTokensByModel  src/agent/fullCompaction/fullCompactionService.ts
+//     fullCompaction.pendingAutoCompaction            src/agent/fullCompaction/fullCompactionService.ts
 //     fullCompaction.wireRanges                       src/agent/fullCompaction/compactionOps.ts
 //     interruptionReminder                            src/agent/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
@@ -937,10 +941,17 @@ export interface AgentStateSnapshot {
   }[];
   // src/agent/fullCompaction/fullCompactionService.ts
   'fullCompaction.activeTurnId': number | undefined;
+  'fullCompaction.autoCompactionDisabled': boolean;
+  'fullCompaction.autoCompactionScope': string | null;
   'fullCompaction.compactionCountInTurn': number;
   'fullCompaction.consecutiveOverflowCompactions': number;
+  'fullCompaction.ineffectiveAutoCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
+  'fullCompaction.pendingAutoCompaction': /* PendingAutoCompaction — packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts */ {
+    readonly baseline: number;
+    readonly historyLength: number;
+  } | null;
   // src/agent/interruptionReminder/interruptionReminderOps.ts
   // replayable · durable · undoable — folds: InterruptionCancellationRequested, InterruptionReminderRecorded
   'interruptionReminder': /* InterruptionReminderState — packages/agent-core-v2/src/agent/interruptionReminder/interruptionReminderOps.ts */ {
