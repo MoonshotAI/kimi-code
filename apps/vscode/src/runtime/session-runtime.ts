@@ -37,16 +37,29 @@ export interface SessionRuntimeOptions {
     webviewIds: readonly string[],
   ) => void;
   readonly log: (message: string, error?: unknown) => void;
+  readonly staleTurnTimeoutMs?: number;
+  readonly staleTurnCancelTimeoutMs?: number;
+  readonly now?: () => number;
 }
 
 interface ActivePrompt {
   readonly input: LegacyContentPart[] | string;
   started: boolean;
   settled: boolean;
+  turnId?: number;
   resolve: (result: PromptResult) => void;
 }
 
 const ALREADY_GENERATING_MESSAGE = "A response is already being generated for this session.";
+const DEFAULT_STALE_TURN_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_STALE_TURN_CANCEL_TIMEOUT_MS = 5_000;
+
+function resolveDefaultStaleTurnTimeoutMs(): number {
+  const raw = process.env["KIMI_VSCODE_STALE_TURN_TIMEOUT_MS"];
+  if (raw === undefined || raw.trim().length === 0) return DEFAULT_STALE_TURN_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : DEFAULT_STALE_TURN_TIMEOUT_MS;
+}
 
 export interface PromptResult {
   readonly status: "finished" | "cancelled" | "failed";
@@ -69,11 +82,17 @@ export class SessionRuntime {
   private readonly broadcast: RuntimeBroadcast;
   private readonly captureBaseline: SessionRuntimeOptions["captureBaseline"];
   private readonly log: SessionRuntimeOptions["log"];
+  private readonly staleTurnTimeoutMs: number;
+  private readonly staleTurnCancelTimeoutMs: number;
+  private readonly now: () => number;
   private readonly webviewIds = new Set<string>();
   private readonly reverseRpc: ReverseRpcController;
   private readonly unsubscribe: () => void;
   private adapterState: EventAdapterState = createEventAdapterState();
   private activePrompt: ActivePrompt | undefined;
+  private lastSdkEventAt = 0;
+  private reclaimingStaleTurn = false;
+  private readonly reclaimedTurnIds = new Set<number>();
   private hostActionActive = false;
   private hostActionSequence = 0;
   private activeHostActionId: number | undefined;
@@ -91,6 +110,9 @@ export class SessionRuntime {
     this.broadcast = options.broadcast;
     this.captureBaseline = options.captureBaseline;
     this.log = options.log;
+    this.staleTurnTimeoutMs = options.staleTurnTimeoutMs ?? resolveDefaultStaleTurnTimeoutMs();
+    this.staleTurnCancelTimeoutMs = options.staleTurnCancelTimeoutMs ?? DEFAULT_STALE_TURN_CANCEL_TIMEOUT_MS;
+    this.now = options.now ?? Date.now;
     this.legacyApproval = options.legacyApproval;
     this.reverseRpc = new ReverseRpcController((event) => this.emitStreamEvent(event));
 
@@ -169,12 +191,20 @@ export class SessionRuntime {
   ): Promise<PromptResult> {
     this.ensureOpen();
     if (this.isBusy) {
-      this.emitError(
-        new Error(ALREADY_GENERATING_MESSAGE),
-        "runtime",
-        { terminal: this.hasActiveWork ? false : undefined },
-      );
-      return { status: "failed" };
+      if (this.isStaleActivePrompt()) {
+        await this.reclaimStalePrompt();
+        if (this.closed) {
+          return { status: "failed" };
+        }
+      }
+      if (this.isBusy) {
+        this.emitError(
+          new Error(ALREADY_GENERATING_MESSAGE),
+          "runtime",
+          { terminal: this.hasActiveWork ? false : undefined },
+        );
+        return { status: "failed" };
+      }
     }
 
     let resolveCompletion!: (result: PromptResult) => void;
@@ -188,6 +218,7 @@ export class SessionRuntime {
       resolve: resolveCompletion,
     };
     this.activePrompt = active;
+    this.lastSdkEventAt = this.now();
 
     try {
       await action();
@@ -351,11 +382,15 @@ export class SessionRuntime {
   }
 
   respondApproval(id: string, response: ApprovalResponse): boolean {
-    return this.reverseRpc.respondApproval(id, response);
+    const handled = this.reverseRpc.respondApproval(id, response);
+    if (handled) this.lastSdkEventAt = this.now();
+    return handled;
   }
 
   respondQuestion(id: string, answers: Record<string, string>): boolean {
-    return this.reverseRpc.respondQuestion(id, answers);
+    const handled = this.reverseRpc.respondQuestion(id, answers);
+    if (handled) this.lastSdkEventAt = this.now();
+    return handled;
   }
 
   async close(): Promise<void> {
@@ -405,6 +440,10 @@ export class SessionRuntime {
   private onSdkEvent(event: Event): void {
     if (this.closed) return;
 
+    if (this.activePrompt !== undefined && event.type !== "agent.status.updated") {
+      this.lastSdkEventAt = this.now();
+    }
+
     if (event.type === "compaction.completed" || event.type === "compaction.cancelled") {
       const pending = this.pendingHostCompaction;
       if (pending !== undefined) {
@@ -415,6 +454,7 @@ export class SessionRuntime {
 
     if (event.type === "turn.started" && event.agentId === "main" && this.activePrompt !== undefined) {
       this.activePrompt.started = true;
+      this.activePrompt.turnId = event.turnId;
     }
 
     if (event.type === "tool.call.started") {
@@ -477,6 +517,10 @@ export class SessionRuntime {
   private emitTerminal(terminal: TurnTerminalMetadata): void {
     if (this.terminalKeys.has(terminal.key)) return;
     this.terminalKeys.add(terminal.key);
+    if (this.reclaimedTurnIds.has(terminal.turnId)) {
+      this.reclaimedTurnIds.delete(terminal.turnId);
+      return;
+    }
     const outcome = turnOutcomeEvent(terminal, terminal.sessionId);
 
     if (outcome.type === "stream_complete") {
@@ -547,6 +591,56 @@ export class SessionRuntime {
     if (this.hasActiveWork) return;
     for (const resolve of this.activeWorkSettledWaiters) resolve();
     this.activeWorkSettledWaiters.clear();
+  }
+
+  private isStaleActivePrompt(): boolean {
+    return (
+      this.staleTurnTimeoutMs > 0 &&
+      this.activePrompt !== undefined &&
+      !this.reclaimingStaleTurn &&
+      !this.hostActionActive &&
+      !this.exclusiveActionActive &&
+      !this.reverseRpc.hasPending &&
+      this.now() - this.lastSdkEventAt > this.staleTurnTimeoutMs
+    );
+  }
+
+  private async reclaimStalePrompt(): Promise<void> {
+    const stalePrompt = this.activePrompt;
+    if (stalePrompt === undefined || this.reclaimingStaleTurn) return;
+    this.reclaimingStaleTurn = true;
+    this.log(
+      `Reclaiming stale active prompt after ${this.now() - this.lastSdkEventAt}ms without active-turn SDK events`,
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const cancelAndSettle = (async () => {
+        try {
+          await this.session.cancel();
+        } catch (error: unknown) {
+          this.log("Failed to cancel stale turn during reclamation", error);
+        }
+        if (this.activePrompt === stalePrompt && !stalePrompt.settled) {
+          await this.waitForActiveWorkToSettle();
+        }
+      })();
+      await Promise.race([
+        cancelAndSettle,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, this.staleTurnCancelTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      this.reclaimingStaleTurn = false;
+    }
+    if (this.activePrompt === stalePrompt && !stalePrompt.settled) {
+      if (stalePrompt.turnId !== undefined) {
+        this.reclaimedTurnIds.add(stalePrompt.turnId);
+      }
+      this.reverseRpc.cancelAll("Stale turn reclaimed");
+      this.settlePrompt({ status: "failed" });
+    }
   }
 
   private ensureOpen(): void {
