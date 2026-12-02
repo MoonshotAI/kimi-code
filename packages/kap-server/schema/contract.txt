@@ -1183,6 +1183,7 @@ GET /api/v1/sessions/{session_id}/cron response 200<code=0>.msg: string
 GET /api/v1/sessions/{session_id}/cron response 200<code=0>.request_id: string
 GET /api/v1/sessions/{session_id}/cron response 200<code=0>: object closed
 GET /api/v1/sessions/{session_id}/cron response 200<code=40401>: shape 2bda561c
+GET /api/v1/sessions/{session_id}/cron response 200<code=40930>: shape 9d70335c
 GET /api/v1/sessions/{session_id}/cron: operation
 GET /api/v1/sessions/{session_id}/environment param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/environment response 200: oneOf

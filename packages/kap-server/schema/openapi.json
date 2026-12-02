@@ -16071,6 +16071,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     }
                   ]
                 }

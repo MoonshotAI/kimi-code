@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,6 +7,7 @@ import {
   AgentLifecycleService,
   IAgentCronService,
   IAgentLifecycleService,
+  ISessionIndex,
   ISessionManager,
   IWireService,
   MAIN_AGENT_ID,
@@ -139,6 +141,45 @@ describe('session cron routes', () => {
     const resumed = await resumeSessionById(r.core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
+  it('rejects incompatible or malformed cold wire metadata before folding or reporting a missing job', async () => {
+    const r = server as RunningServer;
+    const { sessionId } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const resumeSpy = vi.spyOn(manager, 'resume');
+    const createAgentSpy = vi.spyOn(AgentLifecycleService.prototype, 'create');
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const sourceWire = await readFile(wirePath, 'utf8');
+    expect(sourceWire).toContain('"min_protocol_version":"1.5"');
+
+    await writeFile(
+      wirePath,
+      sourceWire
+        .replace('"protocol_version":"1.5"', '"protocol_version":"9.9"')
+        .replace('"min_protocol_version":"1.5"', '"min_protocol_version":"9.9"'),
+      'utf8',
+    );
+    const incompatibleGet = await inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` });
+    expect((incompatibleGet.json() as Envelope).code).toBe(ErrorCode.WIRE_VERSION_TOO_LOW);
+    const incompatibleMissingDelete = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/01J00000000000000000000000` });
+    expect((incompatibleMissingDelete.json() as Envelope).code).toBe(ErrorCode.WIRE_VERSION_TOO_LOW);
+
+    const lines = sourceWire.trimEnd().split('\n');
+    lines[0] = JSON.stringify({ type: 'metadata', protocol_version: 42 });
+    await writeFile(wirePath, `${lines.join('\n')}\n`, 'utf8');
+    const malformedGet = await inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` });
+    expect((malformedGet.json() as Envelope).code).toBe(ErrorCode.INTERNAL_ERROR);
+    expect((malformedGet.json() as Envelope).msg).toContain('Agent wire metadata is malformed');
+    const malformedDelete = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/01J00000000000000000000000` });
+    expect((malformedDelete.json() as Envelope).code).toBe(ErrorCode.INTERNAL_ERROR);
+
+    expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(createAgentSpy).not.toHaveBeenCalled();
   });
 
   it('returns 40401 for missing sessions, 40001 for malformed job ids, and no longer exposes write/trigger routes', async () => {

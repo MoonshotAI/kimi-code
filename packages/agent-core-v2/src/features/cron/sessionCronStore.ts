@@ -83,14 +83,27 @@ function foldCronWireRecord(tasks: Map<string, CronTask>, record: WireRecord): v
   if (event instanceof Forked) tasks.clear();
 }
 
+async function foldColdCronWireLog(
+  appendLog: IAppendLogStore,
+  scope: string,
+): Promise<{ first: WireRecord | undefined; tasks: Map<string, CronTask> }> {
+  const tasks = new Map<string, CronTask>();
+  let first: WireRecord | undefined;
+  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+    if (first === undefined) {
+      first = record;
+      assertWireRecordsReaderVersion([record]);
+    }
+    foldCronWireRecord(tasks, record);
+  }
+  return { first, tasks };
+}
+
 async function readColdCronTasks(
   appendLog: IAppendLogStore,
   scope: string,
 ): Promise<CronTask[]> {
-  const tasks = new Map<string, CronTask>();
-  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-    foldCronWireRecord(tasks, record);
-  }
+  const { tasks } = await foldColdCronWireLog(appendLog, scope);
   return [...tasks.values()];
 }
 
@@ -136,16 +149,10 @@ export async function deleteSessionCronTask(
     const appendLog = accessor.get(IAppendLogStore);
     const lease = accessor.get(ISessionLockService).lease(sessionId);
     try {
-      const tasks = new Map<string, CronTask>();
-      let first: WireRecord | undefined;
-      for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-        first ??= record;
-        foldCronWireRecord(tasks, record);
-      }
+      const { first, tasks } = await foldColdCronWireLog(appendLog, scope);
       if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
       const deletion = new CronDelete({ ids: [jobId] }).serialize();
       if (first.type === 'metadata') {
-        assertWireRecordsReaderVersion([first]);
         appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
         await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
         return 'deleted';
