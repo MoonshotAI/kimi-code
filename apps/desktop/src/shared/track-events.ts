@@ -314,6 +314,14 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({}),
   }),
   z.object({
+    event: z.literal('identity_switch'),
+    properties: z.object({
+      from_type: z.enum(['personal', 'enterprise']),
+      to_type: z.enum(['personal', 'enterprise']),
+      enterprise_id: z.string().max(128),
+    }),
+  }),
+  z.object({
     event: z.literal('plan_usage_card_viewed'),
     properties: z.object({ usage_bucket: z.enum(['ok', 'warn', 'danger']) }),
   }),
@@ -444,6 +452,45 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       duration_ms: clampedPerfMsSchema,
       prediction_chars: clampedCountSchema,
       edited: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_guide_show'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_guide_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      action: z.enum(['chrome', 'edge', 'later', 'done']),
+      connected: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_connect_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      connected: z.boolean(),
+      duration_ms: optionalDurationSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      accessibility_granted: z.boolean(),
+      screen_granted: z.boolean(),
+      result: z.enum(['granted', 'partial', 'cancelled']),
     }),
   }),
   z.object({
@@ -584,6 +631,7 @@ export type NotificationKindEvent = RendererEventPayloads['notification_shown'];
 export type OnboardingCompletedEvent = RendererEventPayloads['onboarding_completed'];
 export type OnboardingAbandonedEvent = RendererEventPayloads['onboarding_abandoned'];
 export type SearchExecutedEvent = RendererEventPayloads['search_executed'];
+export type IdentitySwitchEvent = RendererEventPayloads['identity_switch'];
 export type PlanUsageCardViewedEvent = RendererEventPayloads['plan_usage_card_viewed'];
 export type TelemetryConsentChangedEvent = RendererEventPayloads['telemetry_consent_changed'];
 export type RendererErrorEvent = RendererEventPayloads['renderer_error'];

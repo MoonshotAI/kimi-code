@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
 
 const mockLogin = vi.fn();
+const mockGetAccountProfile = vi.fn();
 
 vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk')>(
@@ -14,6 +15,7 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
     createKimiHarness: vi.fn(() => ({
       auth: {
         login: mockLogin,
+        getAccountProfile: mockGetAccountProfile,
       },
     })),
   };
@@ -21,7 +23,7 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
-import { createKimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { createKimiHarness, type ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 
 import { registerLoginCommand } from '#/cli/sub/login';
 import { openUrl } from '#/utils/open-url';
@@ -38,6 +40,18 @@ describe('kimi login', () => {
 
   beforeEach(() => {
     mockLogin.mockReset();
+    mockGetAccountProfile.mockReset();
+    mockGetAccountProfile.mockResolvedValue({
+      kind: 'ok',
+      profile: {
+        userId: 'user-1',
+        nickname: 'Alice',
+        userLevelName: 'Pro',
+        workspaces: [],
+        hasBusinessWorkspace: false,
+        activeWorkspaceName: 'Personal workspace',
+      },
+    });
     vi.mocked(openUrl).mockReset();
     vi.mocked(createKimiHarness).mockClear();
     exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number | string | null) => {
@@ -187,4 +201,171 @@ describe('kimi login', () => {
     ).toBe(true);
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
+
+  const PERSONAL_WORKSPACE: Extract<ManagedWorkspace, { kind: 'personal' }> = {
+    kind: 'personal',
+    key: 'personal',
+    target: { kind: 'personal' },
+    name: 'Alice',
+    kindLabel: 'Personal workspace',
+    current: false,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_OWNER'],
+  };
+
+  const ACME_BUSINESS_WORKSPACE: Extract<ManagedWorkspace, { kind: 'business' }> = {
+    kind: 'business',
+    key: 'business:biz-1',
+    target: { kind: 'business', businessId: 'biz-1' },
+    businessId: 'biz-1',
+    name: 'Acme Studio',
+    status: 'STATUS_ACTIVE',
+    kindLabel: 'Business workspace',
+    current: true,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_MEMBER'],
+  };
+
+  it('prints the active business workspace and /workspace switch hint for multi-workspace accounts', async () => {
+    mockLogin.mockResolvedValue({ providerName: 'managed:kimi-code', ok: true });
+    mockGetAccountProfile.mockResolvedValue({
+      kind: 'ok',
+      profile: {
+        userId: 'user-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: 'Acme Studio',
+        workspaces: [PERSONAL_WORKSPACE, ACME_BUSINESS_WORKSPACE],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Studio',
+      },
+    });
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+
+    const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    expect(written).toContain('Logged in to Acme Studio. Run /workspace to switch.\n');
+    expect(mockGetAccountProfile).toHaveBeenCalledWith('managed:kimi-code');
+    expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it('prints Personal workspace and /workspace switch hint when a multi-workspace account logs into personal workspace', async () => {
+    mockLogin.mockResolvedValue({ providerName: 'managed:kimi-code', ok: true });
+    mockGetAccountProfile.mockResolvedValue({
+      kind: 'ok',
+      profile: {
+        userId: 'user-1',
+        nickname: 'Alice',
+        userLevelName: 'Pro',
+        workspaces: [
+          { ...PERSONAL_WORKSPACE, current: true },
+          { ...ACME_BUSINESS_WORKSPACE, current: false },
+        ],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Personal workspace',
+      },
+    });
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+
+    const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    expect(written).toContain('Logged in to Personal workspace. Run /workspace to switch.\n');
+    expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it('prints the active business workspace without /workspace switch hint for single-business-workspace accounts', async () => {
+    mockLogin.mockResolvedValue({ providerName: 'managed:kimi-code', ok: true });
+    mockGetAccountProfile.mockResolvedValue({
+      kind: 'ok',
+      profile: {
+        userId: 'user-1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: 'Acme Studio',
+        workspaces: [ACME_BUSINESS_WORKSPACE],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Studio',
+      },
+    });
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+
+    const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    expect(written).toContain('Logged in to Acme Studio.\n');
+    expect(written).not.toContain('Run /workspace to switch.');
+    expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it.each([
+    {
+      name: 'single-workspace personal account',
+      setup: () =>
+        mockGetAccountProfile.mockResolvedValue({
+          kind: 'ok',
+          profile: {
+            userId: 'user-2',
+            nickname: 'Bob',
+            userLevelName: 'Pro',
+            workspaces: [],
+            hasBusinessWorkspace: false,
+            activeWorkspaceName: 'Personal workspace',
+          },
+        }),
+    },
+    {
+      name: 'blank activeWorkspaceName',
+      setup: () =>
+        mockGetAccountProfile.mockResolvedValue({
+          kind: 'ok',
+          profile: {
+            userId: 'user-3',
+            nickname: 'Carol',
+            userLevelName: 'Premium',
+            workspaces: [],
+            hasBusinessWorkspace: true,
+            activeWorkspaceName: '   ',
+          },
+        }),
+    },
+    {
+      name: 'getAccountProfile error result',
+      setup: () =>
+        mockGetAccountProfile.mockResolvedValue({
+          kind: 'error',
+          status: 502,
+          message: 'Upstream unavailable',
+        }),
+    },
+    {
+      name: 'getAccountProfile rejection',
+      setup: () => mockGetAccountProfile.mockRejectedValue(new Error('network down')),
+    },
+  ])(
+    'falls back to the provider login message on $name',
+    async ({ setup }) => {
+      mockLogin.mockResolvedValue({ providerName: 'kimi-code', ok: true });
+      setup();
+
+      const program = new Command('kimi').exitOverride();
+      registerLoginCommand(program);
+
+      await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+
+      const written = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+      expect(written).toContain('Logged in to kimi-code.\n');
+      expect(written).not.toContain('Run /workspace to switch.');
+      expect(exitSpy).toHaveBeenCalledWith(0);
+    },
+  );
 });

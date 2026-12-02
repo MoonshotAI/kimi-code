@@ -686,3 +686,29 @@ describe('FooterComponent spinning transient hints', () => {
     expect(onRefresh).not.toHaveBeenCalled();
   });
 });
+
+describe('FooterComponent workspace plan badge', () => {
+  const managedModel: ModelAlias = {
+    provider: 'managed:kimi-code',
+    model: 'kimi-k2',
+    maxContextSize: 200_000,
+    displayName: 'Kimi K2',
+  };
+
+  it('does not display the plan badge in the footer even when the user has a business workspace', () => {
+    const enterpriseFooter = new FooterComponent({
+      ...appState,
+      model: 'kimi-k2',
+      availableModels: { 'kimi-k2': managedModel },
+      managedWorkspace: {
+        hasBusinessWorkspace: true,
+        statusWorkspaceLine: 'Alice · Acme',
+        planLabel: 'Premium',
+      },
+    });
+    const rendered = plainText(enterpriseFooter.render(160)[0] ?? '');
+    expect(rendered).toContain('Kimi K2');
+    expect(rendered).not.toContain('Premium');
+    enterpriseFooter.dispose();
+  });
+});
