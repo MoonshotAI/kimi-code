@@ -10,6 +10,7 @@ import {
 } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import { stubAgentWire } from '../../wire/stubs';
@@ -58,6 +59,7 @@ describe('AgentTaskService Wire history', () => {
 
   afterEach(async () => {
     await ctx.dispose();
+    await drainSessionIndexMirror();
     await rm(sessionDir, { recursive: true, force: true });
   });
 
