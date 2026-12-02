@@ -3246,7 +3246,6 @@ describe('KimiTUI worktree startup', () => {
       cwdFallback: false,
       copiedFiles: [],
       sourceDirty: false,
-      setupScript: undefined,
     };
     const harness = makeHarness(makeSession(), {
       getWorkspaceTrustInfo: mock(() => {
@@ -3395,7 +3394,6 @@ describe('KimiTUI session move into worktree', () => {
         cwdFallback: false,
         copiedFiles: [],
         sourceDirty: true,
-        setupScript: undefined,
       }),
     );
     const moveSession = mock(({ workDir }: { id: string; workDir: string }) => {
@@ -3488,7 +3486,6 @@ describe('KimiTUI session move into worktree', () => {
         cwdFallback: false,
         copiedFiles: [],
         sourceDirty: false,
-        setupScript: undefined,
       }),
     );
     const nextSession = makeSession({ id: 'ses-2' });

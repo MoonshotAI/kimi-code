@@ -10,7 +10,7 @@ import {
   type CreatedWorktree,
   type WorktreeCreateEvent,
 } from '@moonshot-ai/kimi-code-sdk';
-import type { Component, Focusable } from '@moonshot-ai/pi-tui';
+import type { Component } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import {
@@ -41,13 +41,11 @@ function createdWorktree(overrides: Partial<CreatedWorktree> = {}): CreatedWorkt
     cwdFallback: false,
     copiedFiles: [],
     sourceDirty: false,
-    setupScript: undefined,
     ...overrides,
   };
 }
 
 type CreateOptions = { signal?: AbortSignal; onEvent?: (event: WorktreeCreateEvent) => void };
-type SetupOptions = { signal?: AbortSignal; onOutput?: (text: string) => void };
 
 function emitUntil(
   onEvent: ((event: WorktreeCreateEvent) => void) | undefined,
@@ -73,14 +71,9 @@ function succeed(created = createdWorktree()) {
 
 function makeHost() {
   const transcript: Component[] = [];
-  let mounted: (Component & Focusable) | undefined;
   const host = {
     harness: {
       createWorktree: mock(succeed()),
-      runWorktreeSetupScript: mock((_input: unknown, _options?: SetupOptions) =>
-        Promise.resolve({ exitCode: 0 }),
-      ),
-      removeWorktree: mock(async () => {}),
     },
     state: {
       appState: { workDir: '/repo' },
@@ -91,30 +84,18 @@ function makeHost() {
       },
       ui: { requestRender: mock() },
     },
-    mountEditorReplacement: mock((panel: Component & Focusable) => {
-      mounted = panel;
-    }),
-    restoreEditor: mock(() => {
-      mounted = undefined;
-    }),
+    mountEditorReplacement: mock(),
+    restoreEditor: mock(),
     applyWorkLocation: mock(async () => {}),
     showError: mock(),
     exitWithError: mock(),
-    stop: mock(async () => {}),
   };
   const controller = new WorktreeCreationController(host as unknown as WorktreeCreationHost);
   const text = (): string =>
     stripVTControlCharacters(
       transcript.map((component) => component.render(120).join('\n')).join('\n'),
     );
-  const picker = async (title: string): Promise<Component & Focusable> => {
-    await waitForAssertion(() => {
-      expect(mounted).toBeDefined();
-    });
-    expect(stripVTControlCharacters(mounted!.render(80).join('\n'))).toContain(title);
-    return mounted!;
-  };
-  return { host, controller, text, picker };
+  return { host, controller, text };
 }
 
 beforeEach(() => {
@@ -284,64 +265,6 @@ describe('WorktreeCreationController', () => {
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
-  });
-
-  it('runs the setup script after confirming the prompt', async () => {
-    const { host, controller, text, picker } = makeHost();
-    host.harness.createWorktree.mockImplementation(
-      succeed(createdWorktree({ setupScript: '/repo/.kimi-code/worktree-setup.sh' })),
-    );
-
-    const run = controller.run({});
-    const prompt = await picker(t('tui.worktree.choices.setupTitle'));
-    prompt.handleInput!('\r');
-    await run;
-
-    expect(host.harness.runWorktreeSetupScript).toHaveBeenCalledWith(
-      { worktreePath: WORKTREE_PATH, sourceRoot: '/repo' },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(text()).toContain(t('tui.worktree.progress.entered', { name: 'fix-login' }));
-  });
-
-  it('skips the setup script when the prompt is skipped', async () => {
-    const { host, controller, picker } = makeHost();
-    host.harness.createWorktree.mockImplementation(
-      succeed(createdWorktree({ setupScript: '/repo/.kimi-code/worktree-setup.sh' })),
-    );
-
-    const run = controller.run({});
-    const prompt = await picker(t('tui.worktree.choices.setupTitle'));
-    prompt.handleInput!('\u001B[B');
-    prompt.handleInput!('\r');
-    await run;
-
-    expect(host.harness.runWorktreeSetupScript).not.toHaveBeenCalled();
-    expect(host.applyWorkLocation).toHaveBeenCalled();
-  });
-
-  it('offers a choice after a failed setup script and continues when asked', async () => {
-    const { host, controller, text, picker } = makeHost();
-    host.harness.createWorktree.mockImplementation(
-      succeed(createdWorktree({ setupScript: '/repo/.kimi-code/worktree-setup.sh' })),
-    );
-    host.harness.runWorktreeSetupScript.mockImplementation(
-      (_input: unknown, options: SetupOptions | undefined) => {
-        options?.onOutput?.('boom\n');
-        return Promise.resolve({ exitCode: 2 });
-      },
-    );
-
-    const run = controller.run({});
-    const setupPrompt = await picker(t('tui.worktree.choices.setupTitle'));
-    setupPrompt.handleInput!('\r');
-    const failedPrompt = await picker(t('tui.worktree.choices.setupFailedTitle'));
-    expect(text()).toContain(t('tui.worktree.progress.setupFailed', { code: '2' }));
-    failedPrompt.handleInput!('\u001B[B');
-    failedPrompt.handleInput!('\r');
-    await run;
-
-    expect(host.applyWorkLocation).toHaveBeenCalled();
   });
 
   it('reports a cancelled creation and stays idle', async () => {

@@ -2,21 +2,15 @@ import type {
   CreatedWorktree,
   CreateWorktreeInput,
   CreateWorktreeOptions,
-  RunSetupScriptInput,
-  RunSetupScriptOptions,
   WorktreeListing,
 } from '@moonshot-ai/kimi-code-sdk';
-import { isAbsolute, relative } from 'pathe';
+import { relative } from 'pathe';
 
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { t } from '#/i18n';
 
 export interface WorktreeLaunchClient {
   createWorktree(input: CreateWorktreeInput, options?: CreateWorktreeOptions): Promise<CreatedWorktree>;
-  runWorktreeSetupScript(
-    input: RunSetupScriptInput,
-    options?: RunSetupScriptOptions,
-  ): Promise<{ readonly exitCode: number }>;
   listWorktrees(cwd: string): Promise<WorktreeListing>;
 }
 
@@ -28,10 +22,6 @@ export interface LaunchWorktreeRequest {
 export interface PreparedLaunchWorktree {
   readonly created?: CreatedWorktree;
   readonly ready: boolean;
-}
-
-export function worktreeNotTrustedMessage(): string {
-  return t('tui.statusMessages.worktreeNotTrusted');
 }
 
 export async function prepareLaunchWorktree(
@@ -48,27 +38,7 @@ export async function prepareLaunchWorktree(
     return { ready: false };
   }
   reportCreation(created, cwd, write);
-  if (created.setupScript === undefined) return { created, ready: true };
-  const script = setupScriptLabel(created, created.setupScript);
-  try {
-    const { exitCode } = await client.runWorktreeSetupScript(
-      { worktreePath: created.worktree.path, sourceRoot: created.sourceRoot },
-      {
-        onOutput: (text) => {
-          write(text);
-        },
-      },
-    );
-    if (exitCode === 0) return { created, ready: true };
-    write(
-      `${t('tui.statusMessages.mainError', {
-        message: t('tui.statusMessages.worktreeSetupFailed', { script, code: exitCode }),
-      })}\n`,
-    );
-  } catch (error) {
-    write(`${t('tui.statusMessages.mainError', { message: errorMessage(error) })}\n`);
-  }
-  return { created, ready: false };
+  return { created, ready: true };
 }
 
 export async function describeWorktree(
@@ -111,13 +81,6 @@ function reportCreation(created: CreatedWorktree, cwd: string, write: (text: str
     const subdir = relative(created.sourceRoot, cwd);
     write(`${t('tui.statusMessages.worktreeCwdFallback', { path: subdir })}\n`);
   }
-}
-
-function setupScriptLabel(created: CreatedWorktree, setupScript: string): string {
-  const fromWorktree = relative(created.worktree.path, setupScript);
-  const inWorktree =
-    fromWorktree !== '' && !/^\.\.(?:[\\/]|$)/.test(fromWorktree) && !isAbsolute(fromWorktree);
-  return inWorktree ? fromWorktree : relative(created.sourceRoot, setupScript);
 }
 
 function errorMessage(error: unknown): string {

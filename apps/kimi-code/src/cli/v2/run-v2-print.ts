@@ -136,7 +136,7 @@ import {
   writeExperimentalVersion,
   writeResumeHint,
 } from '../prompt-render';
-import { describeWorktree, prepareLaunchWorktree, worktreeNotTrustedMessage } from '../worktree';
+import { describeWorktree, prepareLaunchWorktree } from '../worktree';
 
 const PROMPT_UI_MODE = 'print';
 /** Re-check `goalActive` at least this often while waiting for goal turns. */
@@ -288,7 +288,12 @@ export async function runV2Print(
     }
 
     if (opts.worktree !== undefined) {
-      const prepared = await preparePrintWorktree(client, services, opts, workDir, stderr);
+      const prepared = await prepareLaunchWorktree(
+        client,
+        { name: opts.worktree, base: opts.worktreeBase },
+        workDir,
+        (text) => stderr.write(text),
+      );
       worktree = prepared.created;
       if (!prepared.ready) {
         process.exitCode = 1;
@@ -400,47 +405,6 @@ export async function runV2Print(
       stderr.write(`${await describeWorktree(client, worktree)}\n`);
     }
     await cleanup();
-  }
-}
-
-async function preparePrintWorktree(
-  client: SDKRpcClientV2,
-  services: ServicesAccessor,
-  opts: CLIOptions,
-  cwd: string,
-  stderr: PromptOutput,
-): Promise<{ readonly created?: CreatedWorktree; readonly ready: boolean }> {
-  let trusted: boolean;
-  try {
-    trusted = await isProjectTrusted(services, cwd);
-  } catch (error) {
-    stderr.write(
-      `${t('tui.statusMessages.mainError', {
-        message: error instanceof Error ? error.message : String(error),
-      })}\n`,
-    );
-    return { ready: false };
-  }
-  if (!trusted) {
-    stderr.write(
-      `${t('tui.statusMessages.mainError', { message: worktreeNotTrustedMessage() })}\n`,
-    );
-    return { ready: false };
-  }
-  return prepareLaunchWorktree(
-    client,
-    { name: opts.worktree, base: opts.worktreeBase },
-    cwd,
-    (text) => stderr.write(text),
-  );
-}
-
-async function isProjectTrusted(services: ServicesAccessor, workDir: string): Promise<boolean> {
-  const lease = await services.get(IProjectInstanceManager).acquire({ root: workDir });
-  try {
-    return await lease.instance.program.trust.get();
-  } finally {
-    lease.dispose();
   }
 }
 

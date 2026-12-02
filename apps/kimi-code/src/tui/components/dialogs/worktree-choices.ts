@@ -5,36 +5,7 @@ import { ChoicePickerComponent, type ChoiceNoticeLine, type ChoiceOption } from 
 
 const navigateHint = (meaning: string): string => t('tui.worktree.choices.navigateHint', { meaning });
 
-export type SetupScriptChoice = 'run' | 'skip';
 export type WorktreeFailedChoice = 'retry' | 'stay';
-export type SetupFailedChoice = 'again' | 'continue' | 'delete';
-
-export function createSetupScriptPrompt(input: {
-  readonly script: string;
-  readonly sourceDir: string;
-  readonly onChoose: (choice: SetupScriptChoice) => void;
-}): ChoicePickerComponent {
-  return new ChoicePickerComponent({
-    title: t('tui.worktree.choices.setupTitle'),
-    hint: navigateHint(t('tui.worktree.choices.setupSkipHint')),
-    notice: t('tui.worktree.choices.setupNotice', {
-      script: input.script,
-      path: abbreviateHome(input.sourceDir),
-    }),
-    noticeTone: 'text',
-    options: [
-      { value: 'run', label: t('tui.worktree.choices.setupRun') },
-      { value: 'skip', label: t('tui.worktree.choices.setupSkip') },
-    ],
-    spaceSelect: false,
-    onSelect: (value) => {
-      input.onChoose(value === 'run' ? 'run' : 'skip');
-    },
-    onCancel: () => {
-      input.onChoose('skip');
-    },
-  });
-}
 
 export function createWorktreeFailedPrompt(input: {
   readonly sourceDir: string;
@@ -58,31 +29,6 @@ export function createWorktreeFailedPrompt(input: {
     },
     onCancel: () => {
       input.onChoose('stay');
-    },
-  });
-}
-
-export function createSetupFailedPrompt(input: {
-  readonly onChoose: (choice: SetupFailedChoice) => void;
-}): ChoicePickerComponent {
-  return new ChoicePickerComponent({
-    title: t('tui.worktree.choices.setupFailedTitle'),
-    hint: navigateHint(t('tui.worktree.choices.setupFailedContinueHint')),
-    options: [
-      { value: 'again', label: t('tui.worktree.choices.setupAgain') },
-      { value: 'continue', label: t('tui.worktree.choices.setupContinue') },
-      {
-        value: 'delete',
-        label: t('tui.worktree.choices.setupDelete'),
-        tone: 'danger',
-      },
-    ],
-    spaceSelect: false,
-    onSelect: (value) => {
-      input.onChoose(value === 'again' || value === 'delete' ? value : 'continue');
-    },
-    onCancel: () => {
-      input.onChoose('continue');
     },
   });
 }
