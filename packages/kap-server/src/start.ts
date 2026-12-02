@@ -647,10 +647,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
+  });
+  app.addHook('onClose', async () => {
     await broadcaster.close();
   });
 
