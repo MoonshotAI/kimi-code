@@ -8,6 +8,7 @@ const SCENARIOS = ['scenarios/**/*.spec.ts', 'self-test/**/*.spec.ts'];
 const TUI_FULLSCREEN_UNSUPPORTED = [
   'scenarios/approval/approval-shows-the-change-before-it-runs.spec.ts',
   'scenarios/approval/approval-shows-what-will-run.spec.ts',
+  'scenarios/approval/approve-for-session-skips-the-next-ask.spec.ts',
   'scenarios/approval/new-session-starts-in-the-last-picked-permission-mode.spec.ts',
   'scenarios/approval/parallel-approvals-resolve-in-order.spec.ts',
   'scenarios/approval/permission-mode-changes-what-asks.spec.ts',
