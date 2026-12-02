@@ -540,6 +540,75 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     });
   });
 
+  base('gives a compaction started right after a change the current managed instructions on the same prefix', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-idle-compaction-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+
+        model.lane('compaction').script(say('Compacted summary.'));
+        const compacted = agent.once('compaction.completed');
+        await agent.rpc.beginCompaction({});
+        await compacted;
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const [first, afterCompaction] = model.requests('main');
+        const compaction = model.requests('compaction')[0]!;
+        expect(compaction.view.system).toBe(first!.view.system);
+        expect(managedReminders(compaction)).toEqual([expect.stringContaining('Org baseline v2.')]);
+        expect(afterCompaction!.view.system).toBe(first!.view.system);
+        expect(
+          afterCompaction!.view.messages.filter((message) => message.text.includes('Org baseline v2.')),
+        ).toHaveLength(1);
+      });
+    });
+  });
+
+  base('gives a prompt prediction made right after a change the current managed instructions on the same prefix', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-idle-prediction-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        const loop = await bindNewSession(agent);
+        model.script(say('one'), say('{"show":"no","message":""}'), say('two'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+
+        model.expectCacheBreak('the next turn never carries the tail of a prediction request', { at: 'history' });
+        await loop.requester.with({
+          content: {
+            messages: [...loop.history(), { role: 'user', content: [{ type: 'text', text: 'Predict the next prompt.' }] }],
+          },
+          attributes: { kind: 'prediction' },
+        }).generate({}, { signal: new AbortController().signal });
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const [first, prediction, next] = model.requests('main');
+        expect(prediction!.view.system).toBe(first!.view.system);
+        expect(managedReminders(prediction!)).toEqual([expect.stringContaining('Org baseline v2.')]);
+        expect(prediction!.view.messages.at(-1)?.text).toBe('Predict the next prompt.');
+        expect(next!.view.system).toBe(first!.view.system);
+        expect(next!.view.messages.filter((message) => message.text.includes('Org baseline v2.'))).toHaveLength(1);
+      });
+    });
+  });
+
   base('reminds the model again after an undo removes the turn that carried the update', async (context) => {
     const managedDir = makeTempDir('kimi-managed-undo-');
     writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });

@@ -24,7 +24,10 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { withManagedInstructions } from '#/app/managedPolicy/managedPolicy';
+import {
+  IManagedPolicyService,
+  withManagedInstructions,
+} from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
@@ -218,6 +221,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @ILogService private readonly logger: ILogService,
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -696,7 +700,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       (request) => this.wantsRequestMetadata(request),
     ));
     loop.policy.addResolver(
-      createManagedInstructionsResolver(() => this.profileAdapter.snapshot().managedInstructions ?? ''),
+      createManagedInstructionsResolver(
+        () => this.profileAdapter.snapshot().managedInstructions ?? '',
+        () => this.managedPolicy?.instructions ?? '',
+      ),
     );
     this.syncRequester();
     loop.subscribe((event) => {
