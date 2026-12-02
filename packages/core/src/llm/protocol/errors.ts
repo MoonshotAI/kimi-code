@@ -20,6 +20,18 @@ export function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
+export function errorRoute(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const route = (error as { route?: unknown }).route;
+  return typeof route === 'string' ? route : undefined;
+}
+
+export function withErrorRoute<T>(error: T, route: string): T {
+  if (typeof error !== 'object' || error === null || !Object.isExtensible(error)) return error;
+  (error as { route?: string }).route = route;
+  return error;
+}
+
 export class SyntaxRequestFormatError extends Error {
   toLlmErrorMessage(): LlmErrorMessage<'syntax'> {
     return { kind: 'syntax', code: 'request_format', message: this.message };
@@ -116,6 +128,7 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
     retryable: false,
     code: code ?? causeCode,
     name: error instanceof Error ? error.name : undefined,
+    route: errorRoute(error),
   };
   }
   const code =
@@ -136,5 +149,6 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
     retryable: false,
     code: code ?? causeCode,
     name: error instanceof Error ? error.name : undefined,
+    route: errorRoute(error),
   };
 }

@@ -21,6 +21,7 @@ export default {
       diagnostics: { requestId: 'trace-quota' },
       error: {
         kind: 'quota_exhausted',
+        route: '/chat/completions',
         message: 'quota used',
         statusCode: 429,
         requestId: 'req-kimi-quota',

@@ -472,7 +472,7 @@ describe('LLMRequester service migration coverage', () => {
       }
     });
 
-    it('logs request failures without request payloads or stacks', async () => {
+    it('logs request failures with route but without payloads, base URLs or stacks', async () => {
       const entries: unknown[] = [];
       const logger: Logger = {
         warn: (_message: string, payload?: LogPayload) => entries.push(payload),
@@ -483,7 +483,10 @@ describe('LLMRequester service migration coverage', () => {
       };
       ctx = createTestAgent(
         llmGenerateServices(createMockProvider(async () => {
-          throw new Error('temporary provider failure');
+          throw Object.assign(new Error('temporary provider failure'), {
+            route: '/chat/completions',
+            baseUrl: 'https://example.test/coding/v1',
+          });
         })),
         logServices(logger),
       );
@@ -506,10 +509,13 @@ describe('LLMRequester service migration coverage', () => {
           model: expect.any(String),
           errorName: 'Error',
           errorMessage: 'temporary provider failure',
+          route: '/chat/completions',
         }),
       ]);
       expect(JSON.stringify(entries)).not.toContain('messages');
       expect(JSON.stringify(entries)).not.toContain('stack');
+      expect(JSON.stringify(entries)).not.toContain('baseUrl');
+      expect(JSON.stringify(entries)).not.toContain('example.test');
     });
 
     it('fails a retryable provider error on the first attempt — retries are the loop\u2019s concern', async () => {

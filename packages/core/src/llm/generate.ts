@@ -43,7 +43,9 @@ function remoteErrorOf(
   source?: 'stream',
 ): LlmRemoteErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
-  return request.protocol.base.decodeError(error, source);
+  const decoded = request.protocol.base.decodeError(error, source);
+  const route = request.protocol.base.errorRoute;
+  return route === undefined ? decoded : { ...decoded, route };
 }
 
 interface EventSink extends DecodeSink {

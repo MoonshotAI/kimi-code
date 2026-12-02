@@ -57,7 +57,7 @@ export interface LlmStatusErrorInfo {
   readonly name?: string;
 }
 
-export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> =
+export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> = (
   T extends LlmStatusErrorKind
     ? { readonly kind: T; readonly message: string } & LlmStatusErrorInfo
     : T extends 'syntax'
@@ -76,7 +76,8 @@ export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> =
             readonly retryable: boolean;
             readonly code?: string;
             readonly name?: string;
-          };
+          }
+) & { readonly route?: string };
 
 export type LlmRemoteErrorMessage = LlmErrorMessage<LlmRemoteErrorKind>;
 
