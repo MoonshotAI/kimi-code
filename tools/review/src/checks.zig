@@ -35,7 +35,7 @@ pub const all = [_]check.Check{
     },
     .{
         .name = "upstream-drift",
-        .description = "Files upstream carries that this branch dropped",
+        .description = "Files upstream carries that this branch dropped or never had",
         .severity = .err,
         .run = upstream_drift.run,
     },

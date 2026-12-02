@@ -2,7 +2,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { runPatternProbe, runTestProbe } from './lib/upstream-ledger-probes.mjs';
+import {
+  applyProbeOutcome,
+  isExecutableProbe,
+  loadForkState,
+  runFileCompletenessProbe,
+  runProbe,
+} from './lib/upstream-ledger-probes.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const LEDGER = join(ROOT, '.upstream', 'ledger.tsv');
@@ -28,7 +34,7 @@ const VERDICTS = new Set([
   'blocked',
   'not-applicable',
 ]);
-const PROBE_KINDS = ['test:', 'grep:', 'absent:', 'manual:'];
+const PROBE_KINDS = ['test:', 'grep:', 'absent:', 'historical:', 'manual:'];
 const BATCHES = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12'];
 
 function fail(message) {
@@ -153,46 +159,188 @@ function refresh() {
   );
 }
 
-function verify(rows, onlyBatch) {
-  const selected = rows.filter((row) => {
-    if (onlyBatch && row.cluster !== onlyBatch) return false;
-    return PROBE_KINDS.slice(0, 3).some((kind) => row.probe.startsWith(kind));
-  });
-  if (selected.length === 0) {
-    process.stdout.write('verify: no row carries an executable probe\n');
-    return;
+/**
+ * Reject a probe the runner could not execute, at write time rather than at
+ * verify time. A `test:` probe with no `#<name>` and a `grep:`/`absent:` probe
+ * with no `@<path>` both reached the runner and killed the whole verification;
+ * the second kind still exists in the ledger and is caught by `runProbe` now.
+ */
+function assertProbeShape(probe) {
+  if (!PROBE_KINDS.some((kind) => probe.startsWith(kind))) {
+    fail(`probe must start with one of ${PROBE_KINDS.join(' ')} or be -`);
   }
+  if (probe.startsWith('test:') && !probe.includes('#')) {
+    fail(`test: probe needs <path>#<name>: ${probe}`);
+  }
+  if ((probe.startsWith('grep:') || probe.startsWith('absent:')) && !probe.includes('@')) {
+    fail(`probe needs <pattern>@<path>: ${probe}`);
+  }
+  // Two test probes joined by `; test:` ran as one name and matched nothing.
+  // Keep one probe per row; a second test belongs in the evidence.
+  if (/;\s*test:/.test(probe)) {
+    fail(`one probe per row: split the joined probes at "; test:": ${probe}`);
+  }
+  if (probe.startsWith('historical:')) {
+    const inner = probe.slice('historical:'.length);
+    if (!isExecutableProbe(inner) || inner.startsWith('historical:')) {
+      fail(`historical: probe needs an executable probe inside it: ${probe}`);
+    }
+    assertProbeShape(inner);
+  }
+}
+
+/**
+ * Run every executable probe, then hold every closed verdict to the files its
+ * PR touched.
+ *
+ * A probe answers one question about one symbol. It cannot tell "the PR landed"
+ * from "this symbol existed before the PR", which is how a single-symbol probe
+ * closed rows whose PRs were never ported. So a `ported` or `equivalent` row
+ * now also has to account for every file of its PR: one this fork never carried
+ * at all fails the run.
+ *
+ * A malformed probe fails its own row and the run continues. It used to abort
+ * the whole verification, which meant one bad probe left every later row
+ * unchecked and the ledger unsaved — the gate looked like it had run.
+ */
+function verify(rows, onlyBatch) {
+  const inScope = (row) => onlyBatch === undefined || row.cluster === onlyBatch;
+  const probeRows = rows.filter((row) => inScope(row) && isExecutableProbe(row.probe));
+  const closedRows = rows.filter(
+    (row) => inScope(row) && (row.verdict === 'ported' || row.verdict === 'equivalent'),
+  );
+
   const failures = [];
-  for (const row of selected) {
+  let probeFailures = 0;
+  let historical = 0;
+  let skipped = 0;
+  let passes = 0;
+  const fork = loadForkState(ROOT);
+  const completeness = new Map();
+  const completenessOf = (row) => {
+    if (fork === null) return null;
+    if (!completeness.has(row.sha)) {
+      try {
+        completeness.set(row.sha, runFileCompletenessProbe(ROOT, row.sha, fork));
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        completeness.set(row.sha, { ok: false, detail, never: [], total: 0 });
+      }
+    }
+    return completeness.get(row.sha);
+  };
+
+  for (const row of probeRows) {
+    const isHistorical = row.probe.startsWith('historical:');
+    if (isHistorical) historical += 1;
     let outcome;
     try {
-      if (row.probe.startsWith('test:')) outcome = runTestProbe(ROOT, row.probe);
-      else if (row.probe.startsWith('grep:')) outcome = runPatternProbe(ROOT, row.probe, true);
-      else outcome = runPatternProbe(ROOT, row.probe, false);
+      outcome = runProbe(ROOT, row.probe);
     } catch (error) {
-      fail(error instanceof Error ? error.message : String(error));
+      outcome = { ok: false, detail: error instanceof Error ? error.message : String(error) };
     }
-    const label = `#${row.pr} ${row.cluster}`;
-    const held = row.verdict === 'partial' || row.verdict === 'blocked';
-    if (outcome.ok) {
-      if (!held) {
-        row.verdict = row.verdict === 'equivalent' ? 'equivalent' : 'ported';
-        row.evidence = outcome.detail || '-';
-        row.updated = today();
-      }
-      process.stdout.write(
-        `PASS ${label} ${outcome.detail}${held ? ` (verdict held: ${row.verdict})` : ''}\n`,
-      );
-    } else {
+    const label = `#${row.pr} ${row.cluster}${isHistorical ? ' [historical]' : ''}`;
+    // Only an open row can be closed by a probe. `partial`, `blocked` and
+    // `not-applicable` already carry a reviewed verdict with evidence, so a
+    // passing probe is printed but never written over them.
+    const held = row.verdict !== 'pending' && row.verdict !== 'in_progress';
+    if (outcome.skipped) {
+      // A runner mismatch is not a verdict on the port: Vitest-only suites and
+      // bunfig-excluded files are printed and counted apart from pass/fail.
+      skipped += 1;
+      process.stdout.write(`SKIP ${label} ${outcome.detail}\n`);
+      continue;
+    }
+    if (!outcome.ok) {
+      probeFailures += 1;
       failures.push({ label, detail: outcome.detail });
       process.stdout.write(`FAIL ${label} ${outcome.detail}\n`);
+      continue;
     }
+    passes += 1;
+    if (held) {
+      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${row.verdict})\n`);
+      continue;
+    }
+    const complete = completenessOf(row);
+    if (complete !== null && !complete.ok) {
+      // The probe passing is not enough to close a row whose PR is not in the
+      // tree, so the verdict stays where it is and the gap is named.
+      process.stdout.write(
+        `PASS ${label} ${outcome.detail} (verdict held: ${complete.detail})\n`,
+      );
+      continue;
+    }
+    const promoted = applyProbeOutcome(
+      row,
+      complete ?? { ok: true },
+      outcome.detail,
+      today(),
+    );
+    process.stdout.write(
+      `PASS ${label} ${outcome.detail}${promoted ? ` (closed as ${row.verdict})` : ''}\n`,
+    );
   }
+
+  if (fork === null) {
+    failures.push({ label: 'completeness', detail: 'no merge base with upstream/main' });
+    process.stdout.write(
+      'FAIL completeness no merge base with upstream/main; run `git fetch upstream main`\n',
+    );
+  } else {
+    let complete = 0;
+    for (const row of closedRows) {
+      const result = completenessOf(row);
+      if (result.ok) {
+        complete += 1;
+        continue;
+      }
+      const label = `#${row.pr} ${row.cluster}`;
+      failures.push({ label, detail: result.detail });
+      process.stdout.write(`FAIL ${label} completeness: ${result.detail}\n`);
+    }
+    process.stdout.write(
+      `completeness: ${String(closedRows.length)} closed rows, ${String(complete)} carry every file of their PR\n`,
+    );
+  }
+
   saveLedger(rows);
   process.stdout.write(
-    `verify: ${selected.length - failures.length} pass, ${failures.length} fail\n`,
+    `verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness fail\n`,
   );
   if (failures.length > 0) process.exit(1);
+}
+
+/**
+ * Print what one PR did to each file and what the fork carries now. This is the
+ * evidence behind a completeness verdict, so it names paths rather than counts.
+ */
+function showFiles(rows, key) {
+  const row =
+    rows.find((candidate) => candidate.sha === key || candidate.sha.startsWith(key)) ??
+    rows.find((candidate) => candidate.pr === key.replace(/^#/, ''));
+  if (!row) fail(`no ledger row matches ${key}`);
+  const fork = loadForkState(ROOT);
+  if (fork === null) fail('no merge base with upstream/main; run `git fetch upstream main`');
+  const result = runFileCompletenessProbe(ROOT, row.sha, fork);
+  process.stdout.write(
+    `#${row.pr} ${row.verdict} ${row.sha} — ${String(result.total)} files, base ${fork.base}\n`,
+  );
+  /** @type {Array<{title: string, entries: Array<{status: string, path: string}>}>} */
+  const sections = [
+    { title: 'never carried by this fork', entries: result.never },
+    { title: 'carried and removed later', entries: result.removed },
+    { title: 'kept after upstream deleted them', entries: result.kept },
+    { title: 'allowlisted as deliberately not carried', entries: result.allowed },
+    { title: 'exempt', entries: result.exempt },
+  ];
+  for (const section of sections) {
+    process.stdout.write(`  ${section.title}: ${String(section.entries.length)}\n`);
+    for (const entry of section.entries) {
+      process.stdout.write(`    ${entry.status} ${entry.path}\n`);
+    }
+  }
+  process.stdout.write(`  carried: ${String(result.carried.length)}\n`);
 }
 
 function report(rows) {
@@ -240,7 +388,7 @@ function setRow(rows, sha, verdict, options) {
   const evidence = options.evidence;
   const approvedBy = options.approvedBy;
   if (verdict === 'pending' || verdict === 'in_progress') {
-    if (row.probe !== '-' && PROBE_KINDS.slice(0, 3).some((kind) => row.probe.startsWith(kind))) {
+    if (row.probe !== '-' && isExecutableProbe(row.probe)) {
       fail('an executable probe already exists; use --verify instead of --set');
     }
   } else if (row.probe === '-') {
@@ -261,9 +409,7 @@ function setRow(rows, sha, verdict, options) {
 }
 
 function setProbe(rows, sha, probe) {
-  if (probe !== '-' && !PROBE_KINDS.some((kind) => probe.startsWith(kind))) {
-    fail(`probe must start with one of ${PROBE_KINDS.join(' ')} or be -`);
-  }
+  if (probe !== '-') assertProbeShape(probe);
   const row = rows.find((candidate) => candidate.sha === sha || candidate.sha.startsWith(sha));
   if (!row) fail(`no ledger row matches ${sha}`);
   row.probe = probe;
@@ -306,10 +452,11 @@ function usage() {
       'usage: bun scripts/upstream-ledger.mjs <command>',
       '',
       '  --refresh                  fetch upstream and add open commits as pending rows',
-      '  --verify [--batch B4]      run every executable probe; partial/blocked rows are held',
+      '  --verify [--batch B4]      run every executable probe and the per-PR file completeness gate',
+      '  --files <sha|pr>           list what one PR did to each file and what the fork carries',
       '  --report                   batch x verdict matrix, plus remaining count',
       '  --set <sha> <verdict> --evidence <text> [--approved-by <who>]',
-      '  --probe <sha> <probe>     attach test:/grep:/absent:/manual:/  to a row',
+      '  --probe <sha> <probe>     attach test:/grep:/absent:/historical:/manual:  to a row',
       '  --cluster <sha> <batch>   move a row into B1..B12 or unassigned',
       '  --batch-done <B4>          mark a batch finished once nothing is open in it',
       '',
@@ -340,6 +487,12 @@ function main() {
   if (command === '--verify') {
     const index = argv.indexOf('--batch');
     verify(rows, index === -1 ? undefined : argv[index + 1]);
+    return;
+  }
+  if (command === '--files') {
+    const key = argv[1];
+    if (!key) fail('--files needs <sha|pr>');
+    showFiles(rows, key);
     return;
   }
   const readOption = (name) => {

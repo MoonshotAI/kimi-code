@@ -5,15 +5,24 @@ const check = @import("../check.zig");
 const fsutil = @import("../fsutil.zig");
 const proc = @import("../proc.zig");
 
-/// Files the fork deliberately does not carry, one path per line. Anything
-/// deleted relative to upstream that is not listed here is reported, so an
-/// accidental drop during a merge shows up instead of blending into the
-/// intentional ones.
+/// Files the fork deliberately does not carry, one path per line. Both halves
+/// of this check report what is not listed here: a file this branch dropped
+/// since the merge base, and a file upstream added after the fork point that
+/// this branch never carried. An accidental drop during a merge then stands out
+/// instead of blending into the intentional ones.
 const ALLOWLIST_PATH = "tools/review/upstream-drift-allow.txt";
 
 /// The ref this check diffs against. A fork that never fetched `upstream`
 /// cannot answer the question at all, which is reported rather than passed.
 const UPSTREAM_REF = "upstream/main";
+
+/// Paths that are never a gap, whatever upstream does with them.
+///
+/// Upstream's own changesets are consumed by upstream's release and never
+/// become part of this fork's tree, so an upstream changeset this branch never
+/// carried is not something to port. The deletion half reasons the same way: a
+/// changeset removed on one line and added on the other is not drift.
+const EXEMPT_PREFIXES = [_][]const u8{".changeset/"};
 
 pub fn run(ctx: *check.Context) !void {
     // Probed separately from the drift set so a missing upstream remote still
@@ -38,23 +47,9 @@ pub fn run(ctx: *check.Context) !void {
     const allow = fsutil.readFileAllocOrNull(ctx.alloc, ctx.io, ctx.root_dir, ALLOWLIST_PATH) orelse "";
     defer if (allow.len > 0) ctx.alloc.free(allow);
 
-    const drift = driftAgainstUpstream(ctx.alloc, ctx.io, ctx.root_dir, UPSTREAM_REF) catch |e| switch (e) {
-        error.NoMergeBase => {
-            try reportSkipped(ctx, "no merge base with upstream", "unrelated histories");
-            return;
-        },
-        error.DiffFailed => {
-            try reportSkipped(
-                ctx,
-                "git diff against the merge base failed, so no dropped file could be detected",
-                "git diff exited non-zero with no message",
-            );
-            return;
-        },
-        else => {
-            try reportSkipped(ctx, "git could not be run", @errorName(e));
-            return;
-        },
+    const drift = driftAgainstUpstream(ctx.alloc, ctx.io, ctx.root_dir, UPSTREAM_REF) catch |e| {
+        try reportUnrunnable(ctx, e);
+        return;
     };
     defer freeDeletions(ctx.alloc, drift);
 
@@ -72,6 +67,160 @@ pub fn run(ctx: *check.Context) !void {
                 .{ALLOWLIST_PATH},
             ),
         });
+    }
+
+    const additions = additionsAgainstUpstream(ctx.alloc, ctx.io, ctx.root_dir, UPSTREAM_REF) catch |e| {
+        try reportUnrunnable(ctx, e);
+        return;
+    };
+    defer freeAdditions(ctx.alloc, additions);
+
+    for (additions) |addition| {
+        if (isAllowed(allow, addition.path)) continue;
+        if (isExempt(addition.path)) continue;
+
+        // `warn`, not `err`: this half is the class the check could not see at
+        // all until now, so it is reported before it is triaged. Failing the
+        // build on it today would mean adding every unported upstream file to
+        // the allow list to get a green run, which is the opposite of what the
+        // list is for. The allow list silences a path once the omission is
+        // decided; until then the gap stays visible in every run.
+        try ctx.report.add(.{
+            .check = "upstream-drift",
+            .severity = .warn,
+            .file = try ctx.alloc.dupe(u8, addition.path),
+            .message = if (addition.dropped)
+                "this branch carried this file and no longer does, and upstream still carries it"
+            else
+                "upstream added this file after the fork point and this branch never carried it",
+            .evidence = try std.fmt.allocPrint(
+                ctx.alloc,
+                "port it, or add it to {s} if the omission is deliberate",
+                .{ALLOWLIST_PATH},
+            ),
+        });
+    }
+}
+
+/// A path upstream added after the fork point that this branch does not carry.
+const Addition = struct {
+    path: []const u8,
+    /// True when this branch had the path at some point and no longer does.
+    /// Such a drop is invisible to the deletion-set half: a path this branch
+    /// itself added after the fork point never appears in `diff base..HEAD`
+    /// as a deletion, because it was never in the base tree.
+    dropped: bool,
+};
+
+/// The paths upstream added after the fork point that this branch does not
+/// carry — the half the deletion set cannot answer.
+///
+/// The deletion half asks what this branch dropped since the merge base, so a
+/// file upstream created after the fork point is not in it: this branch never
+/// had it, so it was never deleted. Upstream additions were therefore
+/// structurally invisible, and a file upstream added that nobody ported could
+/// not be reported at all.
+///
+/// `dropped` separates the two ways a path can be missing here. A path the
+/// fork never touched is an unported upstream addition; a path the fork
+/// carried and then removed is a drop, which belongs with the drift findings
+/// even though the deletion set cannot see it.
+fn additionsAgainstUpstream(
+    alloc: std.mem.Allocator,
+    io: Io,
+    cwd: Io.Dir,
+    upstream_ref: []const u8,
+) ![]const Addition {
+    const base = try proc.run(alloc, io, cwd, &.{ "git", "merge-base", upstream_ref, "HEAD" });
+    defer alloc.free(base.stdout);
+    defer alloc.free(base.stderr);
+    if (base.exit_code != 0) return error.NoMergeBase;
+
+    const merge_base = std.mem.trim(u8, base.stdout, " \t\r\n");
+    if (merge_base.len == 0) return error.NoMergeBase;
+
+    // `--no-renames` on both diffs: a path upstream moved is a rename there,
+    // and rename detection would hide the new path from `--diff-filter=A`
+    // exactly as it hides a moved path from the deletion half. Every path is
+    // classified by whether it exists instead.
+    const added_upstream = try diffAdded(alloc, io, cwd, merge_base, upstream_ref);
+    defer alloc.free(added_upstream.stdout);
+    defer alloc.free(added_upstream.stderr);
+    if (added_upstream.exit_code != 0) return error.DiffFailed;
+
+    const upstream_has = try diffAdded(alloc, io, cwd, "HEAD", upstream_ref);
+    defer alloc.free(upstream_has.stdout);
+    defer alloc.free(upstream_has.stderr);
+    if (upstream_has.exit_code != 0) return error.DiffFailed;
+
+    const range = try std.fmt.allocPrint(alloc, "{s}..HEAD", .{merge_base});
+    defer alloc.free(range);
+
+    const touched = try proc.run(alloc, io, cwd, &.{
+        "git", "-c",       "core.quotePath=false",
+        "log",  "--format=", "--name-only", "--no-renames", range,
+    });
+    defer alloc.free(touched.stdout);
+    defer alloc.free(touched.stderr);
+    if (touched.exit_code != 0) return error.DiffFailed;
+
+    var touched_paths: std.StringHashMap(void) = .init(alloc);
+    defer touched_paths.deinit();
+    var touched_lines = std.mem.splitScalar(u8, touched.stdout, '\n');
+    while (touched_lines.next()) |raw| {
+        const path = std.mem.trim(u8, raw, " \r");
+        if (path.len == 0) continue;
+        try touched_paths.put(path, {});
+    }
+
+    var out: std.ArrayList(Addition) = .empty;
+    errdefer {
+        for (out.items) |item| alloc.free(item.path);
+        out.deinit(alloc);
+    }
+    var lines = std.mem.splitScalar(u8, added_upstream.stdout, '\n');
+    while (lines.next()) |raw| {
+        const path = std.mem.trim(u8, raw, " \r");
+        if (path.len == 0) continue;
+        // Present upstream, absent here, and absent at the fork point: what
+        // upstream added after the fork point and this branch does not carry.
+        if (!isPresent(upstream_has.stdout, path)) continue;
+        try out.append(alloc, .{
+            .path = try alloc.dupe(u8, path),
+            .dropped = touched_paths.contains(path),
+        });
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn diffAdded(
+    alloc: std.mem.Allocator,
+    io: Io,
+    cwd: Io.Dir,
+    from: []const u8,
+    to: []const u8,
+) !proc.Output {
+    return proc.run(alloc, io, cwd, &.{
+        "git", "-c", "core.quotePath=false",
+        "diff", "--diff-filter=A", "--name-only", "--no-renames", from, to,
+    });
+}
+
+fn freeAdditions(alloc: std.mem.Allocator, additions: []const Addition) void {
+    for (additions) |addition| alloc.free(addition.path);
+    alloc.free(additions);
+}
+
+/// The check could not answer its question, so it says which one and why.
+fn reportUnrunnable(ctx: *check.Context, err: anyerror) !void {
+    switch (err) {
+        error.NoMergeBase => try reportSkipped(ctx, "no merge base with upstream", "unrelated histories"),
+        error.DiffFailed => try reportSkipped(
+            ctx,
+            "git diff against the merge base failed, so no dropped file could be detected",
+            "git diff exited non-zero with no message",
+        ),
+        else => try reportSkipped(ctx, "git could not be run", @errorName(err)),
     }
 }
 
@@ -178,6 +327,13 @@ fn isAllowed(allow: []const u8, path: []const u8) bool {
         const entry = std.mem.trim(u8, raw, " \r\t");
         if (entry.len == 0 or entry[0] == '#') continue;
         if (std.mem.eql(u8, entry, path)) return true;
+    }
+    return false;
+}
+
+fn isExempt(path: []const u8) bool {
+    for (EXEMPT_PREFIXES) |prefix| {
+        if (std.mem.startsWith(u8, path, prefix)) return true;
     }
     return false;
 }
@@ -476,4 +632,126 @@ test "no merge base is an error rather than a silent pass" {
         error.NoMergeBase,
         deletionsAgainstMergeBase(alloc, io, tmp.dir, "refs/remotes/upstream/main"),
     );
+}
+
+// The half the check could not see at all: a file upstream created after the
+// fork point is never in the deletion set, because this branch never had it.
+test "a file upstream added after the fork point that this branch never carried is reported" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    try gitSetup(alloc, io, tmp.dir);
+    try writeFileAt(io, tmp.dir, "shared.txt", "shared\n");
+    try gitCommitAll(alloc, io, tmp.dir, "fork point");
+
+    const branch = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "upstream-line" });
+    defer alloc.free(branch.stdout);
+    defer alloc.free(branch.stderr);
+    try writeFileAt(io, tmp.dir, "upstream-new.txt", "brand new upstream file\n");
+    try gitCommitAll(alloc, io, tmp.dir, "upstream adds a file");
+    const set_ref = try proc.run(alloc, io, tmp.dir, &.{ "git", "update-ref", "refs/remotes/upstream/main", "HEAD" });
+    defer alloc.free(set_ref.stdout);
+    defer alloc.free(set_ref.stderr);
+    const back = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back.stdout);
+    defer alloc.free(back.stderr);
+
+    // This branch does its own work and never touches the new path.
+    try writeFileAt(io, tmp.dir, "ours.txt", "our work\n");
+    try gitCommitAll(alloc, io, tmp.dir, "our change");
+
+    // The deletion set is empty, which is exactly why the old check passed.
+    const deletions = try deletionsAgainstMergeBase(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeDeletions(alloc, deletions);
+    try testing.expectEqual(@as(usize, 0), deletions.len);
+
+    const additions = try additionsAgainstUpstream(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeAdditions(alloc, additions);
+    try testing.expectEqual(@as(usize, 1), additions.len);
+    try testing.expectEqualStrings("upstream-new.txt", additions[0].path);
+    try testing.expectEqual(false, additions[0].dropped);
+}
+
+// The same blind spot, one step further: this branch ported the file, then
+// dropped it. The deletion set cannot see that either, because the path was
+// never in the base tree, so the report has to say which of the two it is.
+test "a file this branch carried and then dropped is reported as dropped" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    try gitSetup(alloc, io, tmp.dir);
+    try writeFileAt(io, tmp.dir, "shared.txt", "shared\n");
+    try gitCommitAll(alloc, io, tmp.dir, "fork point");
+
+    const branch = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "upstream-line" });
+    defer alloc.free(branch.stdout);
+    defer alloc.free(branch.stderr);
+    try writeFileAt(io, tmp.dir, "ported.txt", "upstream version\n");
+    try gitCommitAll(alloc, io, tmp.dir, "upstream adds a file");
+    const set_ref = try proc.run(alloc, io, tmp.dir, &.{ "git", "update-ref", "refs/remotes/upstream/main", "HEAD" });
+    defer alloc.free(set_ref.stdout);
+    defer alloc.free(set_ref.stderr);
+    const back = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back.stdout);
+    defer alloc.free(back.stderr);
+
+    // This branch ports the same path, then drops it.
+    try writeFileAt(io, tmp.dir, "ported.txt", "our port\n");
+    try gitCommitAll(alloc, io, tmp.dir, "port it");
+    const rm = try proc.run(alloc, io, tmp.dir, &.{ "git", "rm", "-q", "ported.txt" });
+    defer alloc.free(rm.stdout);
+    defer alloc.free(rm.stderr);
+    try gitCommitAll(alloc, io, tmp.dir, "drop it again");
+
+    const deletions = try deletionsAgainstMergeBase(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeDeletions(alloc, deletions);
+    try testing.expectEqual(@as(usize, 0), deletions.len);
+
+    const additions = try additionsAgainstUpstream(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeAdditions(alloc, additions);
+    try testing.expectEqual(@as(usize, 1), additions.len);
+    try testing.expectEqualStrings("ported.txt", additions[0].path);
+    try testing.expectEqual(true, additions[0].dropped);
+}
+
+// A path both sides created is not a gap: this branch carries it, so there is
+// nothing to port and nothing to report.
+test "a file this branch added after the fork point is not an addition" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    try gitSetup(alloc, io, tmp.dir);
+    try writeFileAt(io, tmp.dir, "shared.txt", "shared\n");
+    try gitCommitAll(alloc, io, tmp.dir, "fork point");
+
+    const branch = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "upstream-line" });
+    defer alloc.free(branch.stdout);
+    defer alloc.free(branch.stderr);
+    try writeFileAt(io, tmp.dir, "both.txt", "upstream version\n");
+    try gitCommitAll(alloc, io, tmp.dir, "upstream adds a file");
+    const set_ref = try proc.run(alloc, io, tmp.dir, &.{ "git", "update-ref", "refs/remotes/upstream/main", "HEAD" });
+    defer alloc.free(set_ref.stdout);
+    defer alloc.free(set_ref.stderr);
+    const back = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back.stdout);
+    defer alloc.free(back.stderr);
+
+    try writeFileAt(io, tmp.dir, "both.txt", "our version\n");
+    try gitCommitAll(alloc, io, tmp.dir, "our own version");
+
+    const additions = try additionsAgainstUpstream(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeAdditions(alloc, additions);
+    try testing.expectEqual(@as(usize, 0), additions.len);
+}
+
+test "an upstream changeset is exempt, because upstream's release consumes it" {
+    try testing.expect(isExempt(".changeset/some-upstream-change.md"));
+    try testing.expect(!isExempt(".changesetx/nope.md"));
+    try testing.expect(!isExempt("packages/core/src/loop/live.ts"));
 }

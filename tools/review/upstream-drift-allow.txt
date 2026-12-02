@@ -1,9 +1,10 @@
 # Files upstream carries that this fork deliberately does not.
 #
-# `upstream-drift` reports anything deleted relative to upstream/main that is
-# not listed here, so an accidental drop during a merge stands out instead of
-# blending into the intentional removals. One path per line; `#` starts a
-# comment. Add an entry only after confirming the removal was deliberate.
+# `upstream-drift` reports two things that are not listed here: a file this
+# branch dropped since the merge base, and a file upstream added after the fork
+# point that this branch never carried. The first is an error; the second is a
+# warning until it is triaged. One path per line; `#` starts a comment. Add an
+# entry only after confirming the omission was deliberate.
 
 # pnpm / Node toolchain retired in favour of Bun
 .npmrc
