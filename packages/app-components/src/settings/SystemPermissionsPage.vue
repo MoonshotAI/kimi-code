@@ -2,6 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import {
   useSystemPermissions,
+  type SystemPermissionAction,
   type SystemPermissionId,
   type SystemPermissionItem,
   type SystemPermissionStatus,
@@ -14,15 +15,11 @@ defineProps<{ parentTitle: string }>();
 const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
-const { items, loading, busyId, error, refresh, request, openSettings } = useSystemPermissions();
+const { items, busyId, error, request, openSettings } = useSystemPermissions();
 
 const PERMISSION_ICONS: Record<SystemPermissionId, IconName> = {
   localNetwork: 'globe',
   screenRecording: 'screenshot',
-  microphone: 'microphone',
-  camera: 'camera',
-  notifications: 'bell',
-  folders: 'folder',
 };
 
 const STATUS_LABEL_KEYS: Record<SystemPermissionStatus, string> = {
@@ -30,8 +27,13 @@ const STATUS_LABEL_KEYS: Record<SystemPermissionStatus, string> = {
   denied: 'settings.systemPermissions.status.denied',
   restricted: 'settings.systemPermissions.status.restricted',
   'not-determined': 'settings.systemPermissions.status.notDetermined',
-  'on-demand': 'settings.systemPermissions.status.onDemand',
   unknown: 'settings.systemPermissions.status.unknown',
+};
+
+const ACTION_LABEL_KEYS: Record<Exclude<SystemPermissionAction, 'none'>, string> = {
+  check: 'settings.systemPermissions.checkPermission',
+  request: 'settings.systemPermissions.request',
+  'open-settings': 'settings.systemPermissions.openSettings',
 };
 
 function badgeVariant(status: SystemPermissionStatus): 'success' | 'danger' | 'warning' | 'neutral' {
@@ -46,19 +48,12 @@ function extraHintKey(item: SystemPermissionItem): string | null {
   if (item.id === 'screenRecording' && item.requiresRestart === true) {
     return 'settings.systemPermissions.screenRecordingRestartHint';
   }
-  if (item.id === 'localNetwork') {
-    if (item.status === 'not-determined') return 'settings.systemPermissions.localNetworkUnprobedHint';
-    if (item.status === 'denied') return 'settings.systemPermissions.localNetworkDeniedHint';
-  }
-  if (item.id === 'notifications' && item.status === 'denied') {
-    return 'settings.systemPermissions.notificationsDeniedHint';
-  }
   return null;
 }
 
 function onAction(item: SystemPermissionItem): void {
-  if (item.action === 'request') void request(item.id);
-  else if (item.action === 'open-settings') void openSettings(item.id);
+  if (item.action === 'open-settings') void openSettings(item.id);
+  else if (item.action !== 'none') void request(item.id);
 }
 </script>
 
@@ -74,61 +69,38 @@ function onAction(item: SystemPermissionItem): void {
       <p v-if="error !== null" class="sp-error" role="alert">
         {{ t(error === 'load-failed' ? 'settings.systemPermissions.loadFailed' : 'settings.systemPermissions.actionFailed') }}
       </p>
-      <section class="sp-sec">
-        <div class="sp-sec-head">
-          <div class="sp-sec-heading">
-            <h4 class="sec-title">{{ t('settings.systemPermissions.appGroup') }}</h4>
-            <span class="sp-sec-desc">{{ t('settings.systemPermissions.appGroupHint') }}</span>
+      <div class="settings-group">
+        <div v-for="item in items" :key="item.id" class="row sp-row" :data-permission-id="item.id">
+          <span class="sp-icon" aria-hidden="true">
+            <Icon :name="PERMISSION_ICONS[item.id]" size="md" />
+          </span>
+          <div class="sp-info">
+            <span class="sp-title">{{ t(`settings.systemPermissions.items.${item.id}.title`) }}</span>
+            <p class="sp-desc">{{ t(`settings.systemPermissions.items.${item.id}.description`) }}</p>
+            <p v-if="extraHintKey(item)" class="sp-note">{{ t(extraHintKey(item)!) }}</p>
           </div>
-          <Button
-            size="xs"
-            variant="secondary"
-            icon="refresh"
-            :loading="loading && busyId === null"
-            :disabled="busyId !== null"
-            @click="refresh"
-          >
-            {{ t('settings.systemPermissions.refresh') }}
-          </Button>
-        </div>
-        <div class="settings-group">
-          <div v-for="item in items" :key="item.id" class="row sp-row" :data-permission-id="item.id">
-            <span class="sp-icon" aria-hidden="true">
-              <Icon :name="PERMISSION_ICONS[item.id]" size="md" />
-            </span>
-            <div class="sp-info">
-              <span class="sp-title">{{ t(`settings.systemPermissions.items.${item.id}.title`) }}</span>
-              <p class="sp-desc">{{ t(`settings.systemPermissions.items.${item.id}.description`) }}</p>
-              <p v-if="extraHintKey(item)" class="sp-note">{{ t(extraHintKey(item)!) }}</p>
-            </div>
-            <div class="sp-actions">
-              <Badge
-                :variant="badgeVariant(item.status)"
-                :dot="item.status === 'granted' || item.status === 'denied'"
-                size="sm"
-              >
-                {{ t(STATUS_LABEL_KEYS[item.status]) }}
-              </Badge>
-              <Button
-                v-if="item.action !== 'none'"
-                size="xs"
-                :variant="item.action === 'request' ? 'primary' : 'secondary'"
-                :loading="busyId === item.id"
-                :disabled="busyId !== null"
-                @click="onAction(item)"
-              >
-                {{
-                  t(
-                    item.action === 'request'
-                      ? 'settings.systemPermissions.request'
-                      : 'settings.systemPermissions.openSettings',
-                  )
-                }}
-              </Button>
-            </div>
+          <div class="sp-actions">
+            <Badge
+              v-if="item.status !== null"
+              :variant="badgeVariant(item.status)"
+              :dot="item.status === 'granted' || item.status === 'denied'"
+              size="sm"
+            >
+              {{ t(STATUS_LABEL_KEYS[item.status]) }}
+            </Badge>
+            <Button
+              v-if="item.action !== 'none'"
+              size="xs"
+              :variant="item.action === 'open-settings' ? 'secondary' : 'primary'"
+              :loading="busyId === item.id"
+              :disabled="busyId !== null"
+              @click="onAction(item)"
+            >
+              {{ t(ACTION_LABEL_KEYS[item.action]) }}
+            </Button>
           </div>
         </div>
-      </section>
+      </div>
     </div>
   </SettingsSubpage>
 </template>
@@ -139,29 +111,7 @@ function onAction(item: SystemPermissionItem): void {
 .sp-sections {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-}
-.sp-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.sp-sec-heading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-05);
-  min-width: 0;
-}
-.sp-sec-heading .sec-title {
-  margin-bottom: 0;
-}
-.sp-sec-desc {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  color: var(--color-text-faint);
 }
 .sp-row {
   align-items: flex-start;

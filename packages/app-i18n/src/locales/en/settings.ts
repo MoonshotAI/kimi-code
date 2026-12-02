@@ -375,27 +375,21 @@ export default {
   runtimeEnvironmentUnavailable: 'Runtime environment settings aren’t available in this build',
   systemPermissions: {
     entry: 'System permissions',
-    entryHint: 'Review when macOS permissions are used and manage access',
+    entryHint: 'Review when local network and screen recording permissions are used',
     title: 'System permissions',
     description: 'See which macOS permissions Kimi Code uses and when each one is needed',
-    refresh: 'Refresh status',
     loadFailed: "Couldn't load permission status. Please try again",
     actionFailed: "Couldn't update permission. Please try again",
+    checkPermission: 'Check permission',
     request: 'Request permission',
     openSettings: 'Open System Settings',
-    appGroup: 'Kimi Code permissions',
-    appGroupHint: 'Used by the Agent, built-in terminal, and built-in browser',
     restrictedHint: 'This permission is restricted by your device management policy',
     screenRecordingRestartHint: 'Restart Kimi Code after allowing it in System Settings',
-    localNetworkUnprobedHint: 'Click Request permission to check status or show the system prompt. Takes effect right after you allow it',
-    localNetworkDeniedHint: 'Takes effect as soon as you allow it in System Settings',
-    notificationsDeniedHint: 'Find Kimi Code in the notification settings list and turn notifications on',
     status: {
       granted: 'Allowed',
       denied: 'Denied',
       restricted: 'Restricted',
       notDetermined: 'Not requested',
-      onDemand: 'On demand',
       unknown: 'Unknown',
     },
     items: {
@@ -406,22 +400,6 @@ export default {
       screenRecording: {
         title: 'Screen recording',
         description: 'Used to capture your screen or a window when you ask a question with a screenshot',
-      },
-      microphone: {
-        title: 'Microphone',
-        description: 'Used when a website in the built-in browser needs voice input or joins an online meeting',
-      },
-      camera: {
-        title: 'Camera',
-        description: 'Used when a website in the built-in browser joins a video call or scans a code',
-      },
-      notifications: {
-        title: 'Notifications',
-        description: 'Used to alert you when a background task finishes, needs an answer, or waits for approval',
-      },
-      folders: {
-        title: 'Folder access',
-        description: 'Used when you open a project in Desktop, Documents, or Downloads so the Agent can read and edit files. macOS asks for access the first time you open each folder.',
       },
     },
   },

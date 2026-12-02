@@ -281,43 +281,35 @@ describe('kimiDesktop preload bridge', () => {
     }
   });
 
-  it('wires system permission methods with query and response validation', async () => {
+  it('wires system permission methods with permission ID and response validation', async () => {
     await import('../../../src/main/ipc/preload');
     const [, exposed] = expose.mock.calls[0]!;
     const snapshot = {
       supported: true,
       items: [
-        { id: 'localNetwork', status: 'not-determined', action: 'request' },
-        { id: 'camera', status: 'denied', action: 'open-settings' },
+        { id: 'localNetwork', status: null, action: 'check' },
+        { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
       ],
     };
     invoke.mockResolvedValueOnce(snapshot);
-    await expect(
-      exposed.getSystemPermissions({ notificationPermission: 'default' }),
-    ).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', {
-      notificationPermission: 'default',
-    });
+    await expect(exposed.getSystemPermissions()).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all');
 
     invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.requestSystemPermission('localNetwork', { notificationPermission: 'granted' })).resolves.toEqual(
-      snapshot,
-    );
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork', {
-      notificationPermission: 'granted',
-    });
+    await expect(exposed.requestSystemPermission('localNetwork')).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork');
 
-    await exposed.openSystemPermissionSettings('camera');
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'camera');
+    await exposed.openSystemPermissionSettings('screenRecording');
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'screenRecording');
 
     invoke.mockClear();
-    await expect(exposed.getSystemPermissions({ notificationPermission: 'bad' })).rejects.toThrow('invalid query');
-    await expect(exposed.requestSystemPermission('fullDiskAccess', {})).rejects.toThrow('invalid request');
-    await expect(exposed.requestSystemPermission('cuAccessibility', {})).rejects.toThrow('invalid request');
-    await expect(exposed.openSystemPermissionSettings('accessibility')).rejects.toThrow('invalid permission');
+    for (const removed of ['camera', 'microphone', 'notifications', 'folders', 'fullDiskAccess', 'accessibility']) {
+      await expect(exposed.requestSystemPermission(removed)).rejects.toThrow('invalid request');
+      await expect(exposed.openSystemPermissionSettings(removed)).rejects.toThrow('invalid permission');
+    }
     expect(invoke).not.toHaveBeenCalled();
 
-    invoke.mockResolvedValueOnce({ supported: true, items: [{ id: 'cuAccessibility', status: 'granted', action: 'none' }] });
+    invoke.mockResolvedValueOnce({ supported: true, items: [{ id: 'camera', status: 'granted', action: 'none' }] });
     await expect(exposed.getSystemPermissions()).rejects.toThrow('invalid response');
   });
 

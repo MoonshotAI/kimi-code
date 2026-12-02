@@ -457,23 +457,23 @@ describe('system permissions IPC', () => {
     const mainEvent = { sender: mainWebContents };
     const strangerEvent = { sender: {} };
 
-    expect(() => handler(IPC.systemPermissionsGetAll)(strangerEvent, {})).toThrow('unknown sender');
-    expect(() => handler(IPC.systemPermissionsRequest)(strangerEvent, 'localNetwork', {})).toThrow('unknown sender');
+    expect(() => handler(IPC.systemPermissionsGetAll)(strangerEvent)).toThrow('unknown sender');
+    expect(() => handler(IPC.systemPermissionsRequest)(strangerEvent, 'localNetwork')).toThrow('unknown sender');
     expect(() => handler(IPC.systemPermissionsOpenSettings)(strangerEvent, 'localNetwork')).toThrow('invalid request');
-    expect(() => handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'invalid' })).toThrow('invalid query');
-    expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, 'accessibility', {})).toThrow('invalid request');
-    expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, 'cuScreenRecording', {})).toThrow('invalid request');
-    expect(() => handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'fullDiskAccess')).toThrow('invalid request');
+    for (const removed of ['camera', 'microphone', 'notifications', 'folders', 'accessibility', 'fullDiskAccess']) {
+      expect(() => handler(IPC.systemPermissionsRequest)(mainEvent, removed)).toThrow('invalid request');
+      expect(() => handler(IPC.systemPermissionsOpenSettings)(mainEvent, removed)).toThrow('invalid request');
+    }
     expect(mocks.getSystemPermissions).not.toHaveBeenCalled();
     expect(mocks.requestSystemPermission).not.toHaveBeenCalled();
     expect(mocks.openSystemPermissionSettings).not.toHaveBeenCalled();
 
-    await handler(IPC.systemPermissionsGetAll)(mainEvent, { notificationPermission: 'default' });
-    expect(mocks.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'default' });
-    await handler(IPC.systemPermissionsRequest)(mainEvent, 'microphone', { notificationPermission: 'granted' });
-    expect(mocks.requestSystemPermission).toHaveBeenCalledWith('microphone', { notificationPermission: 'granted' });
-    await handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'folders');
-    expect(mocks.openSystemPermissionSettings).toHaveBeenCalledWith('folders');
+    await handler(IPC.systemPermissionsGetAll)(mainEvent);
+    expect(mocks.getSystemPermissions).toHaveBeenCalledWith();
+    await handler(IPC.systemPermissionsRequest)(mainEvent, 'screenRecording');
+    expect(mocks.requestSystemPermission).toHaveBeenCalledWith('screenRecording');
+    await handler(IPC.systemPermissionsOpenSettings)(mainEvent, 'localNetwork');
+    expect(mocks.openSystemPermissionSettings).toHaveBeenCalledWith('localNetwork');
   });
 });
 

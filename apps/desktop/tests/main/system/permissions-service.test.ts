@@ -34,8 +34,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   Object.defineProperty(process, 'platform', { value: 'darwin' });
-  mockMediaStatus({ screen: 'not-determined', microphone: 'not-determined', camera: 'not-determined' });
-  mocks.askForMediaAccess.mockResolvedValue(true);
+  mockMediaStatus({ screen: 'not-determined' });
   mocks.getSources.mockResolvedValue([]);
   mocks.openExternal.mockResolvedValue(undefined);
   mocks.probeLocalNetworkPermission.mockResolvedValue('granted');
@@ -56,15 +55,8 @@ describe('permission status mapping', () => {
     expect(mod.mapMediaAccessStatus('unexpected')).toEqual({ status: 'unknown', action: 'none' });
   });
 
-  it('maps Web Notification permission without opening settings while undetermined', () => {
-    expect(mod.mapNotificationPermission('granted')).toEqual({ status: 'granted', action: 'none' });
-    expect(mod.mapNotificationPermission('denied')).toEqual({ status: 'denied', action: 'open-settings' });
-    expect(mod.mapNotificationPermission('default')).toEqual({ status: 'not-determined', action: 'request' });
-    expect(mod.mapNotificationPermission(undefined)).toEqual({ status: 'not-determined', action: 'request' });
-  });
-
-  it('maps local network probe states and keeps unprobed state requestable', () => {
-    expect(mod.mapLocalNetworkProbeStatus(null)).toEqual({ status: 'not-determined', action: 'request' });
+  it('keeps unprobed local network neutral without a fake not-determined badge', () => {
+    expect(mod.mapLocalNetworkProbeStatus(null)).toEqual({ status: null, action: 'check' });
     expect(mod.mapLocalNetworkProbeStatus('not-determined')).toEqual({ status: 'not-determined', action: 'request' });
     expect(mod.mapLocalNetworkProbeStatus('granted')).toEqual({ status: 'granted', action: 'none' });
     expect(mod.mapLocalNetworkProbeStatus('denied')).toEqual({ status: 'denied', action: 'open-settings' });
@@ -79,35 +71,35 @@ describe('getSystemPermissions', () => {
     expect(mocks.getMediaAccessStatus).not.toHaveBeenCalled();
   });
 
-  it('aggregates only the six Kimi Code permissions without probing local network on passive reads', async () => {
-    mockMediaStatus({ screen: 'denied', microphone: 'granted', camera: 'restricted' });
-    const snapshot = await mod.getSystemPermissions({ notificationPermission: 'denied' });
-    expect(snapshot.supported).toBe(true);
-    expect(snapshot.items).toEqual([
-      { id: 'localNetwork', status: 'not-determined', action: 'request' },
-      { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
-      { id: 'microphone', status: 'granted', action: 'none' },
-      { id: 'camera', status: 'restricted', action: 'none' },
-      { id: 'notifications', status: 'denied', action: 'open-settings' },
-      { id: 'folders', status: 'on-demand', action: 'open-settings' },
-    ]);
+  it('returns only local network and screen recording without probing local network on passive reads', async () => {
+    mockMediaStatus({ screen: 'denied' });
+    const snapshot = await mod.getSystemPermissions();
+    expect(snapshot).toEqual({
+      supported: true,
+      items: [
+        { id: 'localNetwork', status: null, action: 'check' },
+        { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
+      ],
+    });
+    expect(mocks.getMediaAccessStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.getMediaAccessStatus).toHaveBeenCalledWith('screen');
     expect(mocks.probeLocalNetworkPermission).not.toHaveBeenCalled();
     expect(mocks.triggerLocalNetworkPermissionPrompt).not.toHaveBeenCalled();
   });
 });
 
 describe('requestSystemPermission', () => {
-  it('triggers the zero-traffic prompt and probes local network on explicit request and focus refresh', async () => {
-    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('not-determined');
+  it('triggers the zero-traffic prompt and probes local network on explicit check and focus refresh', async () => {
+    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('denied');
     const requested = await mod.requestSystemPermission('localNetwork');
     expect(mocks.triggerLocalNetworkPermissionPrompt).toHaveBeenCalledOnce();
     expect(mocks.probeLocalNetworkPermission).toHaveBeenCalledOnce();
-    expect(requested.items[0]).toEqual({ id: 'localNetwork', status: 'not-determined', action: 'request' });
+    expect(requested.items[0]).toEqual({ id: 'localNetwork', status: 'denied', action: 'open-settings' });
 
-    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('denied');
+    mocks.probeLocalNetworkPermission.mockResolvedValueOnce('granted');
     const refreshed = await mod.getSystemPermissions();
     expect(mocks.probeLocalNetworkPermission).toHaveBeenCalledTimes(2);
-    expect(refreshed.items[0]).toEqual({ id: 'localNetwork', status: 'denied', action: 'open-settings' });
+    expect(refreshed.items[0]).toEqual({ id: 'localNetwork', status: 'granted', action: 'none' });
   });
 
   it('deduplicates concurrent local network probes', async () => {
@@ -137,49 +129,15 @@ describe('requestSystemPermission', () => {
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     );
   });
-
-  it.each(['microphone', 'camera'] as const)('requests %s via askForMediaAccess when undetermined', async (kind) => {
-    await mod.requestSystemPermission(kind);
-    expect(mocks.askForMediaAccess).toHaveBeenCalledWith(kind);
-
-    mockMediaStatus({ [kind]: 'denied' });
-    await mod.requestSystemPermission(kind);
-    expect(mocks.askForMediaAccess).toHaveBeenCalledOnce();
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      `x-apple.systempreferences:com.apple.preference.security?Privacy_${kind === 'camera' ? 'Camera' : 'Microphone'}`,
-    );
-  });
-
-  it('only opens notification settings from request when already denied', async () => {
-    await mod.requestSystemPermission('notifications', { notificationPermission: 'default' });
-    expect(mocks.openExternal).not.toHaveBeenCalled();
-
-    await mod.requestSystemPermission('notifications', { notificationPermission: 'denied' });
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
-    );
-  });
-
-  it('opens Files and Folders settings for folder access', async () => {
-    await mod.requestSystemPermission('folders');
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
-    );
-  });
 });
 
 describe('openSystemPermissionSettings', () => {
-  it('opens the macOS privacy pane for each app permission', async () => {
-    for (const id of ['localNetwork', 'screenRecording', 'microphone', 'camera', 'notifications', 'folders'] as const) {
-      await mod.openSystemPermissionSettings(id);
-    }
+  it('opens the macOS privacy pane for local network and screen recording', async () => {
+    await mod.openSystemPermissionSettings('localNetwork');
+    await mod.openSystemPermissionSettings('screenRecording');
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
       'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
-      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
     ]);
   });
 });

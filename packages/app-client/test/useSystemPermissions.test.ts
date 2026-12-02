@@ -10,8 +10,8 @@ function snapshot(overrides: Partial<SystemPermissionsSnapshot> = {}): SystemPer
   return {
     supported: true,
     items: [
-      { id: 'localNetwork', status: 'not-determined', action: 'request' },
-      { id: 'notifications', status: 'not-determined', action: 'request' },
+      { id: 'localNetwork', status: null, action: 'check' },
+      { id: 'screenRecording', status: 'not-determined', action: 'request', requiresRestart: true },
     ],
     ...overrides,
   };
@@ -54,15 +54,14 @@ describe('createSystemPermissionsController', () => {
     const focusTarget = fakeFocusTarget();
     const controller = createSystemPermissionsController({ bridge, focusTarget });
     const stop = controller.start();
-    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
-    expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1));
     expect(controller.items.value).toHaveLength(2);
 
     set(
       snapshot({
         items: [
           { id: 'localNetwork', status: 'granted', action: 'none' },
-          { id: 'camera', status: 'denied', action: 'open-settings' },
+          { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
         ],
       }),
     );
@@ -75,32 +74,7 @@ describe('createSystemPermissionsController', () => {
     expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2);
   });
 
-  it('passes notification permission in queries', async () => {
-    const { bridge } = fakeBridge();
-    const notification = { permission: 'denied', requestPermission: vi.fn(async () => 'denied') };
-    const controller = createSystemPermissionsController({ bridge, notification });
-    await controller.refresh();
-    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'denied' });
-  });
-
-  it('requests undetermined notifications through Web Notification and re-reads status', async () => {
-    const { bridge, set } = fakeBridge();
-    const notification = {
-      permission: 'default',
-      requestPermission: vi.fn(async () => {
-        notification.permission = 'granted';
-        set(snapshot({ items: [{ id: 'notifications', status: 'granted', action: 'none' }] }));
-        return 'granted';
-      }),
-    };
-    const controller = createSystemPermissionsController({ bridge, notification });
-    await controller.request('notifications');
-    expect(notification.requestPermission).toHaveBeenCalledOnce();
-    expect(bridge.requestSystemPermission).not.toHaveBeenCalled();
-    expect(controller.items.value[0]?.status).toBe('granted');
-  });
-
-  it('delegates non-notification requests and settings jumps with busy serialization', async () => {
+  it('delegates requests and settings jumps with busy serialization', async () => {
     const { bridge, set } = fakeBridge();
     let finishRequest!: (value: SystemPermissionsSnapshot) => void;
     vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
@@ -109,7 +83,7 @@ describe('createSystemPermissionsController', () => {
     const controller = createSystemPermissionsController({ bridge });
     const pending = controller.request('localNetwork');
     expect(controller.busyId.value).toBe('localNetwork');
-    await controller.openSettings('camera');
+    await controller.openSettings('screenRecording');
     expect(bridge.openSystemPermissionSettings).not.toHaveBeenCalled();
 
     set(snapshot({ items: [{ id: 'localNetwork', status: 'denied', action: 'open-settings' }] }));
@@ -129,17 +103,17 @@ describe('createSystemPermissionsController', () => {
     expect(controller.error.value).toBe('load-failed');
 
     vi.mocked(bridge.openSystemPermissionSettings).mockRejectedValueOnce(new Error('blocked'));
-    await controller.openSettings('camera');
+    await controller.openSettings('screenRecording');
     expect(controller.error.value).toBe('action-failed');
     expect(controller.busyId.value).toBeNull();
   });
 
-  it('clears busyId and loading when a focus refresh finishes after the permission request that superseded it', async () => {
+  it('clears busyId when window focus triggers a refresh while a permission request is still pending', async () => {
     const { bridge } = fakeBridge();
     const focusTarget = fakeFocusTarget();
     const controller = createSystemPermissionsController({ bridge, focusTarget });
     const stop = controller.start();
-    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
+    await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1));
 
     let finishRequest!: (value: SystemPermissionsSnapshot) => void;
     let finishFocusRefresh!: (value: SystemPermissionsSnapshot) => void;
@@ -149,61 +123,30 @@ describe('createSystemPermissionsController', () => {
     vi.mocked(bridge.getSystemPermissions).mockImplementationOnce(
       () => new Promise((resolve) => { finishFocusRefresh = resolve; }),
     );
-    const pending = controller.request('camera');
+    const pending = controller.request('screenRecording');
     await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(1));
 
     focusTarget.emit();
     await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2));
-    expect(controller.loading.value).toBe(true);
 
-    finishRequest(snapshot({ items: [{ id: 'camera', status: 'granted', action: 'none' }] }));
+    finishRequest(snapshot({ items: [{ id: 'screenRecording', status: 'granted', action: 'none' }] }));
     await pending;
     expect(controller.busyId.value).toBeNull();
-    expect(controller.loading.value).toBe(true);
 
-    finishFocusRefresh(snapshot({ items: [{ id: 'camera', status: 'not-determined', action: 'request' }] }));
-    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
-    expect(controller.items.value[0]?.status).toBe('granted');
+    finishFocusRefresh(snapshot({ items: [{ id: 'screenRecording', status: 'not-determined', action: 'request' }] }));
+    await vi.waitFor(() => expect(controller.items.value[0]?.status).toBe('granted'));
 
     let rejectRequest!: (error: Error) => void;
     vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
       () => new Promise((_resolve, reject) => { rejectRequest = reject; }),
     );
-    const failing = controller.request('microphone');
+    const failing = controller.request('localNetwork');
     await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(2));
     focusTarget.emit();
     rejectRequest(new Error('timed out'));
     await failing;
     expect(controller.busyId.value).toBeNull();
     expect(controller.error.value).toBe('action-failed');
-    await vi.waitFor(() => expect(controller.loading.value).toBe(false));
     stop();
-  });
-
-  it('syncs the notifications store on every query so the General notification switch stays current', async () => {
-    const { bridge } = fakeBridge();
-    const syncNotificationPermission = vi.fn(() => 'granted');
-    const controller = createSystemPermissionsController({ bridge, syncNotificationPermission });
-    await controller.refresh();
-    expect(syncNotificationPermission).toHaveBeenCalledOnce();
-    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'granted' });
-  });
-
-  it('ignores stale refresh responses after a newer request completes', async () => {
-    const { bridge } = fakeBridge();
-    let finishOld!: (value: SystemPermissionsSnapshot) => void;
-    vi.mocked(bridge.getSystemPermissions).mockImplementationOnce(
-      () => new Promise((resolve) => { finishOld = resolve; }),
-    );
-    vi.mocked(bridge.requestSystemPermission).mockResolvedValueOnce(
-      snapshot({ items: [{ id: 'localNetwork', status: 'granted', action: 'none' }] }),
-    );
-    const controller = createSystemPermissionsController({ bridge });
-    const oldRefresh = controller.refresh();
-    await controller.request('localNetwork');
-    expect(controller.items.value[0]?.status).toBe('granted');
-    finishOld(snapshot());
-    await oldRefresh;
-    expect(controller.items.value[0]?.status).toBe('granted');
   });
 });

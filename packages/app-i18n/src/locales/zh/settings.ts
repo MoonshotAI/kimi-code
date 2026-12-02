@@ -375,27 +375,21 @@ export default {
   runtimeEnvironmentUnavailable: '当前版本不支持运行环境配置',
   systemPermissions: {
     entry: '系统权限',
-    entryHint: '查看本地网络、屏幕录制、麦克风等权限的使用场景与状态',
+    entryHint: '查看本地网络与屏幕录制权限的使用场景与状态',
     title: '系统权限',
     description: '查看 Kimi Code 在 macOS 上使用的系统权限，以及每项权限在哪些场景下会被用到',
-    refresh: '刷新状态',
     loadFailed: '无法读取权限状态，请重试',
     actionFailed: '操作失败，请重试',
+    checkPermission: '检查权限',
     request: '请求权限',
     openSettings: '打开系统设置',
-    appGroup: 'Kimi Code 应用权限',
-    appGroupHint: '作用于 Agent、内置终端与内置浏览器',
     restrictedHint: '此权限受设备管理策略限制',
     screenRecordingRestartHint: '在系统设置中开启后，需重启 Kimi Code 才能生效',
-    localNetworkUnprobedHint: '点击「请求权限」检查状态或唤起系统授权弹窗，授权后立即生效',
-    localNetworkDeniedHint: '在系统设置中开启后立即生效',
-    notificationsDeniedHint: '在系统通知设置的列表中找到 Kimi Code 并开启通知',
     status: {
       granted: '已授权',
       denied: '已拒绝',
       restricted: '受限制',
       notDetermined: '未请求',
-      onDemand: '按需请求',
       unknown: '未知',
     },
     items: {
@@ -406,22 +400,6 @@ export default {
       screenRecording: {
         title: '屏幕录制',
         description: '截图提问时截取屏幕或窗口画面并发送给 Agent',
-      },
-      microphone: {
-        title: '麦克风',
-        description: '在内置浏览器中使用网页语音输入或参加在线会议时使用',
-      },
-      camera: {
-        title: '摄像头',
-        description: '在内置浏览器中参加视频会议或扫码时使用',
-      },
-      notifications: {
-        title: '通知',
-        description: '后台任务完成、等待你回答问题或审批操作时发送系统提醒',
-      },
-      folders: {
-        title: '文件夹访问',
-        description: '打开位于桌面、文稿或下载目录中的项目，供 Agent 读写文件时使用。首次访问对应目录时 macOS 会自动请求授权。',
       },
     },
   },

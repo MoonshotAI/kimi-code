@@ -39,12 +39,6 @@ export const useNotificationsStore = defineStore('kimi.notifications', () => {
     typeof Notification !== 'undefined' ? Notification.permission : 'denied',
   );
 
-  function syncPermission(): string {
-    const permission = typeof Notification !== 'undefined' ? Notification.permission : 'denied';
-    notifyPermission.value = permission;
-    return permission;
-  }
-
   async function setNotifyEnabled(on: boolean): Promise<void> {
     if (!on) {
       notifyEnabled.value = false;
@@ -135,7 +129,6 @@ export const useNotificationsStore = defineStore('kimi.notifications', () => {
     notifyEnabled,
     notifySound,
     notifyPermission,
-    syncPermission,
     setNotifyEnabled,
     setNotifySound,
     maybeNotifyCompletion,

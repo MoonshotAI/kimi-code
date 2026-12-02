@@ -13,11 +13,9 @@ import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shar
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
 import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagnostics';
 import {
-  asSystemPermissionsQuery,
   asSystemPermissionsSnapshot,
   isSystemPermissionId,
   type SystemPermissionId,
-  type SystemPermissionsQuery,
   type SystemPermissionsSnapshot,
 } from '../../../shared/system-permissions';
 
@@ -144,8 +142,8 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
     headers: Record<string, string>;
     timeoutMs: number;
   }) => Promise<ProviderModelsFetchResult | null>;
-  getSystemPermissions: (query?: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
-  requestSystemPermission: (id: SystemPermissionId, query?: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
+  getSystemPermissions: () => Promise<SystemPermissionsSnapshot>;
+  requestSystemPermission: (id: SystemPermissionId) => Promise<SystemPermissionsSnapshot>;
   openSystemPermissionSettings: (id: SystemPermissionId) => Promise<void>;
 };
 
@@ -298,18 +296,15 @@ export const systemBridge: SystemBridge = {
     );
     return result;
   },
-  getSystemPermissions: async (query) => {
-    const payload = asSystemPermissionsQuery(query);
-    if (payload === null) throw new Error('getSystemPermissions: invalid query');
-    const result = asSystemPermissionsSnapshot(await ipcRenderer.invoke('kimi:system-permissions-get-all', payload));
+  getSystemPermissions: async () => {
+    const result = asSystemPermissionsSnapshot(await ipcRenderer.invoke('kimi:system-permissions-get-all'));
     if (result === null) throw new Error('getSystemPermissions: invalid response');
     return result;
   },
-  requestSystemPermission: async (id, query) => {
-    const payload = asSystemPermissionsQuery(query);
-    if (!isSystemPermissionId(id) || payload === null) throw new Error('requestSystemPermission: invalid request');
+  requestSystemPermission: async (id) => {
+    if (!isSystemPermissionId(id)) throw new Error('requestSystemPermission: invalid request');
     const result = asSystemPermissionsSnapshot(
-      await ipcRenderer.invoke('kimi:system-permissions-request', id, payload),
+      await ipcRenderer.invoke('kimi:system-permissions-request', id),
     );
     if (result === null) throw new Error('requestSystemPermission: invalid response');
     return result;

@@ -31,12 +31,8 @@ async function mountDialog(platform: 'darwin' | 'linux') {
       items:
         platform === 'darwin'
           ? [
-              { id: 'localNetwork', status: 'not-determined', action: 'request' },
+              { id: 'localNetwork', status: null, action: 'check' },
               { id: 'screenRecording', status: 'granted', action: 'none' },
-              { id: 'microphone', status: 'not-determined', action: 'request' },
-              { id: 'camera', status: 'not-determined', action: 'request' },
-              { id: 'notifications', status: 'granted', action: 'none' },
-              { id: 'folders', status: 'on-demand', action: 'open-settings' },
             ]
           : [],
     })),
@@ -47,7 +43,7 @@ async function mountDialog(platform: 'darwin' | 'linux') {
 
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
   const { clientPinia } = await import('@moonshot-ai/app-client/stores');
   const { usePlugins } = await import('@moonshot-ai/app-client/composables');
   const { default: i18n } = await import('../../src/renderer/i18n');
@@ -55,6 +51,7 @@ async function mountDialog(platform: 'darwin' | 'linux') {
 
   usePlugins().state.installed = [];
   setKimiClientDeps({ api: () => ({ listPlugins: async () => [] }), t: (key: string) => key } as never);
+  initClientApi({ listPlugins: async () => [] } as never);
   const host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -76,12 +73,14 @@ async function mountDialog(platform: 'darwin' | 'linux') {
   return host;
 }
 
-afterEach(() => {
+afterEach(async () => {
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
   sessionStorage.clear();
   vi.unstubAllGlobals();
+  const { resetClientApi } = await import('@moonshot-ai/app-client/client');
+  resetClientApi();
 });
 
 describe('SettingsDialog system permissions subpage', () => {
@@ -96,8 +95,12 @@ describe('SettingsDialog system permissions subpage', () => {
     const back = document.querySelector<HTMLButtonElement>('.settings-subpage-back')!;
     expect(back.closest('.settings-region-header')).not.toBeNull();
     expect(back.textContent).toContain('General');
-    expect(document.querySelector('[data-permission-id="localNetwork"]')?.textContent).toContain('Not requested');
-    expect(document.querySelector('[data-permission-id="folders"]')?.textContent).toContain('On demand');
+    expect(document.querySelectorAll('[data-permission-id]')).toHaveLength(2);
+    const localNetwork = document.querySelector('[data-permission-id="localNetwork"]')!;
+    expect(localNetwork.textContent).toContain('Check permission');
+    expect(localNetwork.textContent).not.toContain('Not requested');
+    expect(localNetwork.querySelector('.ui-badge')).toBeNull();
+    expect(document.querySelector('[data-permission-id="screenRecording"]')?.textContent).toContain('Allowed');
 
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     back.dispatchEvent(event);

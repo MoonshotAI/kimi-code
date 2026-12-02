@@ -2,32 +2,21 @@ import { computed, getCurrentInstance, onMounted, onUnmounted, ref, type Ref } f
 import type {
   SystemPermissionId,
   SystemPermissionItem,
-  SystemPermissionsQuery,
   SystemPermissionsSnapshot,
 } from '@moonshot-ai/app-core/system-permissions';
-import { notificationsStore } from '../stores/notifications';
 
 export type {
   SystemPermissionAction,
   SystemPermissionId,
   SystemPermissionItem,
-  SystemPermissionsQuery,
   SystemPermissionsSnapshot,
   SystemPermissionStatus,
 } from '@moonshot-ai/app-core/system-permissions';
 
 export interface SystemPermissionsBridge {
-  getSystemPermissions: (query?: SystemPermissionsQuery) => Promise<SystemPermissionsSnapshot>;
-  requestSystemPermission: (
-    id: SystemPermissionId,
-    query?: SystemPermissionsQuery,
-  ) => Promise<SystemPermissionsSnapshot>;
+  getSystemPermissions: () => Promise<SystemPermissionsSnapshot>;
+  requestSystemPermission: (id: SystemPermissionId) => Promise<SystemPermissionsSnapshot>;
   openSystemPermissionSettings: (id: SystemPermissionId) => Promise<void>;
-}
-
-interface NotificationPermissionSource {
-  permission: string;
-  requestPermission: () => Promise<string>;
 }
 
 interface FocusEventTarget {
@@ -37,15 +26,12 @@ interface FocusEventTarget {
 
 export interface SystemPermissionsControllerOptions {
   bridge?: SystemPermissionsBridge;
-  notification?: NotificationPermissionSource;
-  syncNotificationPermission?: () => string;
   focusTarget?: FocusEventTarget;
 }
 
 export interface SystemPermissionsController {
   snapshot: Ref<SystemPermissionsSnapshot>;
   items: Ref<SystemPermissionItem[]>;
-  loading: Ref<boolean>;
   busyId: Ref<SystemPermissionId | null>;
   error: Ref<'load-failed' | 'action-failed' | null>;
   refresh: () => Promise<void>;
@@ -66,42 +52,26 @@ function readBridge(): SystemPermissionsBridge | undefined {
   return bridge as SystemPermissionsBridge;
 }
 
-function readNotification(): NotificationPermissionSource | undefined {
-  return typeof Notification === 'undefined' ? undefined : Notification;
-}
-
 export function createSystemPermissionsController(
   options: SystemPermissionsControllerOptions = {},
 ): SystemPermissionsController {
   const snapshot = ref<SystemPermissionsSnapshot>({ supported: false, items: [] });
-  const loading = ref(false);
   const busyId = ref<SystemPermissionId | null>(null);
   const error = ref<'load-failed' | 'action-failed' | null>(null);
   let refreshRevision = 0;
-  let activeRefreshes = 0;
 
   const items = computed(() => snapshot.value.items);
-
-  function currentQuery(): SystemPermissionsQuery {
-    const notificationPermission = options.syncNotificationPermission?.() ?? options.notification?.permission;
-    return notificationPermission === undefined ? {} : { notificationPermission };
-  }
 
   async function refresh(): Promise<void> {
     const bridge = options.bridge;
     if (bridge === undefined) return;
     const requestId = ++refreshRevision;
-    activeRefreshes += 1;
-    loading.value = true;
     error.value = null;
     try {
-      const next = await bridge.getSystemPermissions(currentQuery());
+      const next = await bridge.getSystemPermissions();
       if (requestId === refreshRevision) snapshot.value = next;
     } catch {
       if (requestId === refreshRevision) error.value = 'load-failed';
-    } finally {
-      activeRefreshes -= 1;
-      loading.value = activeRefreshes > 0;
     }
   }
 
@@ -111,16 +81,9 @@ export function createSystemPermissionsController(
     busyId.value = id;
     error.value = null;
     try {
-      if (id === 'notifications' && options.notification?.permission === 'default') {
-        await options.notification.requestPermission().catch(() => 'denied');
-        const next = await bridge.getSystemPermissions(currentQuery());
-        refreshRevision += 1;
-        snapshot.value = next;
-      } else {
-        const next = await bridge.requestSystemPermission(id, currentQuery());
-        refreshRevision += 1;
-        snapshot.value = next;
-      }
+      const next = await bridge.requestSystemPermission(id);
+      refreshRevision += 1;
+      snapshot.value = next;
     } catch {
       if (busyId.value === id) error.value = 'action-failed';
     } finally {
@@ -154,7 +117,7 @@ export function createSystemPermissionsController(
     };
   }
 
-  return { snapshot, items, loading, busyId, error, refresh, request, openSettings, start };
+  return { snapshot, items, busyId, error, refresh, request, openSettings, start };
 }
 
 export function useSystemPermissions(
@@ -162,8 +125,6 @@ export function useSystemPermissions(
 ): SystemPermissionsController {
   const controller = createSystemPermissionsController({
     bridge: options.bridge ?? readBridge(),
-    notification: options.notification ?? readNotification(),
-    syncNotificationPermission: options.syncNotificationPermission ?? (() => notificationsStore().syncPermission()),
     focusTarget: options.focusTarget ?? (typeof window === 'undefined' ? undefined : window),
   });
   if (getCurrentInstance()) {
