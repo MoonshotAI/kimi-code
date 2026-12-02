@@ -97,11 +97,20 @@ export function describeTomlSyntaxError(error: unknown): string {
 
 export function cloneRecord(value: unknown): Record<string, unknown> {
   if (!isPlainObject(value)) return {};
-  return cloneUnknown(value);
+  return cloneTomlData(value);
 }
 
-function cloneUnknown<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+export function cloneTomlData<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || value instanceof Date) return value;
+  if (Array.isArray(value)) {
+    const items: unknown[] = value;
+    return items.map((entry) => cloneTomlData(entry)) as T;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .map(([key, entry]) => [key, cloneTomlData(entry)]),
+  ) as T;
 }
 
 export function setDefined(target: Record<string, unknown>, key: string, value: unknown): void {
