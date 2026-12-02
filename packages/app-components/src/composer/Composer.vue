@@ -191,7 +191,11 @@ const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
 const running = computed(() => client.activity.value !== 'idle');
 const working = client.working;
-const stopButtonVisible = computed(() => (isSideChat.value ? Boolean(props.workingOverride) : working.value));
+const stopButtonVisible = computed(() =>
+  isSideChat.value
+    ? Boolean(props.workingOverride)
+    : working.value || client.activeSessionEnvironment.value === 'settingUp',
+);
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
 const compacting = computed(() => client.compaction?.value?.status === 'running');
@@ -671,6 +675,11 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    sessionLinks: {
+      enabled: () => client.sessionMentionsAvailable.value,
+      title: client.sessionLinkTitle,
+      loadTitle: client.loadSessionLinkTitle,
+    },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
     attachments: {
@@ -3004,7 +3013,7 @@ watch(
     towerOn,
     thinkingSuffix,
     () => status.value?.model,
-    () => working.value,
+    () => stopButtonVisible.value,
     gateVerdict,
     hostSetupId,
     () => models.value?.length,

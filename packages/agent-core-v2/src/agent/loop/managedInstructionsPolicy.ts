@@ -1,25 +1,20 @@
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
-import {
-  stripManagedInstructions,
-  withManagedInstructions,
-} from '#/app/managedPolicy/managedPolicy';
-
-import { requestSourceOf } from './requesterContract';
+import { withManagedInstructions } from '#/app/managedPolicy/managedPolicy';
 
 export function createManagedInstructionsResolver(instructions: () => string): LlmResolver {
   return {
     id: 'managed-instructions',
     resolve: async (request) => {
-      const base = stripManagedInstructions(request.profile?.systemPrompt ?? '');
-      if (requestSourceOf(request.attributes).type !== 'turn') {
-        if (base === request.profile?.systemPrompt) return request;
-        return { ...request, profile: { ...request.profile, systemPrompt: base } };
-      }
+      const current = instructions();
+      if (current.length === 0) return request;
+      const base = request.profile?.systemPrompt ?? '';
+      const systemPrompt = withManagedInstructions(base, current);
+      if (systemPrompt === base) return request;
       return {
         ...request,
         profile: {
           ...request.profile,
-          systemPrompt: withManagedInstructions(base, instructions()),
+          systemPrompt,
         },
       };
     },

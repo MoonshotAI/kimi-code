@@ -136,6 +136,7 @@ export interface ClientMetadata {
   readonly agentRole?: string;
   readonly turnTrigger?: string;
   readonly stepReason?: string;
+  readonly sessionMode?: string;
   readonly userInputId?: string;
   readonly parentRequestId?: string;
 }

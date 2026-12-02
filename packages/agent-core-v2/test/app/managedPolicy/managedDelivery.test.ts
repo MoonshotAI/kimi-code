@@ -91,7 +91,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     return ix.get(IManagedPolicyService);
   }
 
-  base('appends current managed instructions to main and subagent turns, skips operations, and keeps snapshots clean', async (context) => {
+  base('appends current managed instructions to main, subagent, and operation requests with a shared cache prefix', async (context) => {
     const managedDir = makeTempDir('kimi-managed-loop-');
     writeTree(managedDir, {
       'AGENTS.md': 'Org baseline v1.',
@@ -125,12 +125,13 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
         expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
 
-        model.expectCacheBreak('compaction omits managed instructions');
+        model.expectCacheBreak('synthetic compaction replaces conversation messages');
         await loop.requester.with({
           content: { messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }] },
           attributes: { kind: 'compaction' },
         }).generate({}, { signal: new AbortController().signal });
-        expect(model.requests('compaction')[0]!.view.system).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
+        expect(model.requests('compaction')[0]!.view.system).toBe(first.view.system);
+        expect(model.requests('compaction')[0]!.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
 
         const lifecycle = agent.get(IAgentLifecycleService);
         const child = await lifecycle.create({

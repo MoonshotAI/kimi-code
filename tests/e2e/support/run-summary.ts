@@ -102,6 +102,7 @@ const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP
 
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
+  fullscreen: 'TUI 按默认的全屏模式运行',
   'bare-editor': '编辑器不声明 fs 和终端',
 };
 

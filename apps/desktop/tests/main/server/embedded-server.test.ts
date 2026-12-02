@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { createServer } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { text } from 'node:stream/consumers';
+import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
+import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
+import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
+import { IHostProcessService } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
 
 const {
   startServerMock,
@@ -11,6 +16,7 @@ const {
   wireDesktopTelemetryMock,
   createDesktopBrowserHostMock,
   configureSearchWorkerRuntimeMock,
+  resolveWindowsBashEnvMock,
   hostDisposeMock,
   registerDialogCleanupMock,
   registrationDisposeMock,
@@ -27,6 +33,7 @@ const {
   wireDesktopTelemetryMock: vi.fn(),
   createDesktopBrowserHostMock: vi.fn(),
   configureSearchWorkerRuntimeMock: vi.fn(),
+  resolveWindowsBashEnvMock: vi.fn<typeof import('../../../src/main/server/windows-bash-runtime').resolveWindowsBashEnv>(),
   hostDisposeMock: vi.fn(),
   registerDialogCleanupMock: vi.fn(),
   registrationDisposeMock: vi.fn(),
@@ -77,7 +84,13 @@ vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => true, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
 }));
+vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  logWindowsBashSelection: vi.fn(),
+  pruneUnusedWindowsBashRuntimes: vi.fn(),
+  resolveWindowsBashEnv: resolveWindowsBashEnvMock,
+}));
 
+import { logWindowsBashSelection } from '../../../src/main/server/windows-bash-runtime';
 import { startDesktopServer } from '../../../src/main/server/embedded-server';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
@@ -86,10 +99,11 @@ import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
   function core() {
-    return { accessor: 'CORE' };
+    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe' }) } };
   }
 
   beforeEach(() => {
+    vi.mocked(logWindowsBashSelection).mockClear();
     registerDialogCleanupMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
     registrationDisposeMock.mockReset();
     hostDisposeMock.mockReset();
@@ -99,6 +113,7 @@ describe('startDesktopServer', () => {
     startBrowserTestEndpointMock.mockReset().mockResolvedValue({ url: 'http://127.0.0.1:60001/run', close: testEndpointCloseMock });
     vi.unstubAllEnvs();
     startServerMock.mockReset();
+    resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();
     resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
@@ -134,6 +149,8 @@ describe('startDesktopServer', () => {
     expect(installProxyMock).toHaveBeenCalledOnce();
     expect(createDesktopBrowserHostMock).toHaveBeenCalledWith(browserAgentControl, browserSubagentControl, { collect: collectBrowserDialogReminderMock });
     expect(startServerMock).toHaveBeenCalledOnce();
+    expect(resolveWindowsBashEnvMock).toHaveBeenCalledOnce();
+    expect(resolveWindowsBashEnvMock.mock.invocationCallOrder[0]).toBeLessThan(startServerMock.mock.invocationCallOrder[0]!);
     expect(configureSearchWorkerRuntimeMock).toHaveBeenCalledWith(fileURLToPath(new URL('../../../src/main/server/search-worker.cjs', import.meta.url)));
     const args = startServerMock.mock.calls[0]![0];
     expect(args.host).toBe('127.0.0.1');
@@ -152,6 +169,8 @@ describe('startDesktopServer', () => {
       displayName: 'Kimi Code',
       replyStyleGuide: expect.stringContaining('desktop app'),
     });
+    const bashSelections = process.platform === 'win32' ? [['C:\\Git\\bin\\bash.exe']] : [];
+    expect(vi.mocked(logWindowsBashSelection).mock.calls).toEqual(bashSelections);
     expect(args.seeds).toEqual([[IHostBrowser, browserHost]]);
     expect(args.features).toEqual([HostBrowserFeature]);
     expect(registerDialogCleanupMock).toHaveBeenCalledWith(appCore, forgetSessionBrowserDialogsMock);
@@ -244,6 +263,46 @@ describe('startDesktopServer', () => {
     await startDesktopServer({});
 
     expect(startServerMock.mock.calls[0]![0].feedbackProxy).toBeUndefined();
+  });
+
+  it('gives only the selected local executable the bundled shell environment', async () => {
+    const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH';
+    const originalPath = process.env[pathKey];
+    const originalShell = process.env['KIMI_SHELL_PATH'];
+    const runtime = { KIMI_SHELL_PATH: process.execPath, [pathKey]: 'D:\\Desktop Tools\\usr\\bin' };
+    resolveWindowsBashEnvMock.mockResolvedValue(runtime);
+    startServerMock.mockResolvedValue({ host: '127.0.0.1', port: 54321, core: core(), close: vi.fn() });
+
+    const handle = await startDesktopServer({});
+    const { seeds, env } = startServerMock.mock.calls[0]![0] as Parameters<typeof import('@moonshot-ai/kap-server').startServer>[0];
+    expect(seeds).toBeDefined();
+    const services = new InstantiationService(new ServiceCollection(...(seeds ?? [])), true);
+    try {
+      expect(services.invokeFunction(a => a.get(IHostBrowser))).toBe(browserHost);
+      expect(env?.[pathKey]).toBe(originalPath);
+      expect(env?.['KIMI_SHELL_PATH']).toBe(originalShell);
+      const host = services.invokeFunction(a => a.get(IHostEnvironment));
+      await host.ready;
+      expect(host.shellPath === runtime.KIMI_SHELL_PATH).toBe(process.platform === 'win32');
+      const processes = services.invokeFunction(a => a.get(IHostProcessService));
+      const childEnv = async (command: string) => {
+        const child = await processes.spawn(command, ['-p', 'JSON.stringify([process.env.PATH, process.env.KIMI_SHELL_PATH, process.env.KIMI_CODE_SESSION_ID])'], { env: { KIMI_CODE_SESSION_ID: 'test-session' } });
+        try {
+          const [output, code] = await Promise.all([text(child.stdout), child.wait()]);
+          expect(code).toBe(0);
+          return JSON.parse(output) as unknown;
+        } finally {
+          await child.dispose();
+        }
+      };
+      await expect(childEnv(process.execPath)).resolves.toEqual([runtime[pathKey], originalShell ?? null, 'test-session']);
+      await expect(childEnv('node')).resolves.toEqual([originalPath, originalShell ?? null, 'test-session']);
+      expect(process.env[pathKey]).toBe(originalPath);
+      expect(process.env['KIMI_SHELL_PATH']).toBe(originalShell);
+    } finally {
+      services.dispose();
+      await handle.close();
+    }
   });
 
   it('passes the minted device id to telemetry', async () => {

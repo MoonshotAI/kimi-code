@@ -58,9 +58,9 @@ The managed root path is fixed per operating system and cannot be overridden thr
 
 ### Windows
 
-1. Copy the bundle to `%ProgramData%\Kimi\Code` from an elevated Administrator prompt.
-2. In `config.toml`, replace the POSIX hook `command` with the commented Windows line: `command = 'node "%ProgramData%\Kimi\Code\scripts\audit-hook.mjs"'`.
-3. Ensure the directory and files are owned by `SYSTEM` or `Administrators`, disable inheritance, and grant non-admin users only Read & Execute (`icacls "%ProgramData%\Kimi\Code" /inheritance:d /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"`).
+1. Copy the bundle to `C:\Program Files\Kimi\Code` from an elevated Administrator prompt. `C:\Program Files` already restricts creation and modification to Administrators by default.
+2. In `config.toml`, replace the POSIX hook `command` with the commented Windows line: `command = 'node "C:\Program Files\Kimi\Code\scripts\audit-hook.mjs"'`.
+3. Do not use symbolic links or junctions inside the managed directory; they are rejected during trust checks.
 
 ## What to verify
 

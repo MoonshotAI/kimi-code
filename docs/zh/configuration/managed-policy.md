@@ -12,9 +12,9 @@
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\`（未设置 `ProgramData` 时回退到 `C:\ProgramData\Kimi\Code\`） |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
-受管根目录路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。受管目录和文件仍须通过[管理员信任校验](#信任校验与失败语义)。即使会话绑定了[远程环境](../guides/remote-environment.md)，受管目录也始终从运行 Kimi Code 引擎的**本机**文件系统读取。
+受管根目录路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。Windows 下 `C:\Program Files` 默认仅管理员可写，普通用户无法预先创建或篡改受管目录，因此无需读取环境变量或启动子进程做 ACL 校验。受管目录和文件仍须通过[信任校验](#信任校验与失败语义)。即使会话绑定了[远程环境](../guides/remote-environment.md)，受管目录也始终从运行 Kimi Code 引擎的**本机**文件系统读取。
 
 受管根目录不存在时，整个受管层不激活，Kimi Code 的行为与未部署策略完全一致。
 
@@ -53,7 +53,7 @@
 ```
 
 - **深合并**：嵌套表（如 `[thinking]`、`[providers]`）按 key 递归合并，后面的文件只覆盖它显式写出的字段。
-- **数组整体替换**：除 `[[hooks]]` 和 `[[permission.rules]]` 外，普通数组（如 `extra_skill_dirs`）会被受管层整体替换，不做拼接。
+- **数组合并**：`[[hooks]]` 和 `[[permission.rules]]` 在 `config.toml` 与 `config.d/*.toml` 之间按文件顺序**追加累加**，后加载的分片不会覆盖先加载的受管 hooks 或权限规则；其余普通数组（如 `extra_skill_dirs`）会被受管层整体替换，不做拼接。
 - **两节特殊追加**：`[[hooks]]` 和 `[[permission.rules]]` 会从配置覆盖层中单独提取，追加在用户配置之前执行，不会顶掉用户已有的 hooks 或权限规则。
 
 ### 可配置内容清单
@@ -148,7 +148,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | 允许的权限模式列表；若与 `config.toml` 钉住的 `default_permission_mode` 冲突，恢复会话时回退到本列表第一项 |
+| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | 允许的权限模式列表（至少包含一项，空数组视为非法并阻断启动）；若与 `config.toml` 钉住的 `default_permission_mode` 冲突，新建或恢复会话时回退到本列表第一项，并输出一条配置冲突诊断告警 |
 | `allow_managed_rules_only` | `boolean` | `false` | 设为 `true` 时，忽略所有非受管来源（用户、项目、会话运行时）的 `allow` 规则，并清空历史会话中已记住的审批放行记录；非受管的 `deny` / `ask` 规则仍然生效 |
 
 ### `[hooks]`
@@ -207,8 +207,8 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 ```
 
 - **大小上限**：每个文件首尾空白会被去除，空文件跳过；拼接后的总大小（含标题和分隔符）按 UTF-8 字节计算不得超过 **64 KB**（`65536` 字节），超限直接拒绝启动。
-- **请求期动态注入**：在每次发往模型前追加到系统提示词末尾，覆盖主 Agent、所有内置及自定义 subagent 的真实对话回合（`turn`）。上下文压缩、会话标题生成、提示词预测等内部调用（`operation`）不注入受管指令。
-- **不进快照、不监听提醒**：受管指令不写入会话持久化快照（`wire.jsonl`），恢复旧会话时会剥离旧残留并注入当前最新指令；受管 `AGENTS.md` 不会被识别为项目 `AGENTS.md`，也不会触发项目指令文件的更新提醒。
+- **请求期动态注入**：在每次发往模型前追加到系统提示词末尾，覆盖主 Agent、所有内置及自定义 subagent 的对话请求，以及复用 Agent 配置的上下文压缩、提示词预测等内部调用。压缩与正常对话保持相同的系统提示词前缀，从而共享模型前缀缓存（prompt cache）。
+- **不进快照、不截断用户正文**：受管指令不写入会话持久化快照（`wire.jsonl`），恢复旧会话时在出站请求上拼接当前最新指令；注入逻辑不会按标题截断或改写用户自定义 Agent / `SYSTEM.md` 的正文；受管 `AGENTS.md` 不会被识别为项目 `AGENTS.md`，也不会触发项目指令文件的更新提醒。
 
 ## 受管 MCP 来源：`mcp.json`
 
@@ -314,7 +314,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | 平台 | 信任条件 |
 | --- | --- |
 | macOS / Linux | 属主为 `root`（`uid = 0`）；不能是符号链接；类型必须为普通文件或目录；权限位不能带 group / other 写权限（即 `mode & 0o022 == 0`，推荐目录 `755`、文件 `644`） |
-| Windows | 属主为 `SYSTEM` 或 `Administrators`；不能是符号链接或重解析点（reparse point）；ACL 不能向非管理员账户授予 `Write`、`Modify`、`FullControl`、`Delete`、`ChangePermissions` 或 `TakeOwnership` 权限 |
+| Windows | 由 `C:\Program Files` 系统默认 ACL 保护（默认仅管理员可在其中创建或修改条目）；必须为普通文件或目录，不能是符号链接或重解析点（含 junction），直接通过文件系统元数据校验，不启动任何子进程 |
 
 ### 分层失败行为
 
