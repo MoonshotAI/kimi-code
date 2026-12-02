@@ -128,8 +128,7 @@ describe('initMainLogging + log', () => {
       log.info(`${i}${chunk}`);
     }
     await expect(accessLog(`${path}.1`)).resolves.toBeUndefined();
-    const current = await statLog(path);
-    expect(current.size).toBeLessThan(1024 * 1024 * 3);
+    await expect(accessLog(path)).rejects.toThrow();
   });
 
   it('shifts older generations and keeps at most five rotated files', async () => {

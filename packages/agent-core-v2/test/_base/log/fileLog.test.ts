@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
@@ -58,19 +58,6 @@ describe('RotatingFileWriter', () => {
     const files = await listLogs(workDir);
     expect(files).toEqual(expect.arrayContaining(['app.log']));
     expect(files.some((f) => /^app\.log\.[2-9]$/.test(f))).toBe(false);
-  });
-
-  it('rechecks the active file size after another process rotates it', async () => {
-    const path = join(workDir, 'app.log');
-    const sink = new RotatingFileWriter({ path, maxBytes: 64, files: 3 });
-    sink.enqueue(`${'a'.repeat(50)}\n`);
-    await sink.flush();
-    await rename(path, `${path}.external`);
-    sink.enqueue(`${'b'.repeat(20)}\n`);
-    await sink.flush();
-    expect(await readFile(path, 'utf-8')).toBe(`${'b'.repeat(20)}\n`);
-    expect(await readFile(`${path}.external`, 'utf-8')).toBe(`${'a'.repeat(50)}\n`);
-    expect((await listLogs(workDir)).some((name) => name === 'app.log.1')).toBe(false);
   });
 
   it('rotates a large pending batch instead of writing it as one oversized file', async () => {

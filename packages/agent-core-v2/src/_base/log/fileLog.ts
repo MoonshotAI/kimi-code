@@ -144,8 +144,7 @@ export class RotatingFileWriter {
         this.currentBytes > 0 &&
         this.currentBytes + lineBytes > this.options.maxBytes
       ) {
-        this.currentBytes = await this.statSize(this.options.path);
-        if (this.currentBytes + lineBytes > this.options.maxBytes) await this.rotate();
+        await this.rotate();
       }
 
       chunk += line;
@@ -166,8 +165,7 @@ export class RotatingFileWriter {
     }
     this.currentBytes += Buffer.byteLength(chunk, 'utf-8');
     if (this.currentBytes >= this.options.maxBytes) {
-      this.currentBytes = await this.statSize(this.options.path);
-      if (this.currentBytes >= this.options.maxBytes) await this.rotate();
+      await this.rotate();
     }
   }
 
