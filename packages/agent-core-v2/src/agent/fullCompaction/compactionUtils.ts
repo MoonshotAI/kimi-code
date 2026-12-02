@@ -370,15 +370,13 @@ export function stripPriorCompactionScaffolding<T extends ContextMessage>(
   messages: readonly T[],
 ): T[] {
   let changed: T[] | undefined;
-  for (let i = 0; i < messages.length; i += 1) {
-    const message = messages[i]!;
+  for (const [i, message] of messages.entries()) {
     if (!isCompactionSummaryMessage(message)) {
       if (changed !== undefined) changed.push(message);
       continue;
     }
     let nextContent: ContextMessage['content'] | undefined;
-    for (let j = 0; j < message.content.length; j += 1) {
-      const part = message.content[j]!;
+    for (const [j, part] of message.content.entries()) {
       if (part.type !== 'text') {
         if (nextContent !== undefined) nextContent.push(part);
         continue;
@@ -388,14 +386,14 @@ export function stripPriorCompactionScaffolding<T extends ContextMessage>(
         if (nextContent !== undefined) nextContent.push(part);
         continue;
       }
-      if (nextContent === undefined) nextContent = message.content.slice(0, j);
+      nextContent ??= message.content.slice(0, j);
       nextContent.push({ type: 'text', text: nextText });
     }
     if (nextContent === undefined) {
       if (changed !== undefined) changed.push(message);
       continue;
     }
-    if (changed === undefined) changed = messages.slice(0, i);
+    changed ??= messages.slice(0, i);
     changed.push({ ...message, content: nextContent } as T);
   }
   return changed ?? [...messages];
@@ -480,11 +478,9 @@ export function renderRecentWorkingSetSection(
     }
   }
   const byPath = new Map<string, WorkingFileState>();
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const message = history[i]!;
+  for (const message of history.toReversed()) {
     if (message.role !== 'assistant' || message.toolCalls.length === 0) continue;
-    for (let j = message.toolCalls.length - 1; j >= 0; j -= 1) {
-      const call = message.toolCalls[j]!;
+    for (const call of message.toolCalls.toReversed()) {
       if (!WORKING_SET_TOOL_NAMES.has(call.name)) continue;
       const args = parseWorkingToolArguments(call.arguments);
       if (args === undefined) continue;

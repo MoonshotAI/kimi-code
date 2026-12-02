@@ -471,9 +471,9 @@ describe('FullCompaction', () => {
   it('preserves full tool results when the compaction request fits comfortably inside the window', async () => {
     const histories: Message[][] = [];
     const generate: GenerateFn = requesterFromGenerateFn(
-      async (_provider, _system, _tools, history) => {
+      (_provider, _system, _tools, history) => {
         histories.push(history);
-        return textResult('Unsnipped compaction summary.');
+        return Promise.resolve(textResult('Unsnipped compaction summary.'));
       },
     );
     const ctx = testAgent({ generate });
