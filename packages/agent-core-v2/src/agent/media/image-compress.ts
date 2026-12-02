@@ -358,7 +358,6 @@ export async function compressImageContentParts(
             captions.push(
               buildCompressedImageCaption(result, parsed.mimeType, {
                 originalPath,
-                mediaMerged: annotate.mediaMerged,
               }),
             );
           }
@@ -377,7 +376,6 @@ export async function compressImageContentParts(
 
 export interface CompressAnnotateOptions {
   readonly persistOriginal?: (bytes: Uint8Array, mimeType: string) => Promise<string | null>;
-  readonly mediaMerged?: boolean;
 }
 
 export interface ImageCropRegion {
@@ -551,7 +549,6 @@ export interface ImageCompressionCaptionInput {
   readonly original: ImageVariantDescription;
   readonly final: ImageVariantDescription;
   readonly originalPath?: string | null;
-  readonly mediaMerged?: boolean;
 }
 
 export interface CompressedImageSummary {
@@ -567,7 +564,7 @@ export interface CompressedImageSummary {
 export function buildCompressedImageCaption(
   compressed: CompressedImageSummary,
   originalMimeType: string,
-  options: { readonly originalPath?: string | null; readonly mediaMerged?: boolean } = {},
+  options: { readonly originalPath?: string | null } = {},
 ): string {
   return buildImageCompressionCaption({
     original: {
@@ -583,7 +580,6 @@ export function buildCompressedImageCaption(
       mimeType: compressed.mimeType,
     },
     originalPath: options.originalPath,
-    mediaMerged: options.mediaMerged,
   });
 }
 
@@ -594,15 +590,7 @@ export function buildImageCompressionCaption(input: ImageCompressionCaptionInput
     'Fine detail may be lost.',
   ];
   if (typeof input.originalPath === 'string' && input.originalPath.length > 0) {
-    sentences.push(
-      input.mediaMerged === true
-        ? `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
-            '(e.g. small text), use Bash or an available image-processing tool to crop the needed region ' +
-            '(original-pixel coordinates) into a separate image, then call Read on that file.'
-        : `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
-            '(e.g. small text), call ReadMediaFile on that path with the region parameter ' +
-            '(original-pixel coordinates) to view a crop at full fidelity.',
-    );
+    sentences.push(`The uncompressed original is saved at "${input.originalPath}".`);
   } else {
     sentences.push('The uncompressed original was not preserved.');
   }

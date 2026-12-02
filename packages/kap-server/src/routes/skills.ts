@@ -7,13 +7,10 @@ import {
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentSkillService,
-  IAgentToolPolicyService,
   IBootstrapService,
   IConfigService,
   IFileService,
   IFlagService,
-  READ_MEDIA_MERGED_FLAG_ID,
-  READ_MEDIA_FILE_TOOL_NAME,
   IPluginService,
   ISessionContext,
   ISessionIndex,
@@ -341,9 +338,6 @@ export async function runSkillActivation(
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
-              mediaMerged:
-                core.accessor.get(IFlagService).enabled(READ_MEDIA_MERGED_FLAG_ID) &&
-                mainAgent.accessor.get(IAgentToolPolicyService).isToolActive(READ_MEDIA_FILE_TOOL_NAME),
               resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
                 dir: sessionMediaOriginalsDir(sessionDir),
               })),

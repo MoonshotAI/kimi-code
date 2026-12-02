@@ -140,7 +140,6 @@ export interface ResolvePromptMediaOptions {
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
-  readonly mediaMerged?: boolean;
 }
 
 export interface PromptAttachmentsTarget {
@@ -326,7 +325,6 @@ export async function resolvePromptMediaFiles(
             type: 'text',
             text: buildCompressedImageCaption(compressed, part.source.media_type, {
               originalPath,
-              mediaMerged: options.mediaMerged,
             }),
           });
           content.push({
@@ -426,7 +424,6 @@ export async function resolvePromptMediaFiles(
             type: 'text',
             text: buildCompressedImageCaption(compressed, mediaType, {
               originalPath: sourcePath,
-              mediaMerged: options.mediaMerged,
             }),
           });
         }
@@ -515,7 +512,6 @@ export async function resolvePromptMediaFiles(
             type: 'text',
             text: buildCompressedImageCaption(compressed, mediaType, {
               originalPath,
-              mediaMerged: options.mediaMerged,
             }),
           });
         }

@@ -13,7 +13,6 @@ import {
 
 import { getCacheDir } from '#/utils/paths';
 
-import { isExperimentalFlagEnabled } from '../commands/experimental-flags';
 import { MEDIA_FILE_REF_MIN_REMAINING_MS } from '../constant/media';
 import type {
   ImageAttachment,
@@ -222,7 +221,6 @@ export function makeExtractionResendable(
           originalPath: originalReferences === undefined
             ? persistOriginalImageSync(original.bytes, original.mime, originalsDir)
             : originalReferences.get(imageIndex - 1),
-          mediaMerged: isExperimentalFlagEnabled('read_media_merged'),
         }),
       };
       const previous = parts.at(-1);
@@ -541,7 +539,6 @@ export function resolveOriginalCaptions(
         mimeType: attachment.mime,
       },
       originalPath: originalReferences === undefined ? original.path : originalReferences.get(attachment.id),
-      mediaMerged: isExperimentalFlagEnabled('read_media_merged'),
     });
     const previous = out.at(-1);
     if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
@@ -605,6 +602,5 @@ function originalImageTempDir(): string {
 }
 
 function formatMediaReference(kind: 'image' | 'video', path: string): string {
-  const tool = isExperimentalFlagEnabled('read_media_merged') ? 'Read' : 'ReadMediaFile';
-  return `Attached ${kind} file: ${path} (open it with ${tool})`;
+  return `Attached ${kind} file: ${path}`;
 }

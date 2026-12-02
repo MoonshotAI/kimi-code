@@ -7,7 +7,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import {
   extractMediaAttachments,
@@ -496,33 +495,12 @@ describe('resolveOriginalCaptions', () => {
       if (caption?.type !== 'text') throw new Error('expected caption text part');
       expect(caption.text).toContain('Image compressed');
       expect(caption.text).toContain(att.original!.path!);
+      expect(caption.text).not.toContain('ReadMediaFile');
       expect(resolved[1]).toEqual({
         type: 'image_url',
         imageUrl: { url: 'kimi-file://file-2' },
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('directs compressed-image captions to Read when read_media_merged is enabled', () => {
-    const dir = makeTempDir();
-    setExperimentalFeatures([{ id: 'read_media_merged', enabled: true }]);
-    try {
-      const { store, att } = storeWithOriginal(
-        { bytes: new Uint8Array([9, 9]), width: 2600, height: 2600, byteLength: 2, mime: 'image/png' },
-        'file-merged',
-      );
-      const r = extractMediaAttachments(att.placeholder, store);
-
-      const resolved = resolveOriginalCaptions(r.parts, r.imageAttachmentIds, store, dir);
-
-      const caption = resolved[0];
-      if (caption?.type !== 'text') throw new Error('expected caption text part');
-      expect(caption.text).toContain('call Read on that file');
-      expect(caption.text).not.toContain('ReadMediaFile');
-    } finally {
-      setExperimentalFeatures([]);
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -758,25 +736,11 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.imageAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m =
-        /^look at Attached image file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^look at Attached image file: (\S+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(m[1]!.startsWith(getCacheDir())).toBe(true);
       expect(new Uint8Array(readFileSync(m[1]!))).toEqual(bytes);
     } finally {
-      cleanup();
-    }
-  });
-
-  it("points plain media references to Read when read_media_merged is enabled", () => {
-    const { cleanup } = setupTempCache();
-    setExperimentalFeatures([{ id: 'read_media_merged', enabled: true }]);
-    try {
-      const { store, placeholder } = storeWith(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
-      const r = rewriteMediaPlaceholders(placeholder, store, 'plain');
-      expect(r.text).toMatch(/^Attached image file: \S+ \(open it with Read\)$/);
-    } finally {
-      setExperimentalFeatures([]);
       cleanup();
     }
   });
@@ -793,7 +757,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.videoAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (\S+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {
@@ -812,7 +776,7 @@ describe('rewriteMediaPlaceholders', () => {
       const att = store.addVideo('video/quicktime', srcVideo);
       const r = rewriteMediaPlaceholders(att.placeholder, store, 'plain');
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (\S+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {

@@ -390,7 +390,6 @@ export class ReadTool implements IReadTool {
         }
         if (merged && this.attachmentStore !== undefined) {
           return await readMediaFileContent(args, source, this.attachmentStore, {
-            toolName: this.name,
             telemetry: this.telemetry,
             signal,
           });

@@ -63,7 +63,6 @@ function buildMediaNote(input: {
   readonly byteSize: number;
   readonly dimensions: { readonly width: number; readonly height: number } | null;
   readonly delivery?: ImageDelivery;
-  readonly toolName: string;
 }): string {
   const parts: string[] = [
     `Read ${input.kind} file.`,
@@ -81,11 +80,6 @@ function buildMediaNote(input: {
       `The attached image was downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels ` +
         `(${delivery.mimeType}, ${formatByteSize(delivery.byteLength)}) to fit model limits; ` +
         'fine detail may be lost.',
-      input.toolName === READ_MEDIA_FILE_TOOL_NAME
-        ? 'To inspect fine detail, call ReadMediaFile again with the region parameter ' +
-          '(original-image pixel coordinates) to view a crop at full fidelity.'
-        : 'To inspect fine detail, use Bash or an available image-processing tool to crop the needed region ' +
-          '(original-image pixel coordinates) into a separate image, then Read that file.',
     );
   } else if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
@@ -119,24 +113,23 @@ function buildImageDeliveryLimitError(input: {
   readonly finalBytes: number;
   readonly readByteBudget: number;
   readonly maxEdge: number;
-  readonly toolName: string;
 }): string {
   return (
     `Image is too large to send safely after compression (${String(input.finalBytes)} bytes; ` +
     `limit ${String(input.readByteBudget)} bytes and ${String(input.maxEdge)}px on the longest edge). ` +
     'The original image was not sent to the model. Do not retry the same file unchanged. ' +
     'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-    `then call ${input.toolName} on the smaller copy.`
+    'then read the smaller copy.'
   );
 }
 
-function buildImageDecodeLimitError(finalBytes: number, toolName: string): string {
+function buildImageDecodeLimitError(finalBytes: number): string {
   return (
     `Image is too large to process safely for region or full_resolution (${String(finalBytes)} bytes; ` +
     `safe decode limit ${String(MAX_IMAGE_DECODE_BYTES)} bytes). ` +
     'The original image was not sent to the model. Do not retry the same file unchanged. ' +
     'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-    `region into a separate image, then call ${toolName} on the resulting file.`
+    'region into a separate image, then read the resulting file.'
   );
 }
 
@@ -242,7 +235,6 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
 }
 
 export interface ReadMediaFileContentOptions {
-  readonly toolName?: string;
   readonly telemetry?: ITelemetryService;
   readonly signal?: AbortSignal;
 }
@@ -256,7 +248,7 @@ export async function readMediaFileContent(
   if (!args.path) {
     return { isError: true, output: 'File path cannot be empty.' };
   }
-  const { toolName = READ_MEDIA_FILE_TOOL_NAME, telemetry, signal } = options;
+  const { telemetry, signal } = options;
 
   try {
     signal?.throwIfAborted();
@@ -306,7 +298,7 @@ export async function readMediaFileContent(
     ) {
       return {
         isError: true,
-        output: buildImageDecodeLimitError(stat.size, toolName),
+        output: buildImageDecodeLimitError(stat.size),
       };
     }
 
@@ -337,7 +329,6 @@ export async function readMediaFileContent(
         output: buildImageDeliveryLimitError({
           finalBytes: stat.size,
           ...imageDeliveryLimits,
-          toolName,
         }),
       };
     }
@@ -409,7 +400,6 @@ export async function readMediaFileContent(
               finalBytes: compressed.finalByteLength,
               readByteBudget,
               maxEdge,
-              toolName,
             }),
           };
         }
@@ -452,7 +442,6 @@ export async function readMediaFileContent(
       byteSize: stat.size,
       dimensions,
       delivery,
-      toolName,
     });
 
     const output: ContentPart[] = [

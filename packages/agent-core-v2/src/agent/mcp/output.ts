@@ -35,7 +35,6 @@ export interface McpOutputOptions {
   readonly originals?: McpOriginalsTarget;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
-  readonly mediaMerged?: boolean;
 }
 
 export const MCP_MAX_BINARY_PART_BYTES = 10 * 1024 * 1024;
@@ -217,7 +216,6 @@ export async function mcpResultToExecutableOutput(
     telemetrySource: 'mcp_tool_result',
     providerType: options.providerType,
     annotate: {
-      mediaMerged: options.mediaMerged,
       persistOriginal: async (bytes, mimeType) => {
         if (options.attachmentStore !== undefined) {
           const saved = await saveAttachment(bytes, mimeType, options.attachmentStore, options.signal);
@@ -339,7 +337,7 @@ function attachmentNotice(saved: SavedAttachment, mimeType: string, size: number
     ...(saved.path === undefined ? [] : [`Original attachment saved at: ${JSON.stringify(saved.path)}`]),
     `Attachment reference: ${JSON.stringify(saved.reference)}`,
     `Session-relative attachment: ${JSON.stringify(saved.relativePath)}`,
-    `MIME: ${JSON.stringify(mimeType)}; size: ${String(size)} bytes. Pass the attachment reference to Read or ReadMediaFile in the current session. For other binary formats, Read reports the resolved local path for a converter.`,
+    `MIME: ${JSON.stringify(mimeType)}; size: ${String(size)} bytes. Pass the attachment reference to the appropriate read tool in the current session. For other binary formats, Read reports the resolved local path for a converter.`,
   ].join('\n');
 }
 
