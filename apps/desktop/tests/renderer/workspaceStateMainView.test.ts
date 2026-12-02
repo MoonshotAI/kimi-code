@@ -31,21 +31,14 @@ function startAt(initialPath: string) {
   };
 }
 
-async function goBack(): Promise<void> {
+async function traverse(delta: number): Promise<void> {
   const landed = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
-  window.history.back();
+  window.history.go(delta);
   await landed;
 }
 
-function stepFinished(ws: ReturnType<typeof createState>['ws'], path: string): Promise<void> {
-  return new Promise((resolve) => {
-    const stop = ws.sessionRouter().afterEach((to) => {
-      if (to.path !== path) return;
-      stop();
-      resolve();
-    });
-  });
-}
+const goBack = () => traverse(-1);
+const goForward = () => traverse(1);
 
 function deferSessionFetch() {
   let resolve!: (session: ReturnType<typeof pooledSession>) => void;
@@ -389,7 +382,7 @@ describe('back and forward between sessions', () => {
     expect(window.location.pathname).toBe('/devices/dev-1/sessions/s1');
   });
 
-  it('loads a session that is not in the list before showing it, blocking sends meanwhile', async () => {
+  it('stays put until a session that is not in the list has loaded, then takes the same step', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
@@ -401,12 +394,12 @@ describe('back and forward between sessions', () => {
 
     await goBack();
 
-    await vi.waitFor(() => expect(ws.historyNavigationPending.value).toBe(true));
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
     expect(rawState.activeSessionId).toBe('s1');
     fetch.resolve(pooledSession('s9'));
     await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s9'));
-    expect(ws.historyNavigationPending.value).toBe(false);
     expect(url.path()).toBe('/sessions/s9');
+    expect(url.added()).toBe(2);
   });
 
   it('replaces the entry of a session that no longer exists with the most recent session', async () => {
@@ -440,15 +433,14 @@ describe('back and forward between sessions', () => {
     await goBack();
 
     await vi.waitFor(() => expect(warningsStore().warnings).toEqual([expect.objectContaining({ title: 'sessions.openFailed' })]));
-    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
+    expect(url.path()).toBe('/sessions/s1');
     expect(rawState.activeSessionId).toBe('s1');
-    expect(ws.historyNavigationPending.value).toBe(false);
   });
 
   it.each([
-    ['a newer back step', async () => goBack(), false],
-    ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2'), true],
-  ])('drops a back step that is still loading when %s takes over', async (_name, takeOver, loads) => {
+    ['a newer step', async () => goForward()],
+    ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2')],
+  ])('drops a step that is still loading its session when %s takes over', async (_name, takeOver) => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1'), pooledSession('s2')],
@@ -456,20 +448,20 @@ describe('back and forward between sessions', () => {
     });
     ws.writeSessionUrl('s9', 'push');
     ws.writeSessionUrl('s1', 'push');
+    ws.writeSessionUrl('s2', 'push');
+    await goBack();
     const fetch = deferSessionFetch();
 
     await goBack();
-    await vi.waitFor(() => expect(ws.historyNavigationPending.value).toBe(true));
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
     await takeOver(ws);
-    await vi.waitFor(() => expect(ws.historyNavigationPending.value).toBe(false));
-    const landed = url.path();
-    const finished = stepFinished(ws, '/sessions/s9');
-    if (loads) fetch.resolve(pooledSession('s9'));
-    else fetch.reject(new Error('network down'));
-    await finished;
+    await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s2'));
+    const go = vi.spyOn(ws.sessionRouter(), 'go');
+    fetch.resolve(pooledSession('s9'));
+    await vi.waitFor(() => expect(rawState.sessions.some((s) => s.id === 's9')).toBe(true));
 
-    expect(rawState.activeSessionId).toBe(landed.slice('/sessions/'.length));
-    expect(url.path()).toBe(landed);
+    expect(go).not.toHaveBeenCalled();
+    expect(url.path()).toBe('/sessions/s2');
     expect(warningsStore().warnings).toEqual([]);
   });
 

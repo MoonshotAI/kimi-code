@@ -2172,8 +2172,6 @@ const connection = computed<ConnectionState>(() => connectionStore().connection)
 
 const loading = computed<boolean>(() => rawState.loading);
 const sessionLoading = computed<boolean>(() => rawState.sessionLoading);
-const historyNavigationPending = ref(false);
-const historyNavigationPendingState = computed<boolean>(() => historyNavigationPending.value);
 const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.loadingOlder ?? false);
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
@@ -3095,9 +3093,6 @@ const sessionRoute = createSessionRoute(rawState, {
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
   cancelPendingSelection: sessionSelection.cancelPendingSelection,
-  setNavigationPending: (pending) => {
-    historyNavigationPending.value = pending;
-  },
 });
 
 const promptPipeline = usePromptPipeline(rawState, {
@@ -3690,7 +3685,6 @@ export function useKimiWebClient() {
     connection,
     loading,
     sessionLoading,
-    historyNavigationPending: historyNavigationPendingState,
     loadingMoreMessages,
     hasMoreMessages,
     loadMoreMessagesError,
