@@ -23,6 +23,7 @@ import { turnKey, type TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { installControlledTask, startControlledTaskInLoop } from '../task/stubs';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -914,17 +915,41 @@ describe('AgentConversationUndoService', () => {
     const taskA = controlledA.handler.taskId;
     const taskB = controlledB.handler.taskId;
     const taskC = controlledC.handler.taskId;
-    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
-    controlledA.resolve('a\n');
-    controlledB.resolve('b\n');
-    await tasks.wait(taskA, 1000);
-    await tasks.wait(taskB, 1000);
-    await vi.waitFor(() => {
-      const delivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-      expect(delivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
-        [taskA, taskB].toSorted(),
-      );
+
+    const taskOutputs = ctx.get(IAgentTaskOutputService);
+    const createCompletion = taskOutputs.createCompletion.bind(taskOutputs);
+    const pair = new Set([taskA, taskB]);
+    const prepared = new Set<string>();
+    let releasePair!: () => void;
+    const pairReady = new Promise<void>((resolve) => {
+      releasePair = resolve;
     });
+    const completionSpy = vi.spyOn(taskOutputs, 'createCompletion').mockImplementation(async (info, toolCallId, snapshot) => {
+      const message = await createCompletion(info, toolCallId, snapshot);
+      if (!pair.has(info.taskId)) return message;
+      prepared.add(info.taskId);
+      await pairReady;
+      return message;
+    });
+
+    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
+    try {
+      controlledA.resolve('a\n');
+      controlledB.resolve('b\n');
+      await tasks.wait(taskA, 1000);
+      await tasks.wait(taskB, 1000);
+      await vi.waitFor(() => {
+        expect(prepared.size).toBe(2);
+      });
+    } finally {
+      releasePair();
+      completionSpy.mockRestore();
+    }
+    await ctx.get(IAgentLoopService).settled();
+    const deliveredBeforeUndo = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+    expect(deliveredBeforeUndo.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
+      [taskA, taskB].toSorted(),
+    );
 
     ctx.mockNextResponse({ type: 'text', text: 'task C ack' });
     ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
