@@ -16,6 +16,8 @@ import {
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import type { ToolCall } from '#human/message';
 import {
   IAgentProfileService,
@@ -134,6 +136,96 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('captures organization instructions once and freezes them in the binding', async () => {
+    const captureForNewSession = vi.fn().mockResolvedValue('ORGANIZATION');
+    ctx = createTestAgent(
+      appService(IBusinessSystemPromptService, {
+        _serviceBrand: undefined,
+        startupReady: Promise.resolve(),
+        captureForNewSession,
+        refreshInBackground: () => {},
+        clear: () => {},
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    const svc = ctx.get(IAgentLoopService);
+
+    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    const first = svc.bindingSnapshot();
+    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(captureForNewSession).toHaveBeenCalledTimes(1);
+    expect(first.organizationInstructions).toBe('ORGANIZATION');
+    expect(first.systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.bindingSnapshot().organizationInstructions).toBe('ORGANIZATION');
+  });
+
+  it('restores organization instructions without capturing again', async () => {
+    const persistence = new InMemoryWireRecordPersistence();
+    const firstCapture = vi.fn().mockResolvedValue('ORGANIZATION');
+    ctx = createTestAgent(
+      { persistence },
+      appService(IBusinessSystemPromptService, {
+        _serviceBrand: undefined,
+        startupReady: Promise.resolve(),
+        captureForNewSession: firstCapture,
+        refreshInBackground: () => {},
+        clear: () => {},
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({
+      profile: DEFAULT_AGENT_PROFILE_NAME,
+      model: MOCK_MODEL,
+    });
+    await ctx.get(IWireService).flush();
+    await ctx.dispose();
+
+    const resumedCapture = vi.fn().mockResolvedValue('LATEST');
+    ctx = createTestAgent(
+      { persistence },
+      appService(IBusinessSystemPromptService, {
+        _serviceBrand: undefined,
+        startupReady: Promise.resolve(),
+        captureForNewSession: resumedCapture,
+        refreshInBackground: () => {},
+        clear: () => {},
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.restorePersisted();
+
+    expect(resumedCapture).not.toHaveBeenCalled();
+    expect(ctx.get(IAgentLoopService).data().organizationInstructions).toBe('ORGANIZATION');
+  });
+
+  it('uses an explicitly inherited empty organization value for a child agent', async () => {
+    const captureForNewSession = vi.fn().mockResolvedValue('LATEST');
+    ctx = createTestAgent(
+      appService(IBusinessSystemPromptService, {
+        _serviceBrand: undefined,
+        startupReady: Promise.resolve(),
+        captureForNewSession,
+        refreshInBackground: () => {},
+        clear: () => {},
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    const lifecycle = ctx.get(IAgentLifecycleService);
+
+    const childContext = await lifecycle.create({
+      binding: {
+        profile: 'coder',
+        model: MOCK_MODEL,
+        organizationInstructions: null,
+      },
+    });
+    const child = lifecycle.handleOf(childContext.agentId)!;
+
+    expect(captureForNewSession).not.toHaveBeenCalled();
+    expect(child.accessor.get(IAgentLoopService).data().organizationInstructions).toBeUndefined();
   });
 
   it('unions discovered agent profiles into the bound subagents for the main agent', async () => {

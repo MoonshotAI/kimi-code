@@ -15,6 +15,7 @@ import type {
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-oauth';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 
 import { CONFIG_INVALID_ERROR_CODE } from '#/provider-catalog/errors';
@@ -41,9 +42,15 @@ export interface OAuthLoginOptions {
   readonly region?: KimiRegion;
 }
 
+export type OAuthIdentityChange =
+  | { readonly provider: string; readonly kind: 'authenticated' }
+  | { readonly provider: string; readonly kind: 'logged_out' };
+
 export interface IOAuthService {
   readonly _serviceBrand: undefined;
+  readonly onDidChangeIdentity: Event<OAuthIdentityChange>;
 
+  notifyIdentityChanged(change: OAuthIdentityChange): void;
   startLogin(provider?: string, options?: OAuthLoginOptions): Promise<OAuthFlowStart>;
   getFlow(provider?: string): OAuthFlowSnapshot | undefined;
   cancelLogin(provider?: string): Promise<OAuthLoginCancelResponse>;

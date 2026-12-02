@@ -1744,6 +1744,7 @@ describe('AgentLifecycleService', () => {
       profileName: 'deleted-profile',
       thinkingLevel: 'high',
       systemPrompt: 'original prompt',
+      organizationInstructions: 'ORGANIZATION',
       activeToolNames: ['Read'],
       disallowedTools: ['Bash'],
       subagents: ['explore'],
@@ -1755,9 +1756,49 @@ describe('AgentLifecycleService', () => {
       profileName: 'deleted-profile',
       thinkingLevel: 'high',
       systemPrompt: 'original prompt',
+      organizationInstructions: 'ORGANIZATION',
       activeToolNames: ['Read'],
       disallowedTools: ['Bash'],
       subagents: ['explore'],
+    });
+  });
+
+  it('fork keeps organization instructions when overriding the profile', async () => {
+    ix.stub(IProviderCatalogService, {
+      _serviceBrand: undefined,
+      get: () => ({
+        id: 'kimi-test',
+        aliases: [],
+        protocol: 'openai',
+        spec: {
+          provider: 'stub',
+          name: 'stub',
+          capability: {},
+          thinking: { alwaysThinking: false },
+          maxContextSize: 1_000,
+        },
+        endpoint: { headers: {} },
+      }),
+    } as unknown as IProviderCatalogService);
+    const svc = ix.get(IAgentLifecycleService);
+    const source = await svc.create({ agentId: 'main' });
+    await svc.handleOf('main')!.accessor.get(IAgentLoopService).setProfile({
+      profileName: 'agent',
+      modelAlias: 'kimi-test',
+      thinkingLevel: 'off',
+      systemPrompt: 'original prompt',
+      organizationInstructions: 'ORGANIZATION',
+      disallowedTools: [],
+    });
+
+    const child = await svc.fork(source, {
+      agentId: 'forked-profile',
+      binding: { profile: DEFAULT_AGENT_PROFILE_NAME },
+    });
+
+    expect(svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).data()).toMatchObject({
+      profileName: DEFAULT_AGENT_PROFILE_NAME,
+      organizationInstructions: 'ORGANIZATION',
     });
   });
 

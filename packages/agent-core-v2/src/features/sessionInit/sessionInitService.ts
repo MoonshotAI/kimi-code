@@ -57,6 +57,7 @@ export class SessionInitService implements ISessionInitService {
           profile: INIT_PROFILE_NAME,
           model: own.modelAlias,
           thinking: own.thinkingLevel,
+          organizationInstructions: own.organizationInstructions ?? null,
         },
         labels: INIT_LABELS,
       });

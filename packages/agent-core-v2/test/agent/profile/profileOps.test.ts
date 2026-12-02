@@ -437,13 +437,14 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     replay.ix.dispose();
   });
 
-  it('restores the rendered prompt and disclosure snapshot from one bind record', async () => {
+  it('restores the rendered prompt, organization instructions, and disclosure from one bind record', async () => {
     const environment: EnvironmentDisclosureSnapshot = { cwd: '/work' };
     const snapshot = svc.prepareDefault({
       modelAlias: 'kimi-code',
       profileName: 'agent',
       thinkingLevel: 'off',
       systemPrompt: 'rendered prompt',
+      organizationInstructions: 'ORGANIZATION',
       environmentDisclosure: environment,
       renderGeneration: 7,
       activeToolNames: undefined,
@@ -457,6 +458,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       profileName: snapshot.profileName,
       thinkingEffort: 'off',
       systemPrompt: snapshot.systemPrompt,
+      organizationInstructions: snapshot.organizationInstructions,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
       agentsMdPaths: snapshot.agentsMdPaths,
@@ -470,6 +472,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       expect.objectContaining({
         type: 'profile.bind',
         systemPrompt: 'rendered prompt',
+        organizationInstructions: 'ORGANIZATION',
         environmentDisclosure: environment,
         renderGeneration: 7,
       }),
@@ -485,9 +488,32 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     );
     expect(modelOf(replay.agentState)).toMatchObject({
       systemPrompt: 'rendered prompt',
+      organizationInstructions: 'ORGANIZATION',
       environmentDisclosure: environment,
       renderGeneration: 7,
     });
+    replay.ix.dispose();
+  });
+
+  it('replays a legacy bind record without organization instructions', async () => {
+    const replay = buildHost('profile-replay-legacy-organization');
+
+    await restoreTestEventDispatcher(
+      replay.dispatcher,
+      replay.log,
+      testWireScope(SCOPE, 'profile-replay-legacy-organization'),
+      [{
+        type: 'profile.bind',
+        agentId: 'test-agent',
+        profileName: 'agent',
+        thinkingEffort: 'off',
+        systemPrompt: 'legacy prompt',
+        disallowedTools: [],
+        time: 1,
+      }],
+    );
+
+    expect(modelOf(replay.agentState).organizationInstructions).toBeUndefined();
     replay.ix.dispose();
   });
 

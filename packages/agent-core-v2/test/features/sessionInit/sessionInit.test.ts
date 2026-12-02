@@ -68,6 +68,7 @@ describe('SessionInitService', () => {
   let runCompletion: Promise<{ summary: string; usage?: undefined }>;
   let hostFs: IHostFileSystem;
   let environmentWorkDir: string;
+  let organizationInstructions: string | undefined;
 
   beforeEach(() => {
     disposables = new DisposableStore();
@@ -82,6 +83,7 @@ describe('SessionInitService', () => {
     runCompletion = Promise.resolve({ summary: 'Explored and wrote AGENTS.md', usage: undefined });
     hostFs = stubHostFs({ [AGENTS_MD_PATH]: AGENTS_MD, [GIT_DIR_PATH]: '' });
     environmentWorkDir = WORK_DIR;
+    organizationInstructions = undefined;
 
     const handles: Record<string, { id: string; accessor: { get: (id: unknown) => unknown } }> = {};
     const lifecycle = {
@@ -104,7 +106,11 @@ describe('SessionInitService', () => {
     const eventBus = { publish: vi.fn((event: unknown) => events.push(event)) };
     const telemetry = { track: vi.fn(), track2: vi.fn() };
     const profile = {
-      data: () => ({ modelAlias: 'mock-model', thinkingLevel: 'off' }),
+      data: () => ({
+        modelAlias: 'mock-model',
+        thinkingLevel: 'off',
+        organizationInstructions,
+      }),
     };
     const permissionMode = { mode: 'auto', setMode: vi.fn() };
 
@@ -173,7 +179,12 @@ describe('SessionInitService', () => {
 
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]![0]).toMatchObject({
-      binding: { profile: 'coder', model: 'mock-model', thinking: 'off' },
+      binding: {
+        profile: 'coder',
+        model: 'mock-model',
+        thinking: 'off',
+        organizationInstructions: null,
+      },
       labels: { sessionInit: 'agents-md' },
     });
 
@@ -215,6 +226,17 @@ describe('SessionInitService', () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'subagent.completed', subagentId: 'agent-0' }),
     );
+  });
+
+  it('passes organization instructions to the init subagent', async () => {
+    organizationInstructions = 'ORGANIZATION';
+    const svc = ix.get(ISessionInitService);
+
+    await svc.generateAgentsMd();
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      binding: expect.objectContaining({ organizationInstructions: 'ORGANIZATION' }),
+    }));
   });
 
   it('reloads and seeds AGENTS.md from the bound environment at the binding cwd', async () => {

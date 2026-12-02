@@ -35,6 +35,7 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ErrorCodes, Error2 } from "#/errors";
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -175,6 +176,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     super();
     this.states.contributeState(profileAgentsMdWarningKey);
@@ -246,6 +248,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
       systemPrompt: snapshot.systemPrompt,
+      organizationInstructions: snapshot.organizationInstructions,
       environmentDisclosure: snapshot.environmentDisclosure,
       agentsMdPaths: this.defaultBinding.agentsMdPaths,
       disallowedTools: snapshot.disallowedTools ?? [],
@@ -357,6 +360,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
       systemPrompt: snapshot.systemPrompt,
+      organizationInstructions: snapshot.organizationInstructions,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
       agentsMdPaths: snapshot.agentsMdPaths,
@@ -443,7 +447,18 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
     await this.sessionToolPolicy.ready;
-    const context = await this.buildSystemPromptContext(profile);
+    const organizationInstructions = current?.profileName !== undefined
+      ? current.organizationInstructions
+      : input.organizationInstructions !== undefined
+        ? input.organizationInstructions ?? undefined
+        : this.scopeContext.agentId === MAIN_AGENT_ID
+          ? await this.businessSystemPrompt?.captureForNewSession()
+          : undefined;
+    const context = await this.buildSystemPromptContext(
+      profile,
+      undefined,
+      organizationInstructions,
+    );
     this.assertBindable(profile.name, current?.profileName);
     const rendered = renderAgentProfilePrompt(profile, context);
     this.activeProfile = profile;
@@ -457,6 +472,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: profile.name,
       thinkingLevel,
       systemPrompt: rendered.text,
+      organizationInstructions,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
       activeToolNames: profile.tools,
@@ -470,6 +486,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         profileName: profile.name,
         thinkingLevel,
         systemPrompt: rendered.text,
+        organizationInstructions,
         disallowedTools: profile.disallowedTools ?? [],
       }, snapshot);
     }
@@ -514,10 +531,16 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData {
     this.activeProfile = profile;
-    const rendered = renderAgentProfilePrompt(profile, context);
+    const effectiveContext = {
+      ...context,
+      organizationInstructions:
+        context.organizationInstructions ?? this.profileState.organizationInstructions,
+    };
+    const rendered = renderAgentProfilePrompt(profile, effectiveContext);
     return {
       profileName: profile.name,
       systemPrompt: rendered.text,
+      organizationInstructions: effectiveContext.organizationInstructions,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
       disallowedTools: profile.disallowedTools ?? [],
@@ -568,6 +591,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: this.thinkingLevelFor(snapshot),
       systemPrompt: snapshot.systemPrompt,
+      organizationInstructions: snapshot.organizationInstructions,
       agentsMdPaths: snapshot.agentsMdPaths,
       activeToolNames: snapshot.activeToolNames === undefined ? undefined : [...snapshot.activeToolNames],
       disallowedTools: [...(snapshot.disallowedTools ?? [])],
@@ -676,6 +700,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     }
     if (changed.systemPrompt !== undefined) {
       payload.systemPrompt = changed.systemPrompt;
+      if (changed.organizationInstructions !== undefined) {
+        payload.organizationInstructions = changed.organizationInstructions;
+      }
       if (changed.environmentDisclosure !== undefined) {
         payload.environmentDisclosure = changed.environmentDisclosure;
       }
@@ -919,6 +946,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   private async buildSystemPromptContext(
     profile: ResolvedAgentProfile,
     options?: ApplyProfileOptions,
+    organizationInstructions = this.profileState.organizationInstructions,
   ): Promise<SystemPromptContext> {
     await this.notify.ready;
     const preloadedAgentsMd = await this.workspaceInstructionsSnapshot();
@@ -955,6 +983,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       shellPath: env.shellPath,
       skills,
       pluginSections,
+      organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
       replyStyleGuide: this.bootstrap.args.replyStyleGuide,

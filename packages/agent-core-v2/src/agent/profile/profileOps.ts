@@ -14,6 +14,7 @@ const profileBindSchema = z.object({
   profileName: z.string().optional(),
   thinkingEffort: z.custom<ThinkingEffort>(),
   systemPrompt: z.string(),
+  organizationInstructions: z.string().optional(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
   agentsMdPaths: z.array(z.string()).readonly().optional(),
@@ -33,6 +34,7 @@ export interface ProfileBind {
   readonly profileName?: string;
   readonly thinkingEffort: ThinkingEffort;
   readonly systemPrompt: string;
+  readonly organizationInstructions?: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];
@@ -48,6 +50,7 @@ const configUpdateSchema = z.object({
   thinkingEffort: z.custom<ThinkingEffort>().optional(),
   thinkingLevel: z.custom<ThinkingEffort>().optional(),
   systemPrompt: z.string().optional(),
+  organizationInstructions: z.string().optional(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
   agentsMdPaths: z.array(z.string()).readonly().optional(),
@@ -68,6 +71,7 @@ export interface ConfigUpdate {
   readonly thinkingEffort?: ThinkingEffort;
   readonly thinkingLevel?: ThinkingEffort;
   readonly systemPrompt?: string;
+  readonly organizationInstructions?: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];
@@ -139,6 +143,7 @@ export function reduceLoopProfileBind(
     profileName: event.profileName ?? current?.profileName,
     thinkingLevel: event.thinkingEffort,
     systemPrompt: event.systemPrompt,
+    organizationInstructions: event.organizationInstructions,
     environmentDisclosure: event.environmentDisclosure,
     renderGeneration: event.renderGeneration ?? (current?.renderGeneration ?? 0) + 1,
     agentsMdPaths: event.agentsMdPaths ?? current?.agentsMdPaths,
@@ -164,6 +169,12 @@ export function reduceLoopConfigUpdate(
   const thinkingLevel = configUpdateThinkingLevel(event);
   if (thinkingLevel !== undefined && thinkingLevel !== current.thinkingLevel) {
     update().thinkingLevel = thinkingLevel;
+  }
+  if (
+    event.organizationInstructions !== undefined &&
+    event.organizationInstructions !== current.organizationInstructions
+  ) {
+    update().organizationInstructions = event.organizationInstructions;
   }
   if (
     event.systemPrompt !== undefined &&

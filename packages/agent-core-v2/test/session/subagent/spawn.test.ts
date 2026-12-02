@@ -497,7 +497,25 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: { profile: 'coder', model: 'provider/fast', thinking: 'low' },
+        binding: {
+          profile: 'coder',
+          model: 'provider/fast',
+          thinking: 'low',
+          organizationInstructions: null,
+        },
+      }),
+    );
+  });
+
+  it('inherits the caller organization instructions', async () => {
+    callerData = { ...callerData, organizationInstructions: 'ORGANIZATION' };
+    const svc = service();
+
+    await spawnChild(svc);
+
+    expect(createAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ organizationInstructions: 'ORGANIZATION' }),
       }),
     );
   });

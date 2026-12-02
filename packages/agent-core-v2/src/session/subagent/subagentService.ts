@@ -137,6 +137,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
   async spawn(opts: SpawnSubagentOptions): Promise<SpawnedSubagent> {
     const caller = this.requireCaller(opts.callerAgentId);
     const { plan } = opts;
+    const callerProfile = caller.accessor.get(IAgentLoopService).data();
     const callerBinding = caller.accessor.get(IAgentEnvironmentBindingService).current;
     const lease = await caller.accessor.get(IAgentEnvironmentService).acquireWhenReady(['process']);
     try {
@@ -147,6 +148,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
             profile: plan.profileName,
             model: plan.model,
             thinking: plan.thinking,
+            organizationInstructions: callerProfile.organizationInstructions ?? null,
           },
           labels: opts.labels,
           environmentId: callerBinding.environmentId,
@@ -157,7 +159,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         throw wrapSubagentModelError(
           error,
           plan.model,
-          caller.accessor.get(IAgentLoopService).data().modelAlias,
+          callerProfile.modelAlias,
         );
       }
       created.accessor

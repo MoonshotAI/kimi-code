@@ -433,6 +433,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         profile: override.profile,
         model: override.model ?? sourceData.modelAlias,
         thinking: override.thinking ?? sourceData.thinkingLevel,
+        organizationInstructions: sourceData.organizationInstructions ?? null,
       },
       initialProfile: override?.profile === undefined ? sourceData : undefined,
       initialTools: override?.profile === undefined ? sourceLoop.baselineTools() : undefined,

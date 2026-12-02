@@ -347,6 +347,8 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
   ): IOAuthServiceType {
     return {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },

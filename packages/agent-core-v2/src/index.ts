@@ -230,6 +230,7 @@ export * from '#/app/agentProfileCatalog/agentProfileRegistry';
 export * from '#/app/agentProfileCatalog/agentProfileRegistryService';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
+export * from '#/app/agentProfileCatalog/organizationInstructions';
 export * from '#/app/agentProfileCatalog/profile-shared';
 export * from '#/app/agentProfileCatalog/promptPrefix';
 export {
@@ -601,6 +602,8 @@ export * from '#/agent/tools/web-search/web-search';
 import '#/agent/tools/web-search/webSearchTool';
 export * from '#/app/auth/auth';
 export * from '#/app/auth/authService';
+export * from '#/app/businessSystemPrompt/businessSystemPrompt';
+export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/app/auth/feedback';
 import '#/app/auth/feedbackService';
 export * from '#/app/region/region';

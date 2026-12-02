@@ -86,6 +86,7 @@ describe('TowerSpawnTool', () => {
   let lastHandler: AgentToolExecutionHandler | undefined;
   let completion: Deferred<{ readonly summary: string }>;
   let callerModelAlias: string | undefined;
+  let callerOrganizationInstructions: string | undefined;
   let secondaryModel: SecondaryModelConfig | undefined;
   let subagentTimeoutMs: number | undefined;
   let thinkingEnabled: boolean | undefined;
@@ -116,6 +117,7 @@ describe('TowerSpawnTool', () => {
     release = vi.fn();
     completion = deferred();
     callerModelAlias = 'kimi-code';
+    callerOrganizationInstructions = undefined;
     secondaryModel = undefined;
     subagentTimeoutMs = undefined;
     thinkingEnabled = undefined;
@@ -195,7 +197,12 @@ describe('TowerSpawnTool', () => {
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionSubagentService, { run: runAgent } as unknown as ISessionSubagentService);
     ix.stub(IAgentLoopService, {
-      data: () => ({ profileName: 'agent', modelAlias: callerModelAlias, thinkingLevel: 'off' }),
+      data: () => ({
+        profileName: 'agent',
+        modelAlias: callerModelAlias,
+        thinkingLevel: 'off',
+        organizationInstructions: callerOrganizationInstructions,
+      }),
     } as unknown as IAgentLoopService);
     ix.stub(IConfigService, {
       get: ((domain: string) =>
@@ -428,7 +435,7 @@ describe('TowerSpawnTool', () => {
     );
 
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
+      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
     expect(runAgent).toHaveBeenCalledWith(
@@ -460,6 +467,19 @@ describe('TowerSpawnTool', () => {
     await vi.waitFor(() => {
       expect(release).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('inherits organization instructions from the tower caller', async () => {
+    callerOrganizationInstructions = 'ORGANIZATION';
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBeUndefined();
+    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      binding: expect.objectContaining({ organizationInstructions: 'ORGANIZATION' }),
+    }));
+    completion.resolve({ summary: 'worker done' });
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
   });
 
   it('describes the worker task with the mission id, name, and title', async () => {
@@ -568,7 +588,7 @@ describe('TowerSpawnTool', () => {
       expect(result.isError).toBeUndefined();
       expect(result.output).toContain('model: smart/slow');
       expect(createAgent).toHaveBeenCalledWith({
-        binding: { profile: 'tower-worker', model: 'smart/slow', thinking: 'low' },
+        binding: { profile: 'tower-worker', model: 'smart/slow', thinking: 'low', organizationInstructions: null },
         labels: { parentAgentId: 'main' },
       });
       const task = lastHandler?.snapshot().fields.task;
@@ -586,7 +606,7 @@ describe('TowerSpawnTool', () => {
       expect(result.isError).toBeUndefined();
       expect(result.output).toContain('model: kimi-code');
       expect(createAgent).toHaveBeenCalledWith({
-        binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
+        binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off', organizationInstructions: null },
         labels: { parentAgentId: 'main' },
       });
       const task = lastHandler?.snapshot().fields.task;
@@ -614,7 +634,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined, organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
     const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
@@ -628,7 +648,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'low' },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'low', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -648,7 +668,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -669,7 +689,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined, organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -698,7 +718,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: kimi-code');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
+      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
     const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
@@ -717,7 +737,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: kimi-code');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
+      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -735,7 +755,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined, organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -804,7 +824,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: undefined, thinking: undefined },
+      binding: { profile: 'tower-worker', model: undefined, thinking: undefined, organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -819,7 +839,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('review_target: feat/build-gemm');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
+      binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off', organizationInstructions: null },
       labels: { parentAgentId: 'main' },
     });
     expect(result.output).toContain('A reviewer is one-shot');
