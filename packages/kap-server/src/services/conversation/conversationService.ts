@@ -7,6 +7,7 @@ import {
   ISessionStateService,
   MAIN_AGENT_ID,
   agentContextOf,
+  getLiveSessionById,
   getOrRestoreAgent,
   resumeSessionById,
   sessionMetadataDataKey,
@@ -21,6 +22,17 @@ import type { ConversationTurn } from '../../protocol/conversation';
 import { ensureMainAgent } from '../../transport/mainAgent';
 import { ConversationFeed } from './conversationFeed';
 import type { ConversationFork } from './conversationFold';
+import {
+  ExternalSessionWatcher,
+  isSessionOccupiedError2,
+  type ConversationFeedLike,
+} from './externalSessionWatcher';
+
+const externalWatchersByCore = new WeakMap<Scope, ExternalSessionWatcher>();
+
+export function externalWatcherForCore(core: Scope): ExternalSessionWatcher | undefined {
+  return externalWatchersByCore.get(core);
+}
 
 export interface ConversationFeedCreated {
   readonly sessionId: string;
@@ -34,11 +46,14 @@ interface SessionFeeds {
 }
 
 export class ConversationService implements IDisposable {
+  readonly external: ExternalSessionWatcher;
   private readonly sessions = new Map<string, SessionFeeds>();
   private readonly listeners = new Set<(created: ConversationFeedCreated) => void>();
   private readonly creations: IDisposable | undefined;
 
-  constructor(private readonly core: Scope) {
+  constructor(private readonly core: Scope, homeDir?: string) {
+    this.external = new ExternalSessionWatcher(core, homeDir);
+    externalWatchersByCore.set(core, this.external);
     const manager = core.accessor.get(ISessionManager);
     this.creations = manager.onWillCreateSession?.((event) => {
       let created: ISessionScopeHandle | undefined;
@@ -53,8 +68,21 @@ export class ConversationService implements IDisposable {
     for (const session of manager.list()) this.watch(session.id, session);
   }
 
-  async feed(sessionId: string, agentId: string): Promise<ConversationFeed> {
-    const session = await resumeSessionById(this.core.accessor, sessionId);
+  async feed(sessionId: string, agentId: string): Promise<ConversationFeedLike> {
+    if (getLiveSessionById(this.core.accessor, sessionId) === undefined) {
+      const externalFeed = await this.external.openFeed(sessionId, agentId);
+      if (externalFeed !== undefined) return externalFeed;
+    }
+    let session: ISessionScopeHandle | undefined;
+    try {
+      session = await resumeSessionById(this.core.accessor, sessionId);
+    } catch (error) {
+      if (isSessionOccupiedError2(error)) {
+        const externalFeed = await this.external.openFeed(sessionId, agentId);
+        if (externalFeed !== undefined) return externalFeed;
+      }
+      throw error;
+    }
     if (session === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session not found: ${sessionId}`);
     }
@@ -82,6 +110,8 @@ export class ConversationService implements IDisposable {
 
   dispose(): void {
     this.creations?.dispose();
+    this.external.dispose();
+    externalWatchersByCore.delete(this.core);
     for (const [sessionId, entry] of this.sessions) this.drop(sessionId, entry.session);
     this.listeners.clear();
   }

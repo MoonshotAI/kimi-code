@@ -112,3 +112,24 @@ describe('useRunningSendMode', () => {
     expect(state.runningSendTipVisible.value).toBe(false);
   });
 });
+
+describe('useExternalSessionSync', () => {
+  const KEY_SYNC = 'kimi-web.external-session-sync';
+
+  it('defaults to enabled and persists toggles cleanly', async () => {
+    const map = stubStorage();
+    const first = await import('../src/composables/useExternalSessionSync');
+    const state = first.useExternalSessionSync();
+    expect(state.externalSessionSyncEnabled.value).toBe(true);
+
+    state.setExternalSessionSyncEnabled(false);
+    expect(state.externalSessionSyncEnabled.value).toBe(false);
+    expect(map.get(KEY_SYNC)).toBe('0');
+
+    vi.resetModules();
+    const reloaded = await import('../src/composables/useExternalSessionSync');
+    expect(reloaded.useExternalSessionSync().externalSessionSyncEnabled.value).toBe(false);
+    expect(reloaded.useExternalSessionSync().toggleExternalSessionSync()).toBe(true);
+    expect(map.get(KEY_SYNC)).toBe('1');
+  });
+});

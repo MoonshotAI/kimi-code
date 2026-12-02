@@ -50,6 +50,7 @@ import {
   type IDisposable,
   type ISessionScopeHandle,
   type Scope,
+  type SessionLockHolder,
   type SessionMeta,
   type SessionSummary,
   wrapSystemReminder,
@@ -116,7 +117,11 @@ import {
   type SessionGit,
   type SessionPendingInteraction,
 } from '../protocol/session';
-import type { ConversationService } from '../services/conversation/conversationService';
+import {
+  externalWatcherForCore,
+  type ConversationService,
+} from '../services/conversation/conversationService';
+import type { ExternalLockFacts } from '../services/conversation/externalSessionWatcher';
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -449,12 +454,8 @@ export function registerSessionsRoutes(
         return;
       }
       const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
-      reply.send(
-        okEnvelope(
-          toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, session_id)),
-          req.id,
-        ),
-      );
+      const facts = await resolveSessionFactsAsync(core, session_id);
+      reply.send(okEnvelope(toWireSession({ ...summary, workspaceRoot }, cwd, facts), req.id));
     },
   );
   app.get(
@@ -497,9 +498,8 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(
-        okEnvelope(toWireSession(summary, cwd, resolveSessionFacts(core, session_id)), req.id),
-      );
+      const facts = await resolveSessionFactsAsync(core, session_id);
+      reply.send(okEnvelope(toWireSession(summary, cwd, facts), req.id));
     },
   );
   app.get(
@@ -1760,6 +1760,7 @@ async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
   core.accessor.get(ISessionLockService).takeover(id);
+  externalWatcherForCore(core)?.notifyLockReleased(id);
   requestLog(req)?.info({ session_id: id, action: 'takeover' }, 'session action completed');
   reply.send(okEnvelope({ taken_over: true }, req.id));
 }
@@ -1866,7 +1867,8 @@ export function toWireSession(
   git?: SessionGit,
 ): Session {
   const lastTurnReason =
-    facts.lastTurnReason ?? (facts.live === false ? fields.lastTurnReason : undefined);
+    facts.lastTurnReason ??
+    (facts.live === false && facts.externalHolder === undefined ? fields.lastTurnReason : undefined);
   return {
     id: fields.id,
     workspace_id: fields.workspaceId,
@@ -1889,7 +1891,7 @@ export function toWireSession(
     archived: fields.archived,
     last_prompt: fields.lastPrompt,
     ...(git === undefined ? {} : { git }),
-    metadata: buildWireMetadata(fields.custom, cwd),
+    metadata: buildWireMetadata(fields.custom, cwd, facts.externalHolder),
     agent_config: { model: facts.model ?? '' },
     usage: emptySessionUsage(),
     permission_rules: [],
@@ -1915,23 +1917,83 @@ export interface SessionFacts {
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   readonly live?: boolean;
   readonly model?: string;
+  readonly externalHolder?: ExternalLockFacts;
 }
 
 export function resolveSessionFacts(core: Scope, sessionId: string): SessionFacts {
   const handle = getLiveSessionById(core.accessor, sessionId);
-  if (handle === undefined) {
+  if (handle !== undefined) {
+    return {
+      ...handle.accessor.get(ISessionActivityView).state(),
+      live: true,
+      model: readLiveSessionModel(handle),
+    };
+  }
+  const external = externalWatcherForCore(core)?.getCachedFacts(sessionId);
+  if (external !== undefined) {
+    return {
+      busy: external.busy,
+      mainTurnActive: external.mainTurnActive,
+      pendingInteraction: external.pendingInteraction,
+      lastTurnReason: external.lastTurnReason,
+      live: false,
+      externalHolder: external.externalHolder,
+    };
+  }
+  let holder: SessionLockHolder | undefined;
+  try {
+    holder = core.accessor.get(ISessionLockService).inspect?.(sessionId);
+  } catch {
+    holder = undefined;
+  }
+  if (holder !== undefined) {
     return {
       busy: false,
       mainTurnActive: false,
       pendingInteraction: 'none',
       live: false,
+      externalHolder: {
+        clientIdentity: holder.clientIdentity,
+        clientDisplayName: holder.clientDisplayName,
+        pid: holder.pid,
+      },
     };
   }
   return {
-    ...handle.accessor.get(ISessionActivityView).state(),
-    live: true,
-    model: readLiveSessionModel(handle),
+    busy: false,
+    mainTurnActive: false,
+    pendingInteraction: 'none',
+    live: false,
   };
+}
+
+export async function resolveSessionFactsAsync(
+  core: Scope,
+  sessionId: string,
+): Promise<SessionFacts> {
+  const handle = getLiveSessionById(core.accessor, sessionId);
+  if (handle !== undefined) {
+    return {
+      ...handle.accessor.get(ISessionActivityView).state(),
+      live: true,
+      model: readLiveSessionModel(handle),
+    };
+  }
+  const watcher = externalWatcherForCore(core);
+  if (watcher !== undefined) {
+    const external = await watcher.resolveFacts(sessionId);
+    if (external !== undefined) {
+      return {
+        busy: external.busy,
+        mainTurnActive: external.mainTurnActive,
+        pendingInteraction: external.pendingInteraction,
+        lastTurnReason: external.lastTurnReason,
+        live: false,
+        externalHolder: external.externalHolder,
+      };
+    }
+  }
+  return resolveSessionFacts(core, sessionId);
 }
 
 function readLiveSessionModel(session: ISessionScopeHandle): string | undefined {
@@ -1970,10 +2032,26 @@ function requestedWorkspaceRoots(body: SessionCreate): RequestedWorkspaceRoot[] 
 function buildWireMetadata(
   custom: Record<string, unknown> | undefined,
   cwd: string,
+  externalHolder?: ExternalLockFacts,
 ): { cwd: string; [key: string]: unknown } {
-  if (custom === undefined) return { cwd };
-  const { goal: _drop, ...rest } = custom as { goal?: unknown; [key: string]: unknown };
-  return { ...rest, cwd };
+  const base =
+    custom === undefined
+      ? { cwd }
+      : (() => {
+          const { goal: _drop, ...rest } = custom as { goal?: unknown; [key: string]: unknown };
+          return { ...rest, cwd };
+        })();
+  if (externalHolder === undefined) return base;
+  return {
+    ...base,
+    external_lock: {
+      client_identity: externalHolder.clientIdentity,
+      ...(externalHolder.clientDisplayName === undefined
+        ? {}
+        : { client_display_name: externalHolder.clientDisplayName }),
+      pid: externalHolder.pid,
+    },
+  };
 }
 
 function buildValidationEnvelope(

@@ -64,6 +64,19 @@ export class SessionLockService extends SessionLockHolds {
     this.disabled = parseBooleanEnv(bootstrap.getEnv(SESSION_LOCK_ENV)) === false;
   }
 
+  inspect(sessionId: string): SessionLockHolder | undefined {
+    if (this.disabled) return undefined;
+    let holder: SessionLockHolder | undefined;
+    try {
+      holder = this.readHolder(this.lockPath(sessionId));
+    } catch {
+      return undefined;
+    }
+    if (holder === undefined || !this.alive(holder)) return undefined;
+    if (holder.hostname !== '' && holder.hostname !== this.hostname) return undefined;
+    return holder;
+  }
+
   protected publish(sessionId: string): string {
     const token = `${process.pid}:${randomUUID()}`;
     if (this.disabled) return token;

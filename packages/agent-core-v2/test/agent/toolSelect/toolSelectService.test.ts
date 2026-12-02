@@ -12,7 +12,10 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { type UndoCut } from '#/agent/contextMemory/contextOps';
 import { type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { type ContextMessage } from '#/agent/contextMemory/types';
-import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
+import {
+  CompactionCompleted,
+  FullCompactionBegin,
+} from '#/agent/fullCompaction/compactionOps';
 import {
   IAgentLoopService,
   type AfterStepContext,
@@ -1609,6 +1612,36 @@ describe('AgentToolSelectService.load', () => {
       }),
     );
     expect(h.sut.load([MCP_ALPHA]).toLoad).toEqual([MCP_ALPHA]);
+  });
+
+  it('restores previously landed dynamic tools into pendingLoaded when full compaction removes their schemas', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+
+    h.sut.load([MCP_ALPHA]);
+    await declareSchemas(h);
+    expect(h.sut.load([MCP_ALPHA]).alreadyAvailable).toEqual([MCP_ALPHA]);
+
+    h.eventBus.publish(new FullCompactionBegin({ agentId: 'main', source: 'auto' }));
+    h.contextMemory.clear();
+    h.eventBus.publish(
+      new ContextSpliced({
+        agentId: 'main',
+        start: 0,
+        deleteCount: 1,
+        messages: [userMessage('Compacted summary.')],
+      }),
+    );
+    h.eventBus.publish(
+      new CompactionCompleted({
+        agentId: 'main',
+        result: { summary: '', compactedCount: 1, tokensBefore: 100, tokensAfter: 50 },
+      }),
+    );
+
+    expect(h.sut.load([MCP_ALPHA]).alreadyAvailable).toEqual([MCP_ALPHA]);
+    const redeclared = await declareSchemas(h);
+    expect(redeclared?.tools?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
   });
 
   it('clears the pending ledger after a full-prefix context splice', () => {

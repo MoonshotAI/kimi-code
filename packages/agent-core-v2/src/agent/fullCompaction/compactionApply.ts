@@ -9,7 +9,11 @@ import type { IAgentStateService } from '#/agent/state/agentState';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { TokenUsage } from '#human/llm/usage';
 
-import { historySafeToCompact } from './compactionUtils';
+import {
+  historySafeToCompact,
+  renderActiveSkillsRecoverySection,
+  renderRecentWorkingSetSection,
+} from './compactionUtils';
 import { buildCompactionSummaryText } from '#/agent/contextMemory/compactionHandoff';
 import { renderTodoList } from '#/features/todo/todoItem';
 import { renderContextRecoveryPointer } from './contextRecovery';
@@ -58,11 +62,17 @@ export async function applyCompactionRound(
   const summary = await postProcessSummary(deps, input.attemptSummary);
   const wireLines = await captureWireLines(deps);
   signal.throwIfAborted();
+  const activeSkillsSection = renderActiveSkillsRecoverySection(input.originalHistory);
+  const workingSetSection = renderRecentWorkingSetSection(input.originalHistory);
   const recoveryFooter = renderRecoveryFooter(deps, wireLines);
+  const extraSections = [activeSkillsSection, workingSetSection, recoveryFooter].filter(
+    (section): section is string => section !== undefined,
+  );
+  const extraFooter = extraSections.join('\n\n');
   const summaryText = buildCompactionSummaryText(summary);
   const result = deps.context.applyCompaction({
     summary,
-    contextSummary: recoveryFooter === undefined ? summaryText : `${summaryText}\n\n${recoveryFooter}`,
+    contextSummary: extraFooter.length === 0 ? summaryText : `${summaryText}\n\n${extraFooter}`,
     compactedCount: input.originalHistory.length,
     tokensBefore: input.tokensBefore,
     inFlightTurn: input.inFlightTurn,
@@ -70,7 +80,7 @@ export async function applyCompactionRound(
       input.attemptSummaryOutputTokens === undefined
         ? undefined
         : input.attemptSummaryOutputTokens +
-          (recoveryFooter === undefined ? 0 : deps.estimateText(recoveryFooter)),
+          (extraFooter.length === 0 ? 0 : deps.estimateText(extraFooter)),
     requestOverheadTokens: input.requestOverheadTokens,
     droppedCount: input.droppedCount === 0 ? undefined : input.droppedCount,
     wireLines,

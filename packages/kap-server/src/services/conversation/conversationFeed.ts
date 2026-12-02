@@ -44,16 +44,12 @@ import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileO
 import type {
   AssistantMessageItem,
   ConversationItem,
-  ConversationMessage,
   ConversationTurn,
-  ConversationTurnHeader,
   ConversationTurnsPage,
   Media,
   Notice,
   ReasoningItem,
   ToolCallItem,
-  TurnsFailedMessage,
-  TurnsMessage,
 } from '../../protocol/conversation';
 import {
   applyConversationRecord,
@@ -68,15 +64,16 @@ import {
 } from './conversationFold';
 import { isMediaPart, isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf } from './conversationItems';
 
+import {
+  diffConversationTurns,
+  emitItemChange,
+  sliceConversationPage,
+  type ConversationEvent,
+} from './conversationFeedHelpers';
+
+export type { ConversationEvent };
+
 const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
-
-type Unframed<T> = T extends unknown
-  ? Omit<T, 'session_id' | 'agent_id' | 'event_created_at'>
-  : never;
-
-export type ConversationEvent = Unframed<
-  Exclude<ConversationMessage, TurnsMessage | TurnsFailedMessage>
->;
 
 export type ConversationListener = (event: ConversationEvent) => void;
 
@@ -116,8 +113,6 @@ const RECORD_EVENTS = [
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
-const PAGE_BYTES = 1024 * 1024;
-const PAGE_ENVELOPE_BYTES = 4 * 1024;
 
 const COMPACTION_CANCELLED_NOTICE: Notice = {
   level: 'warning',
@@ -227,25 +222,14 @@ export class ConversationFeed implements IDisposable {
     };
   }
 
-  async page(before: number | undefined, limit: number): Promise<ConversationTurnsPage> {
+  page(before: number | undefined, limit: number): Promise<ConversationTurnsPage> {
     const turns = (this.beforeReplay ?? this.state).turns;
-    const end =
-      before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
-    const stop = end === -1 ? turns.length : end;
-    const start = Math.max(0, stop - limit);
-    const selected = turns.slice(start, stop).map((turn) => this.withLive(turn));
-    const page: ConversationTurn[] = [];
-    let bytes = 0;
-    for (const turn of selected.toReversed()) {
-      const remaining = PAGE_BYTES - PAGE_ENVELOPE_BYTES - bytes;
-      if (page.length > 0 && turnBytes(turn) > remaining) break;
-      const loaded = await this.withLoadedMedia(turn);
-      const size = turnBytes(loaded);
-      if (page.length > 0 && size > remaining) break;
-      bytes += size;
-      page.unshift(loaded);
-    }
-    return { turns: page, has_more: start > 0 || page.length < selected.length };
+    return sliceConversationPage(
+      turns.map((turn) => this.withLive(turn)),
+      before,
+      limit,
+      (turn) => this.withLoadedMedia(turn),
+    );
   }
 
   dispose(): void {
@@ -381,104 +365,34 @@ export class ConversationFeed implements IDisposable {
     if (previous === next) return;
     this.sent = next;
 
-    const changed: [ConversationTurn | undefined, ConversationTurn][] = [];
-    let matched = 0;
-    for (const turn of next) {
-      const before = this.sentById.get(turn.turn_id);
-      if (before !== undefined) matched += 1;
-      if (before !== turn) changed.push([before, turn]);
-    }
-
-    if (this.sentById.size > matched) {
-      const nextIds = new Set(next.map((turn) => turn.turn_id));
-      const removed: string[] = [];
-      for (const id of this.sentById.keys()) {
-        if (!nextIds.has(id)) removed.push(id);
-      }
-      const gone = new Set(removed);
-      for (const id of removed) this.sentById.delete(id);
-      this.dropLive((entry) => gone.has(entry.turnId), false);
-      for (const [toolCallId, tool] of this.tools) {
-        if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
-      }
-      this.emit({ type: 'turns.removed', turn_ids: removed });
-    }
-
-    for (const [before, turn] of changed) {
-      this.sentById.set(turn.turn_id, turn);
-      this.emitTurnChanges(before, turn);
-    }
-  }
-
-  private emitTurnChanges(before: ConversationTurn | undefined, turn: ConversationTurn): void {
-    const header = headerOf(turn);
-    const previous = before === undefined ? undefined : headerOf(before);
-    if (previous === undefined || (previous.status === 'ended' && header.status === 'running')) {
-      this.emit({ type: 'turn.started', turn: header });
-    }
-    this.emitItemChanges(before, turn);
-    this.dropLive(
-      (entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(turn, entry.stepId),
-    );
-    if (previous !== undefined) this.emitTurnUpdates(previous, header);
-    if (
-      header.status === 'ended' &&
-      (previous?.status !== 'ended' || !sameJson(previous, header))
-    ) {
-      this.emit({ type: 'turn.ended', turn: header });
-    }
-  }
-
-  private emitTurnUpdates(previous: ConversationTurnHeader, header: ConversationTurnHeader): void {
-    const earlier = new Map(previous.steps.map((step) => [step.index, step]));
-    const steps = header.steps.filter((step) => !sameJson(earlier.get(step.index), step));
-    for (const step of steps)
-      this.emit({ type: 'turn.updated', turn_id: header.turn_id, step, retry: header.retry });
-    if (
-      steps.length === 0 &&
-      header.status === 'running' &&
-      !sameJson(previous.retry, header.retry)
-    ) {
-      this.emit({ type: 'turn.updated', turn_id: header.turn_id, retry: header.retry });
-    }
-  }
-
-  private emitItemChanges(before: ConversationTurn | undefined, turn: ConversationTurn): void {
-    const previous = new Map(before?.items.map((item) => [item.item_id, item]));
-    const kept = new Set(turn.items.map((item) => item.item_id));
-    for (const itemId of previous.keys()) {
-      if (!kept.has(itemId))
-        this.emit({ type: 'item.removed', turn_id: turn.turn_id, item_id: itemId });
-    }
-    for (const item of turn.items) {
-      const old = previous.get(item.item_id);
-      if (old === item) continue;
-      const live = this.live.get(item.item_id);
-      this.live.delete(item.item_id);
-      const earlier = live?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
-      this.emitItemChange(turn.turn_id, earlier, this.withLiveFields(item));
-      if (item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
-    }
-  }
-
-  private emitItemChange(
-    turnId: string,
-    before: ConversationItem | undefined,
-    after: ConversationItem,
-  ): void {
-    if (after.status === 'ended') {
-      if (before?.status !== 'ended' || !sameJson(before, after))
-        this.emit({ type: 'item.ended', turn_id: turnId, item: after });
-      return;
-    }
-    if (before === undefined) {
-      this.emit({ type: 'item.started', turn_id: turnId, item: after });
-      return;
-    }
-    if (before.type !== 'tool_call' || after.type !== 'tool_call') return;
-    const set = changedFields(before, after);
-    if (Object.keys(set).length > 0)
-      this.emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set });
+    diffConversationTurns(
+      this.sentById,
+      next,
+      (event) => {
+        this.emit(event);
+      },
+      {
+      onRemoved: (gone) => {
+        this.dropLive((entry) => gone.has(entry.turnId), false);
+        for (const [toolCallId, tool] of this.tools) {
+          if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
+        }
+      },
+      resolveEarlierItem: (old, itemId) => {
+        const live = this.live.get(itemId);
+        this.live.delete(itemId);
+        return live?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
+      },
+      resolveCurrentItem: (item) => this.withLiveFields(item),
+      onTurnSettled: (turn) => {
+        for (const item of turn.items) {
+          if (item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
+        }
+        this.dropLive(
+          (entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(turn, entry.stepId),
+        );
+      },
+    });
   }
 
   private onTextDelta(
@@ -605,7 +519,14 @@ export class ConversationFeed implements IDisposable {
           };
     const before = this.withLiveFields(target.item);
     this.tools.set(toolCallId, { turnId: target.turn.turn_id, fields: next });
-    this.emitItemChange(target.turn.turn_id, before, this.withLiveFields(target.item));
+    emitItemChange(
+      (event) => {
+        this.emit(event);
+      },
+      target.turn.turn_id,
+      before,
+      this.withLiveFields(target.item),
+    );
   }
 
   private onTask(info: unknown): void {
@@ -617,7 +538,14 @@ export class ConversationFeed implements IDisposable {
     if (live?.item.type === 'tool_call') {
       const before = live.item;
       live.item = { ...before, task_id: link.taskId };
-      this.emitItemChange(live.turnId, before, live.item);
+      emitItemChange(
+        (event) => {
+          this.emit(event);
+        },
+        live.turnId,
+        before,
+        live.item,
+      );
       return;
     }
     const found = findToolCall(this.state, link.toolCallId);
@@ -740,11 +668,6 @@ function opensWithUserInput(turn: ConversationTurn): boolean {
   );
 }
 
-function headerOf(turn: ConversationTurn): ConversationTurnHeader {
-  const { items: _items, ...header } = turn;
-  return header;
-}
-
 function errorNotice(error: {
   readonly code: string;
   readonly message: string;
@@ -786,10 +709,6 @@ function withLoadedUrls(
     : item;
 }
 
-function turnBytes(turn: ConversationTurn): number {
-  return Buffer.byteLength(JSON.stringify(turn)) + 1;
-}
-
 function nextProgress(
   progress: ToolCallItem['progress'],
   update: ToolUpdate,
@@ -806,28 +725,6 @@ function nextProgress(
     default:
       return { ...progress, custom_kind: update.customKind, custom_data: update.customData };
   }
-}
-
-function changedFields<T extends object>(before: T, after: T): Partial<T> {
-  const set: Partial<T> = {};
-  for (const key of Object.keys(after) as (keyof T)[]) {
-    if (after[key] !== undefined && !sameJson(before[key], after[key])) set[key] = after[key];
-  }
-  return set;
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return canonicalJson(a) === canonicalJson(b);
-}
-
-function canonicalJson(value: unknown): string | undefined {
-  return JSON.stringify(value, (_key, field: unknown) =>
-    field !== null && typeof field === 'object' && !Array.isArray(field)
-      ? Object.fromEntries(
-          Object.entries(field).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : field,
-  );
 }
 
 function taskLinkOf(info: unknown): { taskId: string; toolCallId: string } | undefined {

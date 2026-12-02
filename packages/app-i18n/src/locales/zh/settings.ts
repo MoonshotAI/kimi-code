@@ -468,6 +468,8 @@ export default {
   runningSendQueue: '加入队列',
   pasteImageAutoMention: '粘贴图片时自动提及',
   pasteImageAutoMentionHint: "在输入框中粘贴图片时自动添加 {'@'} 提及",
+  syncTuiSession: '从 TUI 同步实时会话',
+  syncTuiSessionHint: '桌面端自动实时跟踪终端（CLI）正在运行的会话（只读），避免误显示为已停止',
   messageFolding: '消息折叠',
   turnFolding: '消息自动折叠',
   turnFoldingHint: '回合结束时自动折叠工作过程，仅展示总结',

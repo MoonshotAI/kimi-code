@@ -156,4 +156,11 @@ export default {
     next: 'Next match',
     close: 'Close search',
   },
+  externalSync: {
+    active: 'Live syncing from {client} (PID {pid}, read-only)',
+    paused: 'Running in {client} (PID {pid}) · live sync off',
+    pause: 'Pause sync',
+    resume: 'Sync live',
+    takeover: 'Take over',
+  },
 } as const;

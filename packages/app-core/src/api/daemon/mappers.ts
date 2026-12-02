@@ -27,6 +27,7 @@ import type {
   AppSessionUsage,
   AppWorkspace,
   ApprovalResponse,
+  ExternalSessionOwner,
   PromptSubmission,
   QuestionAnswer,
   QuestionItem,
@@ -80,7 +81,24 @@ export function isPlaceholderSessionUsage(usage: AppSessionUsage): boolean {
   );
 }
 
+function toExternalSessionOwner(metadata: WireSession['metadata'] | undefined): ExternalSessionOwner | undefined {
+  const raw = metadata?.['external_lock'];
+  if (raw === null || typeof raw !== 'object') return undefined;
+  const record = raw as Record<string, unknown>;
+  const clientIdentity = record['client_identity'];
+  const pid = record['pid'];
+  if (typeof clientIdentity !== 'string' || typeof pid !== 'number' || !Number.isFinite(pid)) {
+    return undefined;
+  }
+  const clientDisplayName =
+    typeof record['client_display_name'] === 'string' && record['client_display_name'].length > 0
+      ? record['client_display_name']
+      : undefined;
+  return { clientIdentity, clientDisplayName, pid };
+}
+
 export function toAppSession(wire: WireSession): AppSession {
+  const externalOwner = toExternalSessionOwner(wire.metadata);
   return {
     id: wire.id,
     title: wire.title,
@@ -113,6 +131,7 @@ export function toAppSession(wire: WireSession): AppSession {
         : undefined,
     pullRequest: wire.git === undefined ? undefined : (wire.git.pull_request ?? null),
     hostId: wire.host_id,
+    ...(externalOwner === undefined ? {} : { externalOwner }),
   };
 }
 

@@ -3787,8 +3787,10 @@ export default {
       registryTowerTeardown: '拆解 tower',
       registryTowerOn: '开启 tower 模式',
       registryTowerOff: '关闭 tower 模式',
-      registryDesktop: '在浏览器中打开 Kimi Code 桌面版页面',
+      registryDesktop: '在 Kimi Code 桌面版中打开当前会话（加 install 参数打开下载页）',
       desktopOpenedInBrowser: '{{url}} — 已在浏览器中打开',
+      desktopLaunchFailed:
+        '无法打开 Kimi Code 桌面版（会话 {{sessionId}}）。请确认已安装桌面版（{{installUrl}}）。',
       // tui/commands/workflow.ts
       workflowSearchExample: '/workflow deep-research "RAG 最新进展"',
       workflowListHint:

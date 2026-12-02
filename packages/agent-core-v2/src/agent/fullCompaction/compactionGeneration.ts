@@ -19,11 +19,13 @@ import {
   CompactionTruncatedError,
   shrinkCompactionHistoryAfterOverflow,
   snipLargeToolResults,
+  stripPriorCompactionScaffolding,
   type CompactionAttemptResult,
   type HistoryTokenProfile,
 } from './compactionUtils';
 
 export const COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO = 0.02;
+export const COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO = 0.78;
 export const MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS = 3;
 
 export interface CompactionGenerationState {
@@ -76,22 +78,42 @@ export async function generateCompactionSummary(
     setTrace,
   } = deps;
   let attempt: CompactionAttemptResult | undefined;
-  let historyForModel = history;
+  let historyForModel: readonly ContextMessage[] = stripPriorCompactionScaffolding(history);
   let droppedCount = 0;
   let overflowShrinkCount = 0;
   let requestAttempts = 0;
   let cacheProbePending = true;
   while (true) {
     const messagesToCompact = historyForModel;
-    const snipped = snipLargeToolResults(messagesToCompact);
-    const messages: Message[] = [...snipped, createUserMessage(instruction)];
-    const estimatedCompactionRequestTokens = tokenProfile.estimateRequest(messages);
     const effectiveMaxTokens = getEffectiveMaxContextTokens();
-    const usedContextTokens =
+    const completionMargin =
       effectiveMaxTokens > 0
-        ? estimatedCompactionRequestTokens +
-          Math.ceil(effectiveMaxTokens * COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO)
-        : undefined;
+        ? Math.ceil(effectiveMaxTokens * COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO)
+        : 0;
+    const rawMessages: Message[] = [...messagesToCompact, createUserMessage(instruction)];
+    const rawEstimatedTokens = tokenProfile.estimateRequest(rawMessages);
+    const rawUsedContextTokens =
+      effectiveMaxTokens > 0 ? rawEstimatedTokens + completionMargin : undefined;
+    const rawOutputSqueezed =
+      effectiveMaxTokens > 0 &&
+      rawUsedContextTokens !== undefined &&
+      compactionMaxOutputSize !== undefined &&
+      effectiveMaxTokens - rawUsedContextTokens < compactionMaxOutputSize;
+    const shouldSnip =
+      overflowShrinkCount > 0 ||
+      rawOutputSqueezed ||
+      (rawUsedContextTokens !== undefined &&
+        rawUsedContextTokens >=
+          Math.floor(effectiveMaxTokens * COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO));
+    const compactedBody = shouldSnip ? snipLargeToolResults(messagesToCompact) : messagesToCompact;
+    const messages: Message[] =
+      compactedBody === messagesToCompact
+        ? rawMessages
+        : [...compactedBody, createUserMessage(instruction)];
+    const estimatedCompactionRequestTokens =
+      messages === rawMessages ? rawEstimatedTokens : tokenProfile.estimateRequest(messages);
+    const usedContextTokens =
+      effectiveMaxTokens > 0 ? estimatedCompactionRequestTokens + completionMargin : undefined;
     const outputSqueezedByWindow =
       effectiveMaxTokens > 0 &&
       usedContextTokens !== undefined &&

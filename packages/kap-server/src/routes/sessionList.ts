@@ -37,7 +37,12 @@ import type { Session, SessionActivity, SessionGit } from '../protocol/session';
 import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
-import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
+import {
+  resolveSessionFacts,
+  resolveSessionFactsAsync,
+  toWireSession,
+  type SessionFacts,
+} from './sessions';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
 
 type SessionListRouteHost = GetRouteHost & PostRouteHost;
@@ -422,15 +427,19 @@ async function listSessionsHere(
         if (query.includeGit) {
           gitBySession = await gitResolver.resolveAll(summaries, requiredCwdOf);
         }
-        return summaries.map((summary) =>
-          toWireSession(
-            { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
-            requiredCwdOf(summary),
-            factsOf(summary.id),
-            gitBySession === undefined
-              ? undefined
-              : (gitBySession.get(summary.id) ?? GIT_DOMAIN_UNAVAILABLE),
-          ),
+        return Promise.all(
+          summaries.map(async (summary) => {
+            const facts = factsById.get(summary.id) ?? (await resolveSessionFactsAsync(core, summary.id));
+            factsById.set(summary.id, facts);
+            return toWireSession(
+              { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
+              requiredCwdOf(summary),
+              facts,
+              gitBySession === undefined
+                ? undefined
+                : (gitBySession.get(summary.id) ?? GIT_DOMAIN_UNAVAILABLE),
+            );
+          }),
         );
       };
 

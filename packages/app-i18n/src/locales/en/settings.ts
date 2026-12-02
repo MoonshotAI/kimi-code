@@ -468,6 +468,8 @@ export default {
   runningSendQueue: 'Queue',
   pasteImageAutoMention: 'Auto-mention pasted images',
   pasteImageAutoMentionHint: "Add an {'@'} mention when you paste an image into the composer",
+  syncTuiSession: 'Sync live TUI sessions',
+  syncTuiSessionHint: 'Follow active terminal (CLI) sessions in real time in read-only mode instead of marking them stopped',
   messageFolding: 'Message folding',
   turnFolding: 'Auto-fold messages',
   turnFoldingHint: 'When a turn ends, the work folds away automatically, leaving only the summary',

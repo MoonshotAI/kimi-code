@@ -54,6 +54,27 @@ describe('toAppSession', () => {
     expect(toAppSession(wireItem('a', { git: {} })).pullRequest).toBeNull();
     expect(toAppSession(wireItem('a')).pullRequest).toBeUndefined();
   });
+
+  it('maps external_lock metadata into externalOwner when present', () => {
+    const locked = toAppSession(
+      wireItem('a', {
+        metadata: {
+          cwd: '/tmp/proj',
+          external_lock: {
+            client_identity: 'kimi_code_cli',
+            client_display_name: 'Kimi Code CLI',
+            pid: 4321,
+          },
+        },
+      }),
+    );
+    expect(locked.externalOwner).toEqual({
+      clientIdentity: 'kimi_code_cli',
+      clientDisplayName: 'Kimi Code CLI',
+      pid: 4321,
+    });
+    expect(toAppSession(wireItem('a')).externalOwner).toBeUndefined();
+  });
 });
 
 describe('DaemonKimiWebApi.listSessions', () => {

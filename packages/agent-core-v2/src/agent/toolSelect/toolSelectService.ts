@@ -5,7 +5,11 @@ import { timeoutOutcome } from '#/_base/utils/promise';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
+import {
+  CompactionCancelled,
+  CompactionCompleted,
+  FullCompactionBegin,
+} from '#/agent/fullCompaction/compactionOps';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -78,6 +82,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private reconcileTail: Promise<void> = Promise.resolve();
   private readonly notifiedUpdates = new Set<string>();
+  private readonly preCompactionLoadedTools = new Set<string>();
 
   constructor(
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
@@ -104,8 +109,21 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       toolExecutor.registerMissingToolDescriber((name) => this.describeMissingTool(name)),
     );
     this._register(
+      eventBus.subscribe(FullCompactionBegin, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
+        this.snapshotPreCompactionLoadedTools();
+      }),
+    );
+    this._register(
+      eventBus.subscribe(CompactionCancelled, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
+        this.preCompactionLoadedTools.clear();
+      }),
+    );
+    this._register(
       eventBus.subscribe(CompactionCompleted, () => {
         this.pendingLoaded.clear();
+        this.restorePreCompactionLoadedTools();
       }),
     );
     this._register(
@@ -127,6 +145,39 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     );
     for (const name of this.pendingLoaded) {
       if (!landed.has(name)) this.pendingLoaded.delete(name);
+    }
+  }
+
+  private snapshotPreCompactionLoadedTools(): void {
+    this.preCompactionLoadedTools.clear();
+    if (!this.enabled()) return;
+    const currentByName = new Map(this.currentTools().map((entry) => [entry.name, entry]));
+    for (const name of this.activeLoadedToolNames()) {
+      const info = currentByName.get(name);
+      if (info === undefined || this.isDynamicallyLoadable(info)) {
+        this.preCompactionLoadedTools.add(name);
+      }
+    }
+  }
+
+  private restorePreCompactionLoadedTools(): void {
+    if (this.preCompactionLoadedTools.size === 0) return;
+    try {
+      if (!this.enabled()) return;
+      const current = this.currentTools();
+      const currentByName = new Map(current.map((entry) => [entry.name, entry]));
+      const landed = new Set(collectLoadedDynamicTools(this.context.get(), current).keys());
+      for (const name of this.preCompactionLoadedTools) {
+        if (landed.has(name)) continue;
+        const info = currentByName.get(name);
+        const restorable =
+          info === undefined
+            ? isMcpToolName(name) && this.toolPolicy.isToolActive(name, 'mcp')
+            : this.isDynamicallyLoadable(info) && this.toolPolicy.isToolActive(info.name, info.source);
+        if (restorable) this.pendingLoaded.add(name);
+      }
+    } finally {
+      this.preCompactionLoadedTools.clear();
     }
   }
 

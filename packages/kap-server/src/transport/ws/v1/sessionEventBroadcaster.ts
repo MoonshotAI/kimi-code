@@ -59,13 +59,16 @@ import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import {
-  ConversationFeed,
   type ConversationEvent,
 } from '../../../services/conversation/conversationFeed';
 import {
   ConversationService,
   type ConversationFeedCreated,
 } from '../../../services/conversation/conversationService';
+import {
+  isSessionOccupiedError2,
+  type ConversationFeedLike,
+} from '../../../services/conversation/externalSessionWatcher';
 import { projectPromptContentParts } from '../../../services/messages/messageProjection';
 import type { TranscriptService } from '../../../services/transcript/transcriptService';
 import { mapError } from '../../errors';
@@ -128,6 +131,7 @@ interface SessionState {
   readonly sessionId: string;
   deferredWork?: SessionActivityState;
   detached?: true;
+  external?: true;
   readonly targets: Map<BroadcastTarget, TargetSubscription>;
   queue: Promise<void>;
   readonly agentDisposables: Map<string, IDisposable>;
@@ -147,7 +151,7 @@ interface AgentSubscription {
 }
 
 interface ConversationAttachment {
-  readonly feed: ConversationFeed;
+  readonly feed: ConversationFeedLike;
   readonly listener: IDisposable;
   pending?: ConversationEvent[];
 }
@@ -251,15 +255,26 @@ export class SessionEventBroadcaster {
     transcriptGrades?: TranscriptGradeSpec,
     opts?: { transcriptSince?: Record<string, number> },
   ): Promise<boolean> {
-    let session: ISessionScopeHandle | undefined;
-    try {
-      session = await resumeSessionById(this.opts.core.accessor, sessionId);
-    } catch (error) {
-      this.opts.logger?.warn(
-        { sessionId, err: error instanceof Error ? error.message : String(error) },
-        'session subscribe resume failed',
-      );
-      throw error;
+    const alreadyLive = getLiveSessionById(this.opts.core.accessor, sessionId);
+    const externallyOwned =
+      alreadyLive === undefined &&
+      (await this.opts.conversations.external.hasExternalSession(sessionId));
+    let session: ISessionScopeHandle | undefined = alreadyLive;
+    if (!externallyOwned && session === undefined) {
+      try {
+        session = await resumeSessionById(this.opts.core.accessor, sessionId);
+      } catch (error) {
+        if (
+          !isSessionOccupiedError2(error) ||
+          !(await this.opts.conversations.external.hasExternalSession(sessionId))
+        ) {
+          this.opts.logger?.warn(
+            { sessionId, err: error instanceof Error ? error.message : String(error) },
+            'session subscribe resume failed',
+          );
+          throw error;
+        }
+      }
     }
     if (session !== undefined) {
       try {
@@ -418,7 +433,7 @@ export class SessionEventBroadcaster {
     const current = (): boolean =>
       state.conversations.get(target)?.get(agentId) === subscription &&
       subscription.generation === generation;
-    let feed: ConversationFeed;
+    let feed: ConversationFeedLike;
     try {
       feed = await this.opts.conversations.feed(state.sessionId, agentId);
     } catch (error) {
@@ -774,6 +789,7 @@ export class SessionEventBroadcaster {
       await state.queue.catch(() => undefined);
       await disposeSessionState(state);
     }
+    this.opts.conversations.external.dropSession(sessionId);
     this.opts.transcriptService?.dropSession(sessionId);
   }
 
@@ -795,17 +811,24 @@ export class SessionEventBroadcaster {
 
   private evictDetachedSession(sessionId: string): void {
     const state = this.sessions.get(sessionId);
-    if (state === undefined || state.detached !== true || state.targets.size > 0) return;
+    if (state === undefined || (state.detached !== true && state.external !== true) || state.targets.size > 0) {
+      return;
+    }
     this.evictSession(sessionId);
   }
 
   private async reattachSession(sessionId: string): Promise<void> {
     await this.pendingStates.get(sessionId);
     const state = this.sessions.get(sessionId);
-    if (state === undefined || state.detached !== true) return;
+    if (state === undefined || (state.detached !== true && state.external !== true)) return;
     const session = getLiveSessionById(this.opts.core.accessor, sessionId);
     if (session === undefined) return;
     state.detached = undefined;
+    if (state.external === true) {
+      for (const disposable of state.lifecycleDisposables.splice(0)) disposable.dispose();
+      state.external = undefined;
+      this.opts.conversations.external.dropSession(sessionId);
+    }
     this.attachWorkView(session, state);
     this.attachAgents(sessionId, session, state);
     this.attachInteractions(sessionId, state);
@@ -818,6 +841,11 @@ export class SessionEventBroadcaster {
       if (subscription.transcriptGrades === undefined) continue;
       await this.subscribeTranscript(state, target, subscription.transcriptGrades, undefined);
       if (state.targets.has(target)) state.transcriptSeeded.add(target);
+    }
+    for (const [target, agents] of state.conversations) {
+      for (const agentId of agents.keys()) {
+        void this.sync(state, target, agentId);
+      }
     }
   }
 
@@ -846,7 +874,12 @@ export class SessionEventBroadcaster {
     if (this.closed) return undefined;
 
     const session = getLiveSessionById(this.opts.core.accessor, sessionId);
-    if (session === undefined) return undefined;
+    if (session === undefined) {
+      if (!(await this.opts.conversations.external.hasExternalSession(sessionId))) {
+        return undefined;
+      }
+      return this.createExternalSessionState(sessionId);
+    }
 
     const state: SessionState = {
       sessionId,
@@ -872,6 +905,78 @@ export class SessionEventBroadcaster {
       throw error;
     }
     return state;
+  }
+
+  private createExternalSessionState(sessionId: string): SessionState {
+    const state: SessionState = {
+      sessionId,
+      external: true,
+      targets: new Map(),
+      queue: Promise.resolve(),
+      agentDisposables: new Map(),
+      lifecycleDisposables: [],
+      knownInteractions: new Map(),
+      transcriptSeeded: new Set(),
+      listedAgents: new Map(),
+      conversations: new Map(),
+    };
+    this.sessions.set(sessionId, state);
+    state.lifecycleDisposables.push(
+      this.opts.conversations.external.onDidChangeState((event) => {
+        if (event.sessionId !== sessionId || this.sessions.get(sessionId) !== state) return;
+        if (event.facts === undefined) return;
+        this.enqueueWorkChanged(state, {
+          busy: event.facts.busy,
+          mainTurnActive: event.facts.mainTurnActive,
+          pendingInteraction: event.facts.pendingInteraction,
+          lastTurnReason: event.facts.lastTurnReason,
+        });
+      }),
+      this.opts.conversations.external.onDidReleaseLock((releasedId) => {
+        if (releasedId !== sessionId || this.sessions.get(sessionId) !== state) return;
+        void this.promoteExternalSession(sessionId);
+      }),
+    );
+    return state;
+  }
+
+  private async promoteExternalSession(sessionId: string): Promise<void> {
+    if (this.closed) return;
+    const state = this.sessions.get(sessionId);
+    if (state === undefined || state.external !== true) return;
+    if (state.targets.size === 0 && state.conversations.size === 0) {
+      this.evictSession(sessionId);
+      return;
+    }
+    try {
+      const session = await resumeSessionById(this.opts.core.accessor, sessionId);
+      if (session === undefined || this.closed || this.sessions.get(sessionId) !== state) return;
+      await ensureMainAgent(session);
+      await this.reattachSession(sessionId);
+      const work = session.accessor.get(ISessionActivityView).state();
+      this.enqueueWorkChanged(state, work);
+    } catch (error) {
+      if (
+        isSessionOccupiedError2(error) &&
+        (await this.opts.conversations.external.hasExternalSession(sessionId))
+      ) {
+        const refreshed = await this.opts.conversations.external.resolveFacts(sessionId);
+        if (refreshed !== undefined) {
+          this.enqueueWorkChanged(state, {
+            busy: refreshed.busy,
+            mainTurnActive: refreshed.mainTurnActive,
+            pendingInteraction: refreshed.pendingInteraction,
+            lastTurnReason: refreshed.lastTurnReason,
+          });
+        }
+        return;
+      }
+      this.enqueueWorkChanged(state, {
+        busy: false,
+        mainTurnActive: false,
+        pendingInteraction: 'none',
+      });
+    }
   }
 
   private ensureGlobalState(): Promise<SessionState | undefined> {

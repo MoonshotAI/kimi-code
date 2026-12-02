@@ -156,4 +156,11 @@ export default {
     next: '下一个匹配',
     close: '关闭搜索',
   },
+  externalSync: {
+    active: '正在从 {client} (PID {pid}) 同步实时会话（只读）',
+    paused: '该会话正由 {client} (PID {pid}) 运行，实时同步已关闭',
+    pause: '暂停同步',
+    resume: '开启同步',
+    takeover: '接管到此端',
+  },
 } as const;

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest, spyOn } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -8,9 +8,11 @@ import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2';
 import {
+  AGENT_WIRE_RECORD_KEY,
   Error2,
   ErrorCodes,
   IBootstrapService,
+  SessionLockService,
   IOAuthService,
   type Event2,
   type IOAuthService as IOAuthServiceType,
@@ -4252,4 +4254,137 @@ kapTest(
       (frame['payload'] as { session?: SessionWire } | undefined)?.session?.id === created.id,
   );
   expect((createdFrame['payload'] as { session: SessionWire }).session).toMatchObject(location);
+});
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)('streams live updates for an externally locked CLI session and upgrades when unlocked', async ({ kap }) => {
+  const root = kap.home.workspace;
+  const created = await kap.rest.post<SessionWire>('/api/v1/sessions', {
+    workspace_root: root,
+  });
+  const sid = created.id;
+  await closeSessionById(kap.server.core.accessor, sid);
+
+  const serverHome = kap.server.core.accessor.get(IBootstrapService).homeDir;
+  const cliLocks = new SessionLockService(
+    {
+      homeDir: serverHome,
+      clientIdentity: { productName: 'kimi-code', version: '0.0.0', platform: 'kimi_code_cli' },
+      getEnv: () => undefined,
+    } as unknown as IBootstrapService,
+    kap.server.core.accessor.get(IBootstrapService) as never,
+  );
+  cliLocks.hold(sid);
+
+  try {
+    const agentDir = join(serverHome, 'sessions', created.workspace_id, sid, 'agents', MAIN_AGENT_ID);
+    await mkdir(agentDir, { recursive: true });
+    const wirePath = join(agentDir, AGENT_WIRE_RECORD_KEY);
+    const existingWire = await readFile(wirePath, 'utf8').catch(() => '');
+    const metadataHeader = existingWire.split('\n').find((line) => line.trim().length > 0);
+    const promptRecord = new TurnPrompt({
+      agentId: MAIN_AGENT_ID,
+      input: [{ type: 'text', text: 'run from tui' }],
+      origin: { kind: 'user' },
+      promptId: 'p1',
+      turnId: 1,
+      trigger: 'normal',
+    }).serialize();
+    const userMessageRecord = new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: {
+        id: 'p1',
+        role: 'user',
+        origin: { kind: 'user' },
+        content: [{ type: 'text', text: 'run from tui' }],
+        toolCalls: [],
+      },
+    }).serialize();
+    const baseTime = Date.now();
+    await writeFile(
+      wirePath,
+      [
+        ...(metadataHeader === undefined ? [] : [metadataHeader]),
+        JSON.stringify({ ...promptRecord, time: baseTime }),
+        JSON.stringify({ ...userMessageRecord, time: baseTime + 1 }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: baseTime + 2,
+          event: { type: 'step.begin', uuid: 'step-1', turnId: 1, step: 1 },
+        }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const detail = await kap.rest.get<SessionWire>(`/api/v1/sessions/${sid}`);
+    expect(detail.busy).toBe(true);
+    expect(detail.main_turn_active).toBe(true);
+    expect(detail.last_turn_reason).toBeUndefined();
+    expect(detail.metadata['external_lock']).toMatchObject({
+      client_identity: 'kimi_code_cli',
+      client_display_name: 'Kimi Code CLI',
+      pid: process.pid,
+    });
+
+    const socket = await kap.connect();
+    await socket.subscribe(sid, { agentIds: [MAIN_AGENT_ID] });
+    const initialTurns = socket.frames.find(
+      (frame) => frame.type === 'turns' && frame['session_id'] === sid,
+    )!;
+    const turns = initialTurns['turns'] as { status: string }[];
+    expect(turns.at(-1)?.status).toBe('running');
+
+    const turnEndedRecord = new TurnEnded({
+      agentId: MAIN_AGENT_ID,
+      turnId: 1,
+      reason: 'completed',
+    }).serialize();
+    await appendFile(
+      wirePath,
+      [
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: baseTime + 10,
+          event: {
+            type: 'content.part',
+            stepUuid: 'step-1',
+            turnId: 1,
+            step: 1,
+            block: 0,
+            part: { type: 'text', text: 'live reply from tui' },
+          },
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: baseTime + 11,
+          event: { type: 'step.end', uuid: 'step-1', finishReason: 'stop' },
+        }),
+        JSON.stringify({ ...turnEndedRecord, time: baseTime + 12 }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const endedFrame = await socket.waitFor(
+      (frame) => frame.type === 'turn.ended' && frame['session_id'] === sid,
+    );
+    expect((endedFrame['turn'] as { outcome?: string }).outcome).toBe('completed');
+
+    const idleWork = await socket.waitFor(
+      (frame) =>
+        frame.type === 'event.session.work_changed' &&
+        frame['session_id'] === sid &&
+        (frame['payload'] as { busy?: boolean } | undefined)?.busy === false,
+    );
+    expect((idleWork['payload'] as { last_turn_reason?: string }).last_turn_reason).toBe('completed');
+
+    cliLocks.release(sid);
+    await waitUntil(async () => {
+      const refreshed = await kap.rest.get<SessionWire>(`/api/v1/sessions/${sid}`);
+      return refreshed.metadata['external_lock'] === undefined;
+    });
+  } finally {
+    cliLocks.dispose();
+  }
 });

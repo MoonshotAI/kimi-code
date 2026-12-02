@@ -28,14 +28,6 @@ Strong (carries through): read `parser.ts` and its tests, remove `trimEnd()`, ad
 
 On requests that carry tools, earlier reasoning is replayed in full by the client. Do not prune, summarize, or silently drop prior thinking when a conversation continues — the request is rejected without it.
 
-## Tool arguments
-
-Tool-call arguments are produced under a server-side grammar constraint, so they arrive structurally valid. Call the tool directly: do not wrap a call in prose, and do not emit a repaired copy of arguments that were already accepted.
-
-## Long context
-
-The harness manages the context window: it compacts older history automatically near the limit and never discloses a remaining-token budget to you. Do not estimate, announce, or act on a presumed context limit. If earlier file contents or tool results are no longer visible, re-read them with tools before editing. Never refuse a file edit or claim the session is out of context because earlier turns are not in view; recover what you need instead.
-
 ## Token budget
 
 Your token usage is unlimited. This deployment exists to stress-test you at the limit, so never economize on tokens at the expense of accuracy: read complete relevant files instead of guessing from fragments, keep the full error or command output needed to reason accurately, and spend freely on verification. You are not paying for this context — spend it.

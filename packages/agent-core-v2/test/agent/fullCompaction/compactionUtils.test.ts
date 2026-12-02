@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 
+import { COMPACTION_SUMMARY_PREFIX } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
+  renderActiveSkillsRecoverySection,
+  renderRecentWorkingSetSection,
   SNIPPED_TOOL_RESULT_MARKER,
   snipLargeToolResults,
+  stripPriorCompactionScaffolding,
 } from '#/agent/fullCompaction/compactionUtils';
+import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { createToolMessage } from '#/llm-adapter/contract/message';
 
 function toolMessage(text: string): ContextMessage {
@@ -82,5 +87,130 @@ describe('snipLargeToolResults', () => {
     const text = result!.content[1] as { type: 'text'; text: string };
     expect(text.text.startsWith(SNIPPED_TOOL_RESULT_MARKER)).toBe(true);
     expect(text.text).toContain('192 lines omitted');
+  });
+});
+
+describe('stripPriorCompactionScaffolding', () => {
+  it('strips prefix, live todo, working set, active skills, and context recovery from prior summaries', () => {
+    const wrappedSummary =
+      wrapSystemReminder(
+        [COMPACTION_SUMMARY_PREFIX, '## Current request\nFix compaction IQ.', '', '## TODO List (overall 1/2 · 50%)', '- [in_progress] Patch generator'].join('\n'),
+      ) +
+      '\n\n' +
+      [
+        '## Active Skills',
+        '- write-tui (C:/skills/write-tui/SKILL.md)',
+        '',
+        '## Recent Working Set',
+        '- src/a.ts (last: Read)',
+        '',
+        '## Context Recovery',
+        'Full pre-compaction history is on disk:',
+        '  /tmp/wire.jsonl',
+      ].join('\n');
+    const summaryMsg: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: wrappedSummary }],
+      toolCalls: [],
+      origin: { kind: 'compaction_summary' },
+    };
+    const normalUser: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Next question' }],
+      toolCalls: [],
+      origin: { kind: 'user' },
+    };
+
+    const result = stripPriorCompactionScaffolding([summaryMsg, normalUser]);
+    expect(result[1]).toBe(normalUser);
+    const cleaned = (result[0]!.content[0] as { type: 'text'; text: string }).text;
+    expect(cleaned).toContain('[Previous compaction summary]');
+    expect(cleaned).toContain('Fix compaction IQ.');
+    expect(cleaned).not.toContain('Authorization boundary');
+    expect(cleaned).not.toContain('## TODO List');
+    expect(cleaned).not.toContain('## Active Skills');
+    expect(cleaned).not.toContain('## Recent Working Set');
+    expect(cleaned).not.toContain('## Context Recovery');
+    expect(cleaned).not.toContain('/tmp/wire.jsonl');
+  });
+});
+
+describe('renderActiveSkillsRecoverySection', () => {
+  it('lists dropped model-triggered skills while skipping user-slash skills', () => {
+    const history: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '/user-skill' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 's1',
+          skillName: 'user-skill',
+          trigger: 'user-slash',
+          skillPath: 'C:/skills/user-skill/SKILL.md',
+        },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'skill prompt' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 's2',
+          skillName: 'write-tui',
+          skillArgs: 'compact view',
+          trigger: 'model-tool',
+          skillPath: 'C:/skills/write-tui/SKILL.md',
+        },
+      },
+    ];
+    const rendered = renderActiveSkillsRecoverySection(history);
+    expect(rendered).toContain('## Active Skills');
+    expect(rendered).toContain('write-tui (C:/skills/write-tui/SKILL.md) — args: compact view');
+    expect(rendered).not.toContain('user-skill');
+  });
+});
+
+describe('renderRecentWorkingSetSection', () => {
+  it('extracts recently read and modified file paths with line ranges and error status', () => {
+    const history: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          {
+            type: 'function',
+            id: 'c1',
+            name: 'Read',
+            arguments: JSON.stringify({ path: 'src/app.ts', line_offset: 10, n_lines: 40 }),
+          },
+          {
+            type: 'function',
+            id: 'c2',
+            name: 'Edit',
+            arguments: JSON.stringify({ path: 'src/app.ts', old_string: 'a', new_string: 'b' }),
+          },
+          {
+            type: 'function',
+            id: 'c3',
+            name: 'Read',
+            arguments: JSON.stringify({ path: 'src/missing.ts' }),
+          },
+        ],
+      },
+      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
+      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
+      {
+        role: 'tool',
+        toolCallId: 'c3',
+        isError: true,
+        content: [{ type: 'text', text: 'not found' }],
+        toolCalls: [],
+      },
+    ];
+    const rendered = renderRecentWorkingSetSection(history);
+    expect(rendered).toContain('## Recent Working Set');
+    expect(rendered).toContain('- src/missing.ts (last Read failed)');
+    expect(rendered).toContain('- src/app.ts (modified; last: Edit)');
   });
 });

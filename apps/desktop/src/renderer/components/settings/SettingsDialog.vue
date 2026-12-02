@@ -34,7 +34,7 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
 import { configStore, hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { useActivityRunFolding, useExternalSessionSync, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
@@ -70,6 +70,7 @@ const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
+const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
 const { terminalScreenReader, setTerminalScreenReader } = useTerminalScreenReader();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
@@ -1422,6 +1423,17 @@ defineExpose({ confirmDiscard });
                 :model-value="pasteImageAutoMention"
                 :label="t('settings.pasteImageAutoMention')"
                 @update:model-value="setPasteImageAutoMention"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.syncTuiSession') }}
+                <span class="hint">{{ t('settings.syncTuiSessionHint') }}</span>
+              </span>
+              <Switch
+                :model-value="externalSessionSyncEnabled"
+                :label="t('settings.syncTuiSession')"
+                @update:model-value="setExternalSessionSyncEnabled"
               />
             </div>
             </div>

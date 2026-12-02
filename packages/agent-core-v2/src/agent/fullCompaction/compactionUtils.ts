@@ -1,10 +1,16 @@
-import { isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import {
+  COMPACTION_SUMMARY_PREFIX,
+  isCompactionSummaryMessage,
+  isRealUserInput,
+} from '#/agent/contextMemory/compactionHandoff';
+import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { APIEmptyResponseError, APIStatusError } from '#/app/llmProtocol/errors';
 import type { Message } from '#/app/llmProtocol/message';
 import type { TokenUsage } from '#/app/llmProtocol/usage';
 import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
 import { grandTotal } from '#human/llm/usage';
+
+import { CONTEXT_RECOVERY_HEADING } from './contextRecovery';
 
 export const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
 
@@ -308,4 +314,204 @@ function snipToolResultContent(
       index === textIndex ? { type: 'text' as const, text: replacement } : part,
     ),
   };
+}
+
+export const COMPACTION_ACTIVE_SKILLS_HEADING = '## Active Skills';
+export const COMPACTION_WORKING_SET_HEADING = '## Recent Working Set';
+export const COMPACTION_TODO_LIST_HEADING = '## TODO List';
+
+const MAX_RECOVERED_ACTIVE_SKILLS = 6;
+const MAX_RECOVERED_WORKING_SET_FILES = 10;
+const WORKING_SET_TOOL_NAMES = new Set(['Read', 'Edit', 'Write']);
+const WRITE_TOOL_NAMES = new Set(['Edit', 'Write']);
+
+const SYSTEM_APPENDED_SUMMARY_HEADINGS = new Set<string>([
+  CONTEXT_RECOVERY_HEADING,
+  COMPACTION_TODO_LIST_HEADING,
+  COMPACTION_ACTIVE_SKILLS_HEADING,
+  COMPACTION_WORKING_SET_HEADING,
+]);
+
+function isSystemAppendedSummaryHeading(trimmedLine: string): boolean {
+  if (SYSTEM_APPENDED_SUMMARY_HEADINGS.has(trimmedLine)) return true;
+  return trimmedLine.startsWith(`${COMPACTION_TODO_LIST_HEADING} (`);
+}
+
+function unwrapCompactionReminderText(raw: string): string {
+  const trimmed = raw.trim();
+  const withoutOpen = trimmed.startsWith('<system-reminder>\n')
+    ? trimmed.slice('<system-reminder>\n'.length)
+    : trimmed;
+  return withoutOpen.replace(/\n<\/system-reminder>(?=\s*$|\n)/, '');
+}
+
+export function stripSummaryScaffoldText(raw: string): string {
+  const inner = unwrapCompactionReminderText(raw).trim();
+  const withoutPrefix = inner.startsWith(COMPACTION_SUMMARY_PREFIX)
+    ? inner.slice(COMPACTION_SUMMARY_PREFIX.length).trimStart()
+    : inner;
+  const lines = withoutPrefix.split('\n');
+  const kept: string[] = [];
+  let skippingSystemSection = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('## ')) {
+      skippingSystemSection = isSystemAppendedSummaryHeading(trimmed);
+    }
+    if (!skippingSystemSection) {
+      kept.push(line);
+    }
+  }
+  const cleaned = kept.join('\n').trim();
+  return cleaned.length > 0 ? `[Previous compaction summary]\n${cleaned}` : raw;
+}
+
+export function stripPriorCompactionScaffolding<T extends ContextMessage>(
+  messages: readonly T[],
+): T[] {
+  let changed: T[] | undefined;
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
+    if (!isCompactionSummaryMessage(message)) {
+      if (changed !== undefined) changed.push(message);
+      continue;
+    }
+    let nextContent: ContextMessage['content'] | undefined;
+    for (let j = 0; j < message.content.length; j += 1) {
+      const part = message.content[j]!;
+      if (part.type !== 'text') {
+        if (nextContent !== undefined) nextContent.push(part);
+        continue;
+      }
+      const nextText = stripSummaryScaffoldText(part.text);
+      if (nextText === part.text) {
+        if (nextContent !== undefined) nextContent.push(part);
+        continue;
+      }
+      if (nextContent === undefined) nextContent = message.content.slice(0, j);
+      nextContent.push({ type: 'text', text: nextText });
+    }
+    if (nextContent === undefined) {
+      if (changed !== undefined) changed.push(message);
+      continue;
+    }
+    if (changed === undefined) changed = messages.slice(0, i);
+    changed.push({ ...message, content: nextContent } as T);
+  }
+  return changed ?? [...messages];
+}
+
+export function renderActiveSkillsRecoverySection(
+  history: readonly ContextMessage[],
+): string | undefined {
+  const slashKept = new Set<string>();
+  const latestByName = new Map<string, SkillActivationOrigin>();
+  for (const message of history) {
+    if (message.origin?.kind !== 'skill_activation') continue;
+    if (message.origin.trigger === 'user-slash') {
+      slashKept.add(message.origin.skillName);
+      latestByName.delete(message.origin.skillName);
+      continue;
+    }
+    if (slashKept.has(message.origin.skillName)) continue;
+    latestByName.delete(message.origin.skillName);
+    latestByName.set(message.origin.skillName, message.origin);
+  }
+  if (latestByName.size === 0) return undefined;
+  const entries = [...latestByName.values()].slice(-MAX_RECOVERED_ACTIVE_SKILLS);
+  const lines = entries.map((skill) => {
+    const pathPart = skill.skillPath !== undefined ? ` (${skill.skillPath})` : '';
+    const argsPart =
+      skill.skillArgs !== undefined && skill.skillArgs.length > 0
+        ? ` — args: ${skill.skillArgs}`
+        : '';
+    return `- ${skill.skillName}${pathPart}${argsPart}`;
+  });
+  return [
+    COMPACTION_ACTIVE_SKILLS_HEADING,
+    'Model-loaded skill instructions were dropped during compaction; re-read SKILL.md (or re-invoke Skill) before continuing skill-governed work:',
+    ...lines,
+  ].join('\n');
+}
+
+interface WorkingFileState {
+  readonly path: string;
+  readonly lastTool: string;
+  readonly lastErrored: boolean;
+  readonly lineRange?: string;
+  modified: boolean;
+}
+
+function parseWorkingToolArguments(
+  raw: string | null,
+): { readonly path: string; readonly lineRange?: string } | undefined {
+  if (typeof raw !== 'string') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const record = parsed as Record<string, unknown>;
+  const pathValue = record['path'];
+  if (typeof pathValue !== 'string') return undefined;
+  const path = pathValue.trim();
+  if (path.length === 0) return undefined;
+  const offset = record['line_offset'];
+  const count = record['n_lines'];
+  if (typeof offset === 'number' && Number.isFinite(offset)) {
+    const range =
+      typeof count === 'number' && Number.isFinite(count)
+        ? `lines ${String(offset)}+${String(count)}`
+        : `from line ${String(offset)}`;
+    return { path, lineRange: range };
+  }
+  return { path };
+}
+
+export function renderRecentWorkingSetSection(
+  history: readonly ContextMessage[],
+): string | undefined {
+  const toolErroredByCallId = new Map<string, boolean>();
+  for (const message of history) {
+    if (message.role === 'tool' && typeof message.toolCallId === 'string') {
+      toolErroredByCallId.set(message.toolCallId, message.isError === true);
+    }
+  }
+  const byPath = new Map<string, WorkingFileState>();
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const message = history[i]!;
+    if (message.role !== 'assistant' || message.toolCalls.length === 0) continue;
+    for (let j = message.toolCalls.length - 1; j >= 0; j -= 1) {
+      const call = message.toolCalls[j]!;
+      if (!WORKING_SET_TOOL_NAMES.has(call.name)) continue;
+      const args = parseWorkingToolArguments(call.arguments);
+      if (args === undefined) continue;
+      const errored = toolErroredByCallId.get(call.id) === true;
+      const isWrite = WRITE_TOOL_NAMES.has(call.name) && !errored;
+      const existing = byPath.get(args.path);
+      if (existing !== undefined) {
+        if (isWrite) existing.modified = true;
+        continue;
+      }
+      if (byPath.size >= MAX_RECOVERED_WORKING_SET_FILES) continue;
+      byPath.set(args.path, {
+        path: args.path,
+        lastTool: call.name,
+        lastErrored: errored,
+        lineRange: args.lineRange,
+        modified: isWrite,
+      });
+    }
+  }
+  if (byPath.size === 0) return undefined;
+  const lines = [...byPath.values()].map((entry) => {
+    const details: string[] = [];
+    if (entry.modified) details.push('modified');
+    details.push(entry.lastErrored ? `last ${entry.lastTool} failed` : `last: ${entry.lastTool}`);
+    if (entry.lineRange !== undefined) details.push(entry.lineRange);
+    return `- ${entry.path} (${details.join('; ')})`;
+  });
+  return [COMPACTION_WORKING_SET_HEADING, ...lines].join('\n');
 }

@@ -34,6 +34,7 @@ export interface ISessionLockService {
   release(sessionId: string): void;
   lease(sessionId: string): SessionLockLease;
   held(sessionId: string): boolean;
+  inspect?(sessionId: string): SessionLockHolder | undefined;
   takeover(sessionId: string): void;
 }
 

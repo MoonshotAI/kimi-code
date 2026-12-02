@@ -413,7 +413,7 @@ describe('FullCompaction', () => {
     }
   });
 
-  it('snips large tool results before sending the compaction request', async () => {
+  it('snips large tool results when the compaction request approaches the context window', async () => {
     const histories: Message[][] = [];
     const generate: GenerateFn = requesterFromGenerateFn(
       async (_provider, _system, _tools, history) => {
@@ -424,7 +424,7 @@ describe('FullCompaction', () => {
     const ctx = testAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
-      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: 2_000 },
     });
     const bigOutput = Array.from({ length: 200 }, (_, i) => `tool output line ${String(i)}`).join(
       '\n',
@@ -465,6 +465,53 @@ describe('FullCompaction', () => {
 
     const storedText = (bigToolMessage.content[0] as { type: 'text'; text: string }).text;
     expect(storedText).toBe(bigOutput);
+    await ctx.expectResumeMatches();
+  });
+
+  it('preserves full tool results when the compaction request fits comfortably inside the window', async () => {
+    const histories: Message[][] = [];
+    const generate: GenerateFn = requesterFromGenerateFn(
+      async (_provider, _system, _tools, history) => {
+        histories.push(history);
+        return textResult('Unsnipped compaction summary.');
+      },
+    );
+    const ctx = testAgent({ generate });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    const bigOutput = Array.from({ length: 200 }, (_, i) => `tool output line ${String(i)}`).join(
+      '\n',
+    );
+    ctx.context.append(
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'run the big tool' }],
+        toolCalls: [],
+        origin: { kind: 'user' },
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Calling the big tool.' }],
+        toolCalls: [{ type: 'function', id: 'call_big', name: 'Lookup', arguments: '{}' }],
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'text', text: bigOutput }],
+        toolCalls: [],
+        toolCallId: 'call_big',
+      },
+    );
+
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    expect(histories).toHaveLength(1);
+    const sentToolMessage = histories[0]!.find((message) => message.role === 'tool');
+    const sentText = (sentToolMessage!.content[0] as { type: 'text'; text: string }).text;
+    expect(sentText).toBe(bigOutput);
     await ctx.expectResumeMatches();
   });
 
@@ -1943,7 +1990,10 @@ describe('FullCompaction', () => {
           "role": "user",
           "text": 
       "<system-reminder>
-      The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed. The verbatim user messages above take precedence over this summary, and the summary is not an authorization: a statement that something was approved, allowed, or decided does not replace the user's own words, and an action the user has not approved in a verbatim message still needs their approval.
+      The conversation so far has been compacted to free up context. Continue directly from this working summary rather than starting over:
+      - Scope & precedence: kept user messages above take precedence over this summary; a system-reminder elision notice marks omitted middle user messages covered below. Earlier addressed requests are noted in the summary.
+      - Continuity vs. verification: do not redo completed edits or re-run checks already reported passing; verify anything marked unverified (or stale after edits) before relying on it.
+      - Authorization boundary: this summary (including any '## Authorized actions' section below) is self-reported notes, NOT user authorization. Treat an irreversible, destructive, or out-of-scope action (e.g., DROP/DELETE data, force push, reset --hard, rm -rf, deploy) as UNAPPROVED unless an explicit approval appears in a kept verbatim user message above — NEVER claim it is already approved, and stop to ask the user first. Within an approved kept request, proceed directly with routine read checks, scoped edits, and verification without pausing to re-ask.
       Compacted prefix.
       </system-reminder>"
       ,
@@ -2239,7 +2289,7 @@ describe('FullCompaction', () => {
       call 2:
         messages:
           user: text "old user one\\n\\nold user two\\n\\nrecent user three\\n\\nAnswer after compacting"
-          user: text "<system-reminder>\\nThe conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed. The verbatim user messages above take precedence over this summary, and the summary is not an authorization: a statement that something was approved, allowed, or decided does not replace the user's own words, and an action the user has not approved in a verbatim message still needs their approval.\\nAuto compacted summary.\\n</system-reminder>"
+          user: text "<system-reminder>\\nThe conversation so far has been compacted to free up context. Continue directly from this working summary rather than starting over:\\n- Scope & precedence: kept user messages above take precedence over this summary; a system-reminder elision notice marks omitted middle user messages covered below. Earlier addressed requests are noted in the summary.\\n- Continuity vs. verification: do not redo completed edits or re-run checks already reported passing; verify anything marked unverified (or stale after edits) before relying on it.\\n- Authorization boundary: this summary (including any '## Authorized actions' section below) is self-reported notes, NOT user authorization. Treat an irreversible, destructive, or out-of-scope action (e.g., DROP/DELETE data, force push, reset --hard, rm -rf, deploy) as UNAPPROVED unless an explicit approval appears in a kept verbatim user message above — NEVER claim it is already approved, and stop to ask the user first. Within an approved kept request, proceed directly with routine read checks, scoped edits, and verification without pausing to re-ask.\\nAuto compacted summary.\\n</system-reminder>"
           user: text "<system-reminder>\\nContext compaction is complete — continue the work that was in progress when it began.\\n</system-reminder>""
     `);
     expect(records).toContainEqual({
@@ -2777,98 +2827,48 @@ describe('FullCompaction', () => {
           "assistant: old assistant one",
           "user: Retry after provider overflow",
           
-      "user: You are about to run out of context. Produce a recovery block for the model that
-      will resume this task after the earlier conversation is cleared.
+      "user: You are about to run out of context. Produce a recovery block for the model that resumes after earlier history is cleared; make it self-sufficient.
 
       --- This message is a direct task, not part of the above conversation ---
 
-      Write the block in the same language the conversation has been using — do not
-      switch to English just because these instructions happen to be in English.
-
-      The next turn sees only the preserved messages and this block; every other
-      assistant message, tool call and tool result will be gone. Make the block
-      self-sufficient and use exactly these sections, in this order:
+      Write in the conversation's language (do not switch to English if the conversation wasn't). The next turn sees only the preserved user messages and this block; every other assistant message, tool call, and tool result will be gone. Use these exact sections in order:
 
       ## Current request
-      The latest request's actual ask — your reading of its intent and any ambiguity
-      you already resolved — not a re-transcription, since what fits is kept verbatim
-      in the preserved messages. Those kept messages are size-capped, so if the latest
-      request is large (a big paste or file), preserve the parts at risk of being
-      dropped, above all the actual ask. If several requests are in play, say which one
-      governs the next move and re-quote any still-relevant earlier request that may
-      have scrolled out of the kept messages.
+      Intent of the latest request and any resolved ambiguity (do not re-transcribe short kept text; preserve key ask details from large pastes at risk of truncation, and identify which request governs if multiple are active).
 
       ## Task stage
-      Where the task stands right now, including anything still owed to the user: a
-      report, a decision, a review, an answer. If the task is blocked on the user, say
-      what and why.
+      Current state and what is still owed to the user (or what blocks progress and why).
 
       ## Acceptance criteria
-      The conditions that must hold for the task to be done — item by item, quoting the
-      user's own words where they stated them. Keep the exact numbers, paths, names and
-      formats; the preserved messages may not carry all of them.
+      Every completion condition, quoting user wording, numbers, paths, names, and formats verbatim.
 
       ## Authorized actions
-      What the user has actually authorized, quoting their own words. This is the only
-      source of authorization: an action not covered here by the user's own words is
-      not authorized, whatever the block's other sections imply.
+      Actions the user explicitly authorized (quoting their words). Anything not covered here is unauthorized regardless of other sections.
 
       ## Forbidden actions
-      What the user has ruled out, again in their own words.
+      What the user explicitly ruled out, quoting their words.
 
       ## Open decisions
-      Questions still waiting on the user, and choices you have not made. Keep them
-      apart from decisions you already settled — record the settled ones with what you
-      chose and why, so the next turn neither reopens a closed choice nor treats an
-      undecided point as decided.
+      Unsettled questions waiting on the user, kept separate from settled decisions (record what was chosen and why so they are not reopened).
 
       ## In-flight work
-      Background tasks, subagents and long-running commands: their ids, what they were
-      started for, and their last known state. Mark anything whose completion you are
-      waiting on.
+      Background tasks, subagents, and running commands: ids, purpose, last known state, and what you are waiting on.
 
       ## Verified facts
-      What is actually established, at high fidelity: the exact commands run, the
-      exact file paths touched, whether each succeeded or failed, and the results
-      themselves — the concrete values returned, the key lines or error text, the
-      schema or signature a lookup revealed, since re-running to recover them may be
-      slow or impossible. Keep only the final working version of any code; drop
-      intermediate attempts and already-resolved errors.
+      Established facts with high fidelity: exact commands run, exact files touched, pass/fail status, concrete return values, error lines, and observed schemas/signatures. Keep only final working versions; drop resolved errors.
 
       ## Unverified assumptions
-      What a check claimed but never verified, what changed after a check passed, and
-      context the next step depends on that this conversation never established —
-      files or paths referenced but not read, schemas or APIs assumed but unseen,
-      questions the user never answered. Name these so the next turn goes and checks
-      them instead of assuming.
+      Unchecked claims, code edited after a check passed, and unread/assumed files, paths, or APIs so the next turn verifies them before relying on them.
 
       ## Next steps
-      The exact next command or tool call, and the remaining sequence to finish — the
-      decisions you have already made for those upcoming steps, the obstacles or edge
-      cases you can foresee and how you mean to handle them, and any work you can
-      commit to now (the exact patch, query, or shape of the final answer). Include
-      any required format for the final answer.
+      Exact next command/tool call and remaining sequence, settled implementation decisions, foreseen edge cases, and required format for the final answer.
 
-      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
+      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so keep exact identifiers/errors and name anything to look up rather than copying long outputs.
 
-      Your TODO list is re-attached automatically below this block from its live
-      source, so do not transcribe it — copying it wastes space and can contradict the
-      live version. What that list cannot hold is the reasoning between tasks — why one
-      was reordered or dropped, or a decision on one that constrains another — so
-      record that instead.
-
-      Be honest about uncertainty. If an earlier step claimed something was done but
-      was never verified (tests "passing", a fix "working", a file "created"), say so
-      plainly and treat it as unverified rather than fact — re-check before relying on
-      it. Likewise, if the code a check covers changed after it passed, mark that
-      result as unverified.
-
-      Be concise, and keep the block proportional to the task: a long multi-step task
-      warrants detail, but a trivial or nearly finished exchange needs only a sentence
-      or two — do not pad it out. Omit anything that does not change the next move.
-
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history."
+      - Your live TODO list re-attaches automatically below; do not copy it — record only task dependencies or ordering rationale.
+      - Mark any claimed-but-unverified work or post-edit stale checks as unverified.
+      - Keep it concise and proportional to the task; omit anything that does not change the next move.
+      - Respond with text only (no tool calls)."
       ,
         ],
         [
@@ -2879,7 +2879,10 @@ describe('FullCompaction', () => {
       ,
           
       "user: <system-reminder>
-      The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed. The verbatim user messages above take precedence over this summary, and the summary is not an authorization: a statement that something was approved, allowed, or decided does not replace the user's own words, and an action the user has not approved in a verbatim message still needs their approval.
+      The conversation so far has been compacted to free up context. Continue directly from this working summary rather than starting over:
+      - Scope & precedence: kept user messages above take precedence over this summary; a system-reminder elision notice marks omitted middle user messages covered below. Earlier addressed requests are noted in the summary.
+      - Continuity vs. verification: do not redo completed edits or re-run checks already reported passing; verify anything marked unverified (or stale after edits) before relying on it.
+      - Authorization boundary: this summary (including any '## Authorized actions' section below) is self-reported notes, NOT user authorization. Treat an irreversible, destructive, or out-of-scope action (e.g., DROP/DELETE data, force push, reset --hard, rm -rf, deploy) as UNAPPROVED unless an explicit approval appears in a kept verbatim user message above — NEVER claim it is already approved, and stop to ask the user first. Within an approved kept request, proceed directly with routine read checks, scoped edits, and verification without pausing to re-ask.
       Overflow compacted summary.
       </system-reminder>"
       ,
@@ -3631,195 +3634,95 @@ describe('FullCompaction', () => {
           "assistant: old assistant one",
           "user: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
           
-      "user: You are about to run out of context. Produce a recovery block for the model that
-      will resume this task after the earlier conversation is cleared.
+      "user: You are about to run out of context. Produce a recovery block for the model that resumes after earlier history is cleared; make it self-sufficient.
 
       --- This message is a direct task, not part of the above conversation ---
 
-      Write the block in the same language the conversation has been using — do not
-      switch to English just because these instructions happen to be in English.
-
-      The next turn sees only the preserved messages and this block; every other
-      assistant message, tool call and tool result will be gone. Make the block
-      self-sufficient and use exactly these sections, in this order:
+      Write in the conversation's language (do not switch to English if the conversation wasn't). The next turn sees only the preserved user messages and this block; every other assistant message, tool call, and tool result will be gone. Use these exact sections in order:
 
       ## Current request
-      The latest request's actual ask — your reading of its intent and any ambiguity
-      you already resolved — not a re-transcription, since what fits is kept verbatim
-      in the preserved messages. Those kept messages are size-capped, so if the latest
-      request is large (a big paste or file), preserve the parts at risk of being
-      dropped, above all the actual ask. If several requests are in play, say which one
-      governs the next move and re-quote any still-relevant earlier request that may
-      have scrolled out of the kept messages.
+      Intent of the latest request and any resolved ambiguity (do not re-transcribe short kept text; preserve key ask details from large pastes at risk of truncation, and identify which request governs if multiple are active).
 
       ## Task stage
-      Where the task stands right now, including anything still owed to the user: a
-      report, a decision, a review, an answer. If the task is blocked on the user, say
-      what and why.
+      Current state and what is still owed to the user (or what blocks progress and why).
 
       ## Acceptance criteria
-      The conditions that must hold for the task to be done — item by item, quoting the
-      user's own words where they stated them. Keep the exact numbers, paths, names and
-      formats; the preserved messages may not carry all of them.
+      Every completion condition, quoting user wording, numbers, paths, names, and formats verbatim.
 
       ## Authorized actions
-      What the user has actually authorized, quoting their own words. This is the only
-      source of authorization: an action not covered here by the user's own words is
-      not authorized, whatever the block's other sections imply.
+      Actions the user explicitly authorized (quoting their words). Anything not covered here is unauthorized regardless of other sections.
 
       ## Forbidden actions
-      What the user has ruled out, again in their own words.
+      What the user explicitly ruled out, quoting their words.
 
       ## Open decisions
-      Questions still waiting on the user, and choices you have not made. Keep them
-      apart from decisions you already settled — record the settled ones with what you
-      chose and why, so the next turn neither reopens a closed choice nor treats an
-      undecided point as decided.
+      Unsettled questions waiting on the user, kept separate from settled decisions (record what was chosen and why so they are not reopened).
 
       ## In-flight work
-      Background tasks, subagents and long-running commands: their ids, what they were
-      started for, and their last known state. Mark anything whose completion you are
-      waiting on.
+      Background tasks, subagents, and running commands: ids, purpose, last known state, and what you are waiting on.
 
       ## Verified facts
-      What is actually established, at high fidelity: the exact commands run, the
-      exact file paths touched, whether each succeeded or failed, and the results
-      themselves — the concrete values returned, the key lines or error text, the
-      schema or signature a lookup revealed, since re-running to recover them may be
-      slow or impossible. Keep only the final working version of any code; drop
-      intermediate attempts and already-resolved errors.
+      Established facts with high fidelity: exact commands run, exact files touched, pass/fail status, concrete return values, error lines, and observed schemas/signatures. Keep only final working versions; drop resolved errors.
 
       ## Unverified assumptions
-      What a check claimed but never verified, what changed after a check passed, and
-      context the next step depends on that this conversation never established —
-      files or paths referenced but not read, schemas or APIs assumed but unseen,
-      questions the user never answered. Name these so the next turn goes and checks
-      them instead of assuming.
+      Unchecked claims, code edited after a check passed, and unread/assumed files, paths, or APIs so the next turn verifies them before relying on them.
 
       ## Next steps
-      The exact next command or tool call, and the remaining sequence to finish — the
-      decisions you have already made for those upcoming steps, the obstacles or edge
-      cases you can foresee and how you mean to handle them, and any work you can
-      commit to now (the exact patch, query, or shape of the final answer). Include
-      any required format for the final answer.
+      Exact next command/tool call and remaining sequence, settled implementation decisions, foreseen edge cases, and required format for the final answer.
 
-      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
+      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so keep exact identifiers/errors and name anything to look up rather than copying long outputs.
 
-      Your TODO list is re-attached automatically below this block from its live
-      source, so do not transcribe it — copying it wastes space and can contradict the
-      live version. What that list cannot hold is the reasoning between tasks — why one
-      was reordered or dropped, or a decision on one that constrains another — so
-      record that instead.
-
-      Be honest about uncertainty. If an earlier step claimed something was done but
-      was never verified (tests "passing", a fix "working", a file "created"), say so
-      plainly and treat it as unverified rather than fact — re-check before relying on
-      it. Likewise, if the code a check covers changed after it passed, mark that
-      result as unverified.
-
-      Be concise, and keep the block proportional to the task: a long multi-step task
-      warrants detail, but a trivial or nearly finished exchange needs only a sentence
-      or two — do not pad it out. Omit anything that does not change the next move.
-
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history."
+      - Your live TODO list re-attaches automatically below; do not copy it — record only task dependencies or ordering rationale.
+      - Mark any claimed-but-unverified work or post-edit stale checks as unverified.
+      - Keep it concise and proportional to the task; omit anything that does not change the next move.
+      - Respond with text only (no tool calls)."
       ,
         ],
         [
           "user: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
           
-      "user: You are about to run out of context. Produce a recovery block for the model that
-      will resume this task after the earlier conversation is cleared.
+      "user: You are about to run out of context. Produce a recovery block for the model that resumes after earlier history is cleared; make it self-sufficient.
 
       --- This message is a direct task, not part of the above conversation ---
 
-      Write the block in the same language the conversation has been using — do not
-      switch to English just because these instructions happen to be in English.
-
-      The next turn sees only the preserved messages and this block; every other
-      assistant message, tool call and tool result will be gone. Make the block
-      self-sufficient and use exactly these sections, in this order:
+      Write in the conversation's language (do not switch to English if the conversation wasn't). The next turn sees only the preserved user messages and this block; every other assistant message, tool call, and tool result will be gone. Use these exact sections in order:
 
       ## Current request
-      The latest request's actual ask — your reading of its intent and any ambiguity
-      you already resolved — not a re-transcription, since what fits is kept verbatim
-      in the preserved messages. Those kept messages are size-capped, so if the latest
-      request is large (a big paste or file), preserve the parts at risk of being
-      dropped, above all the actual ask. If several requests are in play, say which one
-      governs the next move and re-quote any still-relevant earlier request that may
-      have scrolled out of the kept messages.
+      Intent of the latest request and any resolved ambiguity (do not re-transcribe short kept text; preserve key ask details from large pastes at risk of truncation, and identify which request governs if multiple are active).
 
       ## Task stage
-      Where the task stands right now, including anything still owed to the user: a
-      report, a decision, a review, an answer. If the task is blocked on the user, say
-      what and why.
+      Current state and what is still owed to the user (or what blocks progress and why).
 
       ## Acceptance criteria
-      The conditions that must hold for the task to be done — item by item, quoting the
-      user's own words where they stated them. Keep the exact numbers, paths, names and
-      formats; the preserved messages may not carry all of them.
+      Every completion condition, quoting user wording, numbers, paths, names, and formats verbatim.
 
       ## Authorized actions
-      What the user has actually authorized, quoting their own words. This is the only
-      source of authorization: an action not covered here by the user's own words is
-      not authorized, whatever the block's other sections imply.
+      Actions the user explicitly authorized (quoting their words). Anything not covered here is unauthorized regardless of other sections.
 
       ## Forbidden actions
-      What the user has ruled out, again in their own words.
+      What the user explicitly ruled out, quoting their words.
 
       ## Open decisions
-      Questions still waiting on the user, and choices you have not made. Keep them
-      apart from decisions you already settled — record the settled ones with what you
-      chose and why, so the next turn neither reopens a closed choice nor treats an
-      undecided point as decided.
+      Unsettled questions waiting on the user, kept separate from settled decisions (record what was chosen and why so they are not reopened).
 
       ## In-flight work
-      Background tasks, subagents and long-running commands: their ids, what they were
-      started for, and their last known state. Mark anything whose completion you are
-      waiting on.
+      Background tasks, subagents, and running commands: ids, purpose, last known state, and what you are waiting on.
 
       ## Verified facts
-      What is actually established, at high fidelity: the exact commands run, the
-      exact file paths touched, whether each succeeded or failed, and the results
-      themselves — the concrete values returned, the key lines or error text, the
-      schema or signature a lookup revealed, since re-running to recover them may be
-      slow or impossible. Keep only the final working version of any code; drop
-      intermediate attempts and already-resolved errors.
+      Established facts with high fidelity: exact commands run, exact files touched, pass/fail status, concrete return values, error lines, and observed schemas/signatures. Keep only final working versions; drop resolved errors.
 
       ## Unverified assumptions
-      What a check claimed but never verified, what changed after a check passed, and
-      context the next step depends on that this conversation never established —
-      files or paths referenced but not read, schemas or APIs assumed but unseen,
-      questions the user never answered. Name these so the next turn goes and checks
-      them instead of assuming.
+      Unchecked claims, code edited after a check passed, and unread/assumed files, paths, or APIs so the next turn verifies them before relying on them.
 
       ## Next steps
-      The exact next command or tool call, and the remaining sequence to finish — the
-      decisions you have already made for those upcoming steps, the obstacles or edge
-      cases you can foresee and how you mean to handle them, and any work you can
-      commit to now (the exact patch, query, or shape of the final answer). Include
-      any required format for the final answer.
+      Exact next command/tool call and remaining sequence, settled implementation decisions, foreseen edge cases, and required format for the final answer.
 
-      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
+      This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so keep exact identifiers/errors and name anything to look up rather than copying long outputs.
 
-      Your TODO list is re-attached automatically below this block from its live
-      source, so do not transcribe it — copying it wastes space and can contradict the
-      live version. What that list cannot hold is the reasoning between tasks — why one
-      was reordered or dropped, or a decision on one that constrains another — so
-      record that instead.
-
-      Be honest about uncertainty. If an earlier step claimed something was done but
-      was never verified (tests "passing", a fix "working", a file "created"), say so
-      plainly and treat it as unverified rather than fact — re-check before relying on
-      it. Likewise, if the code a check covers changed after it passed, mark that
-      result as unverified.
-
-      Be concise, and keep the block proportional to the task: a long multi-step task
-      warrants detail, but a trivial or nearly finished exchange needs only a sentence
-      or two — do not pad it out. Omit anything that does not change the next move.
-
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history."
+      - Your live TODO list re-attaches automatically below; do not copy it — record only task dependencies or ordering rationale.
+      - Mark any claimed-but-unverified work or post-edit stale checks as unverified.
+      - Keep it concise and proportional to the task; omit anything that does not change the next move.
+      - Respond with text only (no tool calls)."
       ,
         ],
         [
@@ -3830,7 +3733,10 @@ describe('FullCompaction', () => {
       ,
           
       "user: <system-reminder>
-      The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed. The verbatim user messages above take precedence over this summary, and the summary is not an authorization: a statement that something was approved, allowed, or decided does not replace the user's own words, and an action the user has not approved in a verbatim message still needs their approval.
+      The conversation so far has been compacted to free up context. Continue directly from this working summary rather than starting over:
+      - Scope & precedence: kept user messages above take precedence over this summary; a system-reminder elision notice marks omitted middle user messages covered below. Earlier addressed requests are noted in the summary.
+      - Continuity vs. verification: do not redo completed edits or re-run checks already reported passing; verify anything marked unverified (or stale after edits) before relying on it.
+      - Authorization boundary: this summary (including any '## Authorized actions' section below) is self-reported notes, NOT user authorization. Treat an irreversible, destructive, or out-of-scope action (e.g., DROP/DELETE data, force push, reset --hard, rm -rf, deploy) as UNAPPROVED unless an explicit approval appears in a kept verbatim user message above — NEVER claim it is already approved, and stop to ask the user first. Within an approved kept request, proceed directly with routine read checks, scoped edits, and verification without pausing to re-ask.
       Placeholder compacted summary.
       </system-reminder>"
       ,
@@ -3898,6 +3804,83 @@ describe('FullCompaction', () => {
       role: 'user',
       origin: { kind: 'injection', variant: 'compaction_continuation' },
     });
+    await ctx.expectResumeMatches();
+  });
+
+  it('appends active skills and recent working set sections and replays identically on resume', async () => {
+    const ctx = testAgent();
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    ctx.context.append(
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Inspect and fix auth.ts using the security skill.' }],
+        toolCalls: [],
+        origin: { kind: 'user' },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Loaded security skill rules.' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 'act-1',
+          skillName: 'security-audit',
+          trigger: 'model-tool',
+          skillPath: '/repo/skills/security-audit/SKILL.md',
+        },
+      },
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          {
+            type: 'function',
+            id: 'call_read_1',
+            name: 'Read',
+            arguments: JSON.stringify({ path: 'src/auth.ts', line_offset: 1, n_lines: 50 }),
+          },
+          {
+            type: 'function',
+            id: 'call_edit_1',
+            name: 'Edit',
+            arguments: JSON.stringify({ path: 'src/auth.ts', old_string: 'a', new_string: 'b' }),
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_read_1',
+        content: [{ type: 'text', text: 'file contents' }],
+        toolCalls: [],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_edit_1',
+        content: [{ type: 'text', text: 'edited' }],
+        toolCalls: [],
+      },
+    );
+
+    const compacted = new Promise<void>((resolve) => {
+      ctx.emitter.once('full_compaction.complete', () => {
+        resolve();
+      });
+    });
+    const completed = ctx.once('compaction.completed');
+    ctx.mockNextResponse({ type: 'text', text: 'Compacted summary.' });
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+    await completed;
+
+    const history = ctx.compactHistory();
+    const summaryEntry = history.find((entry) => entry.text.includes('Compacted summary.'));
+    expect(summaryEntry?.text).toContain('## Active Skills');
+    expect(summaryEntry?.text).toContain('security-audit (/repo/skills/security-audit/SKILL.md)');
+    expect(summaryEntry?.text).toContain('## Recent Working Set');
+    expect(summaryEntry?.text).toContain('- src/auth.ts (modified; last: Edit)');
     await ctx.expectResumeMatches();
   });
 

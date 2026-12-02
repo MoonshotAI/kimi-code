@@ -646,7 +646,7 @@ async function handleBuiltInSlashCommand(
       await handleWebCommand(host);
       return;
     case 'desktop':
-      await handleDesktopCommand(host);
+      await handleDesktopCommand(host, args);
       return;
     case 'remote-control':
       await handleRemoteControlCommand(host);

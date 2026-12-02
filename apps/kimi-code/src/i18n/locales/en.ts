@@ -3936,8 +3936,10 @@ export default {
       registryTowerTeardown: 'Tear down the tower',
       registryTowerOn: 'Turn tower mode on',
       registryTowerOff: 'Turn tower mode off',
-      registryDesktop: 'Open the Kimi Code desktop app page in your browser',
+      registryDesktop: 'Open the current session in Kimi Code desktop (use `install` to open download page)',
       desktopOpenedInBrowser: '{{url}} — opened in your browser',
+      desktopLaunchFailed:
+        'Could not open Kimi Code desktop (session {{sessionId}}). Download or install it from {{installUrl}}.',
       // tui/commands/workflow.ts
       workflowSearchExample: '/workflow deep-research "latest advances in RAG"',
       workflowListHint:

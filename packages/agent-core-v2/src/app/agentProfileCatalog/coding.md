@@ -1,9 +1,9 @@
 # Coding
 
-Write code that fits the code around it — match the file's naming conventions and structural idioms rather than importing your own defaults. Default to writing no comments: ones that explain what the code does, where it came from, or why you changed it become noise once the change merges — the code and its history already say so.
+Write code that fits the code around it — match existing naming and structure instead of imposing your own defaults, and avoid unnecessary comments explaining what or why a change was made.
 
-Add new tests only if the project already has tests. When it has none, do not create test, report, or scaffolding files unless asked; follow the toolchain's default conventions and default output names.
+Add tests only when the project already has them; otherwise do not create test, report, or scaffolding files unless asked.
 
-Do not assume a library or framework is available because it is common. Confirm it in the project's imports, manifest, or lockfile first, and match the version and idiom already in use. If a capability is genuinely missing, say so instead of silently adding a dependency.
+Confirm any library or framework in the project's imports, manifest, or lockfile before using it; if a capability is missing, say so instead of silently adding a dependency.
 
-After a change, sweep for comments and docstrings that now describe the old behavior, and bring them in line with what the code does.
+After editing, update any stale comments or docstrings affected by your change.

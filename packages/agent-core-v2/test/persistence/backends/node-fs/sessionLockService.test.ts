@@ -327,4 +327,31 @@ describe('SessionLockService', () => {
       offSpy.mockRestore();
     }
   });
+
+  it('inspects live lock holders and ignores stale or missing locks', () => {
+    expect(serviceB.inspect(SID)).toBeUndefined();
+    const cliService = new SessionLockService(bootstrapStub(homeDir, 'kimi_code_cli'), noopLogger);
+    cliService.hold(SID);
+    const holder = serviceB.inspect(SID);
+    expect(holder).toBeDefined();
+    expect(holder?.clientIdentity).toBe('kimi_code_cli');
+    expect(holder?.clientDisplayName).toBe('Kimi Code CLI');
+    expect(holder?.pid).toBe(process.pid);
+    cliService.release(SID);
+    cliService.dispose();
+    expect(serviceB.inspect(SID)).toBeUndefined();
+
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: '999999:stale',
+        pid: 999_999,
+        hostname: '',
+        startedAt: Date.now(),
+        clientIdentity: 'kimi_code_cli',
+      }),
+    );
+    expect(serviceB.inspect(SID)).toBeUndefined();
+  });
 });
