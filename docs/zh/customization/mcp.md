@@ -77,7 +77,7 @@ MCP server 配置写在 `mcp.json` 中，分三层：
 
 会话初始化时最多等待 `[mcp] startup_wait_ms`（默认 `2000` 毫秒，可在 `config.toml` 中配置或用环境变量 `KIMI_MCP_STARTUP_WAIT_MS` 覆盖，`0` 表示不等待）首轮 MCP 工具发现，到点即用已就绪的工具冻结本会话的工具 baseline。仍在启动中的 server 会在后台继续连接，直到各自的 `startupTimeoutMs`（默认 30 秒）才判定超时，不会在 2 秒时被提前终止。慢启动的 server 连接成功后，其工具会以公告形式告知模型：支持动态加载的模型可在后续步骤中加载并调用；不支持动态加载的模型在当前会话中不会收到这些顶层工具。若这些模型需要慢启动 server 的工具，请调大 `[mcp] startup_wait_ms`。
 
-HTTP/SSE server 启动时连不上，以及任意 server 在已建立连接后意外断连时，会自动按指数退避（每次尝试后等待时间翻倍）重连：首次重试等待 `[mcp] reconnect_initial_delay_ms`（默认 `5000`），等待上限为 `[mcp] reconnect_max_delay_ms`（默认 `300000`），可在 `config.toml` 或环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 调整。stdio server 首次启动失败（含启动超时）会保持 `failed`，不做后台自动重试，因为每次尝试都会重新拉起一个全新的子进程；排除故障后可在 `/mcp` 中手动重连。命令不存在、配置非法、缺少 runtime 或进程能力、静态凭据被拒绝等永久性失败同样不会自动重试。会话级临时 server 同样不重试。
+HTTP/SSE server 启动时连不上，以及任意 server 在已建立连接后意外断连时，会自动按指数退避（每次尝试后等待时间翻倍）重连：首次重试等待 `[mcp] reconnect_initial_delay_ms`（默认 `5000`），等待上限为 `[mcp] reconnect_max_delay_ms`（默认 `300000`），可在 `config.toml` 或环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 调整。stdio server 首次启动失败（含启动超时）会保持 `failed`，不做后台自动重试，因为每次尝试都会重新拉起一个全新的子进程；排除故障后请新建会话或重启 kimi-code 重试。命令不存在、配置非法、缺少 runtime 或进程能力、静态凭据被拒绝等永久性失败同样不会自动重试。会话级临时 server 同样不重试。
 
 HTTP 与 SSE server 支持通过 `headers` 或 `bearerTokenEnvVar` 提供静态凭证。需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。
 
