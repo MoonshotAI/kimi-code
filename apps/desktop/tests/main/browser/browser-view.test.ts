@@ -1356,6 +1356,19 @@ describe('browser-view lifecycle', () => {
     expect(metrics?.['screenOrientation']).toMatchObject({ type: orientation === 'portrait' ? 'portraitPrimary' : 'landscapePrimary' });
   });
 
+  it('keeps the page view at its scaled bounds when the same responsive size is requested again', async () => {
+    await navigateBrowser(browserId, 'https://example.com');
+    const view = mocks.FakeWebContentsView.instances.at(-1)!;
+    const request = { enabled: true, profileId: 'responsive', orientation: 'portrait', scaleMode: 'fit', width: 400, height: 1080 } as const;
+    await updateBrowserDeviceMode(browserId, { ...request, width: 600 });
+    await updateBrowserDeviceMode(browserId, request);
+    const state = await updateBrowserDeviceMode(browserId, request);
+    const metrics = view.webContents.debugger.sendCommand.mock.calls.filter(([method]) => method === 'Emulation.setDeviceMetricsOverride');
+    expect(metrics.length).toBeGreaterThanOrEqual(3);
+    for (const [, params] of metrics) expect(params).toMatchObject({ dontSetVisibleSize: true });
+    expect(metrics.at(-1)?.[1]).toMatchObject({ width: 400, height: 1080, scale: state.device!.displayScale });
+  });
+
   it('lists live and suspended tabs whose page belongs to a site', async () => {
     await navigateBrowser('site-live', 'https://example.com/page');
     await navigateBrowser('site-suspended', 'https://example.com/other');
