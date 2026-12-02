@@ -4,14 +4,25 @@ import { join, resolve } from 'node:path';
 
 import {
   applyProbeOutcome,
+  collectReleaseCoverage,
   isExecutableProbe,
+  listCommitFiles,
+  listReleaseOnlyCommits,
   loadForkState,
+  mergeReleaseTags,
+  readTsvLedger,
+  releasePrOf,
+  releaseRowFromCommit,
   runFileCompletenessProbe,
   runProbe,
+  writeTsvLedger,
+  RELEASE_LEDGER_COLUMNS,
+  RELEASE_VERSIONS,
 } from './lib/upstream-ledger-probes.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const LEDGER = join(ROOT, '.upstream', 'ledger.tsv');
+const RELEASE_LEDGER = join(ROOT, '.upstream', 'release-ledger.tsv');
 const COLUMNS = [
   'pr',
   'sha',
@@ -95,6 +106,30 @@ function saveLedger(rows) {
   writeFileSync(LEDGER, `${lines.join('\n')}\n`, 'utf8');
 }
 
+function loadReleaseLedger() {
+  try {
+    return readTsvLedger(RELEASE_LEDGER, RELEASE_LEDGER_COLUMNS);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function saveReleaseLedger(rows) {
+  try {
+    writeTsvLedger(RELEASE_LEDGER, rows, RELEASE_LEDGER_COLUMNS);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function releaseCommits() {
+  try {
+    return listReleaseOnlyCommits(ROOT);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 function clusterIndex(rows) {
   const index = new Map();
   for (const row of rows) {
@@ -157,6 +192,201 @@ function refresh() {
   process.stdout.write(
     `refresh: ${commitLines.length} open upstream commits, ${added.length} new rows\n`,
   );
+}
+
+/**
+ * Add a row for every release-only commit that no ledger owns.
+ *
+ * The main ledger reads `upstream/main ^main` and is structurally blind to the
+ * release branch, so a commit that only ever existed on a
+ * `@moonshot-ai/kimi-code@<version>` tag would never be enumerated. This reads
+ * the tags instead, keeps every existing row, refreshes its tag list, and adds
+ * a pending row for each commit neither ledger owns.
+ *
+ * Rows whose commit is no longer release-only are reported, never deleted: a
+ * row carries a reviewed verdict and its evidence, and upstream merging the
+ * commit does not make that review wrong.
+ */
+function releaseRefresh() {
+  // Only the upstream baseline moves; the release versions are an explicit
+  // list, and forcing the remote's old tag refs over this fork's would rewrite
+  // the evidence a reviewed row rests on.
+  git(['fetch', '--quiet', 'upstream', 'main']);
+  const commits = releaseCommits();
+  const main = loadLedger();
+  const release = loadReleaseLedger();
+  const coverage = collectReleaseCoverage(commits, main, release);
+  const kept = new Map(release.map((row) => [row.sha, row]));
+  let retagged = 0;
+  for (const { commit } of coverage.owned) {
+    const row = kept.get(commit.sha);
+    const merged = mergeReleaseTags(row.tags, commit.tags);
+    if (merged === row.tags) continue;
+    row.tags = merged;
+    row.updated = today();
+    retagged += 1;
+  }
+  const added = [];
+  for (const commit of coverage.missing) {
+    kept.set(commit.sha, releaseRowFromCommit(commit, listCommitFiles(ROOT, commit.sha).length, today()));
+    added.push(commit.sha);
+  }
+  const rows = [...kept.values()].toSorted((left, right) => left.sha.localeCompare(right.sha));
+  saveReleaseLedger(rows);
+  process.stdout.write(
+    `release-refresh: ${String(commits.length)} release-only commits over ${String(RELEASE_VERSIONS.length)} tags, ${String(coverage.tracked.length)} tracked by the main ledger, ${String(rows.length)} rows (${String(added.length)} added, ${String(retagged)} tag lists updated)\n`,
+  );
+  if (coverage.absorbed.length > 0) {
+    process.stdout.write(
+      `release-refresh: ${String(coverage.absorbed.length)} rows are no longer release-only and were kept: ${coverage.absorbed.map((row) => row.sha.slice(0, 10)).join(' ')}\n`,
+    );
+  }
+  const mainShas = new Set(main.map((row) => row.sha));
+  const duplicated = rows.filter((row) => mainShas.has(row.sha));
+  if (duplicated.length > 0) {
+    process.stdout.write(
+      `release-refresh: ${String(duplicated.length)} release rows duplicate a main-ledger sha: ${duplicated.map((row) => row.sha.slice(0, 10)).join(' ')}\n`,
+    );
+  }
+}
+
+/**
+ * The release line's gate: every release-only commit has an owner, every probe
+ * runs, and every `ported` row carries every file its commit touched.
+ *
+ * The missing-row check is the reason this ledger exists. A release tag commit
+ * with no row in either ledger is a capability nobody tracks, so it fails the
+ * run by name instead of disappearing into a count. A commit owned by the main
+ * ledger also has its live probe run here, which keeps the three known-present
+ * release commits (#4875, #4905, #4922) on their probes rather than on a
+ * duplicated row.
+ */
+function releaseVerify(rows) {
+  const commits = releaseCommits();
+  const main = loadLedger();
+  const coverage = collectReleaseCoverage(commits, main, rows);
+
+  const fork = loadForkState(ROOT);
+  if (fork === null) {
+    process.stdout.write(
+      'FAIL completeness no merge base with upstream/main; run `git fetch upstream main`\n',
+    );
+    process.stdout.write('release-verify: not run; no merge base means no file evidence\n');
+    process.exit(1);
+  }
+
+  const failures = [];
+  let passes = 0;
+  let historical = 0;
+  let skipped = 0;
+  let probeFailures = 0;
+  const completeness = new Map();
+  const completenessOf = (sha) => {
+    if (!completeness.has(sha)) {
+      try {
+        completeness.set(sha, runFileCompletenessProbe(ROOT, sha, fork));
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        completeness.set(sha, { ok: false, detail, never: [], total: 0 });
+      }
+    }
+    return completeness.get(sha);
+  };
+
+  for (const commit of coverage.missing) {
+    const label = `#${releasePrOf(commit.subject)} ${commit.sha.slice(0, 10)}`;
+    const detail = `release-only commit reachable from ${commit.tags.join(',')} has no row in .upstream/ledger.tsv or .upstream/release-ledger.tsv`;
+    failures.push({ label, detail });
+    process.stdout.write(`MISSING ${label} ${commit.subject}\n`);
+  }
+
+  for (const { row } of coverage.owned) {
+    if (!isExecutableProbe(row.probe)) continue;
+    const isHistorical = row.probe.startsWith('historical:');
+    if (isHistorical) historical += 1;
+    let outcome;
+    try {
+      outcome = runProbe(ROOT, row.probe);
+    } catch (error) {
+      outcome = { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+    const label = `#${row.pr} ${row.sha.slice(0, 10)}${isHistorical ? ' [historical]' : ''}`;
+    if (outcome.skipped) {
+      skipped += 1;
+      process.stdout.write(`SKIP ${label} ${outcome.detail}\n`);
+      continue;
+    }
+    if (!outcome.ok) {
+      probeFailures += 1;
+      failures.push({ label, detail: outcome.detail });
+      process.stdout.write(`FAIL ${label} ${outcome.detail}\n`);
+      continue;
+    }
+    passes += 1;
+    const held = row.verdict !== 'pending' && row.verdict !== 'in_progress';
+    if (held) {
+      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${row.verdict})\n`);
+      continue;
+    }
+    const complete = completenessOf(row.sha);
+    if (!complete.ok) {
+      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${complete.detail})\n`);
+      continue;
+    }
+    const promoted = applyProbeOutcome(row, complete, outcome.detail, today());
+    process.stdout.write(
+      `PASS ${label} ${outcome.detail}${promoted ? ` (closed as ${row.verdict})` : ''}\n`,
+    );
+  }
+
+  const portedRows = rows.filter((row) => row.verdict === 'ported');
+  let completeRows = 0;
+  for (const row of portedRows) {
+    const result = completenessOf(row.sha);
+    if (result.ok) {
+      completeRows += 1;
+      continue;
+    }
+    const label = `#${row.pr} ${row.sha.slice(0, 10)}`;
+    failures.push({ label, detail: result.detail });
+    process.stdout.write(`FAIL ${label} completeness: ${result.detail}\n`);
+  }
+  process.stdout.write(
+    `completeness: ${String(portedRows.length)} ported rows, ${String(completeRows)} carry every file of their commit\n`,
+  );
+
+  for (const { commit, row, via } of coverage.tracked) {
+    if (!isExecutableProbe(row.probe)) continue;
+    let outcome;
+    try {
+      outcome = runProbe(ROOT, row.probe);
+    } catch (error) {
+      outcome = { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+    const label = `TRACKED #${row.pr} ${commit.sha.slice(0, 10)} main-row-by-${via} ${row.verdict}`;
+    if (outcome.skipped) {
+      skipped += 1;
+      process.stdout.write(`SKIP ${label} ${outcome.detail}\n`);
+      continue;
+    }
+    if (!outcome.ok) {
+      probeFailures += 1;
+      failures.push({ label, detail: outcome.detail });
+      process.stdout.write(`FAIL ${label} ${outcome.detail}\n`);
+      continue;
+    }
+    passes += 1;
+    process.stdout.write(`PASS ${label} ${outcome.detail}\n`);
+  }
+
+  saveReleaseLedger(rows);
+  process.stdout.write(
+    `release-ledger: ${String(commits.length)} release-only commits over ${String(RELEASE_VERSIONS.length)} tags, ${String(rows.length)} rows, ${String(coverage.tracked.length)} tracked by the main ledger\n`,
+  );
+  process.stdout.write(
+    `release-verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness/missing-row fail\n`,
+  );
+  if (failures.length > 0) process.exit(1);
 }
 
 /**
@@ -456,6 +686,8 @@ function usage() {
       '',
       '  --refresh                  fetch upstream and add open commits as pending rows',
       '  --verify [--batch B4]      run every executable probe and the per-PR file completeness gate',
+      '  --release-refresh          fetch tags and add release-line-only commits as pending rows',
+      '  --release-verify           fail when a release tag commit has no row in either ledger; run its probes',
       '  --files <sha|pr>           list what one PR did to each file and what the fork carries',
       '  --report                   batch x verdict matrix, plus remaining count',
       '  --set <sha> <verdict> --evidence <text> [--approved-by <who>]',
@@ -480,6 +712,14 @@ function main() {
   const rows = loadLedger();
   if (command === '--refresh') {
     refresh();
+    return;
+  }
+  if (command === '--release-refresh') {
+    releaseRefresh();
+    return;
+  }
+  if (command === '--release-verify') {
+    releaseVerify(loadReleaseLedger());
     return;
   }
   if (rows.length === 0 && command !== '--refresh') fail('ledger is empty; run --refresh first');
