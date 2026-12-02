@@ -1,6 +1,7 @@
 import {
   KIMI_CODE_PROVIDER_NAME,
   KIMI_REGION_PROFILES,
+  OAuthUnauthorizedError,
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-oauth';
 
@@ -28,7 +29,9 @@ import {
 const ENABLED_HOST_PLATFORMS = new Set(['kimi_code_cli', 'kimi_code_desktop']);
 
 interface RefreshResult {
-  readonly outcome: BusinessSystemPromptFetchOutcome;
+  readonly outcome:
+    | BusinessSystemPromptFetchOutcome
+    | { readonly kind: 'skipped' };
   readonly identityKey?: string;
 }
 
@@ -124,6 +127,7 @@ export class BusinessSystemPromptService
     const promise = this.performRefresh(signal, generation)
       .then((result) => {
         if (this.disposed || generation !== this.generation) return;
+        if (result.outcome.kind === 'skipped') return;
         if (result.outcome.kind === 'success') {
           if (
             result.identityKey === undefined ||
@@ -156,15 +160,23 @@ export class BusinessSystemPromptService
       return { outcome: { kind: 'failure' } };
     }
     const auth = this.resolveManagedAuth();
-    if (auth === undefined) return { outcome: { kind: 'failure' } };
+    if (auth === undefined) return { outcome: { kind: 'skipped' } };
     const tokenProvider = this.oauth.resolveTokenProvider(
       KIMI_CODE_PROVIDER_NAME,
       auth.oauthRef,
     );
     if (tokenProvider === undefined) {
-      return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };
+      return { outcome: { kind: 'skipped' }, identityKey: auth.identityKey };
     }
-    const accessToken = await raceWithSignal(tokenProvider.getAccessToken(), signal);
+    let accessToken: string;
+    try {
+      accessToken = await raceWithSignal(tokenProvider.getAccessToken(), signal);
+    } catch (error) {
+      if (error instanceof OAuthUnauthorizedError) {
+        return { outcome: { kind: 'skipped' }, identityKey: auth.identityKey };
+      }
+      throw error;
+    }
     if (signal.aborted) return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };
     if (accessToken.trim().length === 0) {
       return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -344,13 +344,31 @@ describe('BusinessSystemPromptService', () => {
     await expect(service.captureForNewSession()).resolves.toBeUndefined();
   });
 
-  it('does not fetch without a managed OAuth provider', async () => {
+  it('does not fetch or warn without a managed OAuth provider', async () => {
     provider = undefined;
     const service = createService();
 
     await service.startupReady;
     await expect(service.captureForNewSession()).resolves.toBeUndefined();
     expect(fetchImpl).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not warn when logged out or re-login is required, but warns on real failures', async () => {
+    getAccessToken.mockRejectedValue(
+      new OAuthUnauthorizedError('No token for "managed:kimi-code". Run /login to authenticate.'),
+    );
+    const loggedOut = createService();
+    await loggedOut.startupReady;
+    await expect(loggedOut.captureForNewSession()).resolves.toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    loggedOut.dispose();
+
+    getAccessToken.mockRejectedValue(new Error('oauth endpoint unreachable'));
+    const failing = createService();
+    await failing.startupReady;
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('enables the startup request for the desktop host', async () => {
