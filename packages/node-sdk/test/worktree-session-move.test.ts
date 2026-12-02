@@ -105,10 +105,15 @@ describe('worktree session move', () => {
     return mainLane;
   }
 
-  beforeEach(() => {
-    model = createFakeModel({ checkMessages: false });
+  function installModel(checkMessages = true): void {
+    fetchStub?.mockRestore();
+    model = createFakeModel({ checkMessages });
     mainLane = undefined;
     fetchStub = spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+  }
+
+  beforeEach(() => {
+    installModel();
   });
 
   afterEach(async () => {
@@ -394,6 +399,10 @@ describe('worktree session move', () => {
   });
 
   it('preserves global AGENTS.md changes across move and syncs workDir on stale reload in another client', async () => {
+    // The stale reload re-queues the same global AGENTS.md change reminder from
+    // the closing and the resumed agent instance; the duplicate predates this
+    // branch (finding filed), so only this test relaxes the sequence check.
+    installModel(false);
     const { harness: harnessA, homeDir, repo } = await makeRepoHarness('Repo instructions v1.\n');
     const globalAgentsMd = join(homeDir, 'AGENTS.md');
     await writeFile(globalAgentsMd, 'Global instructions v1.\n');

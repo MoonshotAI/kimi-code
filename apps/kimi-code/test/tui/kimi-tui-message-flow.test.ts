@@ -1859,6 +1859,7 @@ describe('KimiTUI message flow', () => {
 
   it('applies the relocated work location when a stale reload moves the session into a worktree', async () => {
     let staleReload!: () => Promise<void>;
+    let model = 'k2';
     const movedDir = await mkdtemp(join(tmpdir(), 'kimi-stale-wt-'));
     try {
       const session = makeSession({
@@ -1866,6 +1867,17 @@ describe('KimiTUI message flow', () => {
         setStaleReloadHandler: mock((handler: () => Promise<void>) => {
           staleReload = handler;
         }),
+        getStatus: mock(() =>
+          Promise.resolve({
+            model,
+            thinkingEffort: 'off',
+            permission: 'manual',
+            planMode: false,
+            contextTokens: 10,
+            maxContextTokens: 100,
+            contextUsage: 0.1,
+          }),
+        ),
       });
       const { driver, harness } = await makeDriver(session, {
         resolveWorkLocation: mock((cwd: string) =>
@@ -1878,6 +1890,8 @@ describe('KimiTUI message flow', () => {
         ),
       });
 
+      model = 'k3';
+      Object.assign(session.summary, { title: 'Moved title' });
       session.workDir = movedDir;
       await staleReload();
 
@@ -1887,10 +1901,40 @@ describe('KimiTUI message flow', () => {
         name: 'wt-moved',
         repoRoot: '/tmp/proj-a',
       });
+      expect(driver.state.appState.model).toBe('k3');
+      expect(driver.state.appState.sessionTitle).toBe('Moved title');
       expect(harness.resolveWorkLocation).toHaveBeenCalledWith(movedDir);
     } finally {
       await rm(movedDir, { recursive: true, force: true });
     }
+  });
+
+  it('syncs runtime state and the terminal title when reloading the session view', async () => {
+    let model = 'k2';
+    const session = makeSession({
+      getStatus: mock(() =>
+        Promise.resolve({
+          model,
+          thinkingEffort: 'off',
+          permission: 'manual',
+          planMode: false,
+          contextTokens: 10,
+          maxContextTokens: 100,
+          contextUsage: 0.1,
+        }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    expect(driver.state.appState.model).toBe('k2');
+
+    model = 'k3';
+    Object.assign(session.summary, { title: 'Reloaded title' });
+    const setTitle = spyOn(driver.state.terminal, 'setTitle');
+    await driver.reloadCurrentSessionView(session as unknown as Session, 'Reloaded.');
+
+    expect(driver.state.appState.model).toBe('k3');
+    expect(driver.state.appState.sessionTitle).toBe('Reloaded title');
+    expect(setTitle).toHaveBeenLastCalledWith('Reloaded title');
   });
 
   it('asks to rerun /undo after the SDK reloaded a stale session (v2 engine)', async () => {

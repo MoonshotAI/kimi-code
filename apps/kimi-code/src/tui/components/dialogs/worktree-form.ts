@@ -62,6 +62,10 @@ function activePillText(label: string): string {
   return `[ ${label} ]`;
 }
 
+function padToWidth(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - visibleWidth(text)));
+}
+
 export class WorktreeFormComponent implements Component, Focusable {
   focused = false;
   private readonly shownAt = Date.now();
@@ -220,9 +224,9 @@ export class WorktreeFormComponent implements Component, Focusable {
     const newLabel = t('tui.worktree.form.newLabel');
     const moveText = this.sessionAction === 'move' ? activePillText(moveLabel) : moveLabel;
     const newText = this.sessionAction === 'new' ? activePillText(newLabel) : newLabel;
-    const moveEnd = start + moveText.length;
+    const moveEnd = start + visibleWidth(moveText);
     const newStart = moveEnd + OPTION_GAP.length;
-    const newEnd = newStart + newText.length;
+    const newEnd = newStart + visibleWidth(newText);
     if (x >= start && x < moveEnd) return 'move';
     if (x >= newStart && x < newEnd) return 'new';
     return undefined;
@@ -234,7 +238,7 @@ export class WorktreeFormComponent implements Component, Focusable {
   ): string {
     const active = this.field === field.id;
     const labelText = t(field.labelKey);
-    const padded = labelText.padEnd(this.labelWidth);
+    const padded = padToWidth(labelText, this.labelWidth);
     const label = active
       ? currentTheme.boldFg('accent', padded)
       : currentTheme.fg('textDim', padded);

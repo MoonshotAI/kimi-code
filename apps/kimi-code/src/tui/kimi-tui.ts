@@ -4624,6 +4624,8 @@ export class KimiTUI {
       this.harness.setTelemetryContext({ sessionId: session.id });
       this.registerSessionHandlers(session);
       try {
+        await this.syncRuntimeState(session);
+        this.updateTerminalTitle();
         try {
           await this.refreshSkillCommands(session);
           await this.refreshPluginCommands(session);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:te
 import { stripVTControlCharacters } from 'node:util';
 
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
-import { TuiAltScreen, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, visibleWidth, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 
 import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
 
@@ -14,7 +14,7 @@ import {
   type WorktreePanelRow,
 } from '#/tui/components/dialogs/worktree-panel';
 import { WorktreeProgressComponent } from '#/tui/components/messages/worktree-progress';
-import { t } from '#/i18n';
+import { setLocale, t } from '#/i18n';
 
 let savedHome: string | undefined;
 let savedProfile: string | undefined;
@@ -417,6 +417,47 @@ describe('WorktreeFormComponent', () => {
         sessionAction: 'move',
       });
     } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('maps the zh Session options by display columns for mouse clicks', () => {
+    let now = 10_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    const handlers = { onSubmit: mock(), onCancel: mock() };
+    const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
+    form.focused = true;
+    setLocale('zh');
+    try {
+      const text = (): string => stripVTControlCharacters(form.render(100).join('\n'));
+      const line = String(text().split('\n')[3]);
+      expect(line).toContain('[ 移动当前会话 ]');
+      const moveCol = visibleWidth(line.slice(0, line.indexOf('移动当前会话'))) + 1;
+      const newCol = visibleWidth(line.slice(0, line.indexOf('开启新会话'))) + 1;
+      expect(moveCol).toBeGreaterThan(2);
+      expect(newCol).toBeGreaterThan(moveCol);
+
+      now += 500;
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: newCol, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: newCol, y: 3 }));
+      expect(text()).toContain('[ 开启新会话 ]');
+
+      now += 500;
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: moveCol, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: moveCol, y: 3 }));
+      expect(text()).toContain('[ 移动当前会话 ]');
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      now += 500;
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: moveCol, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: moveCol, y: 3 }));
+      expect(handlers.onSubmit).toHaveBeenCalledWith({
+        name: undefined,
+        base: undefined,
+        sessionAction: 'move',
+      });
+    } finally {
+      setLocale('en');
       nowSpy.mockRestore();
     }
   });
