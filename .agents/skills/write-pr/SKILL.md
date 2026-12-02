@@ -35,10 +35,17 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
    - **Behavior Changes and Affected Users**：先填行为变化表，再列受影响模块与测试覆盖，见"行为变化与受影响人群"。验证只写结论：覆盖了哪些场景、哪些没验证；测试文件清单、全量运行结果和修复过程放进折叠块。
    - **Checklist**：勾上所有适用的项。
 
-5. 发布描述：
+5. 发布描述（新建和后续更新 PR 正文都要过下面两道渲染门禁）：
    - 描述里有图片的，先按"UI/UX 变化的视觉证据"上传，换成真实链接。
-   - 先存到临时文件，再 `gh pr edit <number> --body-file <path>` 或 `gh pr create --body-file <path>`。
-   - 确认更新成功。
+   - 先存到临时文件（如 `.tmp/pr-body.md`）。正文含 ` ```mermaid ` 时，**发布前**先用 `@mermaid-js/mermaid-cli` 12.x（与 GitHub 线上渲染版本对齐）对整个文件做离线解析，退出码非 0 不得发布：
+
+     ```bash
+     npx -y -p @mermaid-js/mermaid-cli@^12 mmdc -i .tmp/pr-body.md -o .tmp/pr-body.rendered.md
+     ```
+
+     无头 Linux 环境加 `-p <puppeteer-config.json>`，在配置里指定本机 Chromium 的 `executablePath` 和 `args: ["--no-sandbox"]`。
+   - 执行 `gh pr edit <number> --body-file <path>` 或 `gh pr create --body-file <path>`，确认更新成功。
+   - **发布后**打开线上 PR 页面检查实际渲染效果（可用无头浏览器脚本）：每张 Mermaid 图都渲染成图形，且页面中没有 `section.render-error[data-type="mermaid"]` / `Unable to render rich display`。GitHub `POST /markdown` 只做代码高亮、不运行 Mermaid 解析，不能作为验收依据。有渲染错误时，按报错行号修复，重新离线解析并更新 PR，直到线上 0 渲染错误。
 
 ## 行为变化与受影响人群
 
@@ -156,9 +163,9 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A[tool output arrives] --> B{hides 2+ lines?}
-    B -- yes --> C[collapse with hint line]
-    B -- no --> D[show all lines]
+    A["tool output arrives"] --> B{"hides 2+ lines?"}
+    B -- "yes" --> C["collapse with hint line"]
+    B -- "no" --> D["show all lines"]
 ```
 
 关键数据结构或类型变化用对应语言的代码块：
@@ -176,6 +183,11 @@ interface SessionEvents {
 - 按最容易理解的顺序讲：先文件还是先数据结构，哪个合适用哪个。
 - 图是为了省 reviewer 的时间：一两句话能说清的不画；一张图只讲一件事，节点多到要来回找时拆成几张。
 - 像一个人对另一个人讲话：简单、连贯、简洁。
+- Mermaid 语法硬规则（违反会导致线上渲染失败）：
+  - `flowchart` / `graph`：节点文字和边标签含空格、`()`、`[]`、`{}`、`:`、`/`、`,`、`<br/>`、`;` 时，一律用英文双引号包起来，例如 `A["openMenu(width: 240)"]`、`Store -->|"GET /capabilities/{id}"| WbEntry`。不加引号时 `{`、`(`、`[` 会被当成形状语法，导致解析失败。
+  - `sequenceDiagram`：participant / actor 的内部 ID 禁用保留字（`loop`、`alt`、`else`、`opt`、`par`、`and`、`end`、`note`、`rect`、`box`、`break`、`critical`、`autonumber`、`activate`、`deactivate` 等，不区分大小写，`Loop`、`End` 也会报错）。需要显示这些名字时用 `participant EngineLoop as Loop`。
+  - `sequenceDiagram`：消息文本和 `Note` 文本禁用英文分号 `;`（它是语句结束符），改用 `—` 或 `，`；冒号后的 `()`、`{}`、`:`、`/`、`→` 合法，不必加引号。
+  - 放进 `<details><summary>标题</summary>` 折叠块时，`</summary>` 后空一行，代码块围栏 ` ``` ` 成对闭合，否则折叠块里的图不会触发 Mermaid 渲染。
 
 ## UI/UX 变化的视觉证据
 
