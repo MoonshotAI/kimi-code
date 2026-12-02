@@ -1052,12 +1052,6 @@ export const KIMI_ERROR_INFO = {
     public: true,
     action: 'Check the workspace root or open a workspace first.',
   },
-  'worktree.disabled': {
-    title: 'Worktrees are disabled',
-    retryable: false,
-    public: true,
-    action: 'Set KIMI_CODE_EXPERIMENTAL_WORKTREE=1 or enable "worktree" under [experimental] in config.toml.',
-  },
   'worktree.not_git_repo': {
     title: 'Not a git repository',
     retryable: false,

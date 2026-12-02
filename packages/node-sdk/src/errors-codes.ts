@@ -192,7 +192,6 @@ export const ErrorCodes = {
   WIRE_VERSION_TOO_LOW: 'wire.version_too_low',
   WIRE_UNKNOWN_RECORD: 'wire.unknown_record',
   WORKSPACE_NOT_FOUND: 'workspace.not_found',
-  WORKTREE_DISABLED: 'worktree.disabled',
   WORKTREE_NOT_GIT_REPO: 'worktree.not_git_repo',
   WORKTREE_NO_COMMITS: 'worktree.no_commits',
   WORKTREE_BASE_NOT_FOUND: 'worktree.base_not_found',

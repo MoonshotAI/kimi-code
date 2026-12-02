@@ -4,7 +4,7 @@ import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
 
 import * as optionsModule from '#/cli/options';
-import { OptionConflictError, validateOptions } from '#/cli/options';
+import { validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
 import { runPrompt } from '#/cli/run-prompt';
 import { runShell } from '#/cli/run-shell';
@@ -284,21 +284,6 @@ describe('main entry command handling', () => {
     });
     expect(runPrompt).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
     expect(runShell).not.toHaveBeenCalled();
-  });
-
-  it('prints an option error raised after startup checks and exits 1', async () => {
-    const opts = defaultOpts();
-    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
-    mocks.runUpdatePreflight.mockResolvedValue('continue');
-    mocks.runShell.mockRejectedValueOnce(new OptionConflictError('-w/--worktree is experimental.'));
-    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-
-    try {
-      expect(await runHandleMainCommand(opts)).toBe(1);
-      expect(stderr).toHaveBeenCalledWith('error: -w/--worktree is experimental.\n');
-    } finally {
-      stderr.mockRestore();
-    }
   });
 
   it('does not force-exit from the reusable handler in print mode', async () => {

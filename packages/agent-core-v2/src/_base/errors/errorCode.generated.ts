@@ -183,7 +183,6 @@ export const ERROR_CODE_UNION = [
   'worktree.already_exists',
   'worktree.base_not_found',
   'worktree.cancelled',
-  'worktree.disabled',
   'worktree.git_failed',
   'worktree.has_uncommitted',
   'worktree.has_unique_commits',

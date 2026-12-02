@@ -95,29 +95,21 @@ export async function handleMainCommand(
     process.exit(0);
   }
 
-  try {
-    if (validated.uiMode === 'print') {
-      ensureNativeWorkersInstalled();
-      const { runPrompt } = await import('./run-prompt');
-      await runPrompt(validated.options, version);
-      return { headlessCompleted: true };
-    }
-
-    startupTrace('runShell:begin');
-    const { runShell } = await import('./run-shell');
-    const warnings = startupWarnings.length > 0 ? startupWarnings : ensureNativeWorkersInstalled();
-    await runShell(validated.options, version, {
-      startupWarnings: warnings,
-      ...(programResumeToken === undefined ? {} : { programResumeToken }),
-    });
-    return { headlessCompleted: false };
-  } catch (error) {
-    if (error instanceof OptionConflictError) {
-      process.stderr.write(t('tui.statusMessages.mainError', { message: error.message }) + '\n');
-      process.exit(1);
-    }
-    throw error;
+  if (validated.uiMode === 'print') {
+    ensureNativeWorkersInstalled();
+    const { runPrompt } = await import('./run-prompt');
+    await runPrompt(validated.options, version);
+    return { headlessCompleted: true };
   }
+
+  startupTrace('runShell:begin');
+  const { runShell } = await import('./run-shell');
+  const warnings = startupWarnings.length > 0 ? startupWarnings : ensureNativeWorkersInstalled();
+  await runShell(validated.options, version, {
+    startupWarnings: warnings,
+    ...(programResumeToken === undefined ? {} : { programResumeToken }),
+  });
+  return { headlessCompleted: false };
 }
 
 /** `kimi migrate`: launch the migration screen only, then exit. `--run` runs the full migration headlessly with step logs instead. */

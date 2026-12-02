@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 
 interface SignalDriver {
@@ -287,7 +286,6 @@ describe('KimiTUI signal handlers', () => {
 
   it('SIGTERM stops without asking about the Kimi worktree it runs in', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const harness = {
       ...makeHarness(),
       inspectWorktreeRemoval: jest.fn(),
@@ -313,7 +311,6 @@ describe('KimiTUI signal handlers', () => {
     expect(harness.removeWorktree).not.toHaveBeenCalled();
     expect(tui.worktreeExit.outcome).toBeUndefined();
 
-    setExperimentalFeatures([]);
     stopSpy.mockRestore();
     captured.restore();
     driver.unregisterSignalHandlers();

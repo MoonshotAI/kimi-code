@@ -4217,7 +4217,6 @@ describe('KimiHarness worktrees', () => {
   }
 
   async function makeWorktreeHarness(): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
-    setEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '1');
     if (sharedHarness === undefined || sharedHomeDir === undefined) {
       sharedHomeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
       tempDirs.push(sharedHomeDir);
@@ -4311,12 +4310,6 @@ describe('KimiHarness worktrees', () => {
         worktree,
       });
 
-      setEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '0');
-      expect(await harness.resolveWorkLocation(created.cwd)).toStrictEqual({
-        cwd: created.cwd,
-        projectRoot: repo,
-        isGitRepo: true,
-      });
     } finally {
       restoreEnvs();
     }
@@ -4459,9 +4452,7 @@ describe('KimiHarness worktrees', () => {
     }
   });
 
-  it('awaits config before checking the worktree flag in removeWorktree', async () => {
-    setEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    setEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '');
+  it('creates and removes a worktree when [experimental] worktree = true remains in config.toml', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
     tempDirs.push(homeDir);
     await writeFile(join(homeDir, 'config.toml'), '[experimental]\nworktree = true\n');
