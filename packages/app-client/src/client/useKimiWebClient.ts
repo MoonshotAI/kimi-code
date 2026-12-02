@@ -16,7 +16,14 @@ import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
-import { DaemonApiError, isDaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID, type AppWorkspace } from '@moonshot-ai/app-core/api';
+import {
+  DaemonApiError,
+  isDaemonApiError,
+  MANAGED_KIMI_CODE_PROVIDER_ID,
+  type AppWorkspace,
+  type ExternalSessionOwner,
+} from '@moonshot-ai/app-core/api';
+import { useExternalSessionSync } from '../composables/useExternalSessionSync';
 import {
   type DropPosition,
   type PinnedInsertTarget,
@@ -1019,7 +1026,9 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   ) {
     return;
   }
-  const wasMainTurnActive = rawState.sessions.find((s) => s.id === meta.sessionId)?.mainTurnActive === true;
+  const currentSession = rawState.sessions.find((s) => s.id === meta.sessionId);
+  const wasMainTurnActive = currentSession?.mainTurnActive === true;
+  const hadExternalOwner = currentSession?.externalOwner !== undefined;
   applyEvent(appEvent, meta.sessionId);
 
   if (
@@ -1041,7 +1050,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   if (
     appEvent.type === 'sessionWorkChanged' &&
     (appEvent.mainTurnActive === false || !appEvent.busy) &&
-    wasMainTurnActive
+    (wasMainTurnActive || hadExternalOwner)
   ) {
     scheduleSessionRowRefresh(meta.sessionId);
   }
@@ -1092,12 +1101,15 @@ function applySessionWorkBaseline(
     }
     const lastTurnReason = workChanged ? session.lastTurnReason : baseline.lastTurnReason;
     const title = run.titleEventSessions.has(session.id) ? session.title : baseline.title;
+    const externalOwner = workChanged ? session.externalOwner : baseline.externalOwner;
     if (
       session.busy === busy &&
       session.mainTurnActive === mainTurnActive &&
       session.pendingInteraction === pendingInteraction &&
       session.lastTurnReason === lastTurnReason &&
-      session.title === title
+      session.title === title &&
+      session.externalOwner?.pid === externalOwner?.pid &&
+      session.externalOwner?.clientIdentity === externalOwner?.clientIdentity
     ) {
       return session;
     }
@@ -1109,6 +1121,7 @@ function applySessionWorkBaseline(
       pendingInteraction,
       lastTurnReason,
       title,
+      externalOwner,
     };
   });
   if (sessionsChanged) setSessions(nextSessions);
@@ -1507,6 +1520,15 @@ function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>): vo
       row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
     lastPrompt: row.lastPrompt ?? s.lastPrompt,
     messageCount: row.messageCount ?? s.messageCount,
+    externalOwner: row.externalOwner,
+    ...(row.externalOwner !== undefined && !(promptStore().inFlightBySession[sessionId] ?? false)
+      ? {
+          busy: row.busy ?? s.busy,
+          mainTurnActive: row.mainTurnActive ?? s.mainTurnActive,
+          pendingInteraction: row.pendingInteraction ?? s.pendingInteraction,
+          lastTurnReason: row.lastTurnReason,
+        }
+      : {}),
   }));
 }
 
@@ -1696,6 +1718,51 @@ const sessions = computed<Session[]>(() => {
 });
 
 const activeSessionId = computed<string>(() => rawState.activeSessionId ?? '');
+const activeExternalOwner = computed<ExternalSessionOwner | undefined>(
+  () => rawState.sessions.find((s) => s.id === rawState.activeSessionId)?.externalOwner,
+);
+const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
+const pausedExternalSyncSessions = new Set<string>();
+
+watch(
+  [() => rawState.activeSessionId, () => activeExternalOwner.value !== undefined, externalSessionSyncEnabled],
+  ([sid, isExternal, syncOn], [prevSid]) => {
+    if (prevSid && prevSid !== sid && pausedExternalSyncSessions.delete(prevSid)) {
+      if (mainConversationOf(prevSid) !== undefined) {
+        getEventConn()?.subscribeConversation(prevSid, MAIN_AGENT_ID);
+      }
+    }
+    if (!sid) return;
+    if (isExternal && !syncOn) {
+      pausedExternalSyncSessions.add(sid);
+      getEventConn()?.unsubscribeConversation(sid, [MAIN_AGENT_ID]);
+    } else if (pausedExternalSyncSessions.delete(sid)) {
+      if (mainConversationOf(sid) !== undefined) {
+        getEventConn()?.subscribeConversation(sid, MAIN_AGENT_ID);
+      }
+    }
+  },
+  { immediate: true },
+);
+
+async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
+  const sid = sessionId ?? rawState.activeSessionId;
+  if (!sid) return false;
+  try {
+    await getKimiWebApi().takeoverSessionLock(sid);
+    pausedExternalSyncSessions.delete(sid);
+    const conn = getEventConn();
+    if (conn !== null && mainConversationOf(sid) !== undefined) {
+      conn.unsubscribeConversation(sid, [MAIN_AGENT_ID]);
+      conn.subscribeConversation(sid, MAIN_AGENT_ID);
+    }
+    scheduleSessionRowRefresh(sid);
+    return true;
+  } catch (error) {
+    warningsStore().pushOperationFailure('takeoverSession', error, { sessionId: sid });
+    return false;
+  }
+}
 
 const skills = computed<AppSkill[]>(() => {
   const sid = rawState.activeSessionId;
@@ -1855,7 +1922,10 @@ watch(
   () => rawState.activeSessionId,
   (sid, prevSid) => {
     sessionReadScope.activate(sid);
-    if (sid) mainConversations.activate(sid, MAIN_AGENT_ID);
+    if (sid) {
+      mainConversations.activate(sid, MAIN_AGENT_ID);
+      scheduleSessionRowRefresh(sid);
+    }
     if (prevSid !== undefined && prevSid !== sid) mainConversations.deactivate(prevSid, MAIN_AGENT_ID);
   },
   { immediate: true },
@@ -3717,6 +3787,10 @@ export function useKimiWebClient() {
     forkSession: sessionActions.forkSession,
     undo: sessionActions.undo,
     reloadSession: sessionActions.reloadSession,
+    activeExternalOwner,
+    externalSessionSyncEnabled,
+    setExternalSessionSyncEnabled,
+    takeoverExternalSession,
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
