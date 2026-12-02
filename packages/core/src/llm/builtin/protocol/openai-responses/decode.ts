@@ -156,6 +156,13 @@ function responseStreamIndex(
   return itemId ?? outputIndex;
 }
 
+function reasoningIndexKeys(itemId: string | undefined, outputIndex: number | undefined): string[] {
+  return [
+    ...(itemId === undefined ? [] : [`id:${itemId}`]),
+    ...(outputIndex === undefined ? [] : [`index:${outputIndex}`]),
+  ];
+}
+
 function formatResponseStreamIndex(streamIndex: string | number | undefined): string {
   return streamIndex === undefined ? '<unindexed>' : String(streamIndex);
 }
@@ -304,7 +311,7 @@ function reasoningItemTexts(item: { summary: RawObject[]; content: RawObject[] }
     const text = readStringField(summary, 'text');
     return text === undefined ? [] : [text];
   });
-  if (summaries.length > 0) {
+  if (summaries.some((text) => text.length > 0)) {
     return { kind: 'summary', texts: summaries };
   }
   const texts = item.content.flatMap((part) => {
@@ -368,7 +375,7 @@ export function replay(response: RawResponse): RawChunk[] {
 export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
   const functionCallArgumentsByIndex = new Map<number | string, string>();
   let unindexedFunctionCallArguments: string | undefined;
-  const streamedReasoningIndexes = new Set<number | string>();
+  const streamedReasoningKeys = new Set<string>();
   let unindexedReasoningStreamed = false;
 
   const hasFunctionCallArguments = (streamIndex: number | string | undefined): boolean =>
@@ -504,10 +511,9 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         const item = readResponseOutputItem(event['item'], `${type}.item`);
         const outputIndex = readNumberField(event, 'output_index');
         if (item.type === 'reasoning') {
-          const streamIndex = responseStreamIndex(item.itemId, outputIndex);
+          const keys = reasoningIndexKeys(item.itemId, outputIndex);
           const alreadyStreamed =
-            unindexedReasoningStreamed ||
-            (streamIndex !== undefined && streamedReasoningIndexes.has(streamIndex));
+            unindexedReasoningStreamed || keys.some((key) => streamedReasoningKeys.has(key));
           if (!alreadyStreamed) {
             for (const text of reasoningItemTexts(item).texts) {
               sink.onDelta({ type: 'think', think: text });
@@ -553,14 +559,16 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
       case 'response.reasoning_summary_text.delta':
       case 'response.reasoning_text.delta': {
-        const streamIndex = responseStreamIndex(
+        const keys = reasoningIndexKeys(
           readStringField(event, 'item_id'),
           readNumberField(event, 'output_index'),
         );
-        if (streamIndex === undefined) {
+        if (keys.length === 0) {
           unindexedReasoningStreamed = true;
         } else {
-          streamedReasoningIndexes.add(streamIndex);
+          for (const key of keys) {
+            streamedReasoningKeys.add(key);
+          }
         }
         sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
         return;
