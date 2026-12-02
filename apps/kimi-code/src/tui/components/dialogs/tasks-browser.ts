@@ -211,6 +211,7 @@ export class TasksPanelComponent extends Container implements Focusable {
     this.ensureList(this.visibleTasks());
 
     if (event.y === this.tabRow) {
+      if (this.pendingStopTaskId !== undefined) this.pendingStopTaskId = undefined;
       if (event.type === 'wheel') {
         const delta = event.wheelDelta ?? 0;
         if (delta === 0) return mouseDispatch(this, event, { handled: true });
@@ -237,14 +238,22 @@ export class TasksPanelComponent extends Container implements Focusable {
       return mouseDispatch(this, event, { handled: true, render: true });
     }
 
-    if (event.type === 'wheel' && this.overDetailPane(event)) {
-      const delta = event.wheelDelta ?? 0;
+    if (event.type === 'wheel' && this.overDetailPane(event)) {      const delta = event.wheelDelta ?? 0;
       const before = this.outputScrollTop;
       if (delta !== 0) this.scrollOutput(delta < 0 ? -3 : 3);
       return mouseDispatch(this, event, {
         handled: true,
         render: this.outputScrollTop !== before,
       });
+    }
+
+    if (this.pendingStopTaskId !== undefined) {
+      const region = regionAt(this.bodyHitRegions, event);
+      if (region !== undefined && (event.type === 'press' || event.type === 'click')) {
+        // A stop is armed: the pointer confirms with the footer's Y span, not
+        // by clicking a task row (which would silently re-target or cancel).
+        return mouseDispatch(this, event, { handled: true });
+      }
     }
 
     if (event.type === 'click' && (event.clickCount ?? 1) >= 2 && !this.detailOpen) {
@@ -410,6 +419,21 @@ export class TasksPanelComponent extends Container implements Focusable {
     this.invalidate();
   }
 
+  /** The pointer path for the armed stop: the footer's Y span confirms it. */
+  private confirmPendingStop(): void {
+    const taskId = this.pendingStopTaskId;
+    if (taskId === undefined) return;
+    this.pendingStopTaskId = undefined;
+    this.props.onStop(taskId);
+    this.invalidate();
+  }
+
+  private cancelPendingStop(): void {
+    if (this.pendingStopTaskId === undefined) return;
+    this.pendingStopTaskId = undefined;
+    this.invalidate();
+  }
+
   private cycleTab(delta: number): void {
     this.detailOpen = false;
     const index = TASKS_TABS.indexOf(this.props.tab);
@@ -476,6 +500,10 @@ export class TasksPanelComponent extends Container implements Focusable {
       this.tabSpans = [];
       this.hintRow = 2;
       this.hintSpans = [];
+      // The list is gone with the takeover: a stale row region would let a
+      // click on the detail body select the task the detail is not showing.
+      this.mouse.setRegions([]);
+      this.bodyHitRegions = [];
       const detailBodyHeight = Math.max(1, height - chrome.length - 2);
       this.detailTopRow = 1 + chrome.length;
       this.detailColumnStart = 0;
@@ -540,7 +568,27 @@ export class TasksPanelComponent extends Container implements Focusable {
   }
 
   private renderHint(width: number): string {
-    const actions: Array<{ readonly key: string; readonly label: string; readonly run: () => void }> = [
+    if (this.pendingStopTaskId !== undefined) {
+      // A stopped task is armed: the footer becomes the pointer's confirmation
+      // bar. Without it the only way to confirm is the keyboard's second S.
+      return this.renderHintLine(width, 'Stop? ', [
+        {
+          key: 'Y',
+          label: t('tui.dialogs.tasksBrowser.hintConfirm'),
+          run: () => {
+            this.confirmPendingStop();
+          },
+        },
+        {
+          key: 'N/Esc',
+          label: t('tui.dialogs.tasksBrowser.hintCancel'),
+          run: () => {
+            this.cancelPendingStop();
+          },
+        },
+      ]);
+    }
+    return this.renderHintLine(width, '', [
       {
         key: 'Tab',
         label: t('tui.dialogs.tasksBrowser.hintFilter'),
@@ -594,18 +642,28 @@ export class TasksPanelComponent extends Container implements Focusable {
           this.props.onCancel();
         },
       },
-    ];
+    ]);
+  }
+
+  private renderHintLine(
+    width: number,
+    prefix: string,
+    actions: readonly { readonly key: string; readonly label: string; readonly run: () => void }[],
+  ): string {
+    const prefixWidth = visibleWidth(prefix);
     // The first and the last segment always survive; the ones in between are
     // dropped first when the terminal is too narrow for the whole line.
     const kept = [...actions];
     const lineWidth = (): number =>
-      1 + kept.reduce((sum, item) => sum + visibleWidth(`${item.key} ${item.label}`), 0) +
+      1 +
+      prefixWidth +
+      kept.reduce((sum, item) => sum + visibleWidth(`${item.key} ${item.label}`), 0) +
       (kept.length - 1) * 3;
     while (kept.length > 2 && lineWidth() > width) {
       kept.splice(kept.length - 2, 1);
     }
     const spans: MouseActionSpan[] = [];
-    let column = 1;
+    let column = 1 + prefixWidth;
     const texts: string[] = [];
     for (const item of kept) {
       const text = `${item.key} ${item.label}`;
@@ -615,7 +673,7 @@ export class TasksPanelComponent extends Container implements Focusable {
       column += textWidth + 3;
     }
     this.hintSpans = spans;
-    const styled = currentTheme.fg('textMuted', ` ${texts.join(' · ')}`);
+    const styled = currentTheme.fg('textMuted', ` ${prefix}${texts.join(' · ')}`);
     const flash = this.props.flashMessage;
     if (flash !== undefined && flash.length > 0) {
       const flashStyled = currentTheme.fg('warning', ` ${flash} `);

@@ -1953,6 +1953,7 @@ export default {
         hintFilter: '过滤',
         hintOutput: '输出',
         hintStop: '停止',
+        hintConfirm: '确认',
         hintRefresh: '刷新',
         hintRaw: '原始信息',
         hintCancel: '取消',

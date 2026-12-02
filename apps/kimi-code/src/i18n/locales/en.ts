@@ -2024,6 +2024,7 @@ export default {
         hintFilter: 'filter',
         hintOutput: 'output',
         hintStop: 'stop',
+        hintConfirm: 'confirm',
         hintRefresh: 'refresh',
         hintRaw: 'raw',
         hintCancel: 'cancel',

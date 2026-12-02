@@ -21,6 +21,7 @@ import { ApprovalPreviewViewer } from '#/tui/components/dialogs/approval-preview
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
 import { QuestionDialogComponent } from '#/tui/components/dialogs/question-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
+import { UndoSelectorComponent } from '#/tui/components/dialogs/undo-selector';
 import { DialogHostController, type DialogHost } from '#/tui/controllers/dialog-host';
 import { createTUIState, type KimiTUIOptions } from '#/tui/kimi-tui';
 import type { ApprovalController } from '#/tui/reverse-rpc/approval/controller';
@@ -126,6 +127,15 @@ function clickAt(vt: VirtualTerminal, x: number, y: number): void {
 /** The column of `text` in a screen row; 0 when the row is missing. */
 function columnOf(row: string | undefined, text: string): number {
   return row === undefined ? 0 : row.indexOf(text);
+}
+
+/** The last screen row that is only a horizontal rule, or -1. */
+function lastRuleRow(screen: readonly string[]): number {
+  let row = -1;
+  screen.forEach((line, index) => {
+    if (/^─+$/.test(line.trim())) row = index;
+  });
+  return row;
 }
 
 function wheelDownAt(vt: VirtualTerminal, x: number, y: number, notches = 1): void {
@@ -242,6 +252,75 @@ describe('fullscreen mouse — docked dialogs', () => {
     await vt.waitForRender();
 
     expect(onSelect).toHaveBeenCalledWith({ alias: 'm4', thinking: 'on' });
+  });
+
+  it('does not commit a hidden model when the footer rule or a hint row is clicked', async () => {
+    const { state, vt } = await mountFullscreen();
+    const onSelect = mock();
+    const picker = new ModelSelectorComponent({
+      models: manyModels(30),
+      currentValue: 'm0',
+      currentThinkingEffort: 'off',
+      layout: { maxBodyRows: 8 },
+      onSelect,
+      onCancel: mock(),
+    });
+    mountPanel(state, picker);
+    (state.ui as TuiAltScreen).renderNow();
+    await vt.waitForRender();
+    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
+    const screen = rows(vt);
+    const bottomRule = lastRuleRow(screen);
+    expect(bottomRule).toBeGreaterThan(0);
+    clickAt(vt, 10, bottomRule + 1);
+    await vt.waitForRender();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // The thinking header is foot text with no hit region: the click must not
+    // fall through to the (mostly off-screen) model list underneath it.
+    const thinkingRow = screen.findIndex((line) => line.includes('Thinking'));
+    expect(thinkingRow).toBeGreaterThan(0);
+    clickAt(vt, 6, thinkingRow + 1);
+    await vt.waitForRender();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('does not undo hidden messages when a docked undo selector footer is clicked', async () => {
+    const { state, vt } = await mountFullscreen();
+    const onSelect = mock();
+    const choices = Array.from({ length: 12 }, (_, index) => ({
+      id: `c${String(index)}`,
+      count: index + 1,
+      input: `message ${String(index + 1)}`,
+      label: `Undo ${String(index + 1)}`,
+    }));
+    const selector = new UndoSelectorComponent({
+      choices,
+      layout: { maxBodyRows: 5, follow: 'end' },
+      onSelect,
+      onCancel: mock(),
+    });
+    mountPanel(state, selector);
+    (state.ui as TuiAltScreen).renderNow();
+    await vt.waitForRender();
+    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
+    const screen = rows(vt);
+    const bottomRule = lastRuleRow(screen);
+    expect(bottomRule).toBeGreaterThan(0);
+    clickAt(vt, 10, bottomRule + 1);
+    await vt.waitForRender();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // A visible row in the docked body still commits, so the foot gating did
+    // not disable body clicks.
+    const row = screen.findIndex((line) => line.includes('Undo 12'));
+    const column = columnOf(screen[row], 'Undo 12');
+    expect(row).toBeGreaterThan(0);
+    clickAt(vt, column + 1, row + 1);
+    await vt.waitForRender();
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'c11' }));
   });
 
   it('switches provider tabs by clicking the strip in a docked tabbed selector', async () => {

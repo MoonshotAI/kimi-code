@@ -16,6 +16,16 @@ function strip(text: string): string {
   return text.replaceAll(ANSI_SGR, '');
 }
 
+/** The column of `text` in a rendered row; 0 when the row is missing. */
+function columnOf(row: string | undefined, text: string): number {
+  return row === undefined ? 0 : row.indexOf(text);
+}
+
+/** The first row that contains every needle, or -1. */
+function rowContaining(screen: readonly string[], ...needles: string[]): number {
+  return screen.findIndex((line) => needles.every((needle) => line.includes(needle)));
+}
+
 /** Kitty CSI-u form of Ctrl+O (codepoint 111, modifier 1+4). */
 const CTRL_O = '\u001B[111;5u';
 
@@ -714,6 +724,92 @@ describe('TasksPanelComponent — mouse', () => {
     expect(detail).toContain(t('tui.dialogs.tasksBrowser.detailTitle'));
     expect(detail).toContain(t('tui.dialogs.tasksBrowser.hintRaw'));
     expect(panel.render(120).length).toBe(30);
+  });
+
+  it('does not select a task when a row in the detail takeover is clicked', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      output: 'first output\nsecond line',
+      outputLoading: false,
+      onSelect,
+    });
+    panel.focused = true;
+    // Render the split first so its list regions exist, then open the takeover.
+    const split = panel.render(120).map(strip);
+    const staleRow = split.findIndex((line) => line.includes('second task'));
+    expect(staleRow).toBeGreaterThan(0);
+    panel.handleInput('o');
+    const rows = panel.render(120).map(strip);
+    expect(rows.join('\n')).toContain(t('tui.dialogs.tasksBrowser.detailTitle'));
+    onSelect.mockClear();
+
+    // The row that selected the second task in the split is now detail text.
+    panel.handleMouse(mouse('click', staleRow, undefined, 6));
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain(
+      t('tui.dialogs.tasksBrowser.detailTitle'),
+    );
+  });
+
+  it('confirms an armed stop through the footer confirm action', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    let rows = panel.render(120).map(strip);
+    const hintRow = rowContaining(rows, 'stop', 'refresh');
+    expect(hintRow).toBeGreaterThan(0);
+    panel.handleMouse(mouse('click', hintRow, undefined, columnOf(rows[hintRow], 'stop') + 1));
+    expect(onStop).not.toHaveBeenCalled();
+
+    rows = panel.render(120).map(strip);
+    const armed = rows.join('\n');
+    expect(armed).toContain('Stop?');
+    expect(armed).toContain('confirm');
+    const confirmRow = rows.findIndex((line) => line.includes('confirm'));
+    expect(confirmRow).toBeGreaterThan(0);
+    panel.handleMouse(
+      mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+    );
+
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('cancels an armed stop through the footer cancel action', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    let rows = panel.render(120).map(strip);
+    const hintRow = rowContaining(rows, 'stop', 'refresh');
+    panel.handleMouse(mouse('click', hintRow, undefined, columnOf(rows[hintRow], 'stop') + 1));
+
+    rows = panel.render(120).map(strip);
+    const cancelRow = rowContaining(rows, 'cancel', 'Stop?');
+    expect(cancelRow).toBeGreaterThan(0);
+    panel.handleMouse(
+      mouse('click', cancelRow, undefined, columnOf(rows[cancelRow], 'cancel') + 1),
+    );
+
+    expect(onStop).not.toHaveBeenCalled();
+    const after = panel.render(120).map(strip).join('\n');
+    expect(after).not.toContain('Stop?');
+    expect(after).toContain('refresh');
   });
 });
 
