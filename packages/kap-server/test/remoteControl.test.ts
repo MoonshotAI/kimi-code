@@ -1,4 +1,3 @@
-import { createServer, type IncomingMessage } from 'node:http';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,8 +20,12 @@ import {
   type RemoteControlManager,
 } from '@moonshot-ai/remote-control';
 import { IOAuthService, type ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  serviceError,
+  startRemoteControlRelay,
+  type RelayDevice,
+} from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import { registerOAuthRoutes } from '../src/routes/oauth';
@@ -77,6 +80,18 @@ interface RemoteControlDeviceListWire {
   max_devices?: number;
 }
 
+const DEVICE: RelayDevice = {
+  device_id: 'device-1',
+  alias: 'Workstation',
+  status: 'online',
+  platform: 'darwin',
+  client_version: 'test-host/0.0.0-test',
+  local_base_url: 'http://127.0.0.1:58627',
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+  last_remote_access_at: '2026-01-01T00:00:00.000Z',
+};
+
 const TOKEN: TokenInfo = {
   accessToken: 'access-token',
   refreshToken: 'refresh-token',
@@ -127,8 +142,8 @@ describe('server-v2 /api/v1/remote-control', () => {
   }
 
   it('starts and stops the tunnel at runtime, dedupes concurrent enables, and tracks relay-initiated shutdown', async () => {
-    const relay = await startRegisterAckRelay();
-    vi.stubEnv('KIMI_CODE_REMOTE_CONTROL_RELAY_URL', `http://127.0.0.1:${relay.port}`);
+    const relay = await startRemoteControlRelay();
+    vi.stubEnv('KIMI_CODE_REMOTE_CONTROL_RELAY_URL', relay.origin);
 
     const initial = await authedFetch(server as RunningServer, base, '/api/v1/remote-control');
     const initialBody = (await initial.json()) as Envelope<RemoteControlStatusWire>;
@@ -144,11 +159,10 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(first.data.url).toContain(`from=${TEST_HOST_IDENTITY.platform}`);
     expect(first.data.device_id).toBeTruthy();
     expect(first.data.device_name).toBeTruthy();
-    expect(relay.registrations).toHaveLength(1);
-    expect(
-      (relay.registrations[0] as { payload?: { client_version?: string } }).payload
-        ?.client_version,
-    ).toBe(`${TEST_HOST_IDENTITY.productName}/${TEST_HOST_IDENTITY.version}`);
+    expect(relay.registrations()).toHaveLength(1);
+    expect(relay.registrations()[0]?.payload['client_version']).toBe(
+      `${TEST_HOST_IDENTITY.productName}/${TEST_HOST_IDENTITY.version}`,
+    );
 
     const res = await authedFetch(server as RunningServer, base, '/api/v1/remote-control');
     const fetched = (await res.json()) as Envelope<RemoteControlStatusWire>;
@@ -164,29 +178,13 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(restarted.data.state).toBe('on');
 
     await writeServerToken(home as string, 'rotated-server-token');
-    const httpSocket = relay.httpSockets.at(-1)!;
-    const rotatedResponsePromise = nextJsonMessage(httpSocket);
-    httpSocket.send(
-      JSON.stringify({
-        request_id: 'request-rotated',
-        type: 'request',
-        is_last: true,
-        body_base64: Buffer.from(
-          'GET /api/v1/healthz HTTP/1.1\r\nHost: relay.test\r\n\r\n',
-        ).toString('base64'),
-      }),
+    const rotatedResponse = await relay.forward(
+      'GET /api/v1/healthz HTTP/1.1\r\nHost: relay.test\r\n\r\n',
     );
-    const rotatedMessage = await rotatedResponsePromise;
-    const rotatedResponse = Buffer.from(
-      rotatedMessage['body_base64'] as string,
-      'base64',
-    ).toString();
     expect(rotatedResponse).toContain('HTTP/1.1 200');
     expect(rotatedResponse).toContain('"ok":true');
 
-    relay.managementSockets.at(-1)!.send(
-      JSON.stringify({ type: 'disconnect', payload: { reason: 'user_requested' } }),
-    );
+    relay.disconnect('user_requested');
     await waitFor(async () => {
       const after = await authedFetch(server as RunningServer, base, '/api/v1/remote-control');
       const body = (await after.json()) as Envelope<RemoteControlStatusWire>;
@@ -198,6 +196,8 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(reenabled.data.state).toBe('on');
 
     await postRemoteControl(false);
+    expect(relay.registrations()).toHaveLength(3);
+    relay.verify();
     await relay.close();
   });
 
@@ -286,10 +286,11 @@ describe('server-v2 /api/v1/remote-control', () => {
   });
 
   it('proxies device list and management operations through the Node-side cloud session', async () => {
-    const cloud = await startDeviceCloud();
+    const cloud = await startRemoteControlRelay();
+    cloud.devices([DEVICE], { maxDevices: 3 });
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const listedRes = await authedFetch(
@@ -330,26 +331,27 @@ describe('server-v2 /api/v1/remote-control', () => {
     );
     expect(((await deletedRes.json()) as Envelope<{ ok: true }>).data.ok).toBe(true);
 
-    expect(cloud.requests.map((request) => `${request.method} ${request.pathname}`)).toEqual([
+    expect(cloud.requests().map((request) => `${request.method} ${request.pathname}`)).toEqual([
       'POST /coding-relay/auth/exchange',
       'GET /coding-relay/v1/remote/devices',
       'PATCH /coding-relay/v1/remote/devices/device-1',
       'POST /coding-relay/v1/remote/devices/device-1/deactivate',
       'DELETE /coding-relay/v1/remote/devices/device-1',
     ]);
-    expect(JSON.parse(cloud.requests[2]!.body)).toEqual({ alias: 'Renamed device' });
-    expect(cloud.requests.slice(1).every((request) => request.cookie === 'rc_session=one')).toBe(
+    expect(cloud.requests()[2]?.json).toEqual({ alias: 'Renamed device' });
+    expect(cloud.requests().slice(1).every((request) => request.cookie === 'rc_session=session-1')).toBe(
       true,
     );
+    cloud.verify();
     await cloud.close();
   });
 
   it('stops the local tunnel when the current device is deactivated', async () => {
     await rm(remoteControlLockPath(home as string), { force: true });
-    const cloud = await startDeviceCloud({ tunnel: true });
+    const cloud = await startRemoteControlRelay();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const currentState = async (): Promise<string> => {
@@ -380,15 +382,16 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(((await ownRes.json()) as Envelope<{ ok: true }>).data.ok).toBe(true);
     expect(await currentState()).toBe('off');
 
+    cloud.verify();
     await cloud.close();
   });
 
   it('stops the local tunnel when the current device is deleted', async () => {
     await rm(remoteControlLockPath(home as string), { force: true });
-    const cloud = await startDeviceCloud({ tunnel: true });
+    const cloud = await startRemoteControlRelay();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const currentState = async (): Promise<string> => {
@@ -422,15 +425,16 @@ describe('server-v2 /api/v1/remote-control', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await currentState()).toBe('off');
 
+    cloud.verify();
     await cloud.close();
   });
 
   it('waits for the lock holder to release before answering current-device deactivation', async () => {
     await rm(remoteControlLockPath(home as string), { force: true });
-    const cloud = await startDeviceCloud();
+    const cloud = await startRemoteControlRelay();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const deviceId = createKimiDeviceId(home as string);
@@ -465,15 +469,16 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(
       await readFile(remoteControlLockPath(home as string), 'utf8').catch(() => undefined),
     ).toBeUndefined();
+    cloud.verify();
     await cloud.close();
   });
 
   it('fails current-device deactivation when the lock holder never releases', async () => {
     await rm(remoteControlLockPath(home as string), { force: true });
-    const cloud = await startDeviceCloud();
+    const cloud = await startRemoteControlRelay();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const deviceId = createKimiDeviceId(home as string);
@@ -504,6 +509,7 @@ describe('server-v2 /api/v1/remote-control', () => {
     expect(body.msg).toContain('did not stop in time');
     expect(elapsed).toBeGreaterThanOrEqual(4900);
     await rm(remoteControlLockPath(home as string), { force: true });
+    cloud.verify();
     await cloud.close();
   }, 12000);
 
@@ -730,10 +736,11 @@ describe('server-v2 /api/v1/remote-control', () => {
   });
 
   it('cancels an in-flight start when the current device is deactivated', async () => {await rm(remoteControlLockPath(home as string), { force: true });
-    const cloud = await startDeviceCloud({ tunnel: true, registerDelayMs: 1000 });
+    const cloud = await startRemoteControlRelay();
+    const registration = cloud.holdNextRegistration();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const currentState = async (): Promise<string> => {
@@ -746,6 +753,7 @@ describe('server-v2 /api/v1/remote-control', () => {
 
     const enablePromise = postRemoteControl(true);
     await waitFor(lockExists);
+    await registration.reached();
     expect(await currentState()).toBe('starting');
 
     const deviceId = createKimiDeviceId(home as string);
@@ -764,14 +772,15 @@ describe('server-v2 /api/v1/remote-control', () => {
 
     const enableBody = await enablePromise;
     expect(enableBody.code).toBe(ErrorCode.INTERNAL_ERROR);
+    cloud.verify();
     await cloud.close();
   }, 8000);
 
   it('rejects blank and overlong device aliases before reaching the cloud', async () => {
-    const cloud = await startDeviceCloud();
+    const cloud = await startRemoteControlRelay();
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     for (const alias of ['', '   ', 'x'.repeat(51)]) {
@@ -788,15 +797,17 @@ describe('server-v2 /api/v1/remote-control', () => {
       expect(res.status).toBe(200);
       expect(((await res.json()) as Envelope<null>).code).toBe(ErrorCode.VALIDATION_FAILED);
     }
-    expect(cloud.requests).toHaveLength(0);
+    expect(cloud.requests()).toHaveLength(0);
+    cloud.verify();
     await cloud.close();
   });
 
   it('maps cloud session failures to an internal API error instead of local auth', async () => {
-    const cloud = await startDeviceCloud({ exchangeStatus: 401 });
+    const cloud = await startRemoteControlRelay();
+    cloud.exchange(serviceError(401, 'exchange rejected'));
     vi.stubEnv(
       'KIMI_CODE_REMOTE_CONTROL_RELAY_URL',
-      `http://127.0.0.1:${cloud.port}/coding-relay/`,
+      `${cloud.origin}/coding-relay/`,
     );
 
     const res = await authedFetch(
@@ -808,7 +819,8 @@ describe('server-v2 /api/v1/remote-control', () => {
     const body = (await res.json()) as Envelope<null>;
     expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(body.msg).toContain('Remote Control session exchange failed (HTTP 401)');
-    expect(cloud.requests).toHaveLength(1);
+    expect(cloud.requests()).toHaveLength(1);
+    cloud.verify();
     await cloud.close();
   });
 });
@@ -816,7 +828,7 @@ describe('server-v2 /api/v1/remote-control', () => {
 describe('remote-control registration identity', () => {
   it('registers with the host product name and version', async () => {
     const cliHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-rc-cli-'));
-    const relay = await startRegisterAckRelay();
+    const relay = await startRemoteControlRelay();
     let cliServer: RunningServer | undefined;
     try {
       await new FileTokenStorage(join(cliHome, 'credentials')).save(
@@ -835,7 +847,7 @@ describe('remote-control registration identity', () => {
         homeDir: cliHome,
         logLevel: 'silent',
       });
-      vi.stubEnv('KIMI_CODE_REMOTE_CONTROL_RELAY_URL', `http://127.0.0.1:${relay.port}`);
+      vi.stubEnv('KIMI_CODE_REMOTE_CONTROL_RELAY_URL', relay.origin);
       const res = await authedFetch(
         cliServer,
         `http://127.0.0.1:${cliServer.port}`,
@@ -849,10 +861,8 @@ describe('remote-control registration identity', () => {
       const body = (await res.json()) as Envelope<RemoteControlStatusWire>;
       expect(body.code).toBe(0);
       expect(body.data.url).toContain('from=kimi_code_cli');
-      expect(
-        (relay.registrations[0] as { payload?: { client_version?: string } }).payload
-          ?.client_version,
-      ).toBe('kimi-code-cli/9.9.9');
+      expect(relay.registrations()[0]?.payload['client_version']).toBe('kimi-code-cli/9.9.9');
+      relay.verify();
     } finally {
       if (cliServer !== undefined) await cliServer.close();
       await relay.close();
@@ -1612,204 +1622,6 @@ describe('oauth workspace switch remote-control cleanup', () => {
     }
   });
 });
-
-function rawDataText(data: RawData): string {
-  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
-  return Buffer.from(data as ArrayBuffer).toString('utf8');
-}
-
-function nextJsonMessage(socket: WebSocket): Promise<Record<string, unknown>> {
-  return new Promise((resolve) => {
-    socket.once('message', (data) => {
-      resolve(JSON.parse(rawDataText(data)) as Record<string, unknown>);
-    });
-  });
-}
-
-async function startRegisterAckRelay(): Promise<{
-  port: number;
-  registrations: unknown[];
-  managementSockets: WebSocket[];
-  httpSockets: WebSocket[];
-  close(): Promise<void>;
-}> {
-  const managementServer = new WebSocketServer({ noServer: true });
-  const httpTunnelServer = new WebSocketServer({ noServer: true });
-  const relayServer = createServer();
-  const registrations: unknown[] = [];
-  const managementSockets: WebSocket[] = [];
-  const httpSockets: WebSocket[] = [];
-  managementServer.on('connection', (ws) => {
-    managementSockets.push(ws);
-    ws.on('error', () => {});
-    ws.on('message', (data) => {
-      const message = JSON.parse(rawDataText(data)) as { type?: string };
-      if (message.type === 'register') {
-        registrations.push(message);
-        ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));
-      }
-    });
-  });
-  httpTunnelServer.on('connection', (ws) => {
-    httpSockets.push(ws);
-    ws.on('error', () => {});
-  });
-  relayServer.on('upgrade', (request, socket, head) => {
-    const pathname = new URL(request.url ?? '', 'http://relay.test').pathname;
-    const target = pathname.endsWith('/v1/remote/create') ? managementServer : httpTunnelServer;
-    target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
-  });
-  const port = await new Promise<number>((resolve, reject) => {
-    relayServer.once('error', reject);
-    relayServer.listen(0, '127.0.0.1', () => {
-      const address = relayServer.address();
-      if (address === null || typeof address === 'string') reject(new Error('missing address'));
-      else resolve(address.port);
-    });
-  });
-  return {
-    port,
-    registrations,
-    managementSockets,
-    httpSockets,
-    close: () =>
-      new Promise((resolve, reject) => {
-        relayServer.close((error) => {
-          if (error === undefined) resolve();
-          else reject(error);
-        });
-      }),
-  };
-}
-
-async function startDeviceCloud(
-  options: { exchangeStatus?: number; tunnel?: boolean; registerDelayMs?: number } = {},
-): Promise<{
-  port: number;
-  requests: Array<{
-    method: string;
-    pathname: string;
-    cookie?: string;
-    body: string;
-  }>;
-  close(): Promise<void>;
-}> {
-  const device: RemoteControlDeviceWire = {
-    device_id: 'device-1',
-    alias: 'Workstation',
-    status: 'online',
-    platform: 'darwin',
-    client_version: 'test-host/0.0.0-test',
-    local_base_url: 'http://127.0.0.1:58627',
-    created_at: '2026-01-01T00:00:00.000Z',
-    updated_at: '2026-01-01T00:00:00.000Z',
-    last_remote_access_at: '2026-01-01T00:00:00.000Z',
-  };
-  const requests: Array<{
-    method: string;
-    pathname: string;
-    cookie?: string;
-    body: string;
-  }> = [];
-  const cloudServer = createServer((request, response) => {
-    void (async () => {
-      const pathname = new URL(request.url ?? '', 'http://cloud.test').pathname;
-      const body = await requestBody(request);
-      requests.push({
-        method: request.method ?? '',
-        pathname,
-        cookie: Array.isArray(request.headers.cookie)
-          ? request.headers.cookie[0]
-          : request.headers.cookie,
-        body,
-      });
-      if (pathname === '/coding-relay/auth/exchange') {
-        if (options.exchangeStatus !== undefined) {
-          response.writeHead(options.exchangeStatus, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ error: { message: 'exchange rejected' } }));
-          return;
-        }
-        response.writeHead(204, { 'Set-Cookie': 'rc_session=one; Path=/; HttpOnly' });
-        response.end();
-        return;
-      }
-      if (pathname === '/coding-relay/v1/remote/devices' && request.method === 'GET') {
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ devices: [device], max_devices: 3 }));
-        return;
-      }
-      const mutation = pathname.match(/^\/coding-relay\/v1\/remote\/devices\/[^/]+(\/deactivate)?$/);
-      if (
-        mutation !== null &&
-        ((mutation[1] === undefined && (request.method === 'PATCH' || request.method === 'DELETE')) ||
-          (mutation[1] === '/deactivate' && request.method === 'POST'))
-      ) {
-        response.writeHead(204);
-        response.end();
-        return;
-      }
-      response.writeHead(404);
-      response.end();
-    })().catch(() => {
-      response.writeHead(500);
-      response.end();
-    });
-  });
-  if (options.tunnel === true) {
-    const managementServer = new WebSocketServer({ noServer: true });
-    const httpTunnelServer = new WebSocketServer({ noServer: true });
-    managementServer.on('connection', (ws) => {
-      ws.on('error', () => {});
-      ws.on('message', (data) => {
-        const message = JSON.parse(rawDataText(data)) as { type?: string };
-        if (message.type === 'register') {
-          const ack = () =>
-            ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));
-          if (options.registerDelayMs !== undefined) setTimeout(ack, options.registerDelayMs);
-          else ack();
-        }
-      });
-    });
-    httpTunnelServer.on('connection', (ws) => {
-      ws.on('error', () => {});
-    });
-    cloudServer.on('upgrade', (request, socket, head) => {
-      const pathname = new URL(request.url ?? '', 'http://cloud.test').pathname;
-      const target = pathname.endsWith('/v1/remote/create') ? managementServer : httpTunnelServer;
-      target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
-    });
-  }
-  const port = await new Promise<number>((resolve, reject) => {
-    cloudServer.once('error', reject);
-    cloudServer.listen(0, '127.0.0.1', () => {
-      const address = cloudServer.address();
-      if (address === null || typeof address === 'string') reject(new Error('missing address'));
-      else resolve(address.port);
-    });
-  });
-  return {
-    port,
-    requests,
-    close: () =>
-      new Promise((resolve, reject) => {
-        cloudServer.close((error) => {
-          if (error === undefined) resolve();
-          else reject(error);
-        });
-      }),
-  };
-}
-
-function requestBody(request: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    request.on('data', (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
-    request.once('error', reject);
-    request.once('end', () => {
-      resolve(Buffer.concat(chunks).toString('utf8'));
-    });
-  });
-}
 
 async function waitFor(predicate: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;

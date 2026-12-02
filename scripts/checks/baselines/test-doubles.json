@@ -83,5 +83,8 @@
     "packages/agent-core-v2/test/session/subagent/forkParity.test.ts": 8,
     "packages/agent-core-v2/test/tool/tool.test.ts": 24,
     "packages/agent-core-v2/test/wire/resume.test.ts": 14
+  },
+  "kimi-service-stub": {
+    "packages/kap-server/test/clientConfigs.test.ts": 1
   }
 }

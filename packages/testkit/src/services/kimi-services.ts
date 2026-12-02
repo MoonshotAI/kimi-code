@@ -6,7 +6,18 @@ import type { IncomingRequest } from '#/model/transport';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
 
-export type KimiEndpoint = 'title' | 'feedback' | 'feedback-update' | 'upload-url' | 'upload-complete' | 'storage' | 'unknown';
+export type KimiEndpoint =
+  | 'title'
+  | 'feedback'
+  | 'feedback-update'
+  | 'upload-url'
+  | 'upload-complete'
+  | 'storage'
+  | 'client-configs'
+  | 'resource-configs'
+  | 'unknown';
+
+export type ConfigEndpoint = Extract<KimiEndpoint, 'client-configs' | 'resource-configs'>;
 
 export type HoldableEndpoint = Exclude<KimiEndpoint, 'unknown'>;
 
@@ -63,6 +74,8 @@ export interface KimiServices {
   listen(): Promise<string>;
   title(...replies: readonly TitleReply[]): void;
   uploadMethod(method: string): void;
+  clientConfig(name: string, reply: unknown): void;
+  resourceConfig(name: string, reply: unknown): void;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
   feedback(): readonly FeedbackRecord[];
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
@@ -103,6 +116,13 @@ interface MutableUpload {
   completion?: Record<string, unknown>;
 }
 
+interface ScriptedConfig {
+  readonly endpoint: ConfigEndpoint;
+  readonly name: string;
+  readonly reply: unknown;
+  requested: number;
+}
+
 interface MutableFeedback {
   readonly id: number;
   readonly body: Record<string, unknown>;
@@ -118,6 +138,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly holds: HoldState[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
+  private readonly configs: ScriptedConfig[] = [];
   private nextUploadMethod = 'PUT';
 
   constructor(private readonly options: KimiServicesOptions) {
@@ -143,6 +164,14 @@ class KimiServicesImpl implements KimiServices {
 
   uploadMethod(method: string): void {
     this.nextUploadMethod = method;
+  }
+
+  clientConfig(name: string, reply: unknown): void {
+    this.configs.push({ endpoint: 'client-configs', name, reply, requested: 0 });
+  }
+
+  resourceConfig(name: string, reply: unknown): void {
+    this.configs.push({ endpoint: 'resource-configs', name, reply, requested: 0 });
   }
 
   holdNext(endpoint: HoldableEndpoint): ServiceHold {
@@ -183,6 +212,9 @@ class KimiServicesImpl implements KimiServices {
   verify(): void {
     const problems = [...this.recordedProblems];
     if (this.titles.length > 0) problems.push(`${String(this.titles.length)} scripted title repl${this.titles.length === 1 ? 'y was' : 'ies were'} never requested`);
+    for (const config of this.configs) {
+      if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
+    }
     for (const state of this.holds) {
       if (state.request === undefined) problems.push(`a hold on the next ${state.endpoint} request was never reached`);
       else if (!state.released && !state.abandoned) problems.push(`a hold on ${state.endpoint} request #${String(state.request.index)} was reached but never released`);
@@ -251,7 +283,25 @@ class KimiServicesImpl implements KimiServices {
         };
       case 'upload-complete':
         return (sink) => this.completeUpload(body, sink);
+      case 'client-configs':
+      case 'resource-configs':
+        return this.answerConfig(request, body);
     }
+  }
+
+  private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
+    const name = body['name'];
+    if (typeof name !== 'string') {
+      this.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
+      return (sink) => respond(sink, 400, { message: 'expected a config name' });
+    }
+    const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
+    if (config === undefined) return (sink) => respond(sink, 404, { message: `no config named ${name}` });
+    config.requested += 1;
+    const reply = config.reply;
+    return isServiceFailure(reply)
+      ? (sink) => respond(sink, reply.status, { message: reply.message })
+      : (sink) => respond(sink, 200, { name, config: reply });
   }
 
   private answerTitle(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
@@ -343,6 +393,8 @@ class KimiServicesImpl implements KimiServices {
     if (path.endsWith('/feedback/update')) return 'feedback-update';
     if (path.endsWith('/feedback/upload_url')) return 'upload-url';
     if (path.endsWith('/feedback/upload_complete')) return 'upload-complete';
+    if (path.endsWith('/client_configs')) return 'client-configs';
+    if (path.endsWith('/resource_configs')) return 'resource-configs';
     return 'unknown';
   }
 
@@ -383,6 +435,10 @@ function respond(sink: PlaybackSink, status: number, body: unknown): void {
   sink.head(status, { 'content-type': 'application/json' });
   sink.write(JSON.stringify(body));
   sink.end();
+}
+
+function isServiceFailure(value: unknown): value is ServiceFailure {
+  return isRecord(value) && value['kind'] === 'failure' && typeof value['status'] === 'number' && typeof value['message'] === 'string';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
