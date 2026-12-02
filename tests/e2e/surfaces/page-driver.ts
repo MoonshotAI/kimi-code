@@ -233,6 +233,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectPinned();
   }
 
+  expectComposerLayout(): Promise<void> {
+    return this.window().expectComposerLayout();
+  }
+
   compact(): Promise<void> {
     return this.window().compact();
   }

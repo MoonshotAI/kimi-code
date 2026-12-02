@@ -42,6 +42,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
+  expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',
