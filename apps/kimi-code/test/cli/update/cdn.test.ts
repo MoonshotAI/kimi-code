@@ -372,4 +372,29 @@ describe('fetchChannelFeed', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnStableChannelUrl(), expect.anything());
   });
+
+  it('treats an unpublished stable pointer as an empty feed without touching latest', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnLatestJsonUrl()]: { body: MANIFEST_BODY },
+      [kimiCodeCdnStableChannelUrl()]: { status: 404 },
+    });
+
+    await expect(fetchChannelFeed('stable', fetchImpl)).resolves.toEqual({
+      channel: 'stable',
+      latest: null,
+      manifest: null,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnStableChannelUrl(), expect.anything());
+  });
+
+  it('still rejects non-404 stable failures and missing canary pointers', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnStableChannelUrl()]: { status: 503 },
+      [kimiCodeCdnCanaryChannelUrl()]: { status: 404 },
+    });
+
+    await expect(fetchChannelFeed('stable', fetchImpl)).rejects.toThrow(/HTTP 503/);
+    await expect(fetchChannelFeed('canary', fetchImpl)).rejects.toThrow(/HTTP 404/);
+  });
 });

@@ -101,6 +101,7 @@ update_channel = "stable"
 
 - **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself accepts only `"latest"` and `"canary"`).
 - **No automatic downgrade**: after a device enters the `"stable"` channel, if its installed version is newer than or equal to the stable pointer, the client waits until the stable channel publishes a newer version instead of downgrading automatically.
+- **Unpublished pointer**: if the `"stable"` channel pointer has not been published yet (HTTP 404), clients treat it as no available update instead of reporting a check error or falling back to `"latest"`.
 - **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
 - **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade.
 

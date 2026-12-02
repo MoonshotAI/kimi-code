@@ -448,6 +448,32 @@ describe('handleUpgrade', () => {
       expect(stderr.join('')).toContain('error: failed to check for updates: canary unavailable');
     });
 
+    it('reports no update when the configured stable pointer has not been published yet', async () => {
+      const { stdout, stderr, writable } = captureOutput();
+      const deps = createDeps({ source: 'native' });
+      deps.refreshUpdateCache.mockResolvedValue({
+        source: 'cdn',
+        channel: 'stable',
+        checkedAt: '2026-12-02T00:00:00.000Z',
+        latest: null,
+        manifest: null,
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          configuredChannel: 'stable',
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('stable');
+      expect(deps.installUpdate).not.toHaveBeenCalled();
+      expect(deps.promptForInstallChoice).not.toHaveBeenCalled();
+      expect(stderr.join('')).toBe('');
+      expect(stdout.join('')).toContain('Kimi Code is already up to date (v0.4.0).');
+    });
+
     it('prints a config-aware native command for a noninteractive stable upgrade', async () => {
       const { stdout, writable } = captureOutput();
       const deps = createDeps({

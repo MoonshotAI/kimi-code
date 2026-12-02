@@ -98,6 +98,7 @@ const CANARY_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const MANUAL_CHECK_TIMEOUT_MS = 30_000;
 const CHECK_CHAIN_TIMEOUT_MS = 60_000;
 const BEFORE_RESTART_TIMEOUT_MS = 2_000;
+const CHANNEL_FILE_NOT_FOUND_CODE = 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND';
 
 async function runBeforeRestart(beforeRestart: (() => Promise<void>) | undefined): Promise<void> {
   if (beforeRestart === undefined) return;
@@ -143,11 +144,16 @@ export function updateChannelFromVersion(version: string): string {
   return 'latest';
 }
 
+function isMissingStableChannelPointer(channel: string, error: Error): boolean {
+  return channel === 'stable' && (error as NodeJS.ErrnoException).code === CHANNEL_FILE_NOT_FOUND_CODE;
+}
+
 export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController | null {
   if (!deps.isPackaged) {
     return null;
   }
   const { updater, send } = deps;
+  let activeChannel = deps.updateChannel ?? 'latest';
 
   let current: UpdateStatus = { state: 'idle' };
   const setStatus = (next: UpdateStatus, errorClass?: string): void => {
@@ -255,6 +261,12 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   });
   updater.on('error', (error) => {
     automaticDownloadInFlight = false;
+    if (isMissingStableChannelPointer(activeChannel, error) && current.state !== 'downloading') {
+      if (current.state === 'available' || current.state === 'error') {
+        setStatus({ state: 'idle' });
+      }
+      return;
+    }
     if (current.state === 'downloading') {
       setStatus(
         { state: 'error', version: current.version, releaseDate: current.releaseDate, message: error.message },
@@ -269,7 +281,6 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const resolveFeed = deps.resolveFeedUrl;
   const setFeed = updater.setFeedURL?.bind(updater);
   const canSwitchFeed = resolveFeed !== undefined && setFeed !== undefined;
-  let activeChannel = deps.updateChannel ?? 'latest';
   let appliedFeedKey: string | undefined;
   let rescheduleInterval = (): void => {};
   const applyFeedUrl = async (): Promise<boolean> => {
@@ -424,7 +435,13 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       const onAvailable = (info: { version: string }): void => finish({ outcome: 'available', version: info.version });
       const onNotAvailable = (): void => finish({ outcome: 'latest' });
       const onDownloaded = (info: { version: string }): void => finish({ outcome: 'available', version: info.version });
-      const onError = (error: Error): void => finish({ outcome: 'error', message: error.message });
+      const onError = (error: Error): void => {
+        if (isMissingStableChannelPointer(activeChannel, error)) {
+          finish({ outcome: 'latest' });
+          return;
+        }
+        finish({ outcome: 'error', message: error.message });
+      };
       const attachAndRun = (): void => {
         updater.on('update-available', onAvailable);
         updater.on('update-not-available', onNotAvailable);
