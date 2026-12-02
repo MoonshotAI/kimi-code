@@ -66,6 +66,11 @@
       "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, or when a scenario declares a different cache break than its entry promises."
     },
     {
+      "run": "node scripts/checks/e2e-readme.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
+    },
+    {
       "run": "pnpm run lint",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."
