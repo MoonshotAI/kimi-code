@@ -42,7 +42,8 @@ import {
   LOADABLE_TOOLS_VARIANT,
   RETRIEVED_TOOLS_VARIANT,
 } from '#/agent/toolSelect/dynamicTools';
-import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';import {
+import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,

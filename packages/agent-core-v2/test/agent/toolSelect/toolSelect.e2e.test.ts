@@ -668,14 +668,17 @@ describe('MCP startup wait cap', () => {
   it('does not wait for pending startup MCP discovery when KIMI_MCP_STARTUP_WAIT_MS is 0', async () => {
     setEnv('KIMI_MCP_STARTUP_WAIT_MS', '0');
     const ready = createControlledPromise<void>();
-    const waiting = createControlledPromise<void>();
-    const agent = createCappedAgent(ready, waiting.resolve);
+    let waits = 0;
+    const agent = createCappedAgent(ready, () => {
+      waits += 1;
+    });
     try {
       await agent.restorePersisted();
       await agent.rpc.setPermission({ mode: 'yolo' });
       agent.mockNextResponse({ type: 'text', text: 'immediate' });
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'go' }] });
       await agent.untilTurnEnd();
+      expect(waits).toBe(0);
       expect(agent.llmCalls).toHaveLength(1);
       ready.resolve();
     } finally {
