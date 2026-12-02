@@ -18,7 +18,6 @@ import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { PluginReloadEvent } from '#/app/plugin/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
@@ -26,32 +25,42 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import { IEnvironmentService } from '#/app/environment/environment';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { IProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfig';
 import { WorkspaceMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { WorkspaceMcpService } from '#/project/projectMcp/projectMcpService';
+import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { createMemoryMcpOAuthStore, slowToolStdioFixture, stdioFixture } from '../../mcpCore/stubs';
 
 describe('Workspace MCP initialization', () => {
   let cwd: string;
   let homeDir: string;
   let disposables: DisposableStore;
-  let manager: McpConnectionManager | undefined;
+  let service: WorkspaceMcpService | undefined;
+  let sessions: SessionMcpService[];
+  let sessionConfigs: IConfigService[];
+  let environmentServices: IEnvironmentService;
+  let oauthService: McpOAuthService | undefined;
 
   beforeEach(() => {
     cwd = mkdtempSync(join(tmpdir(), 'kimi-session-mcp-cwd-'));
     homeDir = mkdtempSync(join(tmpdir(), 'kimi-session-mcp-home-'));
     disposables = new DisposableStore();
-    manager = undefined;
+    service = undefined;
+    sessions = [];
+    sessionConfigs = [];
+    oauthService = undefined;
   });
 
   afterEach(async () => {
-    await manager?.shutdown();
+    await Promise.all(sessions.map((session) => session.disposeAsync()));
+    await service?.disposeAsync();
     disposables.dispose();
     await Promise.all([
       rm(cwd, { recursive: true, force: true }),
@@ -77,10 +86,8 @@ describe('Workspace MCP initialization', () => {
           enabledMcpServers: async () => ({}),
           onDidReload: Event.None as Event<PluginReloadEvent>,
         });
-        reg.definePartialInstance(
-          IMcpOAuthService,
-          new McpOAuthService({ store: createMemoryMcpOAuthStore() }),
-        );
+        oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+        reg.definePartialInstance(IMcpOAuthService, oauthService);
         reg.definePartialInstance(IMcpConfigStore, {
           onDidWrite: Event.None as Event<McpConfigWriteEvent>,
         });
@@ -96,13 +103,16 @@ describe('Workspace MCP initialization', () => {
           ),
           { process: new HostProcessService() },
         );
-        reg.definePartialInstance(IEnvironmentService, { _serviceBrand: undefined, inspect: () => environment, acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }), acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }) });
-        reg.definePartialInstance(IConfigService, {
+        environmentServices = { _serviceBrand: undefined, inspect: () => environment, acquire: () => ({ environment, track: <T,>(resource: T): T => resource, dispose: () => {} }), acquireWhenReady: async () => ({ environment, track: <T,>(resource: T): T => resource, dispose: () => {} }) } as unknown as IEnvironmentService;
+        reg.defineInstance(IEnvironmentService, environmentServices);
+        const configStub: IConfigService = {
           ready,
           onDidSectionChange: Event.None as IConfigService['onDidSectionChange'],
-          get: <T = unknown>(domain: string): T =>
-            (domain === MCP_SECTION ? mcpSection : undefined) as T,
-        });
+          get: (<T = unknown>(domain: string): T =>
+            (domain === MCP_SECTION ? mcpSection : undefined) as T),
+        } as unknown as IConfigService;
+        reg.defineInstance(IConfigService, configStub);
+        sessionConfigs.push(configStub);
         reg.defineInstance(IHostFileSystem, new HostFileSystem());
         reg.definePartialInstance(IProjectTrust, {
           ready: Promise.resolve(),
@@ -115,7 +125,22 @@ describe('Workspace MCP initialization', () => {
         reg.define(IProjectMcpService, WorkspaceMcpService);
       },
     });
-    return ix.get(IProjectMcpService);
+    service = ix.get(IProjectMcpService) as WorkspaceMcpService;
+    const sessionId = `init-${sessions.length}`;
+    sessions.push(
+      new SessionMcpService(
+        makeSessionContext({ sessionId, workspaceId: 'test-workspace', sessionDir: cwd, sessionScope: 'ws', cwd }),
+        {},
+        service.sources(),
+        [],
+        sessionConfigs.at(-1)!,
+        oauthService!,
+        environmentServices,
+        stubAgentIdentity(),
+        stubLog(),
+      ),
+    );
+    return service;
   }
 
   it('exposes the connection manager before config is ready and starts connecting once ready', async () => {
@@ -131,16 +156,18 @@ describe('Workspace MCP initialization', () => {
         environment_id: 'local',
       },
     });
-    const service = createWorkspaceMcpService(ready);
-    manager = service.connectionManager();
-    expect(manager.list()).toEqual([]);
+    const created = createWorkspaceMcpService(ready);
+    const session = sessions.at(-1)!;
+    const view = session.connectionManager;
+    expect(view.list()).toEqual([]);
 
     await delay(50);
-    expect(manager.list()).toEqual([]);
+    expect(view.list()).toEqual([]);
 
     resolveConfigReady();
-    await service.ready;
-    expect(manager.get('alpha')?.status).toBe('connected');
+    await created.ready;
+    await session.ready;
+    expect(view.get('alpha')?.status).toBe('connected');
   }, 15000);
 
   it('times out tool calls using the session MCP timeout preference', async () => {
@@ -153,10 +180,11 @@ describe('Workspace MCP initialization', () => {
         env: { KIMI_TEST_MCP_TOOL_DELAY_MS: '60' },
       },
     });
-    const service = createWorkspaceMcpService(Promise.resolve(), { toolTimeoutMs: 1 });
-    await service.ready;
-    manager = service.connectionManager();
-    const client = manager.resolved('slowTool')?.client;
+    const created = createWorkspaceMcpService(Promise.resolve(), { toolTimeoutMs: 1 });
+    const session = sessions.at(-1)!;
+    await created.ready;
+    await session.ready;
+    const client = session.connectionManager.resolved('slowTool')?.client;
     if (client === undefined) throw new Error('expected a connected client');
     await expect(client.callTool('slow_echo', { text: 'hi' })).rejects.toThrow(/timed out/i);
   }, 15000);
@@ -178,13 +206,13 @@ describe('Workspace MCP initialization', () => {
           },
         },
       });
-      const service = createWorkspaceMcpService(Promise.resolve());
-      await service.ready;
-      const connectionManager = service.connectionManager();
-      manager = undefined;
-      expect(connectionManager.get('slowExit')?.status).toBe('connected');
+      const created = createWorkspaceMcpService(Promise.resolve());
+      const session = sessions.at(-1)!;
+      await created.ready;
+      await session.ready;
+      expect(session.connectionManager.get('slowExit')?.status).toBe('connected');
 
-      await (service as unknown as { disposeAsync(): Promise<void> }).disposeAsync();
+      await session.disposeAsync();
 
       expect(existsSync(marker)).toBe(true);
     },

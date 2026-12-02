@@ -26,7 +26,9 @@ MCP server configuration is written in `mcp.json`, at three levels:
 - **Project root level**: `.mcp.json` at the project root (the nearest directory containing `.git`, searching upward from the working directory), shared by everyone working in that repository; stdio entries run with the project root as their working directory
 - **Project level**: `.kimi-code/mcp.json` in the working directory, effective only for the current repository
 
-Entries with the same name are overridden in the order user → project root → project, so the project-level entry wins.
+Entries with the same name are overridden in the order user → project root → project, so the project-level entry wins. An entry in a higher-priority file without `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to adjust or disable a same-named lower-priority server without repeating its connection settings; for example, `{ "enabled": false }` disables that server for the current project. Including any connection or credential field (such as `command`, `url`, `env`, or `headers`) in such a partial entry is rejected as invalid configuration.
+
+Disabled servers and lower-priority servers shadowed by a same-named higher-priority entry never start a process or connect. Sessions in the same project share underlying MCP connections, and a shared connection closes only after the last session using it exits.
 
 Run `/mcp-config` in the TUI to interactively add, edit, or delete servers without manually editing the JSON file. Run `/mcp` to view the connection status of all current servers.
 

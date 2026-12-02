@@ -21,6 +21,8 @@ import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { WorkspaceTrustChange } from '#/project/projectTrust/projectTrust';
 import { WorkspaceMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
+import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { waitForAssertion } from '#test/helpers/waitFor';
 import { stubLog } from '../_base/log/stubs';
@@ -46,6 +48,8 @@ describe('ProgramMcp', () => {
   let mcp: ProgramMcp;
   let spawn: Mock<HostProcessService['spawn']>;
   let previousWatch: string | undefined;
+  let sessions: SessionMcpService[];
+  let environmentServices: IEnvironmentService;
 
   beforeEach(() => {
     previousWatch = process.env['KIMI_CODE_WATCH'];
@@ -53,12 +57,14 @@ describe('ProgramMcp', () => {
     homeDir = tempDir('kimi-program-mcp-home-');
     primary = tempDir('kimi-program-mcp-primary-');
     trusted = true;
+    sessions = [];
     oauth = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
     mcp = createMcp();
     spawn = spyOn(HostProcessService.prototype, 'spawn');
   });
 
   afterEach(async () => {
+    await Promise.all(sessions.map((session) => session.disposeAsync()));
     await mcp.dispose();
     await oauth.dispose();
     mock.restore();
@@ -80,13 +86,14 @@ describe('ProgramMcp', () => {
       { process: new HostProcessService() },
     );
     const lease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };
+    environmentServices = {
+      _serviceBrand: undefined,
+      inspect: () => environment,
+      acquire: () => lease,
+      acquireWhenReady: async () => lease,
+    } as unknown as IEnvironmentService;
     return new ProgramMcp(
-      {
-        _serviceBrand: undefined,
-        inspect: () => environment,
-        acquire: () => lease,
-        acquireWhenReady: async () => lease,
-      } as unknown as IEnvironmentService,
+      environmentServices,
       { workspaceId: 'workspace' } as IProjectContext,
       {
         bootstrap: { homeDir },
@@ -131,8 +138,29 @@ describe('ProgramMcp', () => {
   }
 
   async function connected(lease: ProgramMcpLease): Promise<McpConnectionView> {
-    await lease.service.ready;
-    const view = lease.service.connectionManager();
+    const sessionId = `session-${sessions.length}`;
+    const session = new SessionMcpService(
+      makeSessionContext({ sessionId, workspaceId: 'workspace', sessionDir: primary, sessionScope: 'ws', cwd: primary }),
+      {},
+      lease.service.sources(),
+      [],
+      { ready: Promise.resolve(), get: () => undefined } as never,
+      oauth,
+      environmentServices,
+      stubAgentIdentity(),
+      stubLog(),
+    );
+    sessions.push(session);
+    const disposeLease = lease.dispose;
+    let released = false;
+    lease.dispose = () => {
+      if (released) return;
+      released = true;
+      void session.disposeAsync();
+      disposeLease();
+    };
+    await session.ready;
+    const view = session.connectionManager;
     expect(view.list().filter((entry) => entry.status !== 'connected')).toEqual([]);
     return view;
   }

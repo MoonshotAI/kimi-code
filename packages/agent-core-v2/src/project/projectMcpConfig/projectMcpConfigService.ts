@@ -7,11 +7,16 @@ import { subtreeWatchFilter } from '#/_base/utils/paths';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { loadMcpServers, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
-import { MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
+import {
+  loadMcpConfigLayers,
+  mergeMcpServerEntries,
+  resolveMcpJsonPaths,
+} from '#/app/mcpConfig/configLoader';
+import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from '#/app/mcpConfig/configSection';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
@@ -19,25 +24,37 @@ import { watch, watchCandidates } from '#human/utils/watch';
 
 import {
   IProjectMcpConfigService,
+  MCP_PROJECT_SOURCE_IDS,
+  type McpProjectSourceId,
   type McpServersChangeEvent,
+  type McpSourceServersChangeEvent,
   type McpTunables,
 } from './projectMcpConfig';
 
 const WATCH_DEBOUNCE_MS = 200;
+
+type SourceEntriesMap = Record<McpProjectSourceId, Record<string, McpServerConfigEntry>>;
+
+function emptySourceEntries(): SourceEntriesMap {
+  return { plugin: {}, user: {}, 'project-root': {}, workspace: {} };
+}
 
 export class WorkspaceMcpConfigService extends Disposable implements IProjectMcpConfigService {
   declare readonly _serviceBrand: undefined;
 
   readonly ready: Promise<void>;
   private mutationTail: Promise<void> = Promise.resolve();
-  private fileServers = new Map<string, McpServerConfig>();
-  private pluginServers = new Map<string, McpServerConfig>();
+  private layers: SourceEntriesMap = emptySourceEntries();
   private current: Readonly<Record<string, McpServerConfig>> = {};
   private initializationComplete = false;
   private readonly watchDebounce = this._register(new TimeoutTimer());
   private readonly changeEmitter = this._register(new AsyncEmitter<McpServersChangeEvent>());
+  private readonly sourceChangeEmitter = this._register(
+    new AsyncEmitter<McpSourceServersChangeEvent>(),
+  );
   private readonly tunablesEmitter = this._register(new Emitter<McpTunables>());
   readonly onDidChange = this.changeEmitter.event;
+  readonly onDidChangeSource = this.sourceChangeEmitter.event;
   readonly onDidChangeTunables = this.tunablesEmitter.event;
   private projectWatcher?: IDisposable;
   private watchedPrimary?: string;
@@ -85,8 +102,8 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     this._register(
       this.config.onDidSectionChange((event) => {
         if (event.domain !== MCP_SECTION) return;
-        const value = toMcpTunables(event.value as McpSection | undefined);
-        const previous = toMcpTunables(event.previousValue as McpSection | undefined);
+        const value = mcpTunablesFromSection(event.value as McpSection | undefined);
+        const previous = mcpTunablesFromSection(event.previousValue as McpSection | undefined);
         if (
           value.reconnectInitialDelayMs === previous.reconnectInitialDelayMs &&
           value.reconnectMaxDelayMs === previous.reconnectMaxDelayMs
@@ -100,23 +117,30 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     this.primaryReloadTail = this.watchConfigFiles();
     this._register(
       this.dirs.onDidChange(() => {
-        this.primaryReloadTail = this.primaryReloadTail.then(
-          () => this.refreshPrimary(),
-          () => this.refreshPrimary(),
-        );
-        void this.primaryReloadTail.catch((error) => {
-          this.log.warn(`mcp primary reload failed: ${String(error)}`);
-        });
+        this.schedulePrimaryRefresh();
       }),
     );
+  }
+
+  private schedulePrimaryRefresh(): void {
+    const refresh = (): Promise<void> => this.refreshPrimary();
+    const reloaded = this.primaryReloadTail.then(refresh, refresh);
+    this.primaryReloadTail = reloaded;
+    void reloaded.catch((error: unknown) => {
+      this.log.warn(`mcp primary reload failed: ${String(error)}`);
+    });
   }
 
   servers(): Readonly<Record<string, McpServerConfig>> {
     return this.current;
   }
 
+  sourceEntries(sourceId: McpProjectSourceId): Readonly<Record<string, McpServerConfigEntry>> {
+    return this.layers[sourceId];
+  }
+
   tunables(): McpTunables {
-    return toMcpTunables(this.config.get<McpSection | undefined>(MCP_SECTION));
+    return mcpTunablesFromSection(this.config.get<McpSection | undefined>(MCP_SECTION));
   }
 
   private mutate(work: () => Promise<void>): Promise<void> {
@@ -125,24 +149,34 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     return tail;
   }
 
+  private async loadLayers(trusted: boolean): Promise<SourceEntriesMap> {
+    const fileLayers = await loadMcpConfigLayers({
+      fs: this.fs,
+      cwd: this.dirs.primary,
+      homeDir: this.bootstrap.homeDir,
+      includeProject: trusted,
+    });
+    const next = emptySourceEntries();
+    next.plugin = this.layers.plugin;
+    for (const layer of fileLayers) {
+      next[layer.sourceId] = layer.servers;
+    }
+    return next;
+  }
+
   private async initialize(publish = false): Promise<void> {
     await this.config.ready;
     const trusted = await this.trust.get();
-    const [fileServers, pluginServers] = await Promise.all([
-      loadMcpServers({
-        fs: this.fs,
-        cwd: this.dirs.primary,
-        homeDir: this.bootstrap.homeDir,
-        includeProject: trusted,
-      }),
+    const [layers, pluginServers] = await Promise.all([
+      this.loadLayers(trusted),
       this.plugins.enabledMcpServers(),
     ]);
-    this.fileServers = new Map(Object.entries(fileServers));
-    this.pluginServers = new Map(Object.entries(pluginServers));
+    layers.plugin = pluginServers;
     this.initializationComplete = true;
     if (publish) {
-      await this.publishIfChanged();
+      await this.publishIfChanged(layers);
     } else {
+      this.layers = layers;
       this.current = this.merged();
     }
   }
@@ -152,21 +186,15 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     await this.mutate(async () => {
       if (!this.initializationComplete) {
         await this.initialize(true);
-      } else {
-        const fresh = await loadMcpServers({
-          fs: this.fs,
-          cwd: this.dirs.primary,
-          homeDir: this.bootstrap.homeDir,
-          includeProject: this.trust.isTrusted(),
-        });
-        this.fileServers = new Map(Object.entries(fresh));
+        return;
       }
-      await this.publishIfChanged();
+      const layers = await this.loadLayers(this.trust.isTrusted());
+      await this.publishIfChanged(layers);
     });
   }
 
   private merged(): Record<string, McpServerConfig> {
-    return { ...Object.fromEntries(this.pluginServers), ...Object.fromEntries(this.fileServers) };
+    return mergeMcpServerEntries(MCP_PROJECT_SOURCE_IDS.map((id) => this.layers[id]));
   }
 
   private async refreshPrimary(): Promise<void> {
@@ -224,7 +252,7 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
 
   private scheduleFileReload(): void {
     this.watchDebounce.cancelAndSet(() => {
-      void this.reloadFileServers().catch((error) => {
+      void this.reloadFileServers().catch((error: unknown) => {
         this.log.warn(`mcp config reload failed: ${String(error)}`);
       });
     }, WATCH_DEBOUNCE_MS);
@@ -233,14 +261,8 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   private async reloadFileServers(): Promise<void> {
     await this.ready;
     await this.mutate(async () => {
-      const fresh = await loadMcpServers({
-        fs: this.fs,
-        cwd: this.dirs.primary,
-        homeDir: this.bootstrap.homeDir,
-        includeProject: this.trust.isTrusted(),
-      });
-      this.fileServers = new Map(Object.entries(fresh));
-      await this.publishIfChanged();
+      const layers = await this.loadLayers(this.trust.isTrusted());
+      await this.publishIfChanged(layers);
     });
   }
 
@@ -248,13 +270,14 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     await this.ready;
     await this.mutate(async () => {
       const fresh = await this.plugins.enabledMcpServers();
-      this.pluginServers = new Map(Object.entries(fresh));
-      await this.publishIfChanged();
+      const layers: SourceEntriesMap = { ...this.layers, plugin: fresh };
+      await this.publishIfChanged(layers);
     });
   }
 
-  private async publishIfChanged(): Promise<void> {
-    const next = this.merged();
+  private async publishIfChanged(nextLayers: SourceEntriesMap): Promise<void> {
+    const previousLayers = this.layers;
+    const next = mergeMcpServerEntries(MCP_PROJECT_SOURCE_IDS.map((id) => nextLayers[id]));
     const upsert: Record<string, McpServerConfig> = Object.create(null);
     const remove: string[] = [];
     for (const [name, config] of Object.entries(next)) {
@@ -266,15 +289,34 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     for (const name of Object.keys(this.current)) {
       if (!Object.hasOwn(next, name)) remove.push(name);
     }
+    this.layers = nextLayers;
     this.current = next;
-    if (Object.keys(upsert).length === 0 && remove.length === 0) return;
-    await this.changeEmitter.fireAsync({ upsert, remove }, NO_ABORT);
+    if (Object.keys(upsert).length > 0 || remove.length > 0) {
+      await this.changeEmitter.fireAsync({ upsert, remove }, NO_ABORT);
+    }
+    for (const sourceId of MCP_PROJECT_SOURCE_IDS) {
+      const previousEntries = previousLayers[sourceId];
+      const entries = nextLayers[sourceId];
+      const changed =
+        Object.keys(previousEntries).length !== Object.keys(entries).length ||
+        Object.entries(entries).some(
+          ([name, entry]) =>
+            previousEntries[name] === undefined ||
+            fingerprintConfig(previousEntries[name]) !== fingerprintConfig(entry),
+        );
+      if (!changed) continue;
+      const sourceRemove = Object.keys(previousEntries).filter((name) => !Object.hasOwn(entries, name));
+      await this.sourceChangeEmitter.fireAsync(
+        { sourceId, upsert: entries, remove: sourceRemove },
+        NO_ABORT,
+      );
+    }
   }
 }
 
 const NO_ABORT = new AbortController().signal;
 
-function fingerprintConfig(config: McpServerConfig): string {
+function fingerprintConfig(config: McpServerConfigEntry): string {
   return JSON.stringify(sortKeysDeep(config));
 }
 
@@ -288,17 +330,4 @@ function sortKeysDeep(value: unknown): unknown {
     );
   }
   return value;
-}
-
-function toMcpTunables(section: McpSection | undefined): McpTunables {
-  return {
-    startupTimeoutMs: section?.startupTimeoutMs,
-    startupWaitMs: section?.startupWaitMs,
-    toolTimeoutMs: section?.toolTimeoutMs,
-    defaultDeferred: section?.defaultDeferred,
-    autoDeferToolThreshold: section?.autoDeferToolThreshold,
-    compactToolSchemas: section?.compactToolSchemas,
-    reconnectInitialDelayMs: section?.reconnectInitialDelayMs,
-    reconnectMaxDelayMs: section?.reconnectMaxDelayMs,
-  };
 }

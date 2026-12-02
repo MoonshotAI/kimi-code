@@ -60,6 +60,7 @@ import {
   IHostRequestHeaders,
   IMcpManagementService,
   IMcpOAuthService,
+  ISessionMcpHandle,
   ISessionManager,
   ISessionLockService,
   IProjectInstanceManager,
@@ -177,6 +178,24 @@ function stubProcessPlatform(platform: NodeJS.Platform): () => void {
       Object.defineProperty(process, 'platform', descriptor);
     }
   };
+}
+
+function trustWorkspaceForTest(): () => void {
+  const previous = process.env['KIMI_CODE_TRUST_WORKSPACE'];
+  process.env['KIMI_CODE_TRUST_WORKSPACE'] = '1';
+  return () => {
+    if (previous === undefined) delete process.env['KIMI_CODE_TRUST_WORKSPACE'];
+    else process.env['KIMI_CODE_TRUST_WORKSPACE'] = previous;
+  };
+}
+
+function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('expected the call to reject');
+    },
+    (error: unknown) => error,
+  );
 }
 
 function hostForm(path: string, base: string): string {
@@ -4469,6 +4488,95 @@ describe('KimiHarness worktrees', () => {
     } finally {
       await remover.close();
       restoreEnvs();
+    }
+  });
+});
+
+describe('SDKRpcClientV2 explicit MCP upserts', () => {
+  const unreachable = { transport: 'http', url: 'http://127.0.0.1:1/mcp' } as const;
+
+  it('lands an explicit reconnect and an unpersisted add in the session without leaking into sibling sessions or the project view', async () => {
+    const restoreTrust = trustWorkspaceForTest();
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    await mkdir(join(workDir, '.kimi-code'), { recursive: true });
+    await writeFile(
+      join(workDir, '.kimi-code', 'mcp.json'),
+      JSON.stringify({ mcpServers: { project: { command: 'never-runs', enabled: false } } }),
+      'utf-8',
+    );
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.createSession({ id: 'ses_mcp_upsert', workDir });
+      const handle = getLiveSessionById(client.engineAccessor, 'ses_mcp_upsert')!.accessor.get(
+        ISessionMcpHandle,
+      );
+      await handle.ready;
+
+      await client.reconnectMcpServer({
+        sessionId: 'ses_mcp_upsert',
+        name: 'project',
+        config: { name: 'project', ...unreachable },
+      });
+      await client.addSessionMcpServer({
+        sessionId: 'ses_mcp_upsert',
+        server: { name: ' added ', ...unreachable },
+      });
+
+      expect(handle.connectionManager.get('project')?.transport).toBe('http');
+      expect(handle.connectionManager.get('added')?.transport).toBe('http');
+      const listed = await client.listMcpServers({ sessionId: 'ses_mcp_upsert' });
+      expect(listed.map((entry) => [entry.name, entry.transport]).toSorted()).toEqual([
+        ['added', 'http'],
+        ['project', 'http'],
+      ]);
+
+      await client.createSession({ id: 'ses_mcp_sibling', workDir });
+      const sibling = await client.listMcpServers({ sessionId: 'ses_mcp_sibling' });
+      expect(sibling.map((entry) => [entry.name, entry.transport, entry.status])).toEqual([
+        ['project', 'stdio', 'disabled'],
+      ]);
+      const workspace = await client.listWorkspaceMcpServers(workDir);
+      expect(workspace.map((entry) => [entry.name, entry.status])).toEqual([['project', 'disabled']]);
+    } finally {
+      await client.close();
+      restoreTrust();
+    }
+  });
+
+  it('keeps rejecting explicit-config upserts for sessions that carry ephemeral servers', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const session = await client.engineAccessor.get(ISessionManager).create({
+        workDir,
+        mcpServers: { eph: { ...unreachable, enabled: false } },
+      });
+
+      const reconnectError = await captureRejection(
+        client.reconnectMcpServer({
+          sessionId: session.id,
+          name: 'eph',
+          config: { name: 'eph', ...unreachable },
+        }),
+      );
+      expect(reconnectError).toMatchObject({
+        code: ErrorCodes.NOT_IMPLEMENTED,
+        message:
+          'reconnectMcpServer with an explicit config is not supported for v2 sessions with ephemeral MCP servers',
+      });
+      const addError = await captureRejection(
+        client.addSessionMcpServer({ sessionId: session.id, server: { name: 'added', ...unreachable } }),
+      );
+      expect(addError).toMatchObject({
+        code: ErrorCodes.NOT_IMPLEMENTED,
+        message: 'addSessionMcpServer is not supported for v2 sessions with ephemeral MCP servers',
+      });
+    } finally {
+      await client.close();
     }
   });
 });

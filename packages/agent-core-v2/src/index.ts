@@ -584,6 +584,8 @@ export * from '#/session/agentLifecycle/getOrRestoreAgent';
 export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
 export * from '#/session/mcp/sessionMcpHandle';
+export * from '#/session/mcp/mcpSource';
+export * from '#/session/mcp/sessionMcpService';
 import '#/app/mcpConfig/configSection';
 export { MCP_SECTION, McpSectionSchema, type McpSection } from '#/app/mcpConfig/configSection';
 export * from '#/app/mcpConfig/oauthStore';
@@ -856,6 +858,7 @@ export * from '#/agent/mcp/mcpService';
 export * from '#/agent/mcp/mcpDiscoveryOps';
 export * from '#/agent/mcp/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
+export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaReadContext';
 export {
   buildDaemonFileUrl,
