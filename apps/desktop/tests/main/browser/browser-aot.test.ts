@@ -18,6 +18,8 @@ const outputs = new Map<string, string>();
 
 type Validator = { Check: (value: unknown) => boolean; Parse: (value: unknown) => unknown };
 type SampleSet = { bases: number; values: { value: unknown; expected: boolean }[] };
+type DisposableBundle = { [Symbol.asyncDispose](): PromiseLike<void> };
+type BuildResult = DisposableBundle[] | { bundles: DisposableBundle[] };
 
 let compiledValidators: Record<string, Record<string, Validator>>;
 const sampleSets = new Map<string, SampleSet>();
@@ -30,12 +32,14 @@ beforeAll(async () => {
   await writeFile(fixture, Object.keys(schemas).map((name, index) => `export { browserValidators as m${index} } from ${JSON.stringify(join(desktop, 'src/shared', name))};`).join('\n'));
   const entries = ['preload', 'browser-overlay-preload', 'browser-control-preload', 'validators'];
   for (const name of entries) {
-    const bundles = await build({
+    // tsdown 0.22 resolves the bundle array; 0.23 resolves a handle that carries it.
+    const built = (await build({
       config: false, cwd: desktop, entry: { [name]: name === 'validators' ? fixture : join(desktop, 'src/main', name === 'preload' ? `ipc/${name}.ts` : `browser/${name}.ts`) },
       format: ['cjs'], platform: 'node', target: 'node20', outDir: directory, clean: false, dts: false,
       fixedExtension: true, outputOptions: { codeSplitting: false }, plugins: [browserAotPlugin()], logLevel: 'silent',
       deps: { alwaysBundle: [/^typebox(?:\/|$)/, /^@moonshot-ai\//], neverBundle: ['electron'], onlyBundle: false },
-    });
+    })) as BuildResult;
+    const bundles = Array.isArray(built) ? built : built.bundles;
     try { outputs.set(name, await readFile(join(directory, `${name}.cjs`), 'utf8')); }
     finally { for (const bundle of bundles) await bundle[Symbol.asyncDispose](); }
   }
