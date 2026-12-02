@@ -6,8 +6,10 @@ External PRs are accepted for approved bug fixes only: link an issue that a main
 See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 -->
 
-<!-- If any UI or user-visible output changes, start with a "Screenshots / Recordings" section here,
-     with before/after for every screen this PR touches. -->
+<!-- If any UI or user-visible output changes, start with a "Screenshots / Recordings" section here:
+     first a list of every screen the diff touches, each mapped to a screenshot, another image,
+     or "no visual change" with a reason; then the images. For a feature that spans 4+ screens,
+     a 20–30 s walkthrough recording plus one numbered overview grid. -->
 
 ## Requirement or Bug
 
