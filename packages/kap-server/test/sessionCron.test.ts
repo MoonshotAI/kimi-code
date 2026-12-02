@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -137,6 +137,57 @@ describe('session cron routes', () => {
     const afterColdDelete = await listJobs(sessionId);
     expect(afterColdDelete.jobs.map((job) => job.id)).toEqual([recurring.id]);
     expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
+  it('repairs a torn cold wire tail before appending CronDelete so the deletion survives resume', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const resumeSpy = vi.spyOn(manager, 'resume');
+    const createAgentSpy = vi.spyOn(AgentLifecycleService.prototype, 'create');
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    await appendFile(wirePath, '{"type":"cron.add","task":', 'utf8');
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(createAgentSpy).not.toHaveBeenCalled();
+    await expect(readFile(`${wirePath}.bak`, 'utf8')).resolves.toContain('{"type":"cron.add","task":');
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
+  it('migrates headerless pre-1.5 wire records when prepending metadata on cold delete', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const resumeSpy = vi.spyOn(manager, 'resume');
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const lines = (await readFile(wirePath, 'utf8')).trimEnd().split('\n');
+    expect((JSON.parse(lines[0]!) as { type: string }).type).toBe('metadata');
+    const legacyGoal = JSON.stringify({ type: 'goal.create', goalId: 'g-legacy', objective: 'legacy', completionCriterion: 'done', time: 1234 });
+    await writeFile(wirePath, `${[legacyGoal, ...lines.slice(1)].join('\n')}\n`, 'utf8');
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(resumeSpy).not.toHaveBeenCalled();
+
+    const rewritten = (await readFile(wirePath, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rewritten[0]).toMatchObject({ type: 'metadata', protocol_version: '1.5' });
+    expect(rewritten[1]).toMatchObject({ type: 'goal.create', goalId: 'g-legacy', wallClockResumedAt: 1234 });
 
     const resumed = await resumeSessionById(r.core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;

@@ -270,17 +270,27 @@ function rowTooltip(job: AppCronJob): string {
 }
 .sicron-actions {
   flex: none;
-  display: none;
+  display: inline-flex;
   align-items: center;
   margin-right: -3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 .sicron-row:hover .sicron-actions,
 .sicron-row:focus-within .sicron-actions {
-  display: inline-flex;
+  opacity: 1;
+  pointer-events: auto;
 }
 .sicron-row:hover .sicron-meta,
 .sicron-row:focus-within .sicron-meta {
   display: none;
+}
+@media (hover: none) {
+  .sicron-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .sicron-row-btn {
   color: var(--color-text-muted);

@@ -124,6 +124,23 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
   });
 
+  it('keeps the delete button focusable for keyboard users and reveals inline confirmation on focus', async () => {
+    cronStore().applyCronFrame('s1', [makeJob()]);
+    mountSection('s1');
+    await flush();
+
+    const button = document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!;
+    expect(button.tabIndex).toBe(0);
+    button.focus();
+    await flush();
+    expect(document.activeElement).toBe(button);
+    expect(button.closest('.sicron-row')?.matches(':focus-within')).toBe(true);
+
+    button.click();
+    await flush();
+    expect(document.querySelector('.sicron-confirm-label')?.textContent).toBe('确认删除');
+  });
+
   it('renders English copy', async () => {
     cronStore().applyCronFrame('s1', [makeJob({ recurring: false })]);
     mountSection('s1', 'en');

@@ -1,16 +1,26 @@
 import type { ServicesAccessor } from '#/_base/di/instantiation';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { event2FromRecord, type Event2Class } from '#/app/event/event2';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { CronAdd, CronCursor, CronDelete } from '#/features/cron/cronOps';
 import type { CronTask } from '#/features/cron/cronTask';
 import { IAgentCronService } from '#/features/cron/cronService';
-import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import {
+  type AppendLogTruncation,
+  IAppendLogStore,
+} from '#/persistence/interface/appendLogStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import {
+  IFileSystemStorageService,
+  StorageError,
+  StorageErrors,
+} from '#/persistence/interface/storage';
 import {
   agentScopeOf,
   projectPersistenceScope,
@@ -23,11 +33,18 @@ import {
 import { Forked } from '#/session/agentLifecycle/forked';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
+  migrateV1_4ToV1_5,
+  migrateWireRecord,
+  resolveWireMigrations,
+} from '#/wire/migration/migration';
+import {
   AGENT_WIRE_RECORD_KEY,
   assertWireRecordsReaderVersion,
   createWireMetadataRecord,
+  isWireMetadataRecord,
   type WireRecord,
 } from '#/wire/record';
+import { repairWireJournal } from '#/wire/repair';
 
 const COLD_CRON_EVENT_CLASSES: Readonly<Record<string, Event2Class>> = {
   'cron.add': CronAdd,
@@ -86,17 +103,26 @@ function foldCronWireRecord(tasks: Map<string, CronTask>, record: WireRecord): v
 async function foldColdCronWireLog(
   appendLog: IAppendLogStore,
   scope: string,
-): Promise<{ first: WireRecord | undefined; tasks: Map<string, CronTask> }> {
+): Promise<{
+  first: WireRecord | undefined;
+  tasks: Map<string, CronTask>;
+  truncation: AppendLogTruncation | undefined;
+}> {
   const tasks = new Map<string, CronTask>();
   let first: WireRecord | undefined;
-  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+  let truncation: AppendLogTruncation | undefined;
+  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, {
+    onTruncate: (info) => {
+      truncation ??= info;
+    },
+  })) {
     if (first === undefined) {
       first = record;
       assertWireRecordsReaderVersion([record]);
     }
     foldCronWireRecord(tasks, record);
   }
-  return { first, tasks };
+  return { first, tasks, truncation };
 }
 
 async function readColdCronTasks(
@@ -149,19 +175,43 @@ export async function deleteSessionCronTask(
     const appendLog = accessor.get(IAppendLogStore);
     const lease = accessor.get(ISessionLockService).lease(sessionId);
     try {
-      const { first, tasks } = await foldColdCronWireLog(appendLog, scope);
+      const { first, tasks, truncation } = await foldColdCronWireLog(appendLog, scope);
       if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
       const deletion = new CronDelete({ ids: [jobId] }).serialize();
-      if (first.type === 'metadata') {
+      if (first.type === 'metadata' && truncation === undefined) {
         appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
         await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
         return 'deleted';
       }
-      const records: WireRecord[] = [createWireMetadataRecord()];
+      const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
+      const migrations = isWireMetadataRecord(first)
+        ? resolveWireMigrations(first.protocol_version)
+        : [migrateV1_4ToV1_5];
       for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-        records.push(record);
+        records.push(migrateWireRecord(record, migrations));
       }
       records.push(deletion);
+      if (truncation !== undefined) {
+        const outcome = await repairWireJournal(
+          {
+            appendLog,
+            storage: accessor.get(IFileSystemStorageService),
+            log: accessor.get(ILogService),
+            telemetry: accessor.get(ITelemetryService),
+          },
+          scope,
+          AGENT_WIRE_RECORD_KEY,
+          records,
+          truncation,
+        );
+        if (outcome !== 'repaired') {
+          throw new StorageError(
+            StorageErrors.codes.STORAGE_IO_FAILED,
+            `failed to repair wire journal for session ${sessionId}`,
+          );
+        }
+        return 'deleted';
+      }
       await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
       return 'deleted';
     } finally {
