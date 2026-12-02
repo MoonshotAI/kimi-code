@@ -318,6 +318,10 @@ describe('AgentLifecycleService', () => {
         sessionMeta = { ...sessionMeta, ...patch };
         return Promise.resolve();
       },
+      updateSnapshot: (snapshot) => {
+        sessionMeta = { ...sessionMeta, snapshot };
+        return Promise.resolve();
+      },
       setTitle: () => Promise.resolve(),
       setArchived: () => Promise.resolve(),
       registerAgent,
