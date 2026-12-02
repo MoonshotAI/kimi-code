@@ -21,6 +21,7 @@ import {
   mediaPlaceholderText,
   type ContentPart,
   type ImageURLPart,
+  type MediaPart,
   type MediaPlaceholderReason,
   type Message,
   type VideoURLPart,
@@ -183,13 +184,33 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const slots: ContentPart[][][] = [];
     const changedMessages = new Set<number>();
     const budgetEntries: MediaBudgetEntry[] = [];
-    let rejectionScope: string | undefined;
+    const rejectedKeys = await this.findRejectedMedia(messages, requestModelOf(request));
     for (const [messageIndex, message] of messages.entries()) {
       const messageSlots: ContentPart[][] = [];
       slots.push(messageSlots);
       const user = message.role === 'user';
       const position: MediaPosition = message.role === 'tool' ? 'tool_result' : 'content';
       for (const [partIndex, part] of message.content.entries()) {
+        if (part.type === 'audio_url') {
+          const omitted = mediaOmissionOf(part);
+          if (omitted !== undefined || rejectedKeys.has(mediaKeyOf(part))) {
+            messageSlots.push([{ type: 'text', text: mediaPlaceholderText('audio', omitted ?? 'stripped') }]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+          if (this.blobService.isBlobRef(part.audioUrl.url)) {
+            const [hydrated] = await this.blobService.loadParts([part]);
+            signal?.throwIfAborted();
+            const resolved = hydrated !== undefined && hydrated.type === 'audio_url' && inlineMediaOf(hydrated) !== undefined
+              ? hydrated
+              : { type: 'text' as const, text: mediaPlaceholderText('audio', 'unavailable') };
+            messageSlots.push([resolved]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+          messageSlots.push([part]);
+          continue;
+        }
         if (part.type !== 'image_url' && part.type !== 'video_url') {
           messageSlots.push([part]);
           continue;
@@ -211,8 +232,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           changedMessages.add(messageIndex);
           continue;
         }
-        rejectionScope ??= await mediaRejectionScopeFor(requestModelOf(request));
-        if (await this.isMediaRejected(part, rejectionScope)) {
+        if (rejectedKeys.has(mediaKeyOf(part))) {
           messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
           changedMessages.add(messageIndex);
           continue;
@@ -324,20 +344,48 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   }
 
   async persistRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<void> {
-    const scope = await mediaRejectionScopeFor(model);
+    const fingerprints = new Set<string>();
     for (const message of messages) {
       for (const part of message.content) {
-        if (!isMediaPart(part) || mediaOmissionOf(part) !== undefined) continue;
-        const key = rejectedMediaKey(scope, mediaKeyOf(part));
-        if (this.rejectedMedia.has(key)) continue;
-        this.rejectedMedia.add(key);
-        await this.blobs.put(MEDIA_REJECTED_CACHE_SCOPE, key, new Uint8Array([1])).catch(() => undefined);
+        if (isMediaPart(part) && mediaOmissionOf(part) === undefined) {
+          fingerprints.add(mediaFingerprintOf(part));
+        }
       }
     }
+    if (fingerprints.size === 0) return;
+    const scope = await mediaRejectionScopeFor(model);
+    const key = rejectedCohortKey(scope, [...fingerprints]);
+    if (this.rejectedMedia.has(key)) return;
+    this.rejectedMedia.add(key);
+    await this.blobs.put(MEDIA_REJECTED_CACHE_SCOPE, key, new Uint8Array([1])).catch(() => undefined);
   }
 
-  private async isMediaRejected(part: ImageURLPart | VideoURLPart, scope: string): Promise<boolean> {
-    const key = rejectedMediaKey(scope, mediaKeyOf(part));
+  private async findRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<ReadonlySet<string>> {
+    const parts = new Map<string, MediaPart>();
+    for (const message of messages) {
+      for (const part of message.content) {
+        if (isMediaPart(part) && mediaOmissionOf(part) === undefined) parts.set(mediaKeyOf(part), part);
+      }
+    }
+    const rejected = new Set<string>();
+    if (parts.size === 0) return rejected;
+    const scope = await mediaRejectionScopeFor(model);
+    const fingerprints = new Map<string, string>();
+    await Promise.all([...parts].map(async ([key, part]) => {
+      const fingerprint = mediaFingerprintOf(part);
+      fingerprints.set(key, fingerprint);
+      if (await this.isRejectedCohort(rejectedCohortKey(scope, [fingerprint]))) rejected.add(key);
+    }));
+    const remaining = [...parts.keys()]
+      .filter((key) => !rejected.has(key))
+      .map((key) => fingerprints.get(key)!);
+    if (remaining.length > 0 && await this.isRejectedCohort(rejectedCohortKey(scope, remaining))) {
+      for (const key of parts.keys()) rejected.add(key);
+    }
+    return rejected;
+  }
+
+  private async isRejectedCohort(key: string): Promise<boolean> {
     if (this.rejectedMedia.has(key)) return true;
     if (this.checkedRejectedMedia.has(key)) return false;
     this.checkedRejectedMedia.add(key);
@@ -850,8 +898,13 @@ async function mediaRejectionScopeFor(model: RequestModel): Promise<string> {
   ].join('\0');
 }
 
-function rejectedMediaKey(scope: string, mediaKey: string): string {
-  return createHash('sha256').update(scope).update('\0').update(mediaKey).digest('hex');
+function mediaFingerprintOf(part: MediaPart): string {
+  return createHash('sha256').update(mediaKeyOf(part)).digest('hex');
+}
+
+function rejectedCohortKey(scope: string, fingerprints: readonly string[]): string {
+  const sorted = [...new Set(fingerprints)].toSorted();
+  return createHash('sha256').update(scope).update('\0').update(JSON.stringify(sorted)).digest('hex');
 }
 
 function stableJwtSubject(token: string): string | undefined {

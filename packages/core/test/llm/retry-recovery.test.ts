@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
+import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
-import type { LlmCredentialProvider } from '#/llm/request';
+import type { LlmCredentialProvider, LlmRequest } from '#/llm/request';
+import { createRequester } from '#/llm/requester';
 import type { FinishInfo, LlmRemoteErrorMessage } from '#/llm/response';
 
 import { asyncChunks, doneOutcome, failedOutcome, runGenerate, testModule } from './harness';
@@ -322,6 +324,55 @@ describe('LLM media recovery', () => {
     expect(outcome.type).toBe('failed');
     expect(sendStream).toHaveBeenCalledTimes(1);
     expect(events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('does not reuse an unproven generic-400 media strip across runs', async () => {
+    let fail = true;
+    const attempts: { readonly mediaCount: number; readonly recoveries: readonly string[] }[] = [];
+    const protocol = protocolWith({
+      sendStream: async () => {
+        if (fail) throw new Error('bad request');
+        return { body: asyncChunks(successfulChunks()) };
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        statusCode: 400,
+        message: 'bad request',
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+    const requester = createRequester().with({
+      protocol: { base: protocol, stream: true },
+      endpoint: {},
+      model: { spec: { provider: 'test', name: 'test-model' } },
+      content: { messages: [mediaMessage('a')] },
+      policy: { retry: { maxAttemptsPerStep: 5 }, recoveries: [createMediaDegradeRecovery()] },
+    });
+    const control = {
+      signal: new AbortController().signal,
+      onAttempt: (
+        request: LlmRequest,
+        context: { readonly appliedRecoveries: readonly LlmRecoveryRecord[] },
+      ) => {
+        attempts.push({
+          mediaCount: request.content.messages.flatMap((message) => message.content)
+            .filter((part) => part.type === 'image_url' && part.omitted === undefined).length,
+          recoveries: context.appliedRecoveries.map((recovery) => `${recovery.strategy}:${recovery.action}`),
+        });
+      },
+    };
+
+    expect((await requester.generate({}, control)).type).toBe('failed');
+    expect(attempts).toEqual([
+      { mediaCount: 1, recoveries: [] },
+      { mediaCount: 0, recoveries: ['media-degrade:stripped'] },
+    ]);
+
+    attempts.length = 0;
+    fail = false;
+    expect((await requester.generate({}, control)).type).toBe('done');
+    expect(attempts).toEqual([{ mediaCount: 1, recoveries: [] }]);
   });
 });
 

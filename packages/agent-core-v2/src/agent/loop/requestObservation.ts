@@ -293,6 +293,10 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.reason !== 'recovery') return;
+    observation.media.genericMediaBadRequest =
+      event.strategy === 'media-degrade' &&
+      event.action === 'stripped' &&
+      isGenericMediaBadRequest(event.error);
     if (event.strategy === 'structure') {
       this.log.warn('provider rejected request structure; resending with strict projection', {
         model: request.model.spec.name,
@@ -307,9 +311,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.strategy !== 'media-degrade') return;
-    if (event.action === 'stripped' && isGenericMediaBadRequest(event.error)) {
-      observation.media.genericMediaBadRequest = true;
-    }
     const degraded = event.action === 'degraded';
     this.log.warn(
       degraded

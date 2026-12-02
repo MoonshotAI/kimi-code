@@ -50,7 +50,7 @@ import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type GetResult, IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
+import { mediaPlaceholderText, type ContentPart, type ImageURLPart, type Message, type VideoURLPart } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import type { Protocol } from '#/provider-catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -2441,5 +2441,109 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     const otherResolution = requester({ modelName: 'other-model' });
     const other = await resolveMedia(fresh, messages, otherResolution);
     expect(firstPart(other)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+  });
+
+  it('hydrates restored blobref audio and omits audio parts with persisted rejections', async () => {
+    const blobs = blobStore();
+    const audioBytes = Buffer.from('fake wav bytes');
+    const audioUrl = `data:audio/wav;base64,${audioBytes.toString('base64')}`;
+    const ref = await plantBlob(blobs, audioBytes, 'audio/wav');
+    const resolution = requester({});
+
+    const hydrated = await resolveMedia(serviceWith(blobs), [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: ref } }] },
+    ], resolution);
+    expect(firstPart(hydrated)).toEqual({ type: 'audio_url', audioUrl: { url: audioUrl } });
+
+    const missing = await resolveMedia(serviceWith(blobs), [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: 'blobref:audio/wav;missing' } }] },
+    ], resolution);
+    expect(firstPart(missing)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'unavailable') });
+
+    const messages: Message[] = [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: audioUrl } }] },
+    ];
+    await serviceWith(blobs).persistRejectedMedia(messages, resolution.model);
+    const rejected = await resolveMedia(serviceWith(blobs), messages, resolution);
+    expect(firstPart(rejected)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'stripped') });
+  });
+
+  it('persists multi-media generic-400 rejections as a cohort without blacklisting individual siblings', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    const otherUrl = `data:image/png;base64,${BMP_BYTES.toString('base64')}`;
+    const pair = [imageMessage(PNG_DATA_URL), imageMessage(otherUrl)];
+    const strippedText = mediaPlaceholderText('image', 'stripped');
+
+    await serviceWith(blobs).persistRejectedMedia(pair, resolution.model);
+
+    const alone = await resolveMedia(serviceWith(blobs), [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(alone)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+
+    const together = await resolveMedia(serviceWith(blobs), pair, resolution);
+    expect(together[0]!.content[0]).toEqual({ type: 'text', text: strippedText });
+    expect(together[1]!.content[0]).toEqual({ type: 'text', text: strippedText });
+
+    await serviceWith(blobs).persistRejectedMedia([imageMessage(otherUrl)], resolution.model);
+    const mixed = await resolveMedia(serviceWith(blobs), [
+      { role: 'user', content: [
+        { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+        { type: 'image_url', imageUrl: { url: otherUrl } },
+      ] },
+    ], resolution);
+    expect(mixed[0]!.content).toEqual([
+      { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+      { type: 'text', text: strippedText },
+    ]);
+  });
+
+  it('does not persist media when a later non-media recovery follows the generic-400 strip', async () => {
+    const blobs = blobStore();
+    const service = serviceWith(blobs);
+    const observer = new AgentLoopRequestObserver(
+      { info: () => {}, warn: () => {}, error: () => {} } as unknown as ILogService,
+      telemetry,
+      stubDispatcher,
+      { record: async () => {}, status: () => ({}) } as unknown as ISessionUsageService,
+      { measured: () => {} } as unknown as ISessionTokenCountingService,
+      stubScopeContext,
+      new AgentStateService(),
+      new SessionRequestAttributionService(),
+      service,
+    );
+    const resolution = requester({});
+    const request = resolution.requester.request({
+      attributes: { modelAlias: 'stub' },
+      content: { messages: [imageMessage(PNG_DATA_URL)] },
+    });
+    const persistSpy = vi.spyOn(service, 'persistRejectedMedia');
+    const observation = observer.start(request);
+    const error = { kind: 'status' as const, statusCode: 400, message: 'Invalid request Error', retryable: false, requestId: null, retryAfterMs: null, headers: null };
+    observation.event({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'media-degrade',
+      action: 'stripped',
+      error,
+    });
+    observation.event({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'structure',
+      action: 'strict',
+      error,
+    });
+    observation.settle(
+      {
+        type: 'done',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
+        usage: emptyUsage(),
+      },
+      new AbortController().signal,
+    );
+    expect(persistSpy).not.toHaveBeenCalled();
+
+    const out = await resolveMedia(serviceWith(blobs), [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(out)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
   });
 });

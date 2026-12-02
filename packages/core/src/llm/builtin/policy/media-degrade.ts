@@ -192,6 +192,7 @@ function recoveryMediaKey(part: MediaPart): string {
 function recoveryEntry(
   action: 'degraded' | 'stripped',
   parts: readonly MediaPart[],
+  reusable = true,
 ): LlmRecoveryEntry | undefined {
   if (parts.length === 0) return undefined;
   const occurrences = new Map<string, number>();
@@ -222,7 +223,7 @@ function recoveryEntry(
         (part) => omitMediaPart(part, action),
       );
     }),
-    reuse: { key: reuseKey },
+    ...(reusable ? { reuse: { key: reuseKey } } : {}),
   };
 }
 
@@ -231,8 +232,8 @@ function degradeEntry(messages: readonly Message[]): LlmRecoveryEntry | undefine
   return recoveryEntry('degraded', mediaParts(messages).slice(0, count));
 }
 
-function stripEntry(messages: readonly Message[]): LlmRecoveryEntry | undefined {
-  return recoveryEntry('stripped', mediaParts(messages));
+function stripEntry(messages: readonly Message[], reusable = true): LlmRecoveryEntry | undefined {
+  return recoveryEntry('stripped', mediaParts(messages), reusable);
 }
 
 export function createMediaDegradeRecovery(): LlmRecovery {
@@ -248,7 +249,10 @@ export function createMediaDegradeRecovery(): LlmRecovery {
       const stripped = appliedRecoveries.some(
         (recovery) => recovery.strategy === MEDIA_RECOVERY_ID && recovery.action === 'stripped',
       );
-      if (genericBadRequest && stripped) return undefined;
+      if (genericBadRequest) {
+        if (stripped) return undefined;
+        return stripEntry(messages, false);
+      }
       if (error.kind === 'request_too_large' && !stripped) {
         const degraded = degradeEntry(messages);
         if (degraded !== undefined) return degraded;
