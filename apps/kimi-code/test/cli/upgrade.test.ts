@@ -448,6 +448,27 @@ describe('handleUpgrade', () => {
       expect(stderr.join('')).toContain('error: failed to check for updates: canary unavailable');
     });
 
+    it('prints a config-aware native command for a noninteractive enterprise upgrade', async () => {
+      const { stdout, writable } = captureOutput();
+      const deps = createDeps({
+        latest: '0.5.0',
+        source: 'native',
+        isInteractive: false,
+      });
+
+      await expect(
+        handleUpgrade('0.4.0', {
+          ...deps,
+          ...writable,
+          configuredChannel: 'enterprise',
+        }),
+      ).resolves.toBe(0);
+
+      expect(deps.refreshUpdateCache).toHaveBeenCalledWith('enterprise');
+      expect(deps.installUpdate).not.toHaveBeenCalled();
+      expect(stdout.join('')).toContain('To update manually, run: kimi update --yes');
+    });
+
     it('uses the configured enterprise channel over environment and install source defaults', async () => {
       const { writable } = captureOutput();
       const deps = createDeps({

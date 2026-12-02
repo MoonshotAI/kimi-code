@@ -16,6 +16,7 @@ function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
   const controller = createForcedUpgradeController({
     currentVersion: '1.1.0',
     supported: true,
+    ready: ref(true),
     status,
     fetchPolicy: async () => ({ desktopMinVersion: overrides.minimum ?? '1.2.0' }),
     check,
@@ -64,6 +65,7 @@ describe('forced upgrade controller', () => {
     const controller = createForcedUpgradeController({
       currentVersion: '1.1.0',
       supported: true,
+      ready: ref(true),
       status,
       channel,
       fetchPolicy: async () => ({
@@ -81,6 +83,41 @@ describe('forced upgrade controller', () => {
       channel: 'enterprise',
       minimum_version: '1.2.0',
     }));
+    controller.dispose();
+  });
+
+  it('waits for resolved config before evaluating the channel-specific policy', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const ready = ref(false);
+    const channel = ref<'stable' | 'canary' | 'enterprise'>('stable');
+    const fetchPolicy = vi.fn(async () => ({
+      desktopMinVersion: '2.0.0',
+      channels: { enterprise: { desktopMinVersion: '1.2.0' } },
+    }));
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: true,
+      ready,
+      status,
+      channel,
+      fetchPolicy,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+
+    await controller.start();
+    expect(fetchPolicy).not.toHaveBeenCalled();
+    expect(controller.phase.value).toBe('idle');
+
+    channel.value = 'enterprise';
+    ready.value = true;
+    await nextTick();
+    await Promise.resolve();
+
+    expect(fetchPolicy).toHaveBeenCalledOnce();
+    expect(controller.phase.value).toBe('prompt');
+    expect(controller.minimumVersion.value).toBe('1.2.0');
     controller.dispose();
   });
 

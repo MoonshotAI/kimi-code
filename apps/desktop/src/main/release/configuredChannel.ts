@@ -18,19 +18,15 @@ export async function fetchConfiguredUpdateChannel(
   timeoutMs = CONFIG_FETCH_TIMEOUT_MS,
 ): Promise<ConfiguredUpdateChannel | null> {
   const target = serverRequestTarget();
-  if (target === null) return null;
-  try {
-    const headers: Record<string, string> = {};
-    if (target.authorization !== undefined) {
-      headers['Authorization'] = target.authorization;
-    }
-    const response = await net.fetch(`${target.baseUrl}/api/v1/config`, {
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) return null;
-    return parseConfiguredUpdateChannel(await response.json());
-  } catch {
-    return null;
+  if (target === null) throw new Error('KAP server is unavailable');
+  const headers: Record<string, string> = {};
+  if (target.authorization !== undefined) {
+    headers['Authorization'] = target.authorization;
   }
+  const response = await net.fetch(`${target.baseUrl}/api/v1/config`, {
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`config request returned HTTP ${response.status}`);
+  return parseConfiguredUpdateChannel(await response.json());
 }

@@ -9,6 +9,7 @@ export type ForcedUpgradeErrorStage = 'check' | 'download' | 'install';
 interface ForcedUpgradeDeps {
   currentVersion: string;
   supported: boolean;
+  ready: Ref<boolean>;
   status: Ref<UpdateStatus>;
   channel?: Ref<ForcedUpgradeChannel>;
   fetchPolicy: () => Promise<unknown>;
@@ -60,6 +61,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   let shownAt = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let lastErrorClass: string | undefined;
+  let startRequested = false;
 
   const properties = () => ({
     client: 'desktop' as const,
@@ -133,7 +135,8 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   }
 
   async function start(): Promise<void> {
-    if (!deps.supported || phase.value !== 'idle') return;
+    if (!deps.supported || !deps.ready.value || startRequested || phase.value !== 'idle') return;
+    startRequested = true;
     const raw = await deps.fetchPolicy().catch(() => null);
     const minimum = desktopMinimumVersion(raw, channel.value);
     if (!isForcedUpgradeRequired(deps.currentVersion, minimum)) return;
@@ -198,6 +201,9 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     await install();
   }
 
+  const stopWatchingReady = watch(deps.ready, (ready) => {
+    if (ready) void start();
+  });
   const stopWatching = watch(deps.status, (status) => {
     if (!visible.value || phase.value === 'prompt' || phase.value === 'installing') return;
     if (status.state === 'downloading') {
@@ -214,6 +220,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
 
   function dispose(): void {
     if (timer !== undefined) clearInterval(timer);
+    stopWatchingReady();
     stopWatching();
   }
 

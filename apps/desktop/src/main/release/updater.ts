@@ -35,6 +35,7 @@ export type UpdateCheckResult =
   | { outcome: 'error'; message: string };
 
 export const UPDATE_CHECK_TIMED_OUT = 'update check timed out';
+export const UPDATE_CHANNEL_UNAVAILABLE = 'update channel unavailable';
 
 export interface UpdaterLike {
   autoDownload: boolean;
@@ -87,7 +88,7 @@ export interface StartAutoUpdaterDeps extends UpdateRestartDeps {
   resolveFeedUrl?: () => Promise<string>;
   resolveDeviceId?: () => string;
   updateChannel?: string;
-  resolveUpdateChannel?: () => Promise<string | undefined>;
+  resolveUpdateChannel?: () => Promise<string | null>;
 }
 
 const INITIAL_DELAY_MS = 10_000;
@@ -269,16 +270,19 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const canSwitchFeed = resolveFeed !== undefined && setFeed !== undefined;
   let activeChannel = deps.updateChannel ?? 'latest';
   let appliedFeedKey: string | undefined;
-  const applyFeedUrl = async (): Promise<void> => {
+  const applyFeedUrl = async (): Promise<boolean> => {
     if (!canSwitchFeed) {
-      return;
+      return true;
     }
     try {
       const [url, resolvedChannel] = await Promise.all([
         resolveFeed(),
-        (deps.resolveUpdateChannel?.() ?? Promise.resolve(undefined)).catch(() => undefined),
+        deps.resolveUpdateChannel?.() ?? Promise.resolve(activeChannel),
       ]);
-      if (resolvedChannel !== undefined) {
+      if (deps.resolveUpdateChannel !== undefined && resolvedChannel === null) {
+        return false;
+      }
+      if (resolvedChannel !== null) {
         activeChannel = resolvedChannel;
       }
       const feedKey = `${activeChannel}\n${url}`;
@@ -286,7 +290,10 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
         setFeed({ provider: 'generic', url, channel: activeChannel });
         appliedFeedKey = feedKey;
       }
-    } catch {}
+      return true;
+    } catch {
+      return deps.resolveUpdateChannel === undefined;
+    }
   };
 
   let stopped = false;
@@ -300,20 +307,20 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       if (stopped) {
         return;
       }
-      void applyFeedUrl().then(() => {
-        if (stopped) {
+      void applyFeedUrl().then((feedReady) => {
+        if (stopped || !feedReady) {
           return;
         }
         void runCheckSerialized().catch(() => {});
       });
     });
   };
-  const whenFeedReady = async (): Promise<void> => {
-    const ready = await whenServerRegionSource();
-    if (!ready) {
+  const whenFeedReady = async (): Promise<boolean> => {
+    const regionReady = await whenServerRegionSource();
+    if (!regionReady) {
       armLateRecheck();
     }
-    await applyFeedUrl();
+    return applyFeedUrl();
   };
 
   let checkChain: Promise<unknown> = Promise.resolve();
@@ -373,8 +380,8 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       void runCheckSerialized().catch(() => {});
       return;
     }
-    void whenFeedReady().then(() => {
-      if (stopped) {
+    void whenFeedReady().then((feedReady) => {
+      if (stopped || !feedReady) {
         return;
       }
       void runCheckSerialized().catch(() => {});
@@ -422,8 +429,12 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
           return true;
         }).catch(onCheckRejected);
       } else {
-        void whenFeedReady().then(() => {
+        void whenFeedReady().then((feedReady) => {
           if (settled) return;
+          if (!feedReady) {
+            finish({ outcome: 'error', message: UPDATE_CHANNEL_UNAVAILABLE });
+            return;
+          }
           void runCheckSerialized(true, () => {
             if (settled) return false;
             attachAndRun();
@@ -511,6 +522,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   }
   const versionChannel = updateChannelFromVersion(app.getVersion());
   let channel = versionChannel;
+  let channelResolved = false;
   if (channel === 'canary') autoUpdater.allowPrerelease = true;
   autoUpdater.allowDowngrade = false;
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
@@ -533,9 +545,14 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
     updateChannel: versionChannel,
     resolveUpdateChannel: versionChannel === 'latest'
       ? async () => {
-          const configured = await fetchConfiguredUpdateChannel();
-          channel = configured === 'enterprise' ? 'enterprise' : 'latest';
-          return channel;
+          try {
+            const configured = await fetchConfiguredUpdateChannel();
+            channel = configured === 'enterprise' ? 'enterprise' : 'latest';
+            channelResolved = true;
+            return channel;
+          } catch {
+            return channelResolved ? channel : null;
+          }
         }
       : undefined,
   });

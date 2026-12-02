@@ -44,15 +44,21 @@ describe('fetchConfiguredUpdateChannel', () => {
     );
   });
 
-  it('returns null when the server is unavailable or responds with an error', async () => {
-    await expect(fetchConfiguredUpdateChannel()).resolves.toBeNull();
+  it('rejects when the server is unavailable, responds with an error, or returns invalid JSON', async () => {
+    await expect(fetchConfiguredUpdateChannel()).rejects.toThrow('KAP server is unavailable');
     expect(mocks.fetch).not.toHaveBeenCalled();
 
     mocks.target = { baseUrl: 'http://127.0.0.1:58627' };
-    mocks.fetch.mockResolvedValue({ ok: false });
-    await expect(fetchConfiguredUpdateChannel()).resolves.toBeNull();
+    mocks.fetch.mockResolvedValue({ ok: false, status: 503 });
+    await expect(fetchConfiguredUpdateChannel()).rejects.toThrow('HTTP 503');
 
     mocks.fetch.mockRejectedValue(new Error('connection refused'));
-    await expect(fetchConfiguredUpdateChannel()).resolves.toBeNull();
+    await expect(fetchConfiguredUpdateChannel()).rejects.toThrow('connection refused');
+
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => { throw new Error('invalid JSON'); },
+    });
+    await expect(fetchConfiguredUpdateChannel()).rejects.toThrow('invalid JSON');
   });
 });

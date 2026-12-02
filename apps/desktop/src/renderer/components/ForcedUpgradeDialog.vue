@@ -11,15 +11,18 @@ import { getKimiWebApi } from '../api';
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
 const { t, locale } = useI18n();
 const update = useUpdateStatus();
+const config = configStore();
 const currentVersion = typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '';
+const ready = computed(() => config.config !== null);
 const channel = computed<ForcedUpgradeChannel>(() => {
-  const configured = configStore().config?.updateChannel;
+  const configured = config.config?.updateChannel;
   if (configured === 'stable' || configured === 'canary' || configured === 'enterprise') return configured;
   return currentVersion.includes('-canary.') ? 'canary' : 'stable';
 });
 const controller = createForcedUpgradeController({
   currentVersion,
   supported: !import.meta.env.DEV && currentVersion !== '' && !currentVersion.includes('-preview.') && update.canCheck,
+  ready,
   status: update.status,
   channel,
   fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),

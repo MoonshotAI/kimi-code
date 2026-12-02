@@ -85,6 +85,9 @@ export function installCommandFor(
       ? `$env:KIMI_CODE_UPDATE_CHANNEL='canary'; ${CLI_COMMAND_NAME} update --yes`
       : `KIMI_CODE_UPDATE_CHANNEL=canary ${CLI_COMMAND_NAME} update --yes`;
   }
+  if (source === 'native' && channel === 'enterprise') {
+    return `${CLI_COMMAND_NAME} update --yes`;
+  }
   switch (source) {
     case 'npm-global':
       return `npm install -g ${NPM_PACKAGE_NAME}@${version}`;

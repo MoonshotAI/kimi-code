@@ -15,10 +15,14 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn().mockResolvedValue({ ok: true, text: async () => 'Canary notes' }),
   region: { value: 'mainland-cn' },
   configuredChannel: null as 'stable' | 'canary' | 'enterprise' | null,
+  configuredChannelError: null as Error | null,
 }));
 vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch } }));
 vi.mock('../../../src/main/release/configuredChannel', () => ({
-  fetchConfiguredUpdateChannel: vi.fn(async () => mocks.configuredChannel),
+  fetchConfiguredUpdateChannel: vi.fn(async () => {
+    if (mocks.configuredChannelError !== null) throw mocks.configuredChannelError;
+    return mocks.configuredChannel;
+  }),
 }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: mocks.send, markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
@@ -56,6 +60,7 @@ afterEach(() => {
   mocks.app.getVersion.mockReturnValue('1.0.5-canary.108.1.gaaaaaaaa');
   mocks.region.value = 'mainland-cn';
   mocks.configuredChannel = null;
+  mocks.configuredChannelError = null;
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -161,6 +166,35 @@ describe('channel isolation', () => {
     await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6')))).resolves.toBe(true);
     await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-canary.1')))).resolves.toBe(false);
     await expect(Promise.resolve(updater.isUpdateSupported(info('2.0.0-preview.1')))).resolves.toBe(false);
+  });
+
+  it('skips the first check when a stable build cannot resolve the configured channel', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannelError = new Error('config unavailable');
+    initAutoUpdater(mocks.restart);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mocks.feed).not.toHaveBeenCalled();
+    expect(mocks.check).not.toHaveBeenCalled();
+  });
+
+  it('keeps the enterprise feed when a later config refresh fails', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'enterprise';
+    initAutoUpdater(mocks.restart);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.check).toHaveBeenCalledTimes(1);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'enterprise' }));
+
+    mocks.configuredChannel = null;
+    mocks.configuredChannelError = new Error('config unavailable');
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000);
+
+    expect(mocks.feed).toHaveBeenCalledTimes(1);
+    expect(mocks.check).toHaveBeenCalledTimes(2);
   });
 
   it('keeps canary builds on the canary feed even when config sets enterprise', async () => {
