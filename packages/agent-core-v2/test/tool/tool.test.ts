@@ -1661,6 +1661,72 @@ describe('subagent models reminder', () => {
       '- provider/smart (your current model): inherits your model and thinking effort',
     );
   });
+
+  it('merges follow_main into a same-alias models or providers entry unless an entry effort overrides it', async () => {
+    ctx = createTestAgent(
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            models: {
+              'provider/fast': 'fast and cheap',
+              'mock-model': 'deep reasoning',
+            },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- provider/fast: fast and cheap',
+        '- mock-model (your current model): deep reasoning (inherits your thinking effort)',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    await config.replace(MODELS_SECTION, {
+      'mock-model': mainRecord,
+      'provider/fast': POOL_MODEL_ENTRIES['provider/fast'],
+    });
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      providers: ['test-provider'],
+    });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toBe(
+      [
+        '<system-reminder>',
+        'The available subagent models changed; the list below replaces any earlier subagent model list.',
+        '',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- mock-model (your current model): inherits your model and thinking effort',
+        '- provider/fast',
+        '</system-reminder>',
+      ].join('\n'),
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'mock-model': { description: 'deep reasoning', effort: 'low' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 3');
+    expect(subagentModelReminders()[2]).toContain(
+      '- mock-model (your current model) [effort: low]: deep reasoning',
+    );
+    expect(subagentModelReminders()[2]).not.toContain('inherits your thinking effort');
+  });
 });
 
 describe('tool parameter schemas', () => {
@@ -2366,6 +2432,7 @@ describe('Agent tool execution contract', () => {
         },
       },
     });
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
 
     await executeAgentTool(context, {
       prompt: 'Investigate',
@@ -2376,6 +2443,100 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
         binding: expect.objectContaining({ model: 'mock-model', thinking: 'off' }),
+      }),
+    );
+  });
+
+  it('inherits caller thinking when follow_main merges with a same-alias pool or provider entry, unless entry effort is set', async () => {
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['child-1', 'child-2', 'child-3'],
+    });
+    const base = modelCatalogResolving('mock-model', 'provider/fast');
+    const thinkingCatalog: IProviderCatalogService = {
+      ...base,
+      get: (alias: string) => ({
+        ...base.get(alias),
+        spec: {
+          provider: 'test-provider',
+          name: alias,
+          capability: { thinking: true },
+          thinking: { supportEfforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+        },
+      }),
+    };
+    const context = createAgentToolContext(
+      lifecycle,
+      modelProviderServices(thinkingCatalog),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            models: { 'mock-model': 'the main model', 'provider/fast': 'fast and cheap' },
+          },
+          models: {
+            'mock-model': {
+              provider: 'test-provider',
+              model: 'mock-model',
+              maxContextSize: 262_144,
+            },
+            'provider/fast': POOL_MODEL_ENTRIES['provider/fast'],
+          },
+        },
+      },
+    );
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+    const config = context.get(IConfigService) as StubConfigService;
+
+    expect(
+      (
+        await executeAgentTool(context, {
+          prompt: 'Investigate',
+          description: 'Find cause',
+          model: 'mock-model',
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
+      }),
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      providers: ['test-provider'],
+    });
+    expect(
+      (
+        await executeAgentTool(context, {
+          prompt: 'Investigate',
+          description: 'Find cause',
+          model: 'mock-model',
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
+      }),
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: { 'mock-model': { effort: 'low' }, 'provider/fast': '' },
+    });
+    expect(
+      (
+        await executeAgentTool(context, {
+          prompt: 'Investigate',
+          description: 'Find cause',
+          model: 'mock-model',
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
   });

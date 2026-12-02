@@ -381,8 +381,12 @@ export function resolveSubagentBinding(
       { details: { availableModels: available } },
     );
   }
-  if (!Object.hasOwn(pool.models, choice)) {
-    if (pool.followMain === true && choice === own.modelAlias) return inherited;
+  const inPool = Object.hasOwn(pool.models, choice);
+  const entryEffort = inPool ? pool.models[choice]?.effort : undefined;
+  if (pool.followMain === true && choice === own.modelAlias && entryEffort === undefined) {
+    return inherited;
+  }
+  if (!inPool) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
       `Invalid model "${choice}". Available models: ${available.join(', ')}.`,
@@ -395,12 +399,11 @@ export function resolveSubagentBinding(
   } catch (error) {
     throw wrapSubagentModelError(error, choice, own.modelAlias);
   }
-  const configured = pool.models[choice]?.effort;
-  if (configured !== undefined) assertModelSupportsEntryEffort(configured, choice, model);
+  if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, choice, model);
   return {
     model: choice,
     thinking:
-      normalizeRequestedThinkingEffort(configured) ?? defaultThinkingEffortForModel(model.spec),
+      normalizeRequestedThinkingEffort(entryEffort) ?? defaultThinkingEffortForModel(model.spec),
     modelSource: 'secondary_pool',
   };
 }

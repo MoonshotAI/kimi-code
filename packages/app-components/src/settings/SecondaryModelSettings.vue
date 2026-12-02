@@ -74,13 +74,9 @@ const mainModelLabel = computed(() =>
   props.defaultModel ? optionLabel(props.defaultModel) : t('settings.noDefaultModel'),
 );
 
-const candidateCount = computed(() => {
-  if (!followMain.value) return items.value.length;
-  if (props.defaultModel && selectedAliases.value.includes(props.defaultModel)) {
-    return items.value.length;
-  }
-  return items.value.length + 1;
-});
+const candidateCount = computed(() =>
+  followMain.value ? items.value.length + 1 : items.value.length,
+);
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
 

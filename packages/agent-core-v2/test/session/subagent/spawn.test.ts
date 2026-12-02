@@ -212,6 +212,8 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       aliases: () => [...modelIds],
+      lookup: (alias: string) =>
+        modelIds.has(alias) ? ({ id: alias, ...modelMeta.get(alias) } as Model) : undefined,
       get: (alias: string) => {
         if (!modelIds.has(alias)) {
           throw new Error2(
@@ -506,30 +508,89 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     ).rejects.toThrow('Invalid model "main-model". Available models: provider/deep.');
   });
 
-  it('binds the pool entry when the caller model is also listed under follow_main', async () => {
+  it('merges follow_main with a same-alias pool or provider entry: inherits without entry effort, binds pool effort when set', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('main-model', {
       spec: {
         provider: 'test',
         name: 'main-model',
         capability: { thinking: true },
-        thinking: { supportEfforts: ['low', 'high'] },
+        thinking: { supportEfforts: ['low', 'medium', 'high'], defaultEffort: 'low' },
       },
     });
-    const svc = service({
+    modelMeta.set('provider/fast', {
+      spec: { provider: 'test', name: 'provider/fast' },
+    });
+
+    const mergedModels = service({
+      [SECONDARY_MODEL_SECTION]: {
+        followMain: true,
+        models: { 'main-model': 'deep reasoning', 'provider/fast': 'fast' },
+      },
+    });
+    expect(
+      await mergedModels.planSpawn({
+        callerAgentId: CALLER_ID,
+        profileName: 'coder',
+        model: 'main-model',
+      }),
+    ).toEqual({
+      profileName: 'coder',
+      model: 'main-model',
+      modelSource: 'inherited',
+      thinking: 'high',
+    });
+
+    const mergedProviders = service({
+      [SECONDARY_MODEL_SECTION]: {
+        followMain: true,
+        providers: ['test'],
+      },
+    });
+    expect(
+      await mergedProviders.planSpawn({
+        callerAgentId: CALLER_ID,
+        profileName: 'coder',
+        model: 'main-model',
+      }),
+    ).toEqual({
+      profileName: 'coder',
+      model: 'main-model',
+      modelSource: 'inherited',
+      thinking: 'high',
+    });
+
+    const withEntryEffort = service({
       [SECONDARY_MODEL_SECTION]: {
         followMain: true,
         models: { 'main-model': { effort: 'low' }, 'provider/fast': '' },
       },
     });
-
-    const plan = await svc.planSpawn({
-      callerAgentId: CALLER_ID,
+    expect(
+      await withEntryEffort.planSpawn({
+        callerAgentId: CALLER_ID,
+        profileName: 'coder',
+        model: 'main-model',
+      }),
+    ).toEqual({
       profileName: 'coder',
       model: 'main-model',
+      modelSource: 'secondary_pool',
+      thinking: 'low',
     });
 
-    expect(plan).toEqual({
+    const withoutFollowMain = service({
+      [SECONDARY_MODEL_SECTION]: {
+        models: { 'main-model': 'deep reasoning', 'provider/fast': '' },
+      },
+    });
+    expect(
+      await withoutFollowMain.planSpawn({
+        callerAgentId: CALLER_ID,
+        profileName: 'coder',
+        model: 'main-model',
+      }),
+    ).toEqual({
       profileName: 'coder',
       model: 'main-model',
       modelSource: 'secondary_pool',

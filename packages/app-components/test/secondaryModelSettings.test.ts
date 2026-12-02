@@ -437,6 +437,34 @@ describe('SecondaryModelSettings selection rule card', () => {
     expect(host.textContent).toContain('常规编码用 Highspeed，复杂推理用主模型');
   });
 
+  it('keeps the rule card editable when follow-main is combined with a single model matching defaultModel', async () => {
+    mount(
+      {
+        followMain: true,
+        models: { 'kimi/k2': '' },
+      },
+      'kimi/k2',
+    );
+    expect(trigger().textContent).toContain('跟随主模型 +1');
+    expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
+    expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(maybeButtonWithText('添加')).toBeDefined();
+
+    buttonWithText('添加').click();
+    await nextTick();
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea.sm-rule-ta')!;
+    textarea.value = '主会话切到其他模型时，复杂推理仍可用 K2';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    buttonWithText('保存').click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      rule: '主会话切到其他模型时，复杂推理仍可用 K2',
+      models: { 'kimi/k2': '' },
+    });
+  });
+
   it('collapses long rules by default and toggles expand / collapse only when clamped', async () => {
     mount({
       defaultModel: 'kimi/k2',

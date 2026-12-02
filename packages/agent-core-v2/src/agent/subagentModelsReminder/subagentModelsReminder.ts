@@ -3,7 +3,6 @@ import type { NormalizedSubagentModelEntry } from '#/session/subagent/configSect
 
 export interface SubagentModelsDisclosure {
   readonly callerModel?: string;
-  readonly followMain?: boolean;
   readonly rule?: string;
   readonly models: Readonly<Record<string, NormalizedSubagentModelEntry>>;
 }
