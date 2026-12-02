@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
-import { toastWithManage, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { formatWorktreeSize } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, MenuItem, Spinner, menuNavigationIndex } from '@moonshot-ai/app-ui';
@@ -23,6 +23,7 @@ interface EnvironmentOption {
 
 const { t } = useI18n();
 const store = useNewSessionEnvironment();
+const isMobile = useIsMobile();
 
 const view = computed(() => store.view(props.workspaceId));
 
@@ -73,34 +74,44 @@ watch(open, async (isOpen) => {
 
 let stopAwaitingDiskUsage: (() => void) | null = null;
 
+function stopDiskUsageReminder(): void {
+  stopAwaitingDiskUsage?.();
+  stopAwaitingDiskUsage = null;
+}
+
 function awaitDiskUsage(): void {
+  if (isMobile.value) return;
   if (stopAwaitingDiskUsage !== null || worktreesStore().totalSizeBytes !== undefined) return;
   stopAwaitingDiskUsage = watch(
     () => worktreesStore().totalSizeBytes,
     (total) => {
       if (total === undefined) return;
-      stopAwaitingDiskUsage?.();
-      stopAwaitingDiskUsage = null;
+      stopDiskUsageReminder();
       if (store.preferred === 'worktree') void remindDiskUsage();
     },
   );
 }
 
-onBeforeUnmount(() => stopAwaitingDiskUsage?.());
+watch(isMobile, (mobile) => {
+  if (mobile) stopDiskUsageReminder();
+});
+
+onBeforeUnmount(() => stopDiskUsageReminder());
 
 async function remindDiskUsage(): Promise<void> {
+  if (isMobile.value) return;
   let bytes: number | null = null;
   try {
     bytes = await worktreesStore().checkDiskUsageReminder();
   } catch {
     return;
   }
+  if (isMobile.value) return;
   if (bytes === null) {
     awaitDiskUsage();
     return;
   }
-  stopAwaitingDiskUsage?.();
-  stopAwaitingDiskUsage = null;
+  stopDiskUsageReminder();
   worktreesStore().markDiskUsageReminded();
   toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
 }
@@ -159,7 +170,7 @@ function onPanelKeydown(event: KeyboardEvent): void {
       role="menuitemradio"
       tabindex="-1"
       :selected="option.id === current.id"
-      :active="index === activeIndex"
+      :active="!isMobile && index === activeIndex"
       :disabled="option.disabled"
       :data-option="option.id"
       @mousemove="hover(option, index)"
@@ -217,5 +228,31 @@ function onPanelKeydown(event: KeyboardEvent): void {
   flex: none;
   margin-top: calc((var(--text-base) * var(--leading-normal) - var(--p-ic-sm)) / 2);
   margin-left: var(--space-3);
+}
+:global(.cp-sheet.wce-panel) {
+  gap: var(--space-1);
+}
+:global(.cp-sheet.wce-panel .wce-row.ui-menu-item) {
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+}
+:global(.cp-sheet.wce-panel .wce-row.ui-menu-item:active:not(:disabled)) {
+  background: var(--color-hover);
+}
+:global(.cp-sheet.wce-panel .wce-row > svg) {
+  margin-top: 0;
+}
+:global(.cp-sheet.wce-panel .wce-row-label) {
+  font-size: var(--text-base);
+}
+:global(.cp-sheet.wce-panel .wce-row-desc) {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+:global(.cp-sheet.wce-panel .wce-row-spinner) {
+  margin-top: 0;
 }
 </style>
