@@ -1,6 +1,7 @@
 import { dirname } from 'node:path';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -50,6 +51,7 @@ import {
 import {
   ISessionManager,
   type CreateManagedSessionOptions,
+  type MoveManagedSessionOptions,
   type UnguardedSessionLifecycle,
 } from './sessionManager';
 
@@ -138,6 +140,51 @@ export class SessionManager implements ISessionManager {
     } finally {
       opened.lease.dispose();
     }
+  }
+
+  async moveToWorkDir(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+    await this.environments.ready;
+    await this.assertUsableWorkDir(options.workDir);
+    return this.serializeLifecycle(options.sessionId, async () => {
+      const entry = await this.controllerForSession(options.sessionId);
+      if (entry === undefined) {
+        throw new Error2(
+          ErrorCodes.SESSION_NOT_FOUND,
+          `session ${options.sessionId} does not exist`,
+        );
+      }
+      return this.runControllerOperation(entry, async (controller) => {
+        const targetLease = await this.workspaces.acquire({ root: options.workDir });
+        try {
+          if (targetLease.instance.id !== entry.workspaceId) {
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              `Directory "${options.workDir}" belongs to a different project`,
+              {
+                details: {
+                  sessionId: options.sessionId,
+                  workspaceId: entry.workspaceId,
+                  targetWorkspaceId: targetLease.instance.id,
+                },
+              },
+            );
+          }
+          const canonicalWorkDir = await this.hostFs
+            .realpath(options.workDir)
+            .catch(() => options.workDir);
+          const environmentCwd = sameDir(canonicalWorkDir, targetLease.instance.root)
+            ? undefined
+            : canonicalWorkDir;
+          return await controller.move({
+            sessionId: options.sessionId,
+            workDir: canonicalWorkDir,
+            environmentCwd,
+          });
+        } finally {
+          targetLease.dispose();
+        }
+      });
+    });
   }
 
   private async openCreation(options: CreateManagedSessionOptions) {

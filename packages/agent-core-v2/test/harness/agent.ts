@@ -1503,6 +1503,7 @@ export class AgentTestContext {
                 return harnessBinding;
               },
               bind: (environmentId: string, cwd?: string) => ({ ...harnessBinding, environmentId, cwd }),
+              rebindLocalWorkDir: ({ cwd }) => Promise.resolve({ environmentId: 'local', cwd }),
             });
             const environment = new LocalEnvironment(this.root.accessor.get(IHostEnvironment),
               this.root.accessor.get(IHostFileSystem),

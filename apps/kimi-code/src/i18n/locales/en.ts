@@ -791,11 +791,25 @@ export default {
       form: {
         title: 'New worktree',
         hint: 'Tab next field · Enter create · Esc cancel',
+        sessionHint: '←→ choose · Tab next field · Enter create · Esc cancel',
         help: 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.',
         nameLabel: 'Name',
         baseLabel: 'Base',
+        sessionLabel: 'Session',
+        moveLabel: 'Move current',
+        newLabel: 'Start new',
         namePlaceholder: 'generated',
         basePlaceholder: 'HEAD',
+      },
+      move: {
+        whileReplaying: 'Cannot move the session while history is replaying.',
+        whileBusy: 'Cannot move the session while a turn or compaction is running.',
+        whileQueued: 'Cannot move the session while queued messages are waiting.',
+        whileBackgroundTasks:
+          'Cannot move the session while background tasks are running. Wait for them to finish or choose Start new.',
+        whileCronTasks:
+          'Cannot move the session while scheduled tasks are active. Cancel them first or choose Start new.',
+        refreshFailed: 'Moved session, but failed to refresh view: {{error}}',
       },
       progress: {
         creating: 'Creating worktree',
@@ -824,6 +838,11 @@ export default {
         sourceDirty: 'Uncommitted changes in {{path}} stay there.',
         missingSubdir:
           "{{path}} doesn't exist at this commit, so the session starts at the worktree root.",
+        missingSubdirMoved:
+          "{{path}} doesn't exist at this commit, so the session continues at the worktree root.",
+        moved: 'Moved session to worktree {{name}}',
+        moveFailed: "Created worktree {{name}}, couldn't move session",
+        moveFailedStays: 'Session stays in {{path}}. Run /worktree to open {{name}}.',
       },
       choices: {
         navigateHint: '↑↓ navigate · Enter select · Esc {{meaning}}',

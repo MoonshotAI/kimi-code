@@ -185,6 +185,7 @@ import {
   type ActivateSkillRpcInput,
   type ConfigSectionChange,
   type ImportContextRpcInput,
+  type MoveSessionRpcInput,
   type OptimizePromptRpcInput,
   type ReconnectMcpServerRpcInput,
   type ReloadSessionRpcInput,
@@ -1963,6 +1964,22 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const target = this.engineAccessor.get(IProjectInstanceManager).get(workspaceId);
     if (target === undefined) return;
     await target.program.reload();
+  }
+
+  override moveSession(input: MoveSessionRpcInput): Promise<ResumedSessionSummary> {
+    const sessionId = input.sessionId;
+    const workDir = normalizeRequiredWorkDir('moveSession', input.workDir);
+    return this.runSessionAccess(sessionId, async () => {
+      await this.configReady;
+      const handle = await withKimiErrors(
+        this.engineAccessor.get(ISessionManager).moveToWorkDir({
+          sessionId,
+          workDir,
+        }),
+      );
+      this.wireSession(handle);
+      return this.resumedSessionSummary(handle);
+    });
   }
 
   private async refreshPluginSessionStarts(excludedSessionId?: string): Promise<void> {

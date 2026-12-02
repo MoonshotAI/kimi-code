@@ -171,6 +171,9 @@ function stubEnvironmentBinding(environmentId = LOCAL_ENVIRONMENT_ID): IAgentEnv
     bind: () => {
       throw new Error('unused');
     },
+    rebindLocalWorkDir: () => {
+      throw new Error('unused');
+    },
   };
 }
 

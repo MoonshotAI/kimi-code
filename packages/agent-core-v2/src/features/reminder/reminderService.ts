@@ -38,6 +38,7 @@ interface ReminderEntry {
 
 const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['date_change', -20],
+  ['workdir_moved', -19],
   ['missing_workdir', -18],
   ['session_start', -15],
   ['subagent_models', -12],

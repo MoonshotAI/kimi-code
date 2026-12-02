@@ -52,11 +52,17 @@ export type WorktreeProgress =
       readonly rows: readonly WorktreeProgressRow[];
     }
   | {
-      readonly phase: 'entered';
+      readonly phase: 'entered' | 'moved';
       readonly name: string;
       readonly sourceDir: string;
       readonly sourceDirty: boolean;
       readonly missingSubdir?: string;
+    }
+  | {
+      readonly phase: 'move_failed';
+      readonly name: string;
+      readonly sourceDir: string;
+      readonly reason: string;
     }
   | { readonly phase: 'cancelled'; readonly sourceDir: string };
 
@@ -99,14 +105,40 @@ export class WorktreeProgressComponent implements Component {
     const progress = this.progress;
     switch (progress.phase) {
       case 'entered':
+      case 'moved': {
+        const headline =
+          progress.phase === 'moved'
+            ? t('tui.worktree.progress.moved', { name: progress.name })
+            : t('tui.worktree.progress.entered', { name: progress.name });
         return [
           ...wrapped(
             currentTheme.fg('success', SUCCESS_MARK),
-            currentTheme.fg('text', t('tui.worktree.progress.entered', { name: progress.name })),
+            currentTheme.fg('text', headline),
             width,
           ),
-          ...enteredNotes(progress).flatMap((note) =>
+          ...arrivalNotes(progress).flatMap((note) =>
             wrapped(MESSAGE_INDENT, currentTheme.fg('warning', note), width),
+          ),
+        ];
+      }
+      case 'move_failed':
+        return [
+          ...wrapped(
+            currentTheme.fg('error', FAILURE_MARK),
+            currentTheme.fg('text', t('tui.worktree.progress.moveFailed', { name: progress.name })),
+            width,
+          ),
+          ...wrapped(MESSAGE_INDENT, currentTheme.fg('error', progress.reason), width),
+          ...wrapped(
+            MESSAGE_INDENT,
+            currentTheme.fg(
+              'textMuted',
+              t('tui.worktree.progress.moveFailedStays', {
+                path: abbreviateHome(progress.sourceDir),
+                name: progress.name,
+              }),
+            ),
+            width,
           ),
         ];
       case 'cancelled':
@@ -254,7 +286,7 @@ function rowLabel(row: WorktreeProgressRow): string {
   }
 }
 
-function enteredNotes(progress: Extract<WorktreeProgress, { phase: 'entered' }>): string[] {
+function arrivalNotes(progress: Extract<WorktreeProgress, { phase: 'entered' | 'moved' }>): string[] {
   const notes: string[] = [];
   if (progress.sourceDirty) {
     notes.push(
@@ -263,7 +295,12 @@ function enteredNotes(progress: Extract<WorktreeProgress, { phase: 'entered' }>)
   }
   if (progress.missingSubdir !== undefined) {
     notes.push(
-      t('tui.worktree.progress.missingSubdir', { path: progress.missingSubdir }),
+      t(
+        progress.phase === 'moved'
+          ? 'tui.worktree.progress.missingSubdirMoved'
+          : 'tui.worktree.progress.missingSubdir',
+        { path: progress.missingSubdir },
+      ),
     );
   }
   return notes;

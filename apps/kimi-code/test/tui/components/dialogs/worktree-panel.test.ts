@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { stripVTControlCharacters } from 'node:util';
 
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
-import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+
+import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
 
 import { createLeaveWorktreePrompt, createWorktreeDeletePrompt } from '#/tui/components/dialogs/worktree-choices';
 import { WorktreeFormComponent } from '#/tui/components/dialogs/worktree-form';
@@ -25,6 +27,7 @@ const CTRL_N = '\u000E';
 const CTRL_X = '\u0018';
 
 const ROOT = '/home/me/.kimi-code/worktrees/wd_repo';
+const APC = /\u001B_[^\u0007]*\u0007/g;
 
 function worktree(name: string, overrides: Partial<KimiWorktree> = {}): KimiWorktree {
   return {
@@ -271,6 +274,151 @@ describe('WorktreeFormComponent', () => {
     form.showError('bad base', 'base');
     const text = stripVTControlCharacters(form.render(80).join('\n'));
     expect(text).toContain('bad base');
+  });
+
+  it('renders the Session row when canMoveSession is true and toggles via keyboard', () => {
+    const handlers = { onSubmit: mock(), onCancel: mock() };
+    const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
+    form.focused = true;
+    const text = (): string =>
+      stripVTControlCharacters(form.render(90).join('\n').replaceAll(APC, ''));
+
+    const label = (key: string): string => t(key).padEnd(9);
+    const move = t('tui.worktree.form.moveLabel');
+    const fresh = t('tui.worktree.form.newLabel');
+    expect(text().split('\n')[1]).toContain(
+      `${label('tui.worktree.form.nameLabel')}${t('tui.worktree.form.namePlaceholder')}`,
+    );
+    expect(text().split('\n')[2]).toContain(
+      `${label('tui.worktree.form.baseLabel')}${t('tui.worktree.form.basePlaceholder')}`,
+    );
+    expect(text().split('\n')[3]).toContain(
+      `${label('tui.worktree.form.sessionLabel')}[ ${move} ]  ${fresh}`,
+    );
+
+    form.handleInput(TAB);
+    form.handleInput(TAB);
+    expect(text().split('\n')[5]).toBe(` ${t('tui.worktree.form.sessionHint')}`);
+
+    form.handleInput('\u001B[C');
+    expect(text().split('\n')[3]).toContain(
+      `${label('tui.worktree.form.sessionLabel')}${move}  [ ${fresh} ]`,
+    );
+    form.handleInput(ENTER);
+    expect(handlers.onSubmit).toHaveBeenLastCalledWith({
+      name: undefined,
+      base: undefined,
+      sessionAction: 'new',
+    });
+
+    form.handleInput(' ');
+    form.handleInput(ENTER);
+    expect(handlers.onSubmit).toHaveBeenLastCalledWith({
+      name: undefined,
+      base: undefined,
+      sessionAction: 'move',
+    });
+  });
+
+  it('supports clicking Session choices with the mouse in fullscreen mode even when unfocused', async () => {
+    let now = 10_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    const handlers = { onSubmit: mock(), onCancel: mock() };
+    const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
+    const vt = new VirtualTerminal(90, 12);
+    const ui = new TuiAltScreen(vt);
+    ui.setLayoutRoot(form);
+    ui.start();
+    await vt.waitForRender();
+    try {
+      now += 500;
+      let screen = vt.getViewport().map((line) => stripVTControlCharacters(line));
+      const sessionRow = screen.findIndex((line) => line.includes('Session'));
+      expect(sessionRow).toBe(3);
+      const startNewCol = screen[sessionRow]!.indexOf('Start new') + 2;
+
+      vt.sendInput(`\u001B[<0;${String(startNewCol + 1)};${String(sessionRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(startNewCol + 1)};${String(sessionRow + 1)}m`);
+      await vt.waitForRender();
+
+      screen = vt.getViewport().map((line) => stripVTControlCharacters(line));
+      expect(screen[sessionRow]).toContain('[ Start new ]');
+      expect(form.focused).toBe(true);
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      vt.sendInput(`\u001B[<0;${String(startNewCol + 1)};${String(sessionRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(startNewCol + 1)};${String(sessionRow + 1)}m`);
+      expect(handlers.onSubmit).toHaveBeenLastCalledWith({
+        name: undefined,
+        base: undefined,
+        sessionAction: 'new',
+      });
+
+      const moveCol = screen[sessionRow]!.indexOf('Move current') + 2;
+      vt.sendInput(`\u001B[<0;${String(moveCol + 1)};${String(sessionRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(moveCol + 1)};${String(sessionRow + 1)}m`);
+      await vt.waitForRender();
+
+      screen = vt.getViewport().map((line) => stripVTControlCharacters(line));
+      expect(screen[sessionRow]).toContain('[ Move current ]');
+      expect(handlers.onSubmit).toHaveBeenCalledTimes(1);
+
+      vt.sendInput(`\u001B[<0;${String(moveCol + 1)};${String(sessionRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(moveCol + 1)};${String(sessionRow + 1)}m`);
+      expect(handlers.onSubmit).toHaveBeenLastCalledWith({
+        name: undefined,
+        base: undefined,
+        sessionAction: 'move',
+      });
+      expect(handlers.onSubmit).toHaveBeenCalledTimes(2);
+    } finally {
+      ui.stop();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('focuses Session on the first click of the default pill and submits on the second click', () => {
+    let now = 10_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    const handlers = { onSubmit: mock(), onCancel: mock() };
+    const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
+    form.focused = true;
+    form.render(90);
+    try {
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 5, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 5, y: 3 }));
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 14, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 14, y: 3 }));
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      now += 500;
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 5, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 5, y: 3 }));
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 14, y: 3 }));
+      form.handleMouse(mouse({ type: 'drag', button: 'left', x: 18, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 14, y: 3 }));
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 1, y: 1 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 1, y: 1 }));
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 14, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 14, y: 3 }));
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+
+      form.handleMouse(mouse({ type: 'press', button: 'left', x: 14, y: 3 }));
+      form.handleMouse(mouse({ type: 'release', button: 'left', x: 14, y: 3 }));
+      form.handleMouse(mouse({ type: 'click', button: 'left', x: 14, y: 3 }));
+      expect(handlers.onSubmit).toHaveBeenCalledTimes(1);
+      expect(handlers.onSubmit).toHaveBeenCalledWith({
+        name: undefined,
+        base: undefined,
+        sessionAction: 'move',
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
 

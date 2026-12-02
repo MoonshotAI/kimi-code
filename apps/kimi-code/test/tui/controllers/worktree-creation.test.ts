@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -219,6 +222,68 @@ describe('WorktreeCreationController', () => {
 
     expect(text()).not.toContain(t('tui.worktree.progress.entered', { name: 'fix-login' }));
     expect(controller.busy).toBe(false);
+  });
+
+  it('rejects before creating a worktree when beforeCreate throws', async () => {
+    const { host, controller, text } = makeHost();
+    const onRejected = mock();
+
+    await controller.run(
+      { name: 'fix-login', mode: 'move' },
+      {
+        beforeCreate: () => {
+          throw new Error('Background task is still running.');
+        },
+        onRejected,
+      },
+    );
+
+    expect(host.harness.createWorktree).not.toHaveBeenCalled();
+    expect(onRejected).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Background task is still running.' }),
+    );
+    expect(text()).toBe('');
+  });
+
+  it('reports moved session completion and preserves the created worktree if moving throws', async () => {
+    const { controller, text } = makeHost();
+
+    await controller.run({ name: 'fix-login', mode: 'move' }, { enter: () => Promise.resolve(true) });
+    expect(text()).toBe(
+      ['', `✓ ${t('tui.worktree.progress.moved', { name: 'fix-login' })}`].join('\n'),
+    );
+
+    const failed = makeHost();
+    const repoDir = mkdtempSync(join(tmpdir(), 'kimi-wt-sub-fail-'));
+    const subDir = join(repoDir, 'packages', 'sub');
+    mkdirSync(subDir, { recursive: true });
+    try {
+      failed.host.state.appState = { workDir: subDir, projectRoot: repoDir } as {
+        workDir: string;
+        projectRoot?: string;
+      };
+      failed.host.harness.createWorktree.mockImplementationOnce(
+        succeed(createdWorktree({ repoRoot: repoDir, sourceRoot: repoDir })),
+      );
+      await failed.controller.run(
+        { name: 'fix-login', mode: 'move' },
+        {
+          enter: () => {
+            throw new Error('Turn is running.');
+          },
+        },
+      );
+      const normalized = failed.text().replaceAll(/\n\s+/g, ' ');
+      expect(normalized).toContain(
+        `✗ ${t('tui.worktree.progress.moveFailed', { name: 'fix-login' })}`,
+      );
+      expect(normalized).toContain('Turn is running.');
+      expect(normalized).toContain(
+        t('tui.worktree.progress.moveFailedStays', { path: subDir, name: 'fix-login' }),
+      );
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
   });
 
   it('runs the setup script after confirming the prompt', async () => {

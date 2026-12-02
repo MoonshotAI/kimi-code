@@ -29,6 +29,7 @@ import {
 import { profileKey } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -99,9 +100,15 @@ export class AgentAgentsMdReminderService
     this._register(
       this.dispatcher.hooks.onDidRestore.register('agentsMdReminder', async (_ctx, next) => {
         const profile = this.states.get(profileKey);
-        const paths =
+        const promptPaths =
           profile.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(profile.systemPrompt);
-        this.seedInjected(paths, this.sessionContext.cwd);
+        let snapshotPaths: readonly string[] = [];
+        try {
+          const files = this.states.get(changeNotifierSnapshotKey).agentsMdFiles;
+          if (files !== undefined) snapshotPaths = Object.keys(files);
+        } catch {}
+        const effectiveCwd = this.environment.workspaceRoots().workDir || this.sessionContext.cwd;
+        this.seedInjected([...promptPaths, ...snapshotPaths], effectiveCwd);
         await next();
       }),
     );
