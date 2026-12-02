@@ -12,7 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { PluginsPanel, ProvidersPanel, DevicesPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -35,7 +35,7 @@ import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, devicesStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
@@ -348,7 +348,7 @@ const emit = defineEmits<{
   logout: [];
   updateConfig: [patch: Partial<AppConfig>];
   openBrowserUrl: [url: string];
-  createProject: [hostId: string];
+  createProject: [deviceId: string];
   close: [];
 }>();
 
@@ -431,7 +431,11 @@ function onBodyScroll(): void {
 }
 
 const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
-const remoteControl = useRemoteControl();
+const remoteControl = useRemoteControl({
+  onRegistrationChange: () => {
+    if (signedIn.value) void devicesStore().loadRegistrations();
+  },
+});
 onMounted(() => {
   void probePluginSupport();
 });
@@ -812,7 +816,7 @@ function archiveWorkspaceOf(session: AppSession): { id: string; label: string; p
   const workspace = workspacesStore().workspaces.find((w) => w.id === id);
   if (workspace === undefined) return { id: workspaceRootKey(session.cwd), label: nativePath(session.cwd) };
   const shortPath = workspacesStore().workspaceById.get(id)?.shortPath ?? nativePath(workspace.root);
-  return { id, label: workspace.name, path: hostsStore().workspacePathLabel({ shortPath, hostId: workspace.hostId }, t) };
+  return { id, label: workspace.name, path: devicesStore().workspacePathLabel({ shortPath, deviceId: workspace.deviceId }, t) };
 }
 
 const archiveWorkspaces = computed(() => {
@@ -1131,20 +1135,21 @@ defineExpose({ confirmDiscard });
           </section>
           </div>
         </section>
-        <section v-if="activeTab === 'hosts'" class="panel">
-          <HostsPanel
+        <section v-if="activeTab === 'devices'" class="panel">
+          <DevicesPanel
             :open-ssh-config="canOpenInNative() ? (path: string) => void openTextFileInNative(path) : undefined"
-            :pick-identity-file="canPickWorkspaceDirectory() ? (defaultPath?: string) => pickNativeFile({ title: t('settings.hosts.identityLabel'), defaultPath }) : undefined"
-            :create-project="(hostId) => emit('createProject', hostId)"
-          />
-        </section>
-
-        <section v-if="activeTab === 'remoteControl'" class="panel">
-          <RemoteControlPanel
-            :controller="remoteControl"
-            :signed-in="signedIn"
+            :pick-identity-file="canPickWorkspaceDirectory() ? (defaultPath?: string) => pickNativeFile({ title: t('settings.devices.identityLabel'), defaultPath }) : undefined"
+            :create-project="(deviceId) => emit('createProject', deviceId)"
             @login="emit('login')"
-          />
+          >
+            <template v-if="desktopBridge" #this-device>
+              <RemoteControlPanel
+                :controller="remoteControl"
+                :signed-in="signedIn"
+                @login="emit('login')"
+              />
+            </template>
+          </DevicesPanel>
         </section>
 
         <section v-if="activeTab === 'browser'" class="panel">
@@ -1232,7 +1237,7 @@ defineExpose({ confirmDiscard });
               <div class="row">
                 <span class="rlabel">
                   {{ t('settings.secondaryModel') }}
-                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
+                  <span class="hint">{{ t(devicesStore().devices.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
                 </span>
                 <div v-if="modelGroups.length > 0" class="select-wrap">
                   <SecondaryModelPicker

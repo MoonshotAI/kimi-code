@@ -83,8 +83,8 @@ export function embeddedServerOrigin(): string | null {
   return serverHandle?.origin ?? null;
 }
 
-export function recoverServerHosts(): void {
-  serverHandle?.recoverHosts();
+export function recoverServerDevices(): void {
+  serverHandle?.recoverDevices();
 }
 
 export function readServerToken(): string | undefined {

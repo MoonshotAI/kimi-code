@@ -276,7 +276,7 @@ export interface FeedbackAttachmentUploadEvent {
   feedback_id?: number;
   upload_id?: number;
   attempt?: 'initial' | 'retry';
-  host_kind?: 'local' | 'ssh';
+  host_kind?: 'local' | 'ssh' | 'account';
   media_kind?: 'image' | 'video';
   size_bytes?: number;
   size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
@@ -1074,7 +1074,7 @@ export const telemetryEventDefinitions = {
       feedback_id: 'Feedback record id the attachment belongs to',
       upload_id: 'Upload id returned by the feedback service when available',
       attempt: 'Whether the client attempt was the initial upload or a manual retry',
-      host_kind: 'Whether the session archive came from the local host or an SSH host',
+      host_kind: 'Whether the session archive came from this computer, an SSH device, or a Kimi account device',
       media_kind: 'Media type for image or video attachments',
       size_bytes: 'Attachment byte size when known',
       size_bucket: 'Bucketed attachment byte size reported by kap-server',

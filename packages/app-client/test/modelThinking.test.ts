@@ -9,7 +9,7 @@ import {
 } from '../src/client/useModelProviderState';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import { hostsStore } from '../src/stores/hosts';
+import { devicesStore } from '../src/stores/devices';
 import { modelsStore } from '../src/stores/models';
 import { permissionsStore } from '../src/stores/permissions';
 import { promptStore } from '../src/stores/prompt';
@@ -1061,8 +1061,8 @@ describe('useModelProviderState provider refresh failures', () => {
   });
 
   afterEach(() => {
-    modelsStore().setActiveHost(undefined);
-    hostsStore().applySnapshot([]);
+    modelsStore().setActiveDevice(undefined);
+    devicesStore().applySnapshot([]);
     resetClientApi();
     resetKimiClientDeps();
   });
@@ -1205,7 +1205,7 @@ describe('useModelProviderState provider refresh failures', () => {
     expect(pushOperationFailure).toHaveBeenCalledTimes(6);
   });
 
-  it('refreshes the active SSH host catalog and account instead of the local catalog', async () => {
+  it('refreshes the active SSH device catalog and account instead of the local catalog', async () => {
     const remoteModel: AppModel = {
       id: 'managed:kimi-code/remote-model',
       provider: 'managed:kimi-code',
@@ -1227,8 +1227,8 @@ describe('useModelProviderState provider refresh failures', () => {
     const deviceApi = vi.fn(() => remoteApi);
     initClientApi({ deviceApi } as never);
     setKimiClientDeps({ t: (key) => key });
-    hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'ready' }]);
-    modelsStore().setActiveHost('dev');
+    devicesStore().applySnapshot([{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'ready' }]);
+    modelsStore().setActiveDevice('dev');
     const { provider } = createRefreshHarness();
 
     await provider.refreshAllProviders();
@@ -1238,15 +1238,15 @@ describe('useModelProviderState provider refresh failures', () => {
     expect(apiMock.refreshAllProviders).not.toHaveBeenCalled();
     expect(apiMock.listModels).not.toHaveBeenCalled();
     expect(modelsStore().activeModels).toEqual([remoteModel]);
-    expect(hostsStore().accounts['dev']).toEqual({ status: 'signedIn', modelsReady: true });
+    expect(devicesStore().accounts['dev']).toEqual({ status: 'signedIn', modelsReady: true });
   });
 
-  it('skips refreshing either catalog while the active SSH host is not ready', async () => {
+  it('skips refreshing either catalog while the active SSH device is not ready', async () => {
     const deviceApi = vi.fn();
     initClientApi({ deviceApi } as never);
     setKimiClientDeps({ t: (key) => key });
-    hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'failed' }]);
-    modelsStore().setActiveHost('dev');
+    devicesStore().applySnapshot([{ id: 'dev', connection: 'ssh', host: 'dev.example.test', status: 'failed' }]);
+    modelsStore().setActiveDevice('dev');
     const { provider } = createRefreshHarness();
 
     await provider.refreshAllProviders();
@@ -1255,9 +1255,9 @@ describe('useModelProviderState provider refresh failures', () => {
     expect(apiMock.refreshAllProviders).not.toHaveBeenCalled();
   });
 
-  it('deduplicates refresh failures per host without suppressing or clearing other hosts', async () => {
+  it('deduplicates refresh failures per device without suppressing or clearing other devices', async () => {
     const failure = refreshResult([{ provider: 'managed:kimi-code', reason: 'HTTP 401' }]);
-    const makeHostApi = () => ({
+    const makeDeviceApi = () => ({
       refreshAllProviders: vi.fn(async () => failure),
       listModels: vi.fn(async () => []),
       listProviders: vi.fn(async () => []),
@@ -1268,30 +1268,30 @@ describe('useModelProviderState provider refresh failures', () => {
         managedProvider: { status: 'authenticated' },
       })),
     });
-    const hostA = makeHostApi();
-    const hostB = makeHostApi();
-    const deviceApi = vi.fn((id: string) => (id === 'host-a' ? hostA : hostB));
+    const deviceA = makeDeviceApi();
+    const deviceB = makeDeviceApi();
+    const deviceApi = vi.fn((id: string) => (id === 'device-a' ? deviceA : deviceB));
     initClientApi({ deviceApi } as never);
     setKimiClientDeps({ t: (key) => key });
-    hostsStore().applySnapshot([
-      { id: 'host-a', host: 'a.example.test', status: 'ready' },
-      { id: 'host-b', host: 'b.example.test', status: 'ready' },
+    devicesStore().applySnapshot([
+      { id: 'device-a', connection: 'ssh', host: 'a.example.test', status: 'ready' },
+      { id: 'device-b', connection: 'ssh', host: 'b.example.test', status: 'ready' },
     ]);
     apiMock.refreshAllProviders.mockResolvedValue(failure);
     const { provider, pushOperationFailure } = createRefreshHarness();
 
     await provider.refreshAllProviders();
-    modelsStore().setActiveHost('host-a');
+    modelsStore().setActiveDevice('device-a');
     await provider.refreshAllProviders();
     await provider.refreshAllProviders();
-    modelsStore().setActiveHost('host-b');
+    modelsStore().setActiveDevice('device-b');
     await provider.refreshAllProviders();
     expect(pushOperationFailure).toHaveBeenCalledTimes(3);
 
-    hostA.refreshAllProviders.mockResolvedValue(refreshResult([], ['managed:kimi-code']));
-    modelsStore().setActiveHost('host-a');
+    deviceA.refreshAllProviders.mockResolvedValue(refreshResult([], ['managed:kimi-code']));
+    modelsStore().setActiveDevice('device-a');
     await provider.refreshAllProviders();
-    modelsStore().setActiveHost('host-b');
+    modelsStore().setActiveDevice('device-b');
     await provider.refreshAllProviders();
     expect(pushOperationFailure).toHaveBeenCalledTimes(3);
   });

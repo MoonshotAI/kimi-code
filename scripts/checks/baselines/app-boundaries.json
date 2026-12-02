@@ -2,9 +2,9 @@
   "store-cross-import": {
     "packages/app-client/src/stores/auth.ts": 2,
     "packages/app-client/src/stores/config.ts": 1,
+    "packages/app-client/src/stores/devices.ts": 1,
     "packages/app-client/src/stores/effortSwitch.ts": 1,
     "packages/app-client/src/stores/files.ts": 2,
-    "packages/app-client/src/stores/hosts.ts": 1,
     "packages/app-client/src/stores/mode.ts": 1,
     "packages/app-client/src/stores/modelSwitchConfirm.ts": 1,
     "packages/app-client/src/stores/permissions.ts": 1,

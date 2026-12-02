@@ -235,7 +235,7 @@ export function reduceAppEvent(
 
     case 'pluginsChanged':
     case 'capabilityChanged':
-    case 'hostsChanged':
+    case 'devicesChanged':
     case 'uiPreferencesChanged':
       break;
 

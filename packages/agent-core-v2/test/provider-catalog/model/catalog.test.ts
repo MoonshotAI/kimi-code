@@ -25,6 +25,7 @@ import { IHostRequestHeaders } from '#/provider-catalog/model/host-request-heade
 import { type ModelRecord, type ModelsSection } from '#/provider-catalog/model/model';
 import { IModelOAuthTokens } from '#/provider-catalog/model/model-oauth';
 
+import { HostClientIdentity } from '#/app/clientIdentity/clientIdentity';
 import { HostRequestHeadersAdapter } from '#/app/kosongConfig/hostRequestHeadersAdapter';
 
 import { StubConfigService, stubModelOAuthTokens, stubTokenProvider } from '../../stubs';
@@ -39,7 +40,7 @@ function hostHeadersPort(spec: {
   identitySlug?: string;
 }): IHostRequestHeaders {
   return new HostRequestHeadersAdapter(
-    stubBootstrap('/home', {}, { requestHeaders: spec.headers }),
+    new HostClientIdentity(stubBootstrap('/home', {}, { requestHeaders: spec.headers })),
     stubAgentIdentity({ slug: spec.identitySlug, hostRequestHeaders: spec.headers }),
   );
 }

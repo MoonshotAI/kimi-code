@@ -37,7 +37,7 @@ import {
   requireFeedbackToken,
 } from '../services/feedback/feedbackService';
 import { FEEDBACK_ARCHIVE_LIMIT, fetchRemoteFeedbackArchive } from '../services/feedback/sessionArchive';
-import type { HostBridgeManager } from '../services/hosts/hostBridgeManager';
+import type { DeviceManager } from '../services/devices/deviceManager';
 
 const MIB = 1024 * 1024;
 const VIDEO_LIMIT = 100 * MIB;
@@ -60,7 +60,7 @@ export function registerFeedbackRoutes(
   options: {
     readonly hostIdentity: KimiHostIdentity;
     readonly conversations: ConversationService;
-    readonly hostBridges: HostBridgeManager;
+    readonly deviceManager: Pick<DeviceManager, 'connect' | 'section'>;
     readonly feedbackProxy?: FeedbackProxyResolver;
   },
 ): void {
@@ -155,7 +155,7 @@ export function registerFeedbackRoutes(
     body: feedbackSessionArchiveSchema,
     success: { data: feedbackSessionArchiveResponseSchema },
     errors: sessionErrors,
-    description: 'Prepare an expiring session-only archive for a feedback attachment on another host',
+    description: 'Prepare an expiring session-only archive for a feedback attachment on another device',
     tags: ['feedback'],
   }, async (req, reply) => {
     await withFeedback(req, reply, async () => {
@@ -192,22 +192,22 @@ export function registerFeedbackRoutes(
     description: 'Export and upload an authorized session without global diagnostics',
     tags: ['feedback'],
   }, async (req, reply) => {
-    const { session_id: sessionId, host_id: hostId } = req.body;
+    const { session_id: sessionId, device_id: deviceId } = req.body;
     await withFeedback(req, reply, () =>
       uploadWithTelemetry(core, reply as FastifyReply, {
         feedbackId: req.params.feedback_id,
         kind: 'session',
         sessionId,
-        hostKind: hostId === undefined ? 'local' : 'ssh',
+        hostKind: deviceId === undefined ? 'local' : options.deviceManager.section()[deviceId]?.connection === 'account' ? 'account' : 'ssh',
         resolveProxy: options.feedbackProxy,
       }, async (scratch, signal, onExport) => {
         const filename = 'session.zip';
         const path = join(scratch, filename);
-        if (hostId === undefined) {
+        if (deviceId === undefined) {
           await exportSession(sessionId, path, signal, onExport);
         } else {
-          const host = await options.hostBridges.connect(hostId);
-          await fetchRemoteFeedbackArchive(host, sessionId, path, signal);
+          const device = await options.deviceManager.connect(deviceId);
+          await fetchRemoteFeedbackArchive(device, sessionId, path, signal);
           onExport({ sizeBytes: (await stat(path)).size });
         }
         return { filename, path };
@@ -233,7 +233,7 @@ async function uploadWithTelemetry(
     feedbackId: number;
     kind: 'session' | 'diagnostics' | 'media';
     sessionId?: string;
-    hostKind?: 'local' | 'ssh';
+    hostKind?: 'local' | 'ssh' | 'account';
     resolveProxy?: FeedbackProxyResolver;
   },
   produce: (

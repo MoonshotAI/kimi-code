@@ -6,7 +6,7 @@ export default {
     worktree: '工作树',
     worktreeDescription: '为本会话新建独立工作树',
     notGitRepo: '当前项目不是 Git 仓库',
-    remoteHost: '远程主机上的项目暂不支持工作树',
+    remoteDevice: '远程设备上的项目暂不支持工作树',
     failed: '无法读取当前项目的分支',
     checking: '正在检查项目是否为 Git 仓库',
   },

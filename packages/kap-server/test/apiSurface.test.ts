@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { contractDigest, expectContractGolden } from '@moonshot-ai/testkit/contract';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
+import { DEVICE_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '03c230285dd4283bc52d6da8df7e3cb8e16587bb4f2da7313df1940748970959' };
+const DEVICE_CONTRACT = { apiLevel: 1, digest: '0b2c97ef0ba679b6198e1746c2566cc62c45f6c5d6dfa4b83b6a5d4842795e7c' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -86,12 +86,12 @@ describe('KAP API surface', () => {
     );
   });
 
-  it('pins the host API level to the reviewed contract', () => {
+  it('pins the device API level to the reviewed contract', () => {
     const { openapi, asyncapi } = started();
     expect(
-      { apiLevel: HOST_API_LEVEL, digest: contractDigest(withoutDebugRoutes(openapi), asyncapi) },
-      'The client-visible API contract changed; review packages/kap-server/schema/contract.txt. If the current client would break against a remote running the previous release, bump HOST_API_LEVEL; then update HOST_CONTRACT to the new level and digest.',
-    ).toEqual(HOST_CONTRACT);
+      { apiLevel: DEVICE_API_LEVEL, digest: contractDigest(withoutDebugRoutes(openapi), asyncapi) },
+      'The client-visible API contract changed; review packages/kap-server/schema/contract.txt. If the current client would break against a remote running the previous release, bump DEVICE_API_LEVEL; then update DEVICE_CONTRACT to the new level and digest.',
+    ).toEqual(DEVICE_CONTRACT);
   });
 
   it('lists the internal debug routes outside the reviewed contract', () => {

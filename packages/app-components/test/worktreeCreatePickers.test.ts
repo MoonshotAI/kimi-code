@@ -72,7 +72,7 @@ beforeEach(() => {
   api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 0 });
   initClientApi(api as never);
   setKimiClientDeps({ t: (key, params) => msg(key, params ?? {}) });
-  workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
+  workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { deviceId: 'h1' })];
   environment().reset();
   worktreesStore().reset();
   toasts = [];

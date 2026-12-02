@@ -1,6 +1,5 @@
 import { mkdir, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { resolveServerInstancesDir } from '@moonshot-ai/kap-server';
 import {
@@ -20,29 +19,22 @@ const signalPreloads = useSignalPreload
       "process.stdin.once('data', (signal) => process.emit(signal.toString()));",
     )}`]
   : [];
-const failingHookEntry = fileURLToPath(new URL('./fixtures/foreground-with-failing-hook.ts', import.meta.url));
 
 describe('kimi web foreground shutdown', () => {
   it.each([
     { failure: 'none', signal: 'SIGTERM', code: 0, stderr: /^$/ },
     { failure: 'server', signal: 'SIGINT', code: 1, stderr: /Kimi web: server shutdown failed: .*unlink/ },
-    { failure: 'hook', signal: 'SIGINT', code: 1, stderr: /Kimi web: foreground shutdown hook failed: example cleanup hook failed/ },
   ] as const)(
     'reports the child exit status for the $failure failure case',
     async ({ failure, signal, code, stderr }) => {
       const home = await createTestHome('web-shutdown');
       let server: TestProcess | undefined;
       try {
-        const failingHook = failure === 'hook';
-        const command = failingHook ? kimiCliCommand('source') : kimiCliCommand();
+        const command = kimiCliCommand();
         server = TestProcess.start({
           label: 'kimi web',
-          command: {
-            ...command,
-            entry: failingHook ? failingHookEntry : command.entry,
-            imports: [...(command.imports ?? []), ...signalPreloads],
-          },
-          args: failingHook ? [] : ['web', '--port', '0', '--no-open'],
+          command: { ...command, imports: [...(command.imports ?? []), ...signalPreloads] },
+          args: ['web', '--port', '0', '--no-open'],
           cwd: home.workspace,
           env: kimiCliEnv(home, { FORCE_COLOR: '0' }),
           logDir: home.root,

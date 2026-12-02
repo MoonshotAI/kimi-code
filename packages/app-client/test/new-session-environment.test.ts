@@ -31,7 +31,7 @@ beforeEach(() => {
     t: (key) => key,
   });
   const store = workspacesStore();
-  store.workspaces = [workspace('git'), workspace('plain'), workspace('remote', { hostId: 'dev' })];
+  store.workspaces = [workspace('git'), workspace('plain'), workspace('remote', { deviceId: 'dev' })];
   store.hiddenWorkspaceIds = [];
   store.storedActiveWorkspaceId = 'git';
 });
@@ -89,12 +89,12 @@ describe('new session environment', () => {
     expect(store.worktreeRequest('git')).toEqual({ sourceBranch: 'main' });
   });
 
-  it('never offers Worktree for a project on a remote host', async () => {
+  it('never offers Worktree for a project on a remote device', async () => {
     const store = freshStore('worktree');
     await store.ensureBranches('remote');
 
     expect(getWorkspaceGitBranches).not.toHaveBeenCalledWith('remote');
-    expect(store.availability('remote')).toBe('remoteHost');
+    expect(store.availability('remote')).toBe('remoteDevice');
     expect(store.effectiveEnvironment('remote')).toBe('local');
   });
 

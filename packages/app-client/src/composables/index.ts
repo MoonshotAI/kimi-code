@@ -48,3 +48,4 @@ export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
 export * from './useTaskActions';
 export * from './useWorktreeManageDialogs';
+export * from './useDeviceStats';

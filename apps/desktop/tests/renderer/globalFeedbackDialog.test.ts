@@ -26,8 +26,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
   return {
     ...actual,
-    getDeviceApi: (hostId?: string) => ({
-      getClientConfig: (name: string) => getClientConfig(hostId, name),
+    getDeviceApi: (deviceId?: string) => ({
+      getClientConfig: (name: string) => getClientConfig(deviceId, name),
     }),
   };
 });
@@ -83,10 +83,11 @@ function mountDialog(initialSignedIn = true) {
     signedIn: () => signedIn.value,
     accountId: () => accountId.value,
     openLogin,
-    sessionHost: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
-    hostAccounts: () => ({}),
-    hostUserId: async () => 'user-1',
-    openHostLogin: vi.fn(),
+    sessionDevice: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
+    deviceAccounts: () => ({}),
+    deviceUserId: async () => 'user-1',
+    openDeviceLogin: vi.fn(),
+    deviceConnection: () => 'ssh',
   }))!;
   const target = shallowRef<GlobalFeedbackTarget | null>(null);
   watch(feedback.accountEpoch, () => { target.value = null; }, { flush: 'sync' });

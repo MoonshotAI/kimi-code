@@ -17,6 +17,11 @@ import {
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 
+export interface SessionDevicePlace {
+  readonly deviceId: string;
+  readonly path: string;
+}
+
 type KimiContextSummaryGetter = (
   sessionId: string,
   agentId?: string,
@@ -43,6 +48,15 @@ export function useSessionInfo() {
     if (!session) return [];
     const { root, roots } = workspacesStore().sessionPanelRoots(session);
     return workspaceFolders({ root, additionalDirs: roots.slice(1) });
+  }
+
+  function deviceForSession(sessionId: string): SessionDevicePlace | undefined {
+    const session = sessionsStore().sessions.find((item) => item.id === sessionId);
+    if (!session) return undefined;
+    const workspaces = workspacesStore();
+    const workspaceId = workspaces.workspaceIdForSession(session);
+    const deviceId = session.deviceId ?? workspaces.mergedWorkspaces.find((item) => item.id === workspaceId)?.deviceId;
+    return deviceId === undefined ? undefined : { deviceId, path: workspaces.sessionPanelRoots(session).root };
   }
 
   function rows(sessionId: string): SessionFolderInfoRow[] {
@@ -311,6 +325,7 @@ export function useSessionInfo() {
 
   return {
     foldersForSession,
+    deviceForSession,
     rows,
     refreshing,
     refreshError,

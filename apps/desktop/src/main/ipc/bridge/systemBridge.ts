@@ -109,6 +109,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   openExternal: (url: string) => Promise<void>;
   writeClipboardText: (text: string) => Promise<boolean>;
   collectFeedbackDiagnostics: () => Promise<FeedbackDiagnosticsArchive>;
+  getHostName: () => Promise<string>;
   onFailureToast: (cb: (kind: DesktopFailureKind, url?: string) => void) => () => void;
   updateServerCredential: (token: string) => Promise<void>;
   showOpenDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePaths: string[] }>;
@@ -147,6 +148,10 @@ export const systemBridge: SystemBridge = {
   openExternal: (url) => ipcRenderer.invoke('kimi:open-external', url),
   writeClipboardText: (text) => ipcRenderer.invoke('kimi:write-clipboard-text', text),
   collectFeedbackDiagnostics: () => ipcRenderer.invoke('kimi:feedback-diagnostics-collect'),
+  getHostName: async () => {
+    const name: unknown = await ipcRenderer.invoke('kimi:host-name');
+    return typeof name === 'string' ? name : '';
+  },
   onFailureToast: (cb) => {
     const listener = (_event: unknown, kind: unknown, url: unknown) => {
       if (!isDesktopFailureKind(kind)) return;

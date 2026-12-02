@@ -3,7 +3,7 @@ import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const lib = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
-const workspaceLocation = vi.hoisted(() => ({ local: { value: true }, visibleWorkspace: null as { hostId?: string } | null, getFsHome: vi.fn() }));
+const workspaceLocation = vi.hoisted(() => ({ local: { value: true }, visibleWorkspace: null as { deviceId?: string } | null, getFsHome: vi.fn() }));
 
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -409,8 +409,8 @@ it('expands a tilde path before opening it with VS Code', async () => {
   expect(openWithDefaultApp).not.toHaveBeenCalled();
 });
 
-it('queries the home directory on the visible workspace host', async () => {
-  workspaceLocation.visibleWorkspace = { hostId: 'devbox' };
+it('queries the home directory on the device of the visible workspace', async () => {
+  workspaceLocation.visibleWorkspace = { deviceId: 'devbox' };
   mountHost();
   const host = document.createElement('div');
   host.innerHTML = '<button data-file-path="~/agent-workspace/rules/common.md">common.md</button>';

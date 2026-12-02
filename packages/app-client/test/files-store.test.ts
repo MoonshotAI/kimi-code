@@ -816,16 +816,16 @@ describe('filesStore searchFiles', () => {
       expect(apiMock.suggestFiles).not.toHaveBeenCalled();
     });
 
-    it('asks the SSH host that runs the session', async () => {
+    it('asks the SSH device that runs the session', async () => {
       const remote = { suggestFilesAtRoots: vi.fn().mockResolvedValue(atRoots) };
-      initClientApi({ ...apiMock, deviceApi: (hostId?: string) => (hostId === 'devbox' ? remote : apiMock) } as never);
+      initClientApi({ ...apiMock, deviceApi: (deviceId?: string) => (deviceId === 'devbox' ? remote : apiMock) } as never);
       setKimiClientDeps({
         t: (key) => key,
       });
       workspacesStore().workspaces = [
-        { id: 'wm_remote', root: '/home/me/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1, hostId: 'devbox' },
+        { id: 'wm_remote', root: '/home/me/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1, deviceId: 'devbox' },
       ];
-      selectSession('/home/me/repo-fix', { workspaceId: 'wm_remote', hostId: 'devbox' });
+      selectSession('/home/me/repo-fix', { workspaceId: 'wm_remote', deviceId: 'devbox' });
 
       expect(await suggestedPaths()).toEqual(['in-session.txt', '/shared/extra.txt']);
       expect(remote.suggestFilesAtRoots).toHaveBeenCalledExactlyOnceWith(['/home/me/repo-fix'], ...request);

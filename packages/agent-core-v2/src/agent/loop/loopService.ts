@@ -83,6 +83,7 @@ import {
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
 import { resolveMaxOutputTokens } from '#/provider-catalog/model/completion-budget';
 import type { ModelOverrides } from '#/provider-catalog/model/model.types';
+import { IHostRequestHeaders } from '#/provider-catalog/model/host-request-headers';
 import { getProviderDefinition } from '#/provider-catalog/provider/provider-definition';
 import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
@@ -211,6 +212,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
+    @IHostRequestHeaders private readonly hostRequestHeaders: IHostRequestHeaders,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
@@ -424,7 +426,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private bindRequester(config: RequestConfigSnapshot): InitializedLlmRequester {
     const resolved = config.resolved;
-    const model = this.providerCatalog.get(resolved.modelAlias);
+    const model = this.providerCatalog.get(resolved.modelAlias, this.hostRequestHeaders);
     const maxOutputTokens = this.resolveMaxOutputTokens(resolved.maxOutputSize);
     const spec = {
       ...model.spec,

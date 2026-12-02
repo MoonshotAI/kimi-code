@@ -16,7 +16,9 @@ import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery'
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
 
-export type HostUiCapability = 'update_panel';
+export const HOST_UI_CAPABILITIES = ['update_panel'] as const;
+
+export type HostUiCapability = (typeof HOST_UI_CAPABILITIES)[number];
 
 export interface HostArgs {
   readonly agentFiles?: readonly string[];

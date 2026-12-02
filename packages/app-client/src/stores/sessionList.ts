@@ -19,7 +19,7 @@ import { logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { configStore } from './config';
-import { hostsStore } from './hosts';
+import { devicesStore } from './devices';
 import { sessionsStore } from './sessions';
 import { sessionRatingStore } from './sessionRating';
 import { connectionStore } from './connection';
@@ -414,7 +414,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const page = await getClientApi().listSessions({ hasPrompt: true });
     return {
       sessions: page.items.map(withFallbackSessionTitle),
-      complete: (page.unavailableHosts?.length ?? 0) === 0,
+      complete: (page.unavailableDevices?.length ?? 0) === 0,
     };
   }
 
@@ -810,7 +810,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function loadMoreFlatSessions(opts?: {
     excludePinnedWorkspaces?: boolean;
-    minUnpinnedCount?: number;
+    minSidebarCount?: number;
   }): Promise<void> {
     if (flatSessionsLoading.value || flatSessionsLoadingMore.value) return;
     if (!flatSessionsHasMore.value) return;
@@ -821,8 +821,8 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         await fetchFlatSessionsFirstPage(options);
         if (
           opts?.excludePinnedWorkspaces !== true ||
-          sessionViewsStore().unpinnedFlatSessionsAll.length >=
-            (opts.minUnpinnedCount ?? FLAT_SESSIONS_PAGE_SIZE)
+          sessionViewsStore().sidebarFlatSessionsAll.length >=
+            (opts.minSidebarCount ?? FLAT_SESSIONS_PAGE_SIZE)
         ) {
           return;
         }
@@ -850,8 +850,8 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         const added = upsertFlatSessionsPage(page, {
           excludePinnedWorkspaces: opts?.excludePinnedWorkspaces,
         });
-        if (opts?.excludePinnedWorkspaces === true && opts.minUnpinnedCount !== undefined) {
-          if (sessionViewsStore().unpinnedFlatSessionsAll.length >= opts.minUnpinnedCount) break;
+        if (opts?.excludePinnedWorkspaces === true && opts.minSidebarCount !== undefined) {
+          if (sessionViewsStore().sidebarFlatSessionsAll.length >= opts.minSidebarCount) break;
         } else if (added > 0) {
           break;
         }
@@ -864,17 +864,17 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   async function ensureSidebarFlatSessions(
-    minUnpinnedCount = FLAT_SESSIONS_PAGE_SIZE,
+    minSidebarCount = FLAT_SESSIONS_PAGE_SIZE,
   ): Promise<void> {
     await ensureFlatSessions();
     if (
       flatSessionsSeeded.value &&
       flatSessionsHasMore.value &&
-      sessionViewsStore().unpinnedFlatSessionsAll.length < minUnpinnedCount
+      sessionViewsStore().sidebarFlatSessionsAll.length < minSidebarCount
     ) {
       await loadMoreFlatSessions({
         excludePinnedWorkspaces: true,
-        minUnpinnedCount,
+        minSidebarCount,
       });
     }
   }
@@ -979,7 +979,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function loadFirstWorkspacePage(workspaceId: string): Promise<boolean> {
     const wsStore = workspacesStore();
-    const initialHostId = wsStore.workspaces.find((w) => w.id === workspaceId)?.hostId;
+    const initialDeviceId = wsStore.workspaces.find((w) => w.id === workspaceId)?.deviceId;
     try {
       const page = await getClientApi().listSessions({
         workspaceId,
@@ -987,9 +987,9 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         hasPrompt: true,
       });
       if (
-        initialHostId !== undefined &&
-        (hostsStore().unavailable(initialHostId) ||
-          wsStore.workspaces.find((w) => w.id === workspaceId)?.hostId !== initialHostId)
+        initialDeviceId !== undefined &&
+        (devicesStore().unavailable(initialDeviceId) ||
+          wsStore.workspaces.find((w) => w.id === workspaceId)?.deviceId !== initialDeviceId)
       ) {
         return false;
       }
@@ -1011,7 +1011,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           [
             ...sessionsStore().sessions.map((s) => {
               const next = updatedById.get(s.id);
-              return next === undefined ? s : { ...s, hostId: next.hostId ?? s.hostId };
+              return next === undefined ? s : { ...s, deviceId: next.deviceId ?? s.deviceId };
             }),
             ...fresh,
           ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
@@ -1047,12 +1047,12 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     },
   );
 
-  function removeHostSessions(hostIds: readonly string[], workspaceIds: readonly string[] = []): string[] {
-    if (hostIds.length === 0 && workspaceIds.length === 0) return [];
-    const hostSet = new Set(hostIds);
+  function removeDeviceSessions(deviceIds: readonly string[], workspaceIds: readonly string[] = []): string[] {
+    if (deviceIds.length === 0 && workspaceIds.length === 0) return [];
+    const deviceSet = new Set(deviceIds);
     const workspaceSet = new Set(workspaceIds);
     const matches = (s: AppSession): boolean =>
-      (s.hostId !== undefined && hostSet.has(s.hostId)) ||
+      (s.deviceId !== undefined && deviceSet.has(s.deviceId)) ||
       (s.workspaceId !== undefined && workspaceSet.has(s.workspaceId));
     const removedIds = new Set<string>();
     const keptSessions: AppSession[] = [];
@@ -1225,7 +1225,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     loadAllSessions,
     backfillWorkspaceSessions,
     loadFirstWorkspacePage,
-    removeHostSessions,
+    removeDeviceSessions,
     fetchFlatSessionsFirstPage,
     notePoolInsert,
     clearPoolInserts,

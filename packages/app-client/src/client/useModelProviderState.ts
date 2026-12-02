@@ -19,7 +19,7 @@ import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ExtendedState, PromptAttachment } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { modelsStore } from '../stores/models';
-import { hostsStore } from '../stores/hosts';
+import { devicesStore } from '../stores/devices';
 import type { AuthCheckResult } from '../stores/auth';
 import { promptStore } from '../stores/prompt';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
@@ -420,9 +420,9 @@ export function useModelProviderState(
     operation: 'refreshProvider' | 'refreshAllProviders',
     result: ProviderRefreshResult,
     coveredProviderIds: readonly string[],
-    hostId?: string,
+    deviceId?: string,
   ): void {
-    const keyFor = (providerId: string): string => `${hostId ?? ''}:${providerId}`;
+    const keyFor = (providerId: string): string => `${deviceId ?? ''}:${providerId}`;
     const failedByProvider = new Map(
       result.failed.map((failure) => [failure.provider, failure.reason]),
     );
@@ -455,17 +455,17 @@ export function useModelProviderState(
   }
 
   async function refreshAllProviders(): Promise<void> {
-    const hostId = store.activeHostId;
-    if (hostId !== undefined) {
-      if (hostsStore().hostFor(hostId)?.status !== 'ready') return;
+    const deviceId = store.activeDeviceId;
+    if (deviceId !== undefined) {
+      if (devicesStore().deviceFor(deviceId)?.status !== 'ready') return;
       try {
-        const result = await getDeviceApi(hostId).refreshAllProviders();
+        const result = await getDeviceApi(deviceId).refreshAllProviders();
         notifyProviderRefreshFailures('refreshAllProviders', result, [
           ...result.changed.map((change) => change.providerId),
           ...result.unchanged,
           ...result.failed.map((failure) => failure.provider),
-        ], hostId);
-        await Promise.all([store.loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
+        ], deviceId);
+        await Promise.all([store.loadDeviceCatalog(deviceId), devicesStore().loadAccount(deviceId)]);
       } catch (err) {
         pushOperationFailure('refreshAllProviders', err);
       }

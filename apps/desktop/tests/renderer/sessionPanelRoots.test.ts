@@ -27,7 +27,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
 }));
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
-  useNativeTerminal: () => ({ available: true, open: ref(false), toggle: mocks.terminalToggle }),
+  useNativeTerminal: () => ({ available: true, canOpen: ref(true), open: ref(false), toggle: mocks.terminalToggle }),
 }));
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),

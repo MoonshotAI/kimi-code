@@ -112,7 +112,7 @@ const branchTooltip = computed(() => {
       <button class="sif-heading si-heading" type="button" :aria-expanded="expanded" @click="toggleExpanded">
         <span class="sif-name" :title="name">{{ name }}</span>
         <Badge v-if="row.primary" class="sif-primary" size="sm" variant="soft">{{ t('worktreeSession.mainDirectory') }}</Badge>
-        <Icon class="sif-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
+        <Icon class="sif-chevron si-heading-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
       </button>
       <span v-if="$slots['heading-action']" class="sif-head-action">
         <slot name="heading-action" />
@@ -236,8 +236,6 @@ const branchTooltip = computed(() => {
 .sif-head { min-width: 0; min-height: 32px; display: flex; align-items: center; gap: var(--space-2); }
 .sif-heading { flex: 0 1 auto; }
 .sif-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: var(--weight-medium); }
-.sif-chevron { flex: none; color: var(--color-text-faint); transition: transform var(--duration-fast) var(--ease-out); }
-.sif-chevron.collapsed { transform: rotate(-90deg); }
 .sif-primary { flex: none; }
 .sif-head-action { flex: none; display: inline-flex; align-items: center; margin-left: auto; }
 .sif-body { display: grid; gap: 0; }

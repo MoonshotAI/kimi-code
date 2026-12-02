@@ -8,7 +8,7 @@ import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { hostsStore } from '../stores/hosts';
+import { devicesStore } from '../stores/devices';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 
 export type PendingWorkspaceSubmit = {
@@ -36,7 +36,7 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
+const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'devices' | 'worktrees' | undefined>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);
@@ -50,7 +50,7 @@ watch(showMobileSettings, (open) => {
 watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
   if (!settingsOpen && !mobileOpen) {
     settingsHighlightKey.value = undefined;
-    hostsStore().requestFocus(null);
+    devicesStore().requestFocus(null);
   }
 });
 
@@ -123,18 +123,18 @@ function openWorktreeSettingsTab(): void {
 
 registerWorktreeSettingsOpener(openWorktreeSettingsTab);
 
-export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boolean }): void {
+export function openDeviceSettings(deviceId?: string, options?: { addIfEmpty?: boolean }): void {
   const seq = ++dialogOpenSeq;
   showMobileSettings.value = false;
   settingsHighlightKey.value = undefined;
-  hostsStore().requestFocus(hostId ?? null, options);
-  settingsInitialTab.value = 'hosts';
+  devicesStore().requestFocus(deviceId ?? null, options);
+  settingsInitialTab.value = 'devices';
   if (showSettings.value) {
     showSettings.value = false;
     void nextTick(() => {
       if (seq !== dialogOpenSeq) return;
-      hostsStore().requestFocus(hostId ?? null, options);
-      settingsInitialTab.value = 'hosts';
+      devicesStore().requestFocus(deviceId ?? null, options);
+      settingsInitialTab.value = 'devices';
       showSettings.value = true;
     });
   } else {
@@ -299,7 +299,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     openAddWorkspace,
     openProviderSettings,
     openArchivedSettings,
-    openHostSettings,
+    openDeviceSettings,
     openAgentSettings: () => openAgentSettings(isMobile.value),
     dropPendingWorkspaceSubmit,
     completeWorkspaceCreation,

@@ -48,6 +48,7 @@ function trackClosed(): void {
   closeTracked = true;
   const { reason, feedbackId } = feedback?.consumePopoverClose(props.target) ?? { reason: 'unmounted' as const, feedbackId: undefined };
   const hasText = detail.value.trim().length > 0;
+  const kind = feedback?.deviceKind(props.target.sessionId);
   track('reply_feedback_popover_closed', {
     outcome: reason === 'submitted' ? 'submitted' : 'abandoned',
     close_reason: reason,
@@ -60,7 +61,7 @@ function trackClosed(): void {
     session_id: props.target.sessionId,
     turn_id: props.target.turnId,
     reply_id: props.target.replyId,
-    host_kind: feedback?.hostKind(props.target.sessionId) === 'ssh' ? 'ssh' : 'local',
+    host_kind: kind === undefined || kind === 'none' ? 'local' : kind,
   });
 }
 

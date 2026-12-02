@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
+import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,6 +13,7 @@ import {
   type MetaExperimentalBeta,
   type MetaExperimentalFeature,
 } from '../src/protocol/rest-meta';
+import { DEVICE_API_LEVEL } from '../src/services/devices/deviceProtocol';
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authedFetch } from './helpers/auth';
@@ -404,13 +406,15 @@ describe('/api/v1/meta features', () => {
     expect(after).toHaveLength(before.length - 1);
   });
 
-  it('surfaces hostIdentity.productName as product on /api/v1/meta', async () => {
+  it('surfaces hostIdentity.productName as product and the device identity on /api/v1/meta', async () => {
     const base = await boot();
     const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { code: number; data: { product?: string } };
+    const body = (await res.json()) as { code: number; data: { product?: string; device_id?: string; device_api_level?: number } };
     expect(body.code).toBe(0);
     expect(body.data.product).toBe(TEST_HOST_IDENTITY.productName);
+    expect(body.data.device_id).toBe(readKimiDeviceId(home as string));
+    expect(body.data.device_api_level).toBe(DEVICE_API_LEVEL);
   });
 
   it('advertises supported capabilities, accepts older hosts, and serves authenticated GET /api/v1/kap.md', async () => {
@@ -423,6 +427,9 @@ describe('/api/v1/meta features', () => {
     expect(metaBody.code).toBe(0);
     expect(metaBody.data.capabilities['interactions_list']).toBe(true);
     expect(metaBody.data.capabilities['session_wait']).toBe(true);
+    expect(metaBody.data.capabilities).not.toHaveProperty('system_upgrade');
+    const upgrade = await authedFetch(server as RunningServer, base, '/api/v1/system:upgrade', { method: 'POST' });
+    expect(upgrade.status).toBe(404);
     const { feedback, ...olderHost } = metaBody.data.capabilities;
     expect(feedback).toBe(true);
     expect(metaCapabilitiesSchema.parse(olderHost)).toEqual(olderHost);

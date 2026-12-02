@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { DeviceRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { getClientApi, getDeviceApi, initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps } from '../src/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../src/client/observationScope';
@@ -44,11 +44,11 @@ describe('client api holder', () => {
     expect(() => getClientApi()).toThrow(/client api not initialized/);
   });
 
-  it('routes device api calls through HostRoutingControls when available', () => {
+  it('routes device api calls through DeviceRoutingControls when available', () => {
     const local = { getMeta: vi.fn() } as unknown as KimiWebApi;
     const remote = { getMeta: vi.fn() } as unknown as KimiWebApi;
-    const deviceApi = vi.fn((hostId: string | undefined) => (hostId === 'devbox' ? remote : local));
-    initClientApi(Object.assign(local, { deviceApi }) as KimiWebApi & HostRoutingControls);
+    const deviceApi = vi.fn((deviceId: string | undefined) => (deviceId === 'devbox' ? remote : local));
+    initClientApi(Object.assign(local, { deviceApi }) as KimiWebApi & DeviceRoutingControls);
 
     expect(getDeviceApi(undefined)).toBe(local);
     expect(getDeviceApi('devbox')).toBe(remote);
@@ -56,12 +56,12 @@ describe('client api holder', () => {
     expect(deviceApi).toHaveBeenCalledWith('devbox');
   });
 
-  it('falls back to the primary api for undefined host and rejects unrouted ssh hosts', () => {
+  it('falls back to the primary api for an undefined device and rejects unrouted devices', () => {
     const api = {} as KimiWebApi;
     initClientApi(api);
 
     expect(getDeviceApi(undefined)).toBe(api);
-    expect(() => getDeviceApi('devbox')).toThrow('SSH host "devbox" is unavailable without host routing');
+    expect(() => getDeviceApi('devbox')).toThrow('Device "devbox" is unavailable without device routing');
   });
 
   it('imports useKimiWebClient without an initialized api at module evaluation time', async () => {

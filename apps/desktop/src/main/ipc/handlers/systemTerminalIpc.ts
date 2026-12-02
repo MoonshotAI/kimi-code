@@ -1,7 +1,7 @@
 import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
 import { existsSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
@@ -76,6 +76,10 @@ export function registerSystemTerminalIpc(): void {
       throw new Error('Feedback diagnostics are only available to the main window');
     }
     return collectFeedbackDiagnosticsArchive();
+  });
+  ipcMain.handle(IPC.hostName, (event) => {
+    if (!isMainRendererSender(event.sender)) throw new Error('host-name: unknown sender');
+    return hostname();
   });
   ipcMain.handle(IPC.serverCredential, (_event, token: unknown) => {
     if (typeof token === 'string' && token.length > 0) {

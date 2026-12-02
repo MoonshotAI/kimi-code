@@ -18,7 +18,7 @@ vi.stubGlobal('localStorage', memoryStorage(memStorage));
 const i18n = createKimiI18n({ locale: 'en' });
 
 const api = {
-  addWorkspace: vi.fn<(input: { root: string; name?: string; hostId?: string }) => Promise<AppWorkspace>>(),
+  addWorkspace: vi.fn<(input: { root: string; name?: string; deviceId?: string }) => Promise<AppWorkspace>>(),
   lookupWorktree: vi.fn<(path: string) => Promise<WorktreeLookup | null>>(),
 };
 
@@ -186,10 +186,10 @@ describe('adding a directory that is a worktree of an existing project', () => {
     expect((await creating)?.id).toBe('wm_new');
   });
 
-  it('skips the lookup for a project on a remote host', async () => {
+  it('skips the lookup for a project on a remote device', async () => {
     const store = workspacesStore();
 
-    await store.createWorkspace({ paths: ['/wt/a'], hostId: 'devbox' });
+    await store.createWorkspace({ paths: ['/wt/a'], deviceId: 'devbox' });
 
     expect(api.lookupWorktree).not.toHaveBeenCalled();
     expect(api.addWorkspace).toHaveBeenCalledOnce();

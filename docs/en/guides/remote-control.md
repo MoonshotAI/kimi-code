@@ -20,6 +20,8 @@ Start it on your machine in any of the following ways — they are equivalent: e
 - **`kimi web --remote-control`**: equivalent to `kimi rc` — starts the local web interface and exposes it to the public internet at the same time
 - **`/remote-control`** (alias `/rc`): use while already in a CLI session to hand the current session over to the remote interface
 
+On macOS and Linux, add `--background` to `kimi rc` or `kimi web --remote-control` to run Remote Control on the background Kimi server instead. Pressing `Ctrl+C` then only turns remote access off, and running tasks keep going. This suits machines that stay on, such as a dev server.
+
 Once started, the terminal prints the access URL (like `https://code-rc.kimi.com/devices/<device ID>/` for a mainland-cn login, or `https://code-rc.kimi.ai/devices/<device ID>/` after `kimi login --region global`), a QR code, and the device name (the machine's hostname), and the default browser opens the URL automatically (use `--no-open` to skip). Besides the terminal rendering, the QR code is also saved as a PNG file (the path is printed in the startup output) — if the QR code doesn't render properly in your terminal, open that file instead.
 
 ![Terminal output after starting kimi rc: QR code and connection status](../../media/kimi-rc-banner.jpg)
@@ -126,7 +128,7 @@ No. The browser is just a window — the task runs on your machine. Closing the 
 
 ### Can I keep going after closing the local terminal?
 
-No. Remote Control depends on the Remote Control process on your machine staying alive; once the process exits, the remote connection drops. Restart it to recover.
+No. Remote Control depends on the Remote Control process on your machine staying alive; once the process exits, the remote connection drops. Restart it to recover. With `--background`, running tasks keep going on the background Kimi server, but remote access stays off until you start Remote Control again.
 
 ### Can a phone access local files directly?
 

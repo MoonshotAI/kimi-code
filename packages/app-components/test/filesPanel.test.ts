@@ -18,11 +18,11 @@ const fakes = vi.hoisted(() => ({
     selectFileTreeRoot: ReturnType<typeof vi.fn>;
   },
   workspaces: null as unknown as {
-    workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
-    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; hostId?: string }>;
+    workspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; deviceId?: string }>;
+    mergedWorkspaces: Array<{ id: string; root: string; name: string; additionalDirs: string[]; deviceId?: string }>;
     activePanelRoots: { root: string; roots: string[] };
   },
-  previewOptions: null as unknown as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } },
+  previewOptions: null as unknown as { client: { getFsHome: (deviceId?: string) => Promise<{ home: string; recentRoots: string[] }> } },
   preview: null as unknown as Record<string, unknown> & {
     openFilePreview: ReturnType<typeof vi.fn>;
     closeFilePreview: ReturnType<typeof vi.fn>;
@@ -42,7 +42,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 vi.mock('@moonshot-ai/app-client/contracts', () => ({ track: vi.fn() }));
 vi.mock('@moonshot-ai/app-client/composables', () => ({
   useFilePreview: (options: unknown) => {
-    fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
+    fakes.previewOptions = options as { client: { getFsHome: (deviceId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
     return fakes.preview;
   },
 }));
@@ -237,8 +237,8 @@ describe('FilesPanel draft preview scope', () => {
     expect(sidebar.getAttribute('data-root')).toBe('/extra-a');
   });
 
-  it('queries the home directory on the active workspace host', async () => {
-    fakes.workspaces.mergedWorkspaces[0]!.hostId = 'devbox';
+  it('queries the home directory on the device of the active workspace', async () => {
+    fakes.workspaces.mergedWorkspaces[0]!.deviceId = 'devbox';
     await mountPanel();
 
     await fakes.previewOptions.client.getFsHome();

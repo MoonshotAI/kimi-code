@@ -39,7 +39,7 @@ watch(
     homePending.value = open && (path === '~' || path.startsWith('~/'));
     if (!homePending.value) return;
     try {
-      const { home } = await workspacesStore().getFsHome(workspacesStore().visibleWorkspace?.hostId);
+      const { home } = await workspacesStore().getFsHome(workspacesStore().visibleWorkspace?.deviceId);
       if (seq === homeSeq) homePath.value = home;
     } finally {
       if (seq === homeSeq) homePending.value = false;

@@ -20,6 +20,8 @@
 - **`kimi web --remote-control`**：与 `kimi rc` 等价，在启动本地网页界面的同时把它暴露到公网
 - **`/remote-control`**（别名 `/rc`）：已在 CLI 会话中时使用，把当前会话直接交给远程界面
 
+在 macOS 和 Linux 上，可以给 `kimi rc` 或 `kimi web --remote-control` 加上 `--background`，改为在后台的 Kimi server 上运行远程控制。这时按 `Ctrl+C` 只会关闭远程访问，正在运行的任务会继续运行，适合开发机这类常开的机器。
+
 启动成功后，终端会打印访问链接（形如 `https://code-rc.kimi.com/devices/<设备 ID>/`；`kimi login --region global` 后为 `https://code-rc.kimi.ai/devices/<设备 ID>/`）、二维码和本机设备名（主机名），同时默认浏览器会自动打开该链接（加 `--no-open` 可关闭）。二维码除了显示在终端里，还会保存为 PNG 文件（路径见启动信息），终端里无法正常显示二维码时，可以直接打开该文件。
 
 ![kimi rc 启动后的终端输出：二维码与连接状态](../../media/kimi-rc-banner.jpg)
@@ -126,7 +128,7 @@
 
 ### 关闭本地终端后还能继续吗？
 
-不能。远程控制依赖本机的远程控制进程保持运行，进程退出后远程连接即断开。重新启动后可恢复。
+不能。远程控制依赖本机的远程控制进程保持运行，进程退出后远程连接即断开。重新启动后可恢复。使用 `--background` 时，正在运行的任务会在后台的 Kimi server 上继续运行，但远程访问会保持关闭，直到你再次启动远程控制。
 
 ### 手机能直接访问本地文件吗？
 

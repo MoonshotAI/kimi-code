@@ -62,7 +62,7 @@ function acceptSource(value: unknown): WorktreeSourcePreference | undefined {
 }
 
 export interface NewSessionEnvironmentHost {
-  readonly workspace: (workspaceId: string) => { readonly hostId?: string } | undefined;
+  readonly workspace: (workspaceId: string) => { readonly deviceId?: string } | undefined;
   readonly activeWorkspaceId: () => string | null;
 }
 
@@ -94,7 +94,7 @@ export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnviron
 
   function supportsWorktree(workspaceId: string): boolean {
     const workspace = workspaceOf(workspaceId);
-    return workspace !== undefined && workspace.hostId === undefined;
+    return workspace !== undefined && workspace.deviceId === undefined;
   }
 
   function selectEnvironment(environment: NewSessionEnvironment): void {
@@ -146,7 +146,7 @@ export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnviron
     if (workspaceId === null || workspaceId === undefined) return 'loading';
     const workspace = workspaceOf(workspaceId);
     if (workspace === undefined) return 'loading';
-    if (workspace.hostId !== undefined) return 'remoteHost';
+    if (workspace.deviceId !== undefined) return 'remoteDevice';
     const state = branchesByWorkspace.value[workspaceId];
     if (state === undefined || state.status === 'loading') {
       return resolveWorktreeSource(state?.info) === null ? 'loading' : 'available';
