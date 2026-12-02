@@ -142,6 +142,7 @@ interface TurnDriver {
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
   turnId?: number;
+  awaitingContinuation?: boolean;
   settled: boolean;
   cancelRequested?: boolean;
   early: EarlyDispatch[];
@@ -204,6 +205,23 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
+        const driver = this.driver;
+        if (driver !== undefined && !driver.settled && driver.awaitingContinuation === true) {
+          driver.awaitingContinuation = false;
+          driver.turnId = turnId;
+          if (driver.cancelRequested === true) {
+            void this.agent.cancel({ turnId }).catch((error) => {
+              log.warn('acp: deferred cancel failed', {
+                sessionId: this.sessionId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+          }
+          for (const early of driver.early.splice(0)) {
+            if (early.kind === 'interaction' || early.turnId === turnId) early.dispatch();
+          }
+          return;
+        }
         if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
       }),
       events.on('assistant.delta', (event) => {
@@ -729,6 +747,16 @@ export class AcpSession {
     }
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
+    if (
+      event.reason === 'completed' &&
+      event.continuation === 'turn' &&
+      driver.cancelRequested !== true
+    ) {
+      driver.turnId = undefined;
+      driver.awaitingContinuation = true;
+      void this.emitUsageUpdate();
+      return;
+    }
     const error = event.error as TurnEndError | undefined;
     const answer =
       event.reason === 'failed' && driver.cancelRequested === true
@@ -803,7 +831,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
+      if (driver.awaitingContinuation === true || this.agentStartedTurnId !== undefined) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,
