@@ -11,6 +11,7 @@ import {
   type GoalSnapshot,
   type ManagedAccountProfile,
   type ManagedAccountProfileResult,
+  type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk';
@@ -3629,12 +3630,38 @@ describe('KimiTUI startup', () => {
     expect(rootStatus()).toEqual({ state: 'idle', app: 'kimi-code' });
   });
 
+  const PERSONAL_WORKSPACE: Extract<ManagedWorkspace, { kind: 'personal' }> = {
+    kind: 'personal',
+    key: 'personal',
+    target: { kind: 'personal' },
+    name: 'Alice',
+    kindLabel: 'Personal workspace',
+    current: false,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_OWNER'],
+  };
+
+  const ACME_BUSINESS_WORKSPACE: Extract<ManagedWorkspace, { kind: 'business' }> = {
+    kind: 'business',
+    key: 'business:biz-1',
+    target: { kind: 'business', businessId: 'biz-1' },
+    businessId: 'biz-1',
+    name: 'Acme Studio',
+    status: 'STATUS_ACTIVE',
+    kindLabel: 'Business workspace',
+    current: true,
+    disabled: false,
+    switchable: true,
+    roles: ['ROLE_MEMBER'],
+  };
+
   const ACME_BUSINESS_PROFILE: ManagedAccountProfile = {
     userId: 'user-1',
     nickname: 'Alice',
     userLevelName: 'Premium',
     workspaceName: 'Acme Studio',
-    workspaces: [],
+    workspaces: [PERSONAL_WORKSPACE, ACME_BUSINESS_WORKSPACE],
     hasBusinessWorkspace: true,
     activeWorkspaceName: 'Acme Studio',
     statusWorkspaceLine: 'Alice · Acme Studio',
@@ -3732,7 +3759,10 @@ describe('KimiTUI startup', () => {
           userId: 'user-1',
           nickname: 'Alice',
           userLevelName: 'Pro',
-          workspaces: [],
+          workspaces: [
+            { ...PERSONAL_WORKSPACE, current: true },
+            { ...ACME_BUSINESS_WORKSPACE, current: false },
+          ],
           hasBusinessWorkspace: true,
           activeWorkspaceName: 'Personal workspace',
           statusWorkspaceLine: 'Alice · Personal workspace',
@@ -3743,6 +3773,29 @@ describe('KimiTUI startup', () => {
     const { transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'PERS-1234');
 
     expect(transcript).toContain('✓ Logged in to Personal workspace. Run /workspace to switch.');
+    expect(getAccountProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('omits the /workspace switch hint for single-business-workspace accounts', async () => {
+    const getAccountProfile = vi.fn(
+      async (): Promise<ManagedAccountProfileResult> => ({
+        kind: 'ok',
+        profile: {
+          ...ACME_BUSINESS_PROFILE,
+          workspaces: [ACME_BUSINESS_WORKSPACE],
+        },
+      }),
+    );
+    const { driver, transcript } = await runOAuthLoginWithProfile(getAccountProfile, 'BIZ1-1234');
+
+    expect(transcript).toContain('✓ Logged in to Acme Studio.');
+    expect(transcript).not.toContain('Run /workspace to switch.');
+    expect(driver.state.appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Studio',
+      statusWorkspaceLine: 'Alice · Acme Studio',
+      planLabel: 'Premium',
+    });
     expect(getAccountProfile).toHaveBeenCalledTimes(1);
   });
 
