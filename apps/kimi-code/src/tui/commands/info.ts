@@ -1,12 +1,23 @@
 import { release as osRelease, type as osType } from 'node:os';
 
-import type { McpServerInfo, SessionStatus, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
+import type {
+  ManagedAccountProfile,
+  McpServerInfo,
+  SessionStatus,
+  SessionUsage,
+} from '@moonshot-ai/kimi-code-sdk';
 
 import { buildMcpStatusReportLines } from '../components/messages/mcp-status-panel';
 import { buildStatusReportLines } from '../components/messages/status-panel';
 import { buildUsageReportLines, UsagePanelComponent, type ManagedUsageReport } from '../components/messages/usage-panel';
+import type { ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { quotaUsageRows } from '#/utils/usage/usage-format';
+import {
+  isBusinessMembershipRevokedResult,
+  revokeCliBusinessMembership,
+  toManagedWorkspaceSummary,
+} from '../utils/business-membership';
 import {
   FEEDBACK_ISSUE_URL,
   FEEDBACK_STATUS_CANCELLED,
@@ -144,6 +155,13 @@ interface ManagedUsageResult {
   readonly error?: string;
 }
 
+interface ManagedWorkspaceResult {
+  readonly workspace?: ManagedWorkspaceSummary;
+  readonly profile?: ManagedAccountProfile;
+  readonly generation?: number;
+  readonly error?: string;
+}
+
 export async function showUsage(host: SlashCommandHost): Promise<void> {
   const sessionUsage = await loadSessionUsageReport(host);
   const managedUsage = await loadManagedUsageReport(host);
@@ -162,11 +180,35 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
-  const [runtimeStatus, managedUsage] = await Promise.all([
+  const [runtimeStatus, managedUsage, managedWorkspace] = await Promise.all([
     loadRuntimeStatusReport(host),
     loadManagedUsageReport(host),
+    loadManagedWorkspaceReport(host),
   ]);
+  let resolvedWorkspace = managedWorkspace?.workspace;
+  if (managedWorkspace?.profile !== undefined) {
+    if (host.authFlow !== undefined) {
+      const currentGen = host.authFlow.captureWorkspaceGeneration?.();
+      if (
+        managedWorkspace.generation !== undefined &&
+        currentGen !== undefined &&
+        managedWorkspace.generation !== currentGen
+      ) {
+        resolvedWorkspace = undefined;
+      } else {
+        resolvedWorkspace = host.authFlow.applyAccountProfile(
+          managedWorkspace.profile,
+          managedWorkspace.generation,
+        );
+      }
+    } else {
+      host.setAppState({ managedWorkspace: managedWorkspace.workspace });
+    }
+  }
   const appState = host.state.appState;
+  const isManagedModel = isManagedUsageProvider(
+    appState.availableModels[appState.model]?.provider,
+  );
   const reportArgs = {
     version: appState.version,
     model: appState.model,
@@ -186,6 +228,10 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
     statusError: runtimeStatus.error,
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
+    managedWorkspace: isManagedModel
+      ? (resolvedWorkspace ?? appState.managedWorkspace)
+      : undefined,
+    managedWorkspaceError: managedWorkspace?.error,
   };
   const panel = new UsagePanelComponent(() => buildStatusReportLines(reportArgs), 'primary', ' Status ');
   host.state.transcriptContainer.addChild(panel);
@@ -236,19 +282,71 @@ async function loadRuntimeStatusReport(host: SlashCommandHost): Promise<RuntimeS
   }
 }
 
-async function loadManagedUsageReport(host: SlashCommandHost): Promise<ManagedUsageResult | undefined> {
+type ManagedReportFetchResult<T> =
+  | { readonly kind: 'ok'; readonly value: T; readonly generation?: number }
+  | { readonly kind: 'error'; readonly error: string }
+  | undefined;
+
+async function fetchManagedReportResult<
+  T extends
+    | { readonly kind: 'ok' }
+    | { readonly kind: 'error'; readonly errorCode?: unknown; readonly message: string },
+>(
+  host: SlashCommandHost,
+  request: (providerKey: string) => Promise<T>,
+): Promise<ManagedReportFetchResult<Extract<T, { readonly kind: 'ok' }>>> {
   const alias = host.state.appState.model;
   const providerKey = host.state.appState.availableModels[alias]?.provider;
   if (!isManagedUsageProvider(providerKey)) return undefined;
 
-  let res;
+  const generation = host.authFlow?.captureWorkspaceGeneration?.();
+  let res: T;
   try {
-    res = await host.harness.auth.getManagedUsage(providerKey);
+    res = await request(providerKey);
   } catch (error) {
-    return { error: formatErrorMessage(error) };
+    return { kind: 'error', error: formatErrorMessage(error) };
   }
+  const stale =
+    generation !== undefined &&
+    host.authFlow !== undefined &&
+    generation !== host.authFlow.captureWorkspaceGeneration?.();
+  if (stale) return undefined;
   if (res.kind === 'error') {
-    return { error: res.message };
+    if (isBusinessMembershipRevokedResult(res)) {
+      const error = revokeCliBusinessMembership(host);
+      await host.authFlow?.waitForRevocationLogout?.();
+      return { kind: 'error', error };
+    }
+    return { kind: 'error', error: res.message };
   }
-  return { usage: { rows: quotaUsageRows(res.quota), extraUsage: res.quota.extraUsage } };
+  return {
+    kind: 'ok',
+    value: res as Extract<T, { readonly kind: 'ok' }>,
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+async function loadManagedUsageReport(host: SlashCommandHost): Promise<ManagedUsageResult | undefined> {
+  const res = await fetchManagedReportResult(host, (providerKey) =>
+    host.harness.auth.getManagedUsage(providerKey),
+  );
+  if (res === undefined) return undefined;
+  if (res.kind === 'error') return { error: res.error };
+  return { usage: { rows: quotaUsageRows(res.value.quota), extraUsage: res.value.quota.extraUsage } };
+}
+
+async function loadManagedWorkspaceReport(
+  host: SlashCommandHost,
+): Promise<ManagedWorkspaceResult | undefined> {
+  if (typeof host.harness.auth.getAccountProfile !== 'function') return undefined;
+  const res = await fetchManagedReportResult(host, (providerKey) =>
+    host.harness.auth.getAccountProfile(providerKey),
+  );
+  if (res === undefined) return undefined;
+  if (res.kind === 'error') return { error: res.error };
+  return {
+    workspace: toManagedWorkspaceSummary(res.value.profile),
+    profile: res.value.profile,
+    generation: res.generation,
+  };
 }

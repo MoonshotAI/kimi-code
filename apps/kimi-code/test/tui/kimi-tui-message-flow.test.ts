@@ -14,6 +14,7 @@ import {
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiHarness,
   ErrorCodes,
   KimiError,
@@ -378,6 +379,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     getGitStatus: vi.fn(async () => null),
     getGitPullRequest: vi.fn(async () => null),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => session),
     resumeSession: vi.fn(async () => session),
     forkSession: vi.fn(async () => session),
@@ -4057,6 +4059,7 @@ command = "vim"
       driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
     };
     let turnId = 0;
+    let countableTurns = 0;
     let entryId = 0;
     let boundaryWorkerCard: TranscriptEntry | undefined;
     const append = (
@@ -4080,6 +4083,7 @@ command = "vim"
     };
     const normalTurn = (withSkill = false) => {
       turnId++;
+      countableTurns++;
       append('user', `question ${turnId}`);
       if (withSkill) append('skill_activation', 'review');
       emit({ type: 'turn.started', turnId, origin: { kind: 'user' } });
@@ -4130,6 +4134,7 @@ command = "vim"
     };
     const cronTurn = () => {
       turnId++;
+      countableTurns++;
       const origin = {
         kind: 'cron_job',
         jobId: `job-${turnId}`,
@@ -4147,21 +4152,124 @@ command = "vim"
     for (let index = 0; index < 5; index++) normalTurn();
     workerTurn(true);
     cronTurn();
-    while (turnId < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS + 1) {
+    while (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) {
       normalTurn();
       workerTurn();
-      cronTurn();
+      if (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) cronTurn();
+    }
+    normalTurn();
+
+    const transcript = stripSgr(renderTranscript(driver));
+    const retainedWorkerTurnId = turnId - 1;
+    expect(boundaryWorkerCard?.turnId).toBe('7');
+    expect(transcript).not.toContain('WORKER-CARD-7');
+    expect(transcript).not.toContain('WORKER-ANSWER-7');
+    expect(transcript).not.toContain('NORMAL-ANSWER-6');
+    expect(transcript).not.toContain('question 1\n');
+    expect(transcript).toContain('CRON-ANSWER-8');
+    expect(transcript).toContain(`WORKER-CARD-${retainedWorkerTurnId}`);
+    expect(transcript).toContain(`WORKER-ANSWER-${retainedWorkerTurnId}`);
+    const workerCallFacts = (id: string) => (isToolCallId(id) ? driver.streamingUI.timeline.call(id) : undefined);
+    expect(workerCallFacts('worker_call_7')).toBeUndefined();
+    expect(workerCallFacts(`worker_call_${retainedWorkerTurnId}`)?.settle?.kind).toBe('result');
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has('7')).toBe(false);
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has(String(retainedWorkerTurnId))).toBe(true);
+    for (const entry of driver.state.transcriptEntries) {
+      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    }
+  });
+
+  it('keeps the original user prompt and all replies across many background task notifications', async () => {
+    const { driver } = await makeDriver();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
+    };
+    driver.appendTranscriptEntry({
+      id: 'bg-user-origin',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'original user question',
+    });
+    emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } });
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      emit({
+        type: 'subagent.spawned',
+        subagentId: `agent-${label}`,
+        subagentName: 'explore',
+        parentToolCallId: `tc-${label}`,
+        description: `scout ${label}`,
+        runInBackground: true,
+      });
+      emit({
+        type: 'background.task.started',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'running',
+          startedAt: 0,
+        },
+      });
+      emit({
+        type: 'subagent.completed',
+        subagentId: `agent-${label}`,
+        parentToolCallId: `tc-${label}`,
+        resultSummary: `done ${label}`,
+      });
+      emit({
+        type: 'background.task.terminated',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'completed',
+          startedAt: 0,
+          endedAt: 1,
+        },
+      });
+    }
+    emit({ type: 'assistant.delta', turnId: 1, delta: 'MAIN-ANSWER' });
+    emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const notificationTurnId = index + 1;
+      emit({
+        type: 'turn.started',
+        turnId: notificationTurnId,
+        origin: {
+          kind: 'task',
+          taskId: `task-${label}`,
+          status: 'completed',
+          notificationId: `ntf-${label}`,
+        },
+      });
+      emit({ type: 'thinking.delta', turnId: notificationTurnId, delta: `reasoning ${label}` });
+      emit({ type: 'assistant.delta', turnId: notificationTurnId, delta: `NOTIFICATION-ANSWER-${label}` });
+      emit({ type: 'turn.ended', turnId: notificationTurnId, reason: 'completed' });
     }
 
     const transcript = stripSgr(renderTranscript(driver));
-    expect(boundaryWorkerCard?.turnId).toBe('7');
-    expect(transcript).toContain('WORKER-CARD-7');
-    expect(transcript).toContain('WORKER-ANSWER-7');
-    expect(transcript).toContain('CRON-ANSWER-8');
-    expect(transcript).not.toContain('NORMAL-ANSWER-6');
-    expect(transcript).not.toContain('question 1\n');
-    for (const entry of driver.state.transcriptEntries) {
-      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    expect(transcript).toContain('original user question');
+    expect(transcript).toContain('MAIN-ANSWER');
+    const terminalCards = driver.state.transcriptEntries.filter(
+      (entry) => entry.backgroundAgentStatus?.phase === 'completed',
+    );
+    expect(terminalCards).toHaveLength(25);
+    let previousCardPos = -1;
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const card = terminalCards[index - 1]!;
+      expect(card.turnId).toBe(String(index + 1));
+      expect(card.backgroundAgentStatus?.detail).toBe(`scout ${label}`);
+      const cardPos = transcript.indexOf(`explore agent completed in background (scout ${label})`);
+      const answerPos = transcript.indexOf(`NOTIFICATION-ANSWER-${label}`);
+      expect(cardPos).toBeGreaterThan(previousCardPos);
+      expect(answerPos).toBeGreaterThan(cardPos);
+      previousCardPos = cardPos;
     }
   });
 
@@ -16836,6 +16944,81 @@ describe('KimiTUI session rating survey', () => {
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
   });
 
+  it('keeps showing config warnings that change after startup when reading them at startup failed', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => {
+        throw new Error('config service unavailable');
+      }),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return vi.fn();
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    await tui.showConfigWarningsIfAny();
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+  });
+
+  it('shows each config warning that appears after startup once, and again after it was fixed and broken again', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => ({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] })),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return unsubscribe;
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+    expect(showStatus).not.toHaveBeenCalled();
+
+    await tui.showConfigWarningsIfAny();
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({ warnings: [] });
+    listener?.({ warnings: ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad'] });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
     let promptPredictionEnabled = false;
@@ -17333,6 +17516,17 @@ describe('restoring how a turn ended after resume', () => {
     message: 'The login expired.',
     retryable: false,
   };
+  const membershipRevokedByCode = {
+    code: 'provider.auth',
+    message: 'Upstream 401 unauthorized',
+    details: { providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED' },
+    retryable: false,
+  };
+  const membershipRevokedBySentinel = {
+    code: 'provider.auth',
+    message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    retryable: false,
+  };
   const hint = expect.stringContaining('If this persists, run `/export-debug-zip`');
 
   function liveTurnEndEvents({ reason, error }: Ending): Event[] {
@@ -17443,6 +17637,24 @@ describe('restoring how a turn ended after resume', () => {
       'a turn that needed a new login',
       { reason: 'failed', error: loginRequired },
       ['Error: OAuth login expired. Send /login to login.'],
+    ],
+    [
+      'a turn stopped by revoked business membership code',
+      { reason: 'failed', error: membershipRevokedByCode },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
+    ],
+    [
+      'a turn stopped by revoked business membership sentinel',
+      { reason: 'failed', error: membershipRevokedBySentinel },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
     ],
     ['a turn the user stopped', { reason: 'cancelled' }, ['Interrupted by user']],
     [

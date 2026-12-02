@@ -116,17 +116,11 @@ export interface IManagedPolicyService {
 export const IManagedPolicyService: ServiceIdentifier<IManagedPolicyService> =
   createDecorator<IManagedPolicyService>('managedPolicyService');
 
-export function stripManagedInstructions(systemPrompt: string): string {
-  if (systemPrompt.startsWith(`${MANAGED_INSTRUCTIONS_HEADER}\n`)) return '';
-  const index = systemPrompt.indexOf(`\n\n${MANAGED_INSTRUCTIONS_HEADER}\n`);
-  if (index === -1) return systemPrompt;
-  return systemPrompt.slice(0, index);
-}
-
 export function withManagedInstructions(base: string, instructions: string): string {
-  const stripped = stripManagedInstructions(base);
-  if (instructions.length === 0) return stripped;
-  return stripped.length === 0 ? instructions : `${stripped}\n\n${instructions}`;
+  if (instructions.length === 0) return base;
+  if (base.length === 0) return instructions;
+  if (base === instructions || base.endsWith(`\n\n${instructions}`)) return base;
+  return `${base}\n\n${instructions}`;
 }
 
 function matchesPattern(value: string, pattern: string): boolean {

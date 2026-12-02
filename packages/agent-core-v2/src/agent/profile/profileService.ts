@@ -95,6 +95,7 @@ import {
   ToolsResetActiveTools,
   ToolsSetActiveTools,
   WarningIssued,
+  profileManagedFallbackWarningsKey,
   type ConfigUpdatePayload,
 } from './profileOps';
 
@@ -268,7 +269,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     return { ...snapshot, modelAlias: aligned.modelAlias, agentsMdPaths };
   }
 
-  private warnManagedFallback(message: string): void {
+  warnManagedFallback(message: string): void {
+    this.states.get(profileManagedFallbackWarningsKey).add(message);
     void this.dispatcher.dispatch(
       new WarningIssued({
         agentId: this.scopeContext.agentId,
@@ -276,6 +278,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         message,
       }),
     );
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return [...this.states.get(profileManagedFallbackWarningsKey)];
   }
 
   private get managedModelsPolicy(): ManagedModelsPolicy {

@@ -187,7 +187,6 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 describe('runShell', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
     vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');
     vi.stubEnv('TERM', 'xterm-256color');
@@ -375,7 +374,7 @@ describe('runShell', () => {
       },
       version: '1.2.3-test',
       workDir: process.cwd(),
-      resolvedTuiMode: 'regular',
+      resolvedTuiMode: 'fullscreen',
       telemetryDisabled: false,
     });
     expect(mocks.tuiStart).toHaveBeenCalledOnce();
@@ -1305,11 +1304,9 @@ describe('runShell', () => {
     }
   });
 
-  it('resolves fullscreen by default when KIMI_CODE_EXPERIMENTAL_FLAG is enabled and tui_mode is unset', async () => {
+  it('resolves fullscreen by default when tui_mode is unset', async () => {
     stubTuiStartup();
-    await withEnv({ KIMI_CODE_EXPERIMENTAL_FLAG: '1' }, async () => {
-      await runShell(minimalCliOptions, '1.2.3-test');
-    });
+    await runShell(minimalCliOptions, '1.2.3-test');
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ resolvedTuiMode: 'fullscreen' });
@@ -1322,7 +1319,7 @@ describe('runShell', () => {
     );
   });
 
-  it('keeps explicit regular in tui.toml even when KIMI_CODE_EXPERIMENTAL_FLAG is enabled', async () => {
+  it('keeps explicit regular in tui.toml', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
       tuiMode: 'regular',
@@ -1331,9 +1328,7 @@ describe('runShell', () => {
     });
     mocks.tuiStart.mockResolvedValue(undefined);
 
-    await withEnv({ KIMI_CODE_EXPERIMENTAL_FLAG: '1' }, async () => {
-      await runShell(minimalCliOptions, '1.2.3-test');
-    });
+    await runShell(minimalCliOptions, '1.2.3-test');
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ resolvedTuiMode: 'regular' });

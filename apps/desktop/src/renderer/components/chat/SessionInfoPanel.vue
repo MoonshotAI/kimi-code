@@ -88,7 +88,6 @@ watch(
 
 const session = computed(() => sessionsStore().sessions.find(item => item.id === props.sessionId));
 const worktree = computed(() => sessionWorktreeDisplay(session.value));
-const home = computed(() => (session.value?.hostId === undefined ? workspacesStore().fsHome : null));
 const projectName = computed(() => {
   const current = session.value;
   if (current === undefined || worktree.value === null) return null;
@@ -146,8 +145,8 @@ watch(
           v-for="row in rows"
           :key="row.path"
           :row="row"
+          :show-primary-badge="rows.length > 1"
           :worktree="worktree"
-          :home="home"
           :label="row.primary ? projectName : null"
           :refreshing="refreshing"
           @open-pr="(url) => emit('openPr', url)"

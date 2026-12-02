@@ -30,7 +30,6 @@ const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
 
 beforeEach(() => {
   vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
   vi.stubEnv('TERM', 'xterm-256color');
   vi.stubEnv('TERMUX_VERSION', '');
   vi.stubEnv('TMUX', '');
@@ -274,18 +273,19 @@ auto_install = false
     );
   });
 
-  it('switches back to regular when tui_mode is removed from tui.toml while fullscreen is active', async () => {
+  it('switches to the default fullscreen mode when tui_mode is removed from tui.toml while regular is active', async () => {
     await writeTuiConfig('theme = "dark"\n');
-    const host = makeHost({ runningMode: 'fullscreen' });
+    const host = makeHost();
 
     await handleReloadTuiCommand(host);
 
-    expect(host.switchTuiMode).toHaveBeenCalledWith('regular');
+    expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
+    expect(host.state.ui.mode).toBe('fullscreen');
     expect(host.showNotice).not.toHaveBeenCalled();
   });
 
   it('does not notice when tui_mode matches the running UI mode', async () => {
-    await writeTuiConfig('theme = "dark"\n');
+    await writeTuiConfig('tui_mode = "regular"\n');
     const host = makeHost();
 
     await handleReloadTuiCommand(host);
@@ -295,8 +295,7 @@ auto_install = false
     expect(host.showNotice).not.toHaveBeenCalled();
   });
 
-  it('does not notice when tui_mode is unset and experimental flag keeps fullscreen active', async () => {
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+  it('does not notice when tui_mode is unset and the default fullscreen mode is running', async () => {
     await writeTuiConfig('theme = "dark"\n');
     const host = makeHost({ runningMode: 'fullscreen' });
 

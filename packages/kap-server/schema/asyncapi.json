@@ -1651,6 +1651,9 @@
                         "name": {
                           "type": "string"
                         },
+                        "provider_error_code": {
+                          "type": "string"
+                        },
                         "request_id": {
                           "type": "string"
                         },
@@ -4238,6 +4241,9 @@
                     "name": {
                       "type": "string"
                     },
+                    "provider_error_code": {
+                      "type": "string"
+                    },
                     "request_id": {
                       "type": "string"
                     },
@@ -4670,6 +4676,9 @@
                         "type": "string"
                       },
                       "name": {
+                        "type": "string"
+                      },
+                      "provider_error_code": {
                         "type": "string"
                       },
                       "request_id": {
@@ -5744,6 +5753,9 @@
                                   "type": "string"
                                 },
                                 "name": {
+                                  "type": "string"
+                                },
+                                "provider_error_code": {
                                   "type": "string"
                                 },
                                 "request_id": {
