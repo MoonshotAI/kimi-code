@@ -14,6 +14,7 @@ import {
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiHarness,
   ErrorCodes,
   KimiError,
@@ -17333,6 +17334,17 @@ describe('restoring how a turn ended after resume', () => {
     message: 'The login expired.',
     retryable: false,
   };
+  const membershipRevokedByCode = {
+    code: 'provider.auth',
+    message: 'Upstream 401 unauthorized',
+    details: { providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED' },
+    retryable: false,
+  };
+  const membershipRevokedBySentinel = {
+    code: 'provider.auth',
+    message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    retryable: false,
+  };
   const hint = expect.stringContaining('If this persists, run `/export-debug-zip`');
 
   function liveTurnEndEvents({ reason, error }: Ending): Event[] {
@@ -17443,6 +17455,24 @@ describe('restoring how a turn ended after resume', () => {
       'a turn that needed a new login',
       { reason: 'failed', error: loginRequired },
       ['Error: OAuth login expired. Send /login to login.'],
+    ],
+    [
+      'a turn stopped by revoked business membership code',
+      { reason: 'failed', error: membershipRevokedByCode },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
+    ],
+    [
+      'a turn stopped by revoked business membership sentinel',
+      { reason: 'failed', error: membershipRevokedBySentinel },
+      [
+        expect.stringMatching(
+          /^Error: You have been removed from your business workspace\. Run \/login to sign in to another workspace, or contact your\s+workspace administrator\.$/,
+        ),
+      ],
     ],
     ['a turn the user stopped', { reason: 'cancelled' }, ['Interrupted by user']],
     [
