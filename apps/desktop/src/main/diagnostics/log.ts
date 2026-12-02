@@ -120,19 +120,19 @@ function rotateIfOversized(path: string): void {
   } catch {}
 }
 
-async function rotateLogFilesAsync(path: string): Promise<void> {
-  for (let index = MAX_ROTATED_LOGS - 1; index >= 1; index -= 1) {
-    try {
-      await rename(`${path}.${index}`, `${path}.${index + 1}`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
+async function renameIfPresent(source: string, target: string): Promise<void> {
   try {
-    await rename(path, `${path}.1`);
+    await rename(source, target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
+}
+
+async function rotateLogFilesAsync(path: string): Promise<void> {
+  for (let index = MAX_ROTATED_LOGS - 1; index >= 1; index -= 1) {
+    await renameIfPresent(`${path}.${index}`, `${path}.${index + 1}`);
+  }
+  await renameIfPresent(path, `${path}.1`);
 }
 
 async function rotateAfterGrowth(path: string): Promise<void> {
