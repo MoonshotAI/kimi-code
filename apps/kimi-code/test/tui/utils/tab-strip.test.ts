@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import chalk from 'chalk';
 
 import { darkColors } from '#/tui/theme/colors';
-import { renderTabStrip } from '#/tui/utils/tab-strip';
+import { layoutStyledTabStrip, renderTabStrip } from '#/tui/utils/tab-strip';
 
 const ANSI_SGR = /\u001B\[[0-9;]*m/g;
 
@@ -42,5 +42,42 @@ describe('renderTabStrip', () => {
   it('does not truncate the last tab when separators just barely fit', () => {
     const out = render(labels, FULL_WIDTH);
     expect(out.endsWith(' Custom ')).toBe(true);
+  });
+});
+
+describe('layoutStyledTabStrip', () => {
+  function layout(
+    segments: readonly string[],
+    width: number,
+    activeIndex = 0,
+    separator = '  ',
+  ): ReturnType<typeof layoutStyledTabStrip> {
+    return layoutStyledTabStrip({
+      segments,
+      activeIndex,
+      width,
+      separator,
+      styleMarker: (text) => text,
+    });
+  }
+
+  it('lays styled segments out with the wider separator and reports their columns', () => {
+    const strip = layout([' a ', ' b '], 20);
+    expect(strip.text).toBe('  a    b ');
+    expect(strip.spans).toEqual([
+      { index: 0, start: 1, end: 4 },
+      { index: 1, start: 6, end: 9 },
+    ]);
+  });
+
+  it('points a scroll marker at the tab it reveals', () => {
+    const strip = layout(['aaaa', 'bbbb', 'cccc'], 10);
+    expect(strip.text).toBe(' aaaa >');
+    expect(strip.spans.some((span) => span.index === 1)).toBe(true);
+  });
+
+  it('clips a single active segment to the room the frame leaves', () => {
+    const strip = layout(['a-very-wide-tab'], 8);
+    expect(strip.text.replaceAll(ANSI_SGR, '')).toBe(' a-ve...');
   });
 });

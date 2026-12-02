@@ -1,25 +1,26 @@
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import {
-  mouseDispatch,
+  DialogMouse,
+  finishDialogLines,
   ListMouseRouter,
-  type ListRowRegion,
   searchableListCursor,
+  type ListRowRegion,
 } from '#/tui/utils/mouse';
-import type { InlineSkillActivation } from '../../types';
 import { SearchableList } from '#/tui/utils/searchable-list';
+import type { InlineSkillActivation } from '../../types';
 
 const MAX_VISIBLE_CHOICES = 5;
 const PREFERRED_SELECTED_OFFSET = 2;
@@ -34,19 +35,22 @@ export interface UndoChoice {
 
 export interface UndoSelectorOptions {
   readonly choices: readonly UndoChoice[];
+  /** Docked layout (fullscreen): the list scrolls instead of windowing. */
+  readonly layout?: DockLayout;
   readonly onSelect: (choice: UndoChoice) => void;
   readonly onCancel: () => void;
 }
 
-export class UndoSelectorComponent extends Container implements Focusable {
+export class UndoSelectorComponent extends DockSection implements Focusable {
   focused = false;
   private readonly opts: UndoSelectorOptions;
   private readonly list: SearchableList<UndoChoice>;
   private readonly mouse: ListMouseRouter<UndoChoice>;
+  private readonly panelMouse = new DialogMouse(() => this.focused);
   private submitted = false;
 
   constructor(opts: UndoSelectorOptions) {
-    super();
+    super(opts.layout);
     this.opts = opts;
     this.list = new SearchableList({
       items: opts.choices,
@@ -56,10 +60,9 @@ export class UndoSelectorComponent extends Container implements Focusable {
     this.mouse = new ListMouseRouter(
       searchableListCursor(() => this.list),
       (choice) => this.submit(choice),
-      {
-        isFocused: () => this.focused,
-      },
+      { isFocused: () => this.focused, selectOnHover: true },
     );
+    this.ensureBodyVisible(this.list.view().selectedIndex, this.list.view().selectedIndex + 1);
   }
 
   private submit(choice: UndoChoice): void {
@@ -77,6 +80,8 @@ export class UndoSelectorComponent extends Container implements Focusable {
     }
 
     if (this.list.handleKey(data)) {
+      const selectedIdx = this.list.view().selectedIndex;
+      this.ensureBodyVisible(selectedIdx, selectedIdx + 1);
       return;
     }
 
@@ -88,44 +93,81 @@ export class UndoSelectorComponent extends Container implements Focusable {
     }
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    return mouseDispatch(this, event, this.mouse.handleMouse(event));
+  protected override handlePartMouse(
+    part: DockPart,
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (!this.focused) return this.panelMouse.handoff(event);
+    if (this.submitted) return { handled: true };
+
+    if (this.layout === undefined && event.type === 'wheel') {
+      const direction = this.panelMouse.wheel(event);
+      if (direction === 0) return { handled: true };
+      const view = this.list.view();
+      const next = Math.max(0, Math.min(view.items.length - 1, view.selectedIndex + direction));
+      const changed = next !== view.selectedIndex;
+      this.list.moveTo(next);
+      this.ensureBodyVisible(next, next + 1);
+      return { handled: true, render: changed };
+    }
+
+    if (part !== 'body') return undefined;
+    // Docked, the body scroll view is above this view and owns the wheel.
+    if (this.layout !== undefined && event.type === 'wheel') return undefined;
+    return this.mouse.handleMouse(event);
   }
 
-  override render(width: number): string[] {
+  protected renderPart(part: DockPart, width: number): string[] {
+    switch (part) {
+      case 'head': {
+        const lines = [
+          currentTheme.fg('primary', '─'.repeat(width)),
+          currentTheme.boldFg('primary', t('tui.dialogs.undoSelector.title')),
+          currentTheme.fg('textMuted', ' ' + t('tui.dialogs.undoSelector.navHint')),
+          '',
+        ];
+        return finishDialogLines(lines, width, this.focused);
+      }
+      case 'body':
+        return finishDialogLines(this.renderBody(width), width, this.focused);
+      case 'foot':
+        return finishDialogLines(
+          ['', currentTheme.fg('primary', '─'.repeat(width))],
+          width,
+          this.focused,
+        );
+    }
+  }
+
+  private renderBody(width: number): string[] {
     const view = this.list.view();
-
-    const lines: string[] = [
-      currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', t('tui.dialogs.undoSelector.title')),
-      currentTheme.fg('textMuted', ' ' + t('tui.dialogs.undoSelector.navHint')),
-      '',
-    ];
-
-    const regions: ListRowRegion[] = [];
     if (view.items.length === 0) {
-      lines.push(currentTheme.fg('textMuted', t('tui.dialogs.undoSelector.noMessages')));
-    } else {
+      this.mouse.setRegions([]);
+      return [currentTheme.fg('textMuted', t('tui.dialogs.undoSelector.noMessages'))];
+    }
+
+    let start = 0;
+    let end = view.items.length;
+    if (this.layout === undefined) {
       const visibleCount = Math.min(MAX_VISIBLE_CHOICES, view.items.length);
       const maxStart = view.items.length - visibleCount;
-      const start = Math.min(Math.max(0, view.selectedIndex - PREFERRED_SELECTED_OFFSET), maxStart);
-      const end = start + visibleCount;
+      start = Math.min(Math.max(0, view.selectedIndex - PREFERRED_SELECTED_OFFSET), maxStart);
+      end = start + visibleCount;
+    }
 
-      for (let i = start; i < end; i++) {
-        const choice = view.items[i];
-        if (choice === undefined) continue;
-        const rowStart = lines.length;
-        lines.push(
-          this.renderChoiceLine(choice, i === view.selectedIndex, i > view.selectedIndex, width),
-        );
-        regions.push({ start: rowStart, end: lines.length, index: i });
-      }
+    const lines: string[] = [];
+    const regions: ListRowRegion[] = [];
+    for (let i = start; i < end; i++) {
+      const choice = view.items[i];
+      if (choice === undefined) continue;
+      const row = lines.length;
+      lines.push(
+        this.renderChoiceLine(choice, i === view.selectedIndex, i > view.selectedIndex, width),
+      );
+      regions.push({ start: row, end: lines.length, index: i });
     }
     this.mouse.setRegions(regions);
-
-    lines.push('');
-    lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-    return lines.map((line) => truncateToWidth(line, width));
+    return lines;
   }
 
   private renderChoiceLine(

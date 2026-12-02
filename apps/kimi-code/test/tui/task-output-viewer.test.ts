@@ -4,6 +4,7 @@ import { describe, expect, it, mock } from 'bun:test';
 
 import { TaskOutputViewer } from '@/tui/components/dialogs/task-output-viewer';
 import { darkColors } from '@/tui/theme/colors';
+import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
@@ -271,6 +272,90 @@ describe('TaskOutputViewer — live tail via setProps', () => {
     });
     const after = strip(viewer.render(120).join('\n'));
     expect(after).toBe(before);
+  });
+});
+
+describe('TaskOutputViewer — mouse', () => {
+  function outputLines(count: number): string {
+    return Array.from(
+      { length: count },
+      (_, i) => `line-${String(i + 1).padStart(3, '0')}`,
+    ).join('\n');
+  }
+
+  it('scrolls the framed body on a wheel notch', () => {
+    const viewer = makeViewer({ output: outputLines(100), rows: 20 });
+    expect(strip(viewer.render(120).join('\n'))).toContain('line-001');
+
+    viewer.handleMouse(mouse('wheel', 5, 3));
+
+    const out = strip(viewer.render(120).join('\n'));
+    expect(out).not.toContain('line-001');
+    expect(out).toContain('line-004');
+  });
+
+  it('closes through the footer hint when it is clicked', () => {
+    let closed = 0;
+    const viewer = makeViewer({
+      output: 'one\ntwo',
+      rows: 20,
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    viewer.focused = true;
+    pastSettlingWindow();
+    const lines = viewer.render(120).map(strip);
+    const footerRow = lines.length - 1;
+    const column = lines[footerRow]!.indexOf('cancel');
+    expect(column).toBeGreaterThan(0);
+
+    viewer.handleMouse(mouse('click', footerRow, undefined, column + 1));
+
+    expect(closed).toBe(1);
+  });
+
+  it('ignores a right-click on a footer hint', () => {
+    let closed = 0;
+    const viewer = makeViewer({
+      output: 'one\ntwo',
+      rows: 20,
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    viewer.focused = true;
+    pastSettlingWindow();
+    const lines = viewer.render(120).map(strip);
+    const footerRow = lines.length - 1;
+    const column = lines[footerRow]!.indexOf('cancel');
+
+    viewer.handleMouse({
+      ...mouse('click', footerRow, undefined, column + 1),
+      button: 'right',
+    });
+
+    expect(closed).toBe(0);
+  });
+
+  it('only hands over the keyboard on the first click, never acting on it', () => {
+    let closed = 0;
+    const viewer = makeViewer({
+      output: 'x',
+      rows: 20,
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    viewer.focused = false;
+    const lines = viewer.render(120).map(strip);
+    const footerRow = lines.length - 1;
+    const column = lines[footerRow]!.indexOf('cancel');
+
+    const result = viewer.handleMouse(mouse('click', footerRow, undefined, column + 1));
+
+    expect(result?.focus).toBe(true);
+    expect(closed).toBe(0);
   });
 });
 

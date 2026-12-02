@@ -3,16 +3,18 @@
  *
  * Each question collects an answer locally, and a final Submit tab
  * reviews everything before the answers are emitted upstream.
+ *
+ * Docked (fullscreen) it is a `DockSection`: the tab strip and the hints stay
+ * put while the question body scrolls under the wheel, so a question with many
+ * options — or a long body — cannot push the controls off the screen.
  */
 
 import {
-  Container,
   Input,
   matchesKey,
   Key,
   decodeKittyPrintable,
   type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
@@ -21,13 +23,21 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import type {
   PendingQuestion,
   QuestionPanelResponse,
   QuestionSubmissionMethod,
 } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
-import { DialogMouse, mouseDispatch, regionAt, type RowRegion } from '#/tui/utils/mouse';
+import {
+  DialogMouse,
+  inputPressAt,
+  ListMouseRouter,
+  type ListCursor,
+  type ListRowRegion,
+} from '#/tui/utils/mouse';
+import { layoutStyledTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
 
 const NUMBER_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const MAX_BODY_LINES = 12;
@@ -54,16 +64,6 @@ interface DisplayOption {
   readonly label: string;
   readonly description?: string | undefined;
   readonly kind: 'preset' | 'other';
-}
-
-/** What a pointer landing on a rendered rectangle does. */
-type QuestionHit =
-  | { readonly kind: 'option'; readonly index: number }
-  | { readonly kind: 'tab'; readonly index: number }
-  | { readonly kind: 'action'; readonly index: number };
-
-interface QuestionHitRegion extends RowRegion {
-  readonly hit: QuestionHit;
 }
 
 /**
@@ -97,27 +97,40 @@ function appendWrapped(
 }
 
 export interface QuestionDialogOptions {
+  /** Docked layout (fullscreen): the body scrolls instead of windowing options. */
+  readonly layout?: DockLayout;
   /** Whether the terminal window has focus; the dialog fades while it does not. */
   readonly isTerminalFocused?: () => boolean;
 }
 
-export class QuestionDialogComponent extends Container implements Focusable {
+export class QuestionDialogComponent extends DockSection implements Focusable {
   focused = false;
 
   private readonly request: PendingQuestion;
   private readonly onAnswer: (response: QuestionPanelResponse) => void;
   private readonly maxVisibleOptions: number;
-  private readonly otherInput = new Input();
+  private readonly otherInput = new Input({ prompt: '' });
+  private readonly panelMouse = new DialogMouse(() => this.focused);
+  private readonly submitMouse: ListMouseRouter<number>;
+  private readonly optionMouse: ListMouseRouter<DisplayOption>;
+  private readonly optionEditingMouse: ListMouseRouter<DisplayOption>;
 
   private currentTab = 0;
   private submitActionIdx = 0;
   private editingOther = false;
+  private pendingEnsureCursor = false;
+  private pendingEnsureSubmit = false;
   private reviewMessage: string | undefined;
   private lastAnswerMethod: QuestionSubmissionMethod | undefined;
 
   /** Rectangles recorded by the last render, so a click knows what it hit. */
-  private readonly hitRegions: QuestionHitRegion[] = [];
-  private readonly mouse = new DialogMouse(() => this.focused);
+  private tabRow = -1;
+  private tabSpans: readonly TabStripSpan[] = [];
+  private tabCellIndices: readonly number[] = [];
+  private optionRegions: ListRowRegion[] = [];
+  private submitActionRegions: ListRowRegion[] = [];
+  private editingOtherRow = -1;
+  private editingOtherPrefixWidth = 0;
 
   /** Per-question cursor position. */
   private readonly cursors: number[];
@@ -142,7 +155,7 @@ export class QuestionDialogComponent extends Container implements Focusable {
     onToggleToolOutput?: () => void,
     options: QuestionDialogOptions = {},
   ) {
-    super();
+    super(options.layout);
     this.request = request;
     this.onAnswer = onAnswer;
     this.maxVisibleOptions = maxVisibleOptions;
@@ -159,6 +172,42 @@ export class QuestionDialogComponent extends Container implements Focusable {
     this.otherDrafts = Array.from({ length: total }, (): string => '');
     this.committedOtherValues = Array.from({ length: total }, (): string | undefined => undefined);
     this.answers = Array.from({ length: total }, (): string | undefined => undefined);
+
+    this.submitMouse = new ListMouseRouter<number>(
+      {
+        items: () => Array.from({ length: getSubmitActions().length }, (_, i) => i),
+        selectedIndex: () => this.submitActionIdx,
+        pageCount: () => 1,
+        moveTo: (index) => {
+          this.submitActionIdx = index;
+        },
+        page: () => {},
+      },
+      (index) => {
+        this.executeSubmitAction(index);
+      },
+      { isFocused: () => this.focused, selectOnHover: true },
+    );
+    this.optionMouse = new ListMouseRouter<DisplayOption>(
+      this.optionCursor(),
+      (option) => {
+        const index = this.optionIndexOf(option);
+        if (index !== undefined) this.activateQuestionOption(index);
+      },
+      { isFocused: () => this.focused, selectOnHover: true },
+    );
+    this.optionEditingMouse = new ListMouseRouter<DisplayOption>(
+      this.optionCursor(),
+      () => {
+        // Clicking another option while typing blurs the inline editor and
+        // points at the clicked row; the next click chooses it.
+        const questionIdx = this.currentQuestionIndex();
+        if (questionIdx !== undefined) this.syncOtherDraft(questionIdx);
+        this.editingOther = false;
+        this.reviewMessage = undefined;
+      },
+      { isFocused: () => this.focused, selectOnHover: false },
+    );
   }
 
   // ── Input ─────────────────────────────────────────────────────────
@@ -176,6 +225,14 @@ export class QuestionDialogComponent extends Container implements Focusable {
 
     if (matchesKey(data, Key.ctrl('o'))) {
       this.onToggleToolOutput?.();
+      return;
+    }
+
+    if (
+      this.layout !== undefined &&
+      (matchesKey(data, Key.shift('up')) || matchesKey(data, Key.shift('down')))
+    ) {
+      this.scrollBody(matchesKey(data, Key.shift('up')) ? -1 : 1);
       return;
     }
 
@@ -206,14 +263,7 @@ export class QuestionDialogComponent extends Container implements Focusable {
       return;
     }
 
-    if (matchesKey(data, Key.left)) {
-      this.gotoTab(this.currentTab - 1);
-      return;
-    }
-    if (matchesKey(data, Key.right) || matchesKey(data, Key.tab)) {
-      this.gotoTab(this.currentTab + 1);
-      return;
-    }
+    if (this.handleTabSwitchKey(data)) return;
 
     if (matchesKey(data, Key.enter)) {
       this.activateQuestionOption(this.currentCursor(), 'enter');
@@ -231,6 +281,18 @@ export class QuestionDialogComponent extends Container implements Focusable {
     if ((printable === ' ' || matchesKey(data, Key.space)) && question.multi_select) {
       this.activateQuestionOption(this.currentCursor(), 'space');
     }
+  }
+
+  private handleTabSwitchKey(data: string): boolean {
+    if (matchesKey(data, Key.left)) {
+      this.gotoTab(this.currentTab - 1);
+      return true;
+    }
+    if (matchesKey(data, Key.right) || matchesKey(data, Key.tab)) {
+      this.gotoTab(this.currentTab + 1);
+      return true;
+    }
+    return false;
   }
 
   private handleOtherInput(data: string): void {
@@ -267,22 +329,19 @@ export class QuestionDialogComponent extends Container implements Focusable {
       this.submitActionIdx =
         (this.submitActionIdx - 1 + submitActions.length) % submitActions.length;
       this.reviewMessage = undefined;
+      this.pendingEnsureSubmit = true;
+      this.ensureSubmitActionVisible(this.submitActionIdx);
       return;
     }
     if (matchesKey(data, Key.down)) {
       this.submitActionIdx = (this.submitActionIdx + 1) % submitActions.length;
       this.reviewMessage = undefined;
+      this.pendingEnsureSubmit = true;
+      this.ensureSubmitActionVisible(this.submitActionIdx);
       return;
     }
 
-    if (matchesKey(data, Key.left)) {
-      this.gotoTab(this.currentTab - 1);
-      return;
-    }
-    if (matchesKey(data, Key.right) || matchesKey(data, Key.tab)) {
-      this.gotoTab(this.currentTab + 1);
-      return;
-    }
+    if (this.handleTabSwitchKey(data)) return;
 
     if (matchesKey(data, Key.enter)) {
       this.executeSubmitAction(this.submitActionIdx, 'enter');
@@ -303,78 +362,127 @@ export class QuestionDialogComponent extends Container implements Focusable {
 
   // ── Mouse ─────────────────────────────────────────────────────────
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    return mouseDispatch(this, event, this.mouseEvent(event));
+  protected override handlePartMouse(
+    part: DockPart,
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (!this.focused) return this.panelMouse.handoff(event);
+
+    if (part === 'head') {
+      if (this.totalTabs() > 1) {
+        if (
+          event.type === 'wheel' &&
+          event.y === this.tabRow &&
+          event.wheelDelta !== undefined
+        ) {
+          if (event.wheelDelta === 0) return { handled: true };
+          this.blurOtherInput();
+          const before = this.currentTab;
+          this.gotoTab(this.currentTab + (event.wheelDelta > 0 ? 1 : -1));
+          return { handled: true, render: this.currentTab !== before };
+        }
+        if ((event.type === 'press' || event.type === 'click') && event.y === this.tabRow) {
+          if (event.button !== 'left') return undefined;
+          const span = this.tabSpans.find(
+            (candidate) => event.x >= candidate.start && event.x < candidate.end,
+          );
+          if (span === undefined) return undefined;
+          const tab = this.tabCellIndices[span.index];
+          if (tab === undefined) return undefined;
+          if (event.type === 'press') return { handled: true };
+          if (this.panelMouse.settling(event)) return { handled: true };
+          this.blurOtherInput();
+          this.gotoTab(tab);
+          return { handled: true, render: true };
+        }
+      }
+      if (this.layout === undefined && event.type === 'wheel') {
+        return this.handleInlineWheel(event);
+      }
+      return undefined;
+    }
+
+    if (part !== 'body') {
+      if (this.layout === undefined && event.type === 'wheel') {
+        return this.handleInlineWheel(event);
+      }
+      return undefined;
+    }
+
+    if (this.layout === undefined && event.type === 'wheel') {
+      return this.handleInlineWheel(event);
+    }
+    // Docked, the body scroll view is above this view and owns the wheel.
+    if (event.type === 'wheel') return undefined;
+
+    if (this.isSubmitTab()) {
+      this.submitMouse.setRegions(this.submitActionRegions);
+      return this.submitMouse.handleMouse(event);
+    }
+
+    if (this.isEditingOther()) {
+      if (
+        (event.type === 'press' || event.type === 'click') &&
+        event.y === this.editingOtherRow &&
+        event.button === 'left'
+      ) {
+        const inputResult = inputPressAt(this.otherInput, event, {
+          row: this.editingOtherRow,
+          column: this.editingOtherPrefixWidth,
+        });
+        if (inputResult !== undefined) return inputResult;
+        return { handled: true };
+      }
+      this.optionEditingMouse.setRegions(this.optionRegions);
+      return this.optionEditingMouse.handleMouse(event);
+    }
+
+    this.optionMouse.setRegions(this.optionRegions);
+    return this.optionMouse.handleMouse(event);
   }
 
-  private mouseEvent(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    // The first click only hands the keyboard to the dialog; the next one
-    // acts. A question answered by the click that revealed it is worse than
-    // one extra click.
-    const handoff = this.mouse.handoff(event);
-    if (handoff !== undefined) return handoff;
-
-    if (event.type === 'wheel') {
-      const direction = this.mouse.wheel(event);
-      if (direction === 0 || this.isEditingOther()) return { handled: true };
-      if (this.isSubmitTab()) {
-        const actions = getSubmitActions();
-        this.submitActionIdx = (this.submitActionIdx + direction + actions.length) % actions.length;
-      } else {
-        this.moveQuestionCursor(direction);
-      }
-      return { handled: true, render: true };
+  /**
+   * Wheel paging for the inline dialog: the pointer anywhere in the dialog
+   * steps the cursor, the way the keyboard's ↑/↓ does. Docked, the body's
+   * scroll view takes the wheel instead, so scrolling wins over stepping.
+   */
+  private handleInlineWheel(event: TuiMouseEvent): TuiMouseEventResult {
+    const direction = this.panelMouse.wheel(event);
+    if (direction === 0 || this.isEditingOther()) return { handled: true };
+    if (this.isSubmitTab()) {
+      const actions = getSubmitActions();
+      this.submitActionIdx = (this.submitActionIdx + direction + actions.length) % actions.length;
+    } else {
+      this.moveQuestionCursor(direction);
     }
-
-    if (event.type === 'move') {
-      const over = regionAt(this.hitRegions, event)?.hit;
-      if (over === undefined || over.kind !== 'option') return undefined;
-      return { handled: true, render: this.pointAtOption(over.index) };
-    }
-
-    if (event.button !== 'left') return undefined;
-    const hit = regionAt(this.hitRegions, event)?.hit;
-    if (hit === undefined) return undefined;
-
-    if (hit.kind === 'tab') {
-      if (event.type !== 'press' && event.type !== 'click') return undefined;
-      if (this.mouse.settling(event)) return { handled: true };
-      this.gotoTab(hit.index);
-      return { handled: true, render: true };
-    }
-
-    if (hit.kind === 'action') {
-      if (event.type !== 'press' && event.type !== 'click') return undefined;
-      this.submitActionIdx = hit.index;
-      if (event.type === 'click') {
-        if (this.mouse.settling(event)) return { handled: true, render: true };
-        this.executeSubmitAction(hit.index, 'enter');
-      }
-      return { handled: true, render: true };
-    }
-
-    if (event.type === 'press') {
-      return { handled: true, render: this.pointAtOption(hit.index) };
-    }
-    if (event.type !== 'click') return { handled: true };
-    if (this.mouse.settling(event)) return { handled: true };
-    this.leaveOtherInput();
-    this.activateQuestionOption(hit.index, 'enter');
     return { handled: true, render: true };
   }
 
-  /** Highlight an option without choosing it, the way hovering does with keys. */
-  private pointAtOption(index: number): boolean {
-    const questionIdx = this.currentQuestionIndex();
-    if (questionIdx === undefined) return false;
-    this.leaveOtherInput();
-    const changed = this.currentCursor() !== index;
-    this.cursors[questionIdx] = index;
-    this.reviewMessage = undefined;
-    return changed;
+  private optionCursor(): ListCursor<DisplayOption> {
+    return {
+      items: () => {
+        const questionIdx = this.currentQuestionIndex();
+        return questionIdx === undefined ? [] : this.displayOptions(questionIdx);
+      },
+      selectedIndex: () => this.currentCursor(),
+      pageCount: () => 1,
+      moveTo: (index) => {
+        const questionIdx = this.currentQuestionIndex();
+        if (questionIdx !== undefined) this.cursors[questionIdx] = index;
+      },
+      page: () => {},
+    };
   }
 
-  private leaveOtherInput(): void {
+  private optionIndexOf(option: DisplayOption): number | undefined {
+    const questionIdx = this.currentQuestionIndex();
+    if (questionIdx === undefined) return undefined;
+    const options = this.displayOptions(questionIdx);
+    return options.findIndex((candidate) => candidate.label === option.label);
+  }
+
+  /** Leave the inline editor and keep the draft, for a click that goes elsewhere. */
+  private blurOtherInput(): void {
     if (!this.isEditingOther()) return;
     const questionIdx = this.currentQuestionIndex();
     if (questionIdx !== undefined) this.syncOtherDraft(questionIdx);
@@ -393,7 +501,13 @@ export class QuestionDialogComponent extends Container implements Focusable {
     this.currentTab = wrapped;
     this.editingOther = false;
     this.reviewMessage = undefined;
-    if (this.isSubmitTab()) this.submitActionIdx = 0;
+    this.scrollBodyToTop();
+    if (this.isSubmitTab()) {
+      this.submitActionIdx = 0;
+      this.pendingEnsureSubmit = true;
+    } else {
+      this.pendingEnsureCursor = this.currentCursor() > 0;
+    }
   }
 
   private moveQuestionCursor(delta: number): void {
@@ -403,11 +517,27 @@ export class QuestionDialogComponent extends Container implements Focusable {
     const total = this.displayOptions(questionIdx).length;
     if (total <= 0) return;
 
-    this.cursors[questionIdx] = (this.currentCursor() + delta + total) % total;
+    const next = (this.currentCursor() + delta + total) % total;
+    this.cursors[questionIdx] = next;
     this.reviewMessage = undefined;
+    this.pendingEnsureCursor = true;
+    this.ensureOptionVisible(next);
   }
 
-  private activateQuestionOption(optionIdx: number, method: QuestionSubmissionMethod): void {
+  private ensureOptionVisible(optionIdx: number): void {
+    const region = this.optionRegions.find((item) => item.index === optionIdx);
+    if (region !== undefined) this.ensureBodyVisible(region.start, region.end);
+  }
+
+  private ensureSubmitActionVisible(actionIdx: number): void {
+    const region = this.submitActionRegions.find((item) => item.index === actionIdx);
+    if (region !== undefined) this.ensureBodyVisible(region.start, region.end);
+  }
+
+  private activateQuestionOption(
+    optionIdx: number,
+    method?: QuestionSubmissionMethod,
+  ): void {
     const questionIdx = this.currentQuestionIndex();
     if (questionIdx === undefined) return;
 
@@ -423,6 +553,8 @@ export class QuestionDialogComponent extends Container implements Focusable {
         this.multiSelections[questionIdx].delete(optionIdx);
         this.lastAnswerMethod = method;
         this.updateAnswer(questionIdx);
+        this.pendingEnsureCursor = true;
+        this.ensureOptionVisible(optionIdx);
         return;
       }
       this.enterOtherInput(questionIdx);
@@ -436,6 +568,8 @@ export class QuestionDialogComponent extends Container implements Focusable {
       else set.add(optionIdx);
       this.lastAnswerMethod = method;
       this.updateAnswer(questionIdx);
+      this.pendingEnsureCursor = true;
+      this.ensureOptionVisible(optionIdx);
       return;
     }
 
@@ -447,10 +581,15 @@ export class QuestionDialogComponent extends Container implements Focusable {
   }
 
   private enterOtherInput(questionIdx: number): void {
-    this.cursors[questionIdx] = this.otherOptionIndex(questionIdx);
+    const otherIdx = this.otherOptionIndex(questionIdx);
+    this.cursors[questionIdx] = otherIdx;
     this.editingOther = true;
-    this.otherInput.setValue(this.otherDraftValue(questionIdx));
+    const draft = this.otherDraftValue(questionIdx);
+    this.otherInput.setValue(draft);
+    this.otherInput.setCursor(draft.length);
     this.reviewMessage = undefined;
+    this.pendingEnsureCursor = true;
+    this.ensureOptionVisible(otherIdx);
   }
 
   private commitOtherInput(rawValue: string | undefined, method: QuestionSubmissionMethod): void {
@@ -484,8 +623,15 @@ export class QuestionDialogComponent extends Container implements Focusable {
   private advanceAfterSingleSelect(questionIdx: number): void {
     const next = this.findNextUnansweredAfter(questionIdx);
     this.currentTab = next ?? this.submitTabIndex();
+    this.editingOther = false;
     this.reviewMessage = undefined;
-    if (this.isSubmitTab()) this.submitActionIdx = 0;
+    this.scrollBodyToTop();
+    if (this.isSubmitTab()) {
+      this.submitActionIdx = 0;
+      this.pendingEnsureSubmit = true;
+    } else {
+      this.pendingEnsureCursor = this.currentCursor() > 0;
+    }
   }
 
   private findNextUnansweredAfter(fromIdx: number): number | null {
@@ -534,7 +680,10 @@ export class QuestionDialogComponent extends Container implements Focusable {
     this.answers[questionIdx] = label !== undefined && label.length > 0 ? label : undefined;
   }
 
-  private executeSubmitAction(actionIdx: number, method: QuestionSubmissionMethod): void {
+  private executeSubmitAction(
+    actionIdx: number,
+    method?: QuestionSubmissionMethod,
+  ): void {
     if (actionIdx === 1) {
       this.onAnswer({ answers: [] });
       return;
@@ -544,7 +693,7 @@ export class QuestionDialogComponent extends Container implements Focusable {
     this.emitAnswers(method);
   }
 
-  private emitAnswers(method: QuestionSubmissionMethod): void {
+  private emitAnswers(method?: QuestionSubmissionMethod): void {
     // Dense array: unanswered slots become '' (the consumer skips empty
     // strings) so no sparse holes can misalign positional consumers.
     const out: string[] = [];
@@ -552,15 +701,25 @@ export class QuestionDialogComponent extends Container implements Focusable {
       const answer = this.answers[i];
       out[i] = answer !== undefined && answer.length > 0 ? answer : '';
     }
-    this.onAnswer({ answers: out, method: this.lastAnswerMethod ?? method });
+    const resolvedMethod = this.lastAnswerMethod ?? method;
+    this.onAnswer(
+      resolvedMethod === undefined ? { answers: out } : { answers: out, method: resolvedMethod },
+    );
   }
 
   // ── Render ────────────────────────────────────────────────────────
 
-  override render(width: number): string[] {
+  protected renderPart(part: DockPart, width: number): string[] {
     this.otherInput.focused = this.focused && this.isEditingOther();
-    this.hitRegions.length = 0;
-    const lines = this.isSubmitTab() ? this.renderSubmitTab(width) : this.renderQuestionTab(width);
+    const lines =
+      part === 'head'
+        ? this.renderHead(width)
+        : part === 'body'
+          ? this.padFullscreenBody(
+              this.isSubmitTab() ? this.renderSubmitBody(width) : this.renderQuestionBody(width),
+              width,
+            )
+          : this.renderFoot(width);
     // Faded while another panel holds the keyboard or the terminal window is
     // inactive: a question the user cannot read is a question they cannot
     // answer.
@@ -569,25 +728,100 @@ export class QuestionDialogComponent extends Container implements Focusable {
       : lines.map((line) => currentTheme.fade(line));
   }
 
-  private renderQuestionTab(width: number): string[] {
+  private padFullscreenBody(lines: string[], width: number): string[] {
+    if (this.layout === undefined) return lines;
+    const targetRows = this.measureStableBodyRows(width);
+    if (lines.length >= targetRows) return lines;
+    const padded = [...lines];
+    while (padded.length < targetRows) padded.push('');
+    return padded;
+  }
+
+  private measureStableBodyRows(width: number): number {
+    if (this.layout === undefined) return 0;
+    const renderWidth = Math.max(1, width);
+    let tallest = this.measureSubmitBodyRows(renderWidth);
+    for (let i = 0; i < this.request.data.questions.length; i++) {
+      tallest = Math.max(tallest, this.measureQuestionBodyRows(i, renderWidth));
+    }
+    return Math.min(this.layout.maxBodyRows, tallest);
+  }
+
+  private measureQuestionBodyRows(questionIdx: number, renderWidth: number): number {
+    const question = this.request.data.questions[questionIdx];
+    if (question === undefined) return 0;
+    const countWrapped = (prefixLen: number, text: string): number =>
+      wrapTextWithAnsi(text, Math.max(1, renderWidth - prefixLen)).length;
+
+    let rows = countWrapped(3, question.question) + 2;
+    if (question.body !== undefined && question.body.trim().length > 0) {
+      rows += 1;
+      for (const bodyLine of question.body.trim().split('\n')) {
+        rows += countWrapped(3, bodyLine);
+      }
+    }
+    rows += 1;
+    const options = this.displayOptions(questionIdx);
+    for (let i = 0; i < options.length; i++) {
+      const option = options[i];
+      if (option === undefined) continue;
+      const digits = String(i + 1).length;
+      const prefixLen = question.multi_select ? 5 + digits : 7 + digits;
+      rows += countWrapped(prefixLen, option.label);
+      if (option.description !== undefined && option.description.length > 0) {
+        rows += countWrapped(8, option.description);
+      }
+    }
+    return rows;
+  }
+
+  private measureSubmitBodyRows(renderWidth: number): number {
+    const countWrapped = (prefixLen: number, text: string): number =>
+      wrapTextWithAnsi(text, Math.max(1, renderWidth - prefixLen)).length;
+    let rows = 3;
+    for (const question of this.request.data.questions) {
+      rows += countWrapped(5, question.question) + 1;
+    }
+    rows += 3 + getSubmitActions().length;
+    return rows;
+  }
+
+  private rule(width: number): string {
+    return currentTheme.fg(this.focused ? 'primary' : 'border', '─'.repeat(width));
+  }
+
+  private renderHead(width: number): string[] {
+    const renderWidth = Math.max(1, width);
+    const lines: string[] = [
+      this.rule(renderWidth),
+      currentTheme.boldFg('primary', t('tui.dialogs.questionDialog.title')),
+      '',
+    ];
+    this.pushTabs(lines, renderWidth);
+    lines.push('');
+    return lines.map((line) => truncateToWidth(line, width));
+  }
+
+  private renderQuestionBody(width: number): string[] {
     const questionIdx = this.currentQuestionIndex();
-    if (questionIdx === undefined) return this.renderSubmitTab(width);
+    if (questionIdx === undefined) return this.renderSubmitBody(width);
 
     const question = this.request.data.questions[questionIdx];
-    if (question === undefined) return [];
+    if (question === undefined) {
+      this.optionRegions = [];
+      this.editingOtherRow = -1;
+      return [];
+    }
+
+    this.submitActionRegions = [];
+    this.editingOtherRow = -1;
 
     const accent = (text: string) => currentTheme.fg('primary', text);
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const success = (text: string) => currentTheme.fg('success', text);
 
     const renderWidth = Math.max(1, width);
-    const lines: string[] = [
-      accent('─'.repeat(renderWidth)),
-      currentTheme.boldFg('primary', t('tui.dialogs.questionDialog.title')),
-      '',
-    ];
-    this.pushTabs(lines);
-    lines.push('');
+    const lines: string[] = [];
 
     appendWrapped(lines, ' ? ', '   ', question.question, renderWidth, accent);
     if (this.isEditingOther()) {
@@ -597,11 +831,12 @@ export class QuestionDialogComponent extends Container implements Focusable {
     if (question.body !== undefined && question.body.trim().length > 0) {
       lines.push('');
       const bodyLines = question.body.trim().split('\n');
-      const visibleBodyLines = bodyLines.slice(0, MAX_BODY_LINES);
+      const visibleBodyLines =
+        this.layout === undefined ? bodyLines.slice(0, MAX_BODY_LINES) : bodyLines;
       for (const bodyLine of visibleBodyLines) {
         appendWrapped(lines, '   ', '   ', bodyLine, renderWidth, dim);
       }
-      if (bodyLines.length > visibleBodyLines.length) {
+      if (this.layout === undefined && bodyLines.length > visibleBodyLines.length) {
         lines.push(
           dim(
             `   ${t('tui.dialogs.questionDialog.moreLines', {
@@ -616,60 +851,68 @@ export class QuestionDialogComponent extends Container implements Focusable {
 
     const options = this.displayOptions(questionIdx);
     const cursor = this.currentCursor();
-    const visibleStart = this.computeVisibleStart(cursor, options.length);
-    const visibleEnd = Math.min(options.length, visibleStart + this.maxVisibleOptions);
+    const visibleStart =
+      this.layout === undefined ? this.computeVisibleStart(cursor, options.length) : 0;
+    const visibleEnd =
+      this.layout === undefined
+        ? Math.min(options.length, visibleStart + this.maxVisibleOptions)
+        : options.length;
     const multiSet = this.multiSelections[questionIdx] ?? new Set<number>();
     const singleSelection = this.singleSelections[questionIdx];
+    const regions: ListRowRegion[] = [];
 
     for (let i = visibleStart; i < visibleEnd; i++) {
       const option = options[i];
       if (option === undefined) continue;
+      const startRow = lines.length;
       const num = i + 1;
       const isCursor = i === cursor;
       const isOther = option.kind === 'other';
       const isSelected = question.multi_select ? multiSet.has(i) : singleSelection === i;
-      const rowStart = lines.length;
 
       if (this.isEditingOther() && isCursor && isOther) {
+        this.editingOtherRow = lines.length;
         lines.push(this.renderEditingOtherLine(renderWidth, questionIdx, option, num, isSelected));
-      } else {
-        const label = this.renderOptionLabel(questionIdx, option, isCursor);
-
-        let tone: (s: string) => string;
-        let prefix: string;
-        if (question.multi_select) {
-          const checked = isSelected ? '✓' : ' ';
-          prefix = `  [${checked}] `;
-          if (isSelected && isCursor) tone = (s) => currentTheme.boldFg('success', s);
-          else if (isSelected) tone = success;
-          else if (isCursor) tone = accent;
-          else tone = dim;
-        } else if (isSelected && this.isAnswered(questionIdx)) {
-          prefix = isCursor ? `  → [${String(num)}] ` : `    [${String(num)}] `;
-          tone = isCursor ? (s) => currentTheme.boldFg('success', s) : success;
-        } else if (isCursor) {
-          prefix = `  → [${String(num)}] `;
-          tone = accent;
-        } else {
-          prefix = `    [${String(num)}] `;
-          tone = dim;
-        }
-        const continuation = ' '.repeat(visibleWidth(prefix));
-        appendWrapped(lines, prefix, continuation, label, renderWidth, tone);
-
-        if (option.description !== undefined && option.description.length > 0) {
-          appendWrapped(lines, '        ', '        ', option.description, renderWidth, dim);
-        }
+        regions.push({ start: startRow, end: lines.length, index: i });
+        continue;
       }
 
-      this.hitRegions.push({
-        start: rowStart,
-        end: lines.length,
-        hit: { kind: 'option', index: i },
-      });
+      const label = this.renderOptionLabel(questionIdx, option, isCursor);
+
+      let tone: (s: string) => string;
+      let prefix: string;
+      if (question.multi_select) {
+        const checked = isSelected ? '✓' : ' ';
+        prefix = `  [${checked}] `;
+        if (isSelected && isCursor) tone = (s) => currentTheme.boldFg('success', s);
+        else if (isSelected) tone = success;
+        else if (isCursor) tone = accent;
+        else tone = dim;
+      } else if (isSelected && this.isAnswered(questionIdx)) {
+        prefix = isCursor ? `  → [${String(num)}] ` : `    [${String(num)}] `;
+        tone = isCursor ? (s) => currentTheme.boldFg('success', s) : success;
+      } else if (isCursor) {
+        prefix = `  → [${String(num)}] `;
+        tone = accent;
+      } else {
+        prefix = `    [${String(num)}] `;
+        tone = dim;
+      }
+      const continuation = ' '.repeat(visibleWidth(prefix));
+      appendWrapped(lines, prefix, continuation, label, renderWidth, tone);
+
+      if (option.description !== undefined && option.description.length > 0) {
+        appendWrapped(lines, '        ', '        ', option.description, renderWidth, dim);
+      }
+      regions.push({ start: startRow, end: lines.length, index: i });
+    }
+    this.optionRegions = regions;
+    if (this.pendingEnsureCursor) {
+      this.pendingEnsureCursor = false;
+      this.ensureOptionVisible(cursor);
     }
 
-    if (visibleEnd < options.length || visibleStart > 0) {
+    if (this.layout === undefined && (visibleEnd < options.length || visibleStart > 0)) {
       lines.push(
         dim(
           `   ${t('tui.dialogs.questionDialog.showing', {
@@ -681,28 +924,20 @@ export class QuestionDialogComponent extends Container implements Focusable {
       );
     }
 
-    lines.push('');
-    lines.push(this.buildQuestionHint(dim, questionIdx));
-    lines.push(accent('─'.repeat(renderWidth)));
-
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  private renderSubmitTab(width: number): string[] {
+  private renderSubmitBody(width: number): string[] {
+    this.optionRegions = [];
+    this.editingOtherRow = -1;
+
     const accent = (text: string) => currentTheme.fg('primary', text);
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const text = (t: string) => currentTheme.fg('text', t);
     const warning = (text: string) => currentTheme.fg('warning', text);
 
     const renderWidth = Math.max(1, width);
-    const lines: string[] = [
-      accent('─'.repeat(renderWidth)),
-      currentTheme.boldFg('primary', t('tui.dialogs.questionDialog.title')),
-      '',
-    ];
-    this.pushTabs(lines);
-    lines.push('');
-    lines.push(currentTheme.boldFg('text', ` ${getReviewTitle()}`));
+    const lines: string[] = [currentTheme.boldFg('text', ` ${getReviewTitle()}`)];
     const reviewWarning =
       this.reviewMessage ?? (this.hasUnansweredQuestions() ? getUnansweredWarning() : undefined);
     if (reviewWarning !== undefined) {
@@ -727,31 +962,41 @@ export class QuestionDialogComponent extends Container implements Focusable {
     lines.push('');
 
     const submitActions = getSubmitActions();
+    const actionRegions: ListRowRegion[] = [];
     for (let i = 0; i < submitActions.length; i++) {
       const label = submitActions[i];
       if (label === undefined) continue;
+      const row = lines.length;
       const num = i + 1;
-      const rowStart = lines.length;
       if (i === this.submitActionIdx) {
         lines.push(accent(`  → [${String(num)}] ${label}`));
       } else {
         lines.push(dim(`    [${String(num)}] ${label}`));
       }
-      this.hitRegions.push({
-        start: rowStart,
-        end: lines.length,
-        hit: { kind: 'action', index: i },
-      });
+      actionRegions.push({ start: row, end: lines.length, index: i });
     }
-
-    lines.push('');
-    lines.push(this.buildSubmitHint(dim));
-    lines.push(accent('─'.repeat(renderWidth)));
+    this.submitActionRegions = actionRegions;
+    if (this.pendingEnsureSubmit) {
+      this.pendingEnsureSubmit = false;
+      this.ensureSubmitActionVisible(this.submitActionIdx);
+    }
 
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  private pushTabs(lines: string[]): void {
+  private renderFoot(width: number): string[] {
+    const dim = (text: string) => currentTheme.fg('textDim', text);
+    const renderWidth = Math.max(1, width);
+    const questionIdx = this.currentQuestionIndex();
+    const hint = this.focused
+      ? questionIdx === undefined
+        ? this.buildSubmitHint(dim)
+        : this.buildQuestionHint(dim, questionIdx)
+      : dim(`  ${t('tui.dialogs.questionDialog.hintBackToQuestion')}`);
+    return ['', hint, this.rule(renderWidth)].map((line) => truncateToWidth(line, width));
+  }
+
+  private pushTabs(lines: string[], width: number): void {
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const active = (text: string) => currentTheme.bg('primary', currentTheme.boldFg('text', text));
 
@@ -776,23 +1021,17 @@ export class QuestionDialogComponent extends Container implements Focusable {
       index: submitIndex,
     });
 
-    const row = lines.length;
-    const renderTabs: string[] = [];
-    let column = 1;
-    for (const cell of cells) {
-      const cellWidth = visibleWidth(cell.text);
-      this.hitRegions.push({
-        start: row,
-        end: row + 1,
-        columnStart: column,
-        columnEnd: column + cellWidth,
-        hit: { kind: 'tab', index: cell.index },
-      });
-      renderTabs.push(cell.text);
-      column += cellWidth + 2;
-    }
-
-    lines.push(` ${renderTabs.join('  ')}`);
+    const strip = layoutStyledTabStrip({
+      segments: cells.map((cell) => cell.text),
+      activeIndex: this.currentTab,
+      width,
+      separator: '  ',
+      styleMarker: dim,
+    });
+    this.tabRow = lines.length;
+    this.tabSpans = strip.spans;
+    this.tabCellIndices = cells.map((cell) => cell.index);
+    lines.push(strip.text);
   }
 
   private buildQuestionHint(dim: (s: string) => string, questionIdx: number): string {
@@ -930,10 +1169,11 @@ export class QuestionDialogComponent extends Container implements Focusable {
           : currentTheme.fg('primary', body);
     }
 
-    const inputWidth = Math.max(4, width - visibleWidth(prefix) + 2);
-    const inputLine = this.otherInput.render(inputWidth)[0] ?? '> ';
-    const inlineInput = inputLine.startsWith('> ') ? inputLine.slice(2) : inputLine;
-    return prefix + inlineInput;
+    const prefixWidth = visibleWidth(prefix);
+    this.editingOtherPrefixWidth = prefixWidth;
+    const inputWidth = Math.max(2, width - prefixWidth);
+    const inputLine = this.otherInput.render(inputWidth)[0] ?? '';
+    return prefix + inputLine;
   }
 
   private otherDraftValue(questionIdx: number): string {

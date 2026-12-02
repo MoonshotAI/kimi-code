@@ -11,6 +11,11 @@ import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
 const ESC = String.fromCodePoint(27);
 const SGR = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
 const strip = (s: string): string => s.replaceAll(SGR, '');
+
+/** The first row that contains every needle, or -1. */
+function rowContaining(screen: readonly string[], ...needles: string[]): number {
+  return screen.findIndex((line) => needles.every((needle) => line.includes(needle)));
+}
 const TAB = '\t';
 const RIGHT = `${ESC}[C`;
 const PRIMARY_BG = '48;2;79;168;255';
@@ -192,5 +197,18 @@ describe('TabbedModelSelectorComponent — mouse', () => {
     const after = component.render(120).map(strip);
     expect(after.some((line) => line.includes('GPT-5'))).toBe(true);
     expect(after.some((line) => line.includes('Kimi K2'))).toBe(false);
+  });
+
+  it('does not switch tabs on a right-click', () => {
+    const { component } = make();
+    const rows = component.render(120).map(strip);
+    const tabRow = rowContaining(rows, 'All', 'openai');
+    const column = rows[tabRow]!.indexOf('openai');
+
+    component.handleMouse({ ...mouse('click', tabRow, undefined, column + 1), button: 'right' });
+
+    const after = component.render(120).map(strip);
+    expect(after.some((line) => line.includes('Kimi K2'))).toBe(true);
+    expect(after.some((line) => line.includes('GPT-5'))).toBe(true);
   });
 });

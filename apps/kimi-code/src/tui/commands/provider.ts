@@ -42,6 +42,7 @@ import {
   type ProviderManagerOptions,
 } from '../components/dialogs/provider-manager';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
+import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { formatErrorMessage } from '../utils/event-payload';
 import { effectiveModelForHost } from '../utils/model-switch';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
@@ -531,6 +532,10 @@ async function mountProviderModelSelector(
     selectedValue: firstNewAlias,
     currentThinkingEffort: host.state.appState.thinkingEffort,
     initialTabId: firstNewProvider ?? providerIds[0],
+    layout:
+      host.state.dockContainer === undefined
+        ? undefined
+        : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
     onSelect: ({ alias, thinking }) => {
       host.restoreEditor();
       void setDefaultModel(host, alias, thinking).catch((error: unknown) => {

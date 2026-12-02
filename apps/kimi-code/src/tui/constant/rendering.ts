@@ -126,4 +126,7 @@ export const NOTIFY_AUTOSCROLL_INTERVAL_MS = 320;
 
 // Rows of the docked approval request body; a longer request scrolls.
 export const DOCK_APPROVAL_ROWS = 6;
+export const DOCK_UNDO_ROWS = 5;
+export const DOCK_MODEL_SELECTOR_ROWS = 10;
+export const DOCK_QUESTION_ROWS = 12;
 export const DOCK_PREVIEW_ROWS = Number.POSITIVE_INFINITY;

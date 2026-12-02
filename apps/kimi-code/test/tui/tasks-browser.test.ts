@@ -3,6 +3,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import { type BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
+import { t } from '#/i18n';
 import { BackgroundTasksMiniPanel } from '@/tui/components/dialogs/background-tasks-mini';
 import { TasksPanelComponent, type TasksPanelProps } from '@/tui/components/dialogs/tasks-browser';
 import { BackgroundTasksMiniController } from '@/tui/controllers/background-tasks-mini';
@@ -13,6 +14,16 @@ import { TasksBrowserController } from '@/tui/controllers/tasks-browser';
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
   return text.replaceAll(ANSI_SGR, '');
+}
+
+/** The column of `text` in a rendered row; 0 when the row is missing. */
+function columnOf(row: string | undefined, text: string): number {
+  return row === undefined ? 0 : row.indexOf(text);
+}
+
+/** The first row that contains every needle, or -1. */
+function rowContaining(screen: readonly string[], ...needles: string[]): number {
+  return screen.findIndex((line) => needles.every((needle) => line.includes(needle)));
 }
 
 /** Kitty CSI-u form of Ctrl+O (codepoint 111, modifier 1+4). */
@@ -433,7 +444,7 @@ describe('TasksPanelComponent — stop confirmation', () => {
     expect(strip(panel.render(120).join('\n'))).not.toContain('press S again to stop');
   });
 
-  it('cancels the armed stop when another key arrives', () => {
+  it('cancels the armed stop when another key arrives, without also acting', () => {
     const onStop = mock();
     const onRefresh = mock();
     const panel = makePanel({
@@ -444,9 +455,14 @@ describe('TasksPanelComponent — stop confirmation', () => {
     });
     panel.handleInput('s');
     panel.handleInput('r');
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    // Any other key only cancels the armed stop; it does not also run its own
+    // action (the footer advertises Y and N/Esc while the stop is armed).
+    expect(onRefresh).not.toHaveBeenCalled();
     expect(onStop).not.toHaveBeenCalled();
     expect(strip(panel.render(120).join('\n'))).not.toContain('press S again to stop');
+
+    panel.handleInput('r');
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to stop a task that already settled', () => {
@@ -627,6 +643,341 @@ describe('TasksPanelComponent — mouse', () => {
       panel.handleMouse(mouse(type, row, undefined, detailColumn));
     }
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('switches tabs when the tab strip is clicked', () => {
+    const onTabChange = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first', status: 'running' })],
+      selectedTaskId: 'bash-first',
+      onTabChange,
+    });
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('Finished'));
+    expect(row).toBeGreaterThan(0);
+    const column = rows[row]!.indexOf('Finished');
+
+    panel.handleMouse(mouse('click', row, undefined, column + 1));
+
+    expect(onTabChange).toHaveBeenCalledWith('finished');
+  });
+
+  it('runs the hint segment under the pointer', () => {
+    const onRefresh = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first' })],
+      selectedTaskId: 'bash-first',
+      onRefresh,
+    });
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('refresh'));
+    expect(row).toBeGreaterThan(0);
+    const column = rows[row]!.indexOf('refresh');
+
+    panel.handleMouse(mouse('click', row, undefined, column + 1));
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrolls the inline output when the wheel is over the detail pane', () => {
+    const output = Array.from({ length: 200 }, (_, i) => `out-${String(i).padStart(3, '0')}`).join(
+      '\n',
+    );
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-first' })],
+      selectedTaskId: 'bash-first',
+      output,
+      outputLoading: false,
+    });
+    panel.focused = true;
+    const before = panel.render(120).map(strip);
+    expect(before.join('\n')).toContain('out-199');
+    const row = before.findIndex((line) => line.includes('out-199'));
+    const detailColumn = before[row]!.indexOf('│') + 2;
+    expect(detailColumn).toBeGreaterThan(0);
+
+    for (let i = 0; i < 10; i++) {
+      panel.handleMouse(mouse('wheel', row, -1, detailColumn));
+    }
+
+    const after = panel.render(120).map(strip).join('\n');
+    expect(after).not.toContain('out-199');
+    expect(after).toContain('out-16');
+  });
+
+  it('opens the detail pane on a double click on a task row', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      onSelect,
+    });
+    pastSettlingWindow();
+    panel.focused = true;
+    const rows = panel.render(120).map(strip);
+    const row = rows.findIndex((line) => line.includes('second task'));
+    const column = rows[row]!.indexOf('second task');
+
+    panel.handleMouse({ ...mouse('click', row, undefined, column), clickCount: 2 });
+
+    expect(onSelect).toHaveBeenCalledWith('bash-second');
+    // The detail takeover replaces the two-column body with its own chrome.
+    const detail = panel.render(120).map(strip).join('\n');
+    expect(detail).toContain(t('tui.dialogs.tasksBrowser.detailTitle'));
+    expect(detail).toContain(t('tui.dialogs.tasksBrowser.hintRaw'));
+    expect(panel.render(120).length).toBe(30);
+  });
+
+  it('does not select a task when a row in the detail takeover is clicked', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      output: 'first output\nsecond line',
+      outputLoading: false,
+      onSelect,
+    });
+    panel.focused = true;
+    // Render the split first so its list regions exist, then open the takeover.
+    const split = panel.render(120).map(strip);
+    const staleRow = split.findIndex((line) => line.includes('second task'));
+    expect(staleRow).toBeGreaterThan(0);
+    panel.handleInput('o');
+    const rows = panel.render(120).map(strip);
+    expect(rows.join('\n')).toContain(t('tui.dialogs.tasksBrowser.detailTitle'));
+    onSelect.mockClear();
+
+    // The row that selected the second task in the split is now detail text.
+    panel.handleMouse(mouse('click', staleRow, undefined, 6));
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain(
+      t('tui.dialogs.tasksBrowser.detailTitle'),
+    );
+  });
+
+  it('confirms an armed stop through the footer confirm action', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    let rows = panel.render(120).map(strip);
+    const hintRow = rowContaining(rows, 'stop', 'refresh');
+    expect(hintRow).toBeGreaterThan(0);
+    panel.handleMouse(mouse('click', hintRow, undefined, columnOf(rows[hintRow], 'stop') + 1));
+    expect(onStop).not.toHaveBeenCalled();
+
+    rows = panel.render(120).map(strip);
+    const armed = rows.join('\n');
+    expect(armed).toContain('Stop?');
+    expect(armed).toContain('confirm');
+    const confirmRow = rows.findIndex((line) => line.includes('confirm'));
+    expect(confirmRow).toBeGreaterThan(0);
+    panel.handleMouse(
+      mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+    );
+
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('cancels an armed stop through the footer cancel action', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    let rows = panel.render(120).map(strip);
+    const hintRow = rowContaining(rows, 'stop', 'refresh');
+    panel.handleMouse(mouse('click', hintRow, undefined, columnOf(rows[hintRow], 'stop') + 1));
+
+    rows = panel.render(120).map(strip);
+    const cancelRow = rowContaining(rows, 'cancel', 'Stop?');
+    expect(cancelRow).toBeGreaterThan(0);
+    panel.handleMouse(
+      mouse('click', cancelRow, undefined, columnOf(rows[cancelRow], 'cancel') + 1),
+    );
+
+    expect(onStop).not.toHaveBeenCalled();
+    const after = panel.render(120).map(strip).join('\n');
+    expect(after).not.toContain('Stop?');
+    expect(after).toContain('refresh');
+  });
+
+  it('confirms an armed stop on the keyboard Y', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    panel.handleInput('s');
+    expect(onStop).not.toHaveBeenCalled();
+    panel.handleInput('y');
+
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('only cancels an armed stop on keyboard Esc', () => {
+    const onStop = mock();
+    const onCancel = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+      onCancel,
+    });
+    panel.focused = true;
+
+    panel.handleInput('s');
+    panel.handleInput('\u001B');
+
+    expect(onStop).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('ignores task-row clicks while a stop is armed', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      onSelect,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const row = rowContaining(rows, 'second task');
+    expect(row).toBeGreaterThan(0);
+    onSelect.mockClear();
+
+    panel.handleMouse(mouse('click', row, undefined, columnOf(rows[row], 'second task') + 1));
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
+  });
+
+  it('cancels an armed stop when a tab is clicked', () => {
+    const onStop = mock();
+    const onTabChange = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+      onTabChange,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const row = rowContaining(rows, 'Finished');
+    expect(row).toBeGreaterThan(0);
+
+    panel.handleMouse(mouse('click', row, undefined, columnOf(rows[row], 'Finished') + 1));
+
+    expect(onTabChange).toHaveBeenCalledWith('finished');
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('ignores right-clicks on the tab and hint bars', () => {
+    const onRefresh = mock();
+    const onTabChange = mock();
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onRefresh,
+      onTabChange,
+      onStop,
+    });
+    panel.focused = true;
+    const rows = panel.render(120).map(strip);
+
+    const refreshRow = rowContaining(rows, 'refresh');
+    panel.handleMouse({
+      ...mouse('click', refreshRow, undefined, columnOf(rows[refreshRow], 'refresh') + 1),
+      button: 'right',
+    });
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    const tabRow = rowContaining(rows, 'Finished');
+    panel.handleMouse({
+      ...mouse('click', tabRow, undefined, columnOf(rows[tabRow], 'Finished') + 1),
+      button: 'right',
+    });
+    expect(onTabChange).not.toHaveBeenCalled();
+
+    const stopRow = rowContaining(rows, 'stop', 'refresh');
+    panel.handleMouse({
+      ...mouse('click', stopRow, undefined, columnOf(rows[stopRow], 'stop') + 1),
+      button: 'right',
+    });
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('keeps an armed stop when the pointer only hovers the tab strip', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+
+    let rows = panel.render(120).map(strip);
+    const tabRow = rowContaining(rows, 'Finished');
+    panel.handleMouse(mouse('move', tabRow, undefined, columnOf(rows[tabRow], 'Finished') + 1));
+
+    rows = panel.render(120).map(strip);
+    expect(rows.join('\n')).toContain('Stop?');
+    const confirmRow = rowContaining(rows, 'confirm');
+    panel.handleMouse(
+      mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+    );
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+  });
+
+  it('ignores a right-click on the armed confirm span', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const confirmRow = rowContaining(rows, 'confirm');
+    expect(confirmRow).toBeGreaterThan(0);
+
+    panel.handleMouse({
+      ...mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+      button: 'right',
+    });
+
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
   });
 });
 

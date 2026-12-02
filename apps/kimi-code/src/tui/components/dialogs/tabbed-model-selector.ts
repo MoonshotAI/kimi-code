@@ -11,22 +11,25 @@
  *
  * The active tab is highlighted with a filled background (matching the
  * AskUserQuestion dialog's tab strip) — see .agents/skills/write-tui/DESIGN.md.
+ *
+ * Docked (fullscreen) it is a `DockSection`: the strip is the head, the active
+ * tab's list scrolls as the body, and the strip answers the pointer — click a
+ * tab, or turn the wheel over the strip to step it.
  */
 
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import {
-  Container,
   Key,
   matchesKey,
-  truncateToWidth,
   type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
-import { mouseDispatch } from '#/tui/utils/mouse';
+import { DialogMouse } from '#/tui/utils/mouse';
 import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
 
 import {
@@ -52,6 +55,8 @@ export interface TabbedModelSelectorOptions {
   /** When set, the tab for this provider id is initially active instead of the
    * tab derived from `currentValue`. */
   readonly initialTabId?: string;
+  /** Docked layout, forwarded to the section (fullscreen only). */
+  readonly layout?: DockLayout;
   /** When set, warning-colored lines are rendered directly below the key-hint
    * line, wrapping as needed (e.g. the mid-conversation switch cost notice). */
   readonly warning?: string;
@@ -71,18 +76,15 @@ interface ModelTab {
   readonly selector: ModelSelectorComponent;
 }
 
-export class TabbedModelSelectorComponent extends Container implements Focusable {
+export class TabbedModelSelectorComponent extends DockSection implements Focusable {
   private hasFocus = false;
-  private readonly opts: TabbedModelSelectorOptions;
   private readonly tabs: readonly ModelTab[];
   private activeIndex: number;
+  private readonly panelMouse = new DialogMouse(() => this.hasFocus);
 
-  /** Where the last render put the strip, and where the inner list starts. */
-  private stripRow: number | undefined;
-  private stripSpans: readonly TabStripSpan[] = [];
-  private bodyOffset = 0;
-  /** Lines the strip inserts above the inner list, for coordinate forwarding. */
-  private bodyShift = 0;
+  /** Where the last head render put the strip, and where its tabs sit. */
+  private tabStripRow = -1;
+  private tabSpans: readonly TabStripSpan[] = [];
 
   /** Focus belongs to the active tab, so it has to be handed down on every change. */
   get focused(): boolean {
@@ -94,9 +96,8 @@ export class TabbedModelSelectorComponent extends Container implements Focusable
     this.syncFocusToActive();
   }
 
-  constructor(opts: TabbedModelSelectorOptions) {
-    super();
-    this.opts = opts;
+  constructor(readonly opts: TabbedModelSelectorOptions) {
+    super(opts.layout);
     this.tabs = buildTabs(opts);
 
     // Default to the "All" tab. Only an explicit initialTabId (e.g. the
@@ -107,81 +108,101 @@ export class TabbedModelSelectorComponent extends Container implements Focusable
       : -1;
     this.activeIndex = Math.max(initialTabIdx, 0);
     this.syncFocusToActive();
+    this.ensureActiveSelectionVisible();
   }
 
   handleInput(data: string): void {
     if (this.tabs.length > 1) {
       if (matchesKey(data, Key.tab)) {
-        this.activeIndex = (this.activeIndex + 1) % this.tabs.length;
-        this.syncFocusToActive();
+        this.switchToTab((this.activeIndex + 1) % this.tabs.length);
         return;
       }
       if (matchesKey(data, Key.shift('tab'))) {
-        this.activeIndex = (this.activeIndex - 1 + this.tabs.length) % this.tabs.length;
-        this.syncFocusToActive();
+        this.switchToTab((this.activeIndex - 1 + this.tabs.length) % this.tabs.length);
         return;
       }
     }
-    this.tabs[this.activeIndex]?.selector.handleInput(data);
+    const active = this.tabs[this.activeIndex];
+    if (active === undefined) return;
+    active.selector.handleInput(data);
+    this.ensureActiveSelectionVisible();
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    if (this.stripRow !== undefined) {
-      if (event.y === this.stripRow) {
-        if (event.type !== 'press' && event.type !== 'click') return undefined;
-        const span = this.stripSpans.find(
-          (candidate) => event.x >= candidate.start && event.x < candidate.end,
-        );
-        if (span === undefined || span.index === this.activeIndex) {
-          return mouseDispatch(this, event, { handled: true });
-        }
-        this.activeIndex = span.index;
-        this.syncFocusToActive();
-        return mouseDispatch(this, event, { handled: true, render: true });
-      }
-      if (event.y < this.bodyOffset) return undefined;
+  protected override handlePartMouse(
+    part: DockPart,
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (!this.hasFocus) return this.panelMouse.handoff(event);
+    const active = this.tabs[this.activeIndex];
+    if (active === undefined) return undefined;
+
+    if (this.layout === undefined && event.type === 'wheel') {
+      return active.selector.handleWheelPaging(event);
     }
 
-    const inner = this.tabs[this.activeIndex]?.selector;
-    if (inner === undefined) return undefined;
-    const forwarded = inner.handleMouse?.({
-      ...event,
-      y: event.y - this.bodyShift,
-      height: Math.max(0, event.height - this.bodyOffset),
-    });
-    return forwarded === undefined ? undefined : mouseDispatch(this, event, forwarded);
+    if (part === 'head') {
+      if (this.tabs.length <= 1) return undefined;
+      if (event.type === 'wheel' && event.y === this.tabStripRow && event.wheelDelta !== undefined) {
+        if (event.wheelDelta === 0) return { handled: true };
+        const next =
+          (this.activeIndex + (event.wheelDelta > 0 ? 1 : -1) + this.tabs.length) %
+          this.tabs.length;
+        if (next === this.activeIndex) return { handled: true, render: false };
+        this.switchToTab(next);
+        return { handled: true, render: true };
+      }
+      if (event.type !== 'press' && event.type !== 'click') return undefined;
+      if (event.y !== this.tabStripRow) return undefined;
+      if (event.button !== 'left') return undefined;
+      const span = this.tabSpans.find(
+        (candidate) => event.x >= candidate.start && event.x < candidate.end,
+      );
+      if (span === undefined) return undefined;
+      if (span.index !== this.activeIndex) this.switchToTab(span.index);
+      return { handled: true, render: true };
+    }
+
+    if (part === 'body') {
+      return active.selector.handleBodyMouse(event, this.hasFocus, 0);
+    }
+
+    if (part === 'foot') {
+      return active.selector.handleFootMouse(event, this.hasFocus, 0);
+    }
+
+    return undefined;
   }
 
-  override render(width: number): string[] {
+  protected renderPart(part: DockPart, width: number): string[] {
     const active = this.tabs[this.activeIndex];
     if (active === undefined) return [];
-    const inner = active.selector.render(width);
-    if (this.tabs.length <= 1) {
-      this.stripRow = undefined;
-      this.stripSpans = [];
-      this.bodyOffset = 0;
-      this.bodyShift = 0;
-      return inner.map((line) => truncateToWidth(line, width));
+    const unpaged = this.layout !== undefined;
+
+    switch (part) {
+      case 'head': {
+        if (this.tabs.length <= 1) {
+          this.tabStripRow = -1;
+          this.tabSpans = [];
+          return active.selector.renderHeadLines(width);
+        }
+        // Layout: divider, title, hint, optional warning, blank, tab strip,
+        // blank, then (with a query) the search line.
+        const strip = layoutTabStrip({
+          labels: this.tabs.map((tab) => tab.label),
+          activeIndex: this.activeIndex,
+          width,
+          colors: currentTheme.palette,
+        });
+        const head = active.selector.renderHeadLines(width, [strip.text, '']);
+        this.tabStripRow = head.length - (active.selector.hasSearchQuery() ? 3 : 2);
+        this.tabSpans = strip.spans;
+        return head;
+      }
+      case 'body':
+        return active.selector.renderBodyLines(width, unpaged);
+      case 'foot':
+        return active.selector.renderFootLines(width, unpaged);
     }
-    // Layout: divider, title, hint, optional warning, blank, tab strip, blank,
-    // then the model list. The header ends at its first blank line — keep that
-    // blank above the strip, and separate the tabs from the list with another
-    // blank.
-    const strip = layoutTabStrip({
-      labels: this.tabs.map((tab) => tab.label),
-      activeIndex: this.activeIndex,
-      width,
-      colors: currentTheme.palette,
-    });
-    const headerEnd = inner.findIndex((line) => line === '');
-    const splitAt = headerEnd === -1 ? 3 : headerEnd;
-    const out: string[] = [...inner.slice(0, splitAt + 1), strip.text, ''];
-    for (let i = splitAt + 1; i < inner.length; i++) out.push(inner[i]!);
-    this.stripRow = splitAt + 1;
-    this.stripSpans = strip.spans;
-    this.bodyOffset = this.stripRow + 2;
-    this.bodyShift = 2;
-    return out.map((line) => truncateToWidth(line, width));
   }
 
   override invalidate(): void {
@@ -191,16 +212,32 @@ export class TabbedModelSelectorComponent extends Container implements Focusable
     }
   }
 
+  private switchToTab(nextIndex: number): void {
+    this.activeIndex = nextIndex;
+    this.syncFocusToActive();
+    this.scrollBodyToTop();
+    this.ensureActiveSelectionVisible();
+  }
+
+  private ensureActiveSelectionVisible(): void {
+    const active = this.tabs[this.activeIndex];
+    if (active === undefined) return;
+    const index = active.selector.selectedRowIndex();
+    this.ensureBodyVisible(index, index + 1);
+  }
+
   private syncFocusToActive(): void {
     for (let i = 0; i < this.tabs.length; i++) {
       const tab = this.tabs[i]!;
-      tab.selector.focused = this.focused && i === this.activeIndex;
+      tab.selector.focused = this.hasFocus && i === this.activeIndex;
     }
   }
 }
 
 function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
   const entries = Object.entries(opts.models);
+  const minBodyRows =
+    opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, entries.length) : undefined;
   const providerIds: string[] = [];
   const seen = new Set<string>();
   for (const [, model] of entries) {
@@ -215,7 +252,7 @@ function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
     {
       id: ALL_TAB_ID,
       label: getAllTabLabel(),
-      selector: makeSelector(opts, opts.models),
+      selector: makeSelector(opts, opts.models, minBodyRows),
     },
   ];
   for (const providerId of providerIds) {
@@ -226,7 +263,7 @@ function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
     tabs.push({
       id: providerId,
       label: providerDisplayName(providerId),
-      selector: makeSelector(opts, subset),
+      selector: makeSelector(opts, subset, minBodyRows),
     });
   }
   return tabs;
@@ -235,6 +272,7 @@ function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
 function makeSelector(
   opts: TabbedModelSelectorOptions,
   subset: Record<string, ModelAlias>,
+  minBodyRows: number | undefined,
 ): ModelSelectorComponent {
   const candidate = opts.selectedValue ?? opts.currentValue;
   const selectedValue = subset[candidate] !== undefined ? candidate : undefined;
@@ -245,6 +283,7 @@ function makeSelector(
     currentThinkingEffort: opts.currentThinkingEffort,
     title: opts.title,
     searchable: true,
+    minBodyRows,
     providerSwitchHint: true,
     warning: opts.warning,
     thinkingControl: opts.thinkingControl,
