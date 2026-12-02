@@ -922,5 +922,49 @@ describe('conversationToTurns', () => {
         { kind: 'thinking', thinking: 'restarted', streaming: true, startedAt: '2026-01-01T00:01:00.000Z', durationMs: undefined },
       ]);
     });
+
+    it('resets the local anchor when a retry replaces a running reasoning item with the same id', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'first attempt', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(first[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'first attempt', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:50.000Z');
+      const retried = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(retried[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:52.000Z');
+      const continued = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt continues', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(continued[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt continues', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('releases live thinking anchors when a session is forgotten', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+
+      projector.forget('s');
+      vi.setSystemTime('2026-01-01T00:00:45.000Z');
+      const reopened = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking again', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(reopened[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking again', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
+      ]);
+    });
   });
 });

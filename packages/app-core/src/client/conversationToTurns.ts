@@ -46,6 +46,7 @@ export interface ConversationProjectionOptions {
 
 export interface ConversationProjector {
   (turns: readonly ConversationTurn[], options: ConversationProjectionOptions): ChatTurn[];
+  forget(sessionId: string): void;
 }
 
 interface Segment {
@@ -70,22 +71,34 @@ type ThinkingBlock = Extract<TurnBlock, { kind: 'thinking' }>;
 
 const toolCalls = new WeakMap<ToolCallItem, { readonly sessionId: string; readonly tool: ToolCall }>();
 
+interface LiveThinkingAnchor {
+  readonly daemonStartedAt: string;
+  readonly localStartedAt: string;
+}
+
 export function createConversationProjector(): ConversationProjector {
   let previous = new Map<string, Segment>();
   let previousOut: ChatTurn[] = [];
-  const liveThinkingStarts = new Map<string, Map<string, string>>();
-  return (turns, options) => {
+  const liveThinkingStarts = new Map<string, Map<string, LiveThinkingAnchor>>();
+  const project = (turns: readonly ConversationTurn[], options: ConversationProjectionOptions): ChatTurn[] => {
     const previousStarts = liveThinkingStarts.get(options.sessionId);
+    const liveAnchors = new Map<string, LiveThinkingAnchor>();
     const liveStarts = new Map<string, string>();
     for (const turn of turns) {
       for (const item of turn.items) {
         if (item.type === 'reasoning' && item.status === 'running' && item.text.length > 0) {
-          liveStarts.set(item.item_id, previousStarts?.get(item.item_id) ?? new Date().toISOString());
+          const prior = previousStarts?.get(item.item_id);
+          const anchor =
+            prior?.daemonStartedAt === item.started_at
+              ? prior
+              : { daemonStartedAt: item.started_at, localStartedAt: new Date().toISOString() };
+          liveAnchors.set(item.item_id, anchor);
+          liveStarts.set(item.item_id, anchor.localStartedAt);
         }
       }
     }
-    if (liveStarts.size === 0) liveThinkingStarts.delete(options.sessionId);
-    else liveThinkingStarts.set(options.sessionId, liveStarts);
+    if (liveAnchors.size === 0) liveThinkingStarts.delete(options.sessionId);
+    else liveThinkingStarts.set(options.sessionId, liveAnchors);
     const next = new Map<string, Segment>();
     const out: ChatTurn[] = [];
     let numbered = 0;
@@ -112,6 +125,10 @@ export function createConversationProjector(): ConversationProjector {
     previousOut = out;
     return out;
   };
+  project.forget = (sessionId: string): void => {
+    liveThinkingStarts.delete(sessionId);
+  };
+  return project;
 }
 
 export function conversationToTurns(

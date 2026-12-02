@@ -141,4 +141,28 @@ describe('ThinkingBlock live elapsed clock', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(elapsedText(host)).toBe('· 3s');
   });
+
+  it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
+    const projector = createConversationProjector();
+    const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
+    const state = shallowRef<Thinking>(first);
+    const { host } = render(ThinkingBlock, () => ({
+      text: state.value.thinking,
+      streaming: state.value.streaming,
+      startedAt: state.value.startedAt,
+      durationMs: state.value.durationMs,
+    }), { locale: 'zh' });
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(elapsedText(host)).toBe('20s');
+
+    state.value = thinkingBlockOf([
+      liveTurn([reasoning('s1:0', 'Retried attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })]),
+    ], projector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(elapsedText(host)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(elapsedText(host)).toBe('1s');
+  });
 });
