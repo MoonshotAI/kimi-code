@@ -129,6 +129,11 @@ describe('requestSystemPermission', () => {
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     );
   });
+
+  it('propagates desktopCapturer failures instead of silently reporting an unchanged status', async () => {
+    mocks.getSources.mockRejectedValueOnce(new Error('capture service unavailable'));
+    await expect(mod.requestSystemPermission('screenRecording')).rejects.toThrow('capture service unavailable');
+  });
 });
 
 describe('openSystemPermissionSettings', () => {

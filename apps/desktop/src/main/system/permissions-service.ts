@@ -104,9 +104,7 @@ export async function requestSystemPermission(id: SystemPermissionId): Promise<S
   } else {
     const accessStatus = systemPreferences.getMediaAccessStatus('screen');
     if (accessStatus === 'not-determined') {
-      await desktopCapturer
-        .getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } })
-        .catch(() => []);
+      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } });
     } else if (accessStatus === 'denied') {
       await openSystemPermissionSettings('screenRecording');
     }

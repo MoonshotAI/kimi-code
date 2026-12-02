@@ -71,6 +71,7 @@ describe('SystemPermissionsPage', () => {
       'screenRecording',
     ]);
     expect(root.querySelector('.sec-title')).toBeNull();
+    expect(root.querySelectorAll('[data-permission-id] svg, [data-permission-id] .sp-icon')).toHaveLength(0);
     expect(root.textContent).not.toContain('刷新状态');
     for (const removed of ['麦克风', '摄像头', '文件夹访问', 'Computer Use', 'KimiCU', '完全磁盘访问']) {
       expect(root.textContent).not.toContain(removed);

@@ -3,12 +3,10 @@ import { useI18n } from 'vue-i18n';
 import {
   useSystemPermissions,
   type SystemPermissionAction,
-  type SystemPermissionId,
   type SystemPermissionItem,
   type SystemPermissionStatus,
 } from '@moonshot-ai/app-client/composables';
-import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { Badge, Button } from '@moonshot-ai/app-ui';
 import SettingsSubpage from './SettingsSubpage.vue';
 
 defineProps<{ parentTitle: string }>();
@@ -16,11 +14,6 @@ const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
 const { items, busyId, error, request, openSettings } = useSystemPermissions();
-
-const PERMISSION_ICONS: Record<SystemPermissionId, IconName> = {
-  localNetwork: 'globe',
-  screenRecording: 'screenshot',
-};
 
 const STATUS_LABEL_KEYS: Record<SystemPermissionStatus, string> = {
   granted: 'settings.systemPermissions.status.granted',
@@ -70,15 +63,12 @@ function onAction(item: SystemPermissionItem): void {
         {{ t(error === 'load-failed' ? 'settings.systemPermissions.loadFailed' : 'settings.systemPermissions.actionFailed') }}
       </p>
       <div class="settings-group">
-        <div v-for="item in items" :key="item.id" class="row sp-row" :data-permission-id="item.id">
-          <span class="sp-icon" aria-hidden="true">
-            <Icon :name="PERMISSION_ICONS[item.id]" size="md" />
+        <div v-for="item in items" :key="item.id" class="row" :data-permission-id="item.id">
+          <span class="rlabel sp-label">
+            {{ t(`settings.systemPermissions.items.${item.id}.title`) }}
+            <span class="hint">{{ t(`settings.systemPermissions.items.${item.id}.description`) }}</span>
+            <span v-if="extraHintKey(item)" class="hint">{{ t(extraHintKey(item)!) }}</span>
           </span>
-          <div class="sp-info">
-            <span class="sp-title">{{ t(`settings.systemPermissions.items.${item.id}.title`) }}</span>
-            <p class="sp-desc">{{ t(`settings.systemPermissions.items.${item.id}.description`) }}</p>
-            <p v-if="extraHintKey(item)" class="sp-note">{{ t(extraHintKey(item)!) }}</p>
-          </div>
           <div class="sp-actions">
             <Badge
               v-if="item.status !== null"
@@ -113,47 +103,18 @@ function onAction(item: SystemPermissionItem): void {
   flex-direction: column;
   gap: var(--space-3);
 }
-.sp-row {
-  align-items: flex-start;
-}
-.sp-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-  color: var(--color-text-muted);
-}
-.sp-info {
-  display: flex;
+.sp-label {
   flex: 1;
-  flex-direction: column;
-  gap: var(--space-1);
   min-width: 0;
+  gap: var(--space-1);
 }
-.sp-title {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
-  line-height: var(--leading-normal);
-  color: var(--color-text);
-}
-.sp-desc,
-.sp-note {
-  margin: 0;
+.hint {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
   line-height: var(--leading-normal);
-  overflow-wrap: anywhere;
-}
-.sp-desc {
-  color: var(--color-text-muted);
-}
-.sp-note {
   color: var(--color-text-faint);
+  overflow-wrap: anywhere;
 }
 .sp-actions {
   display: flex;
@@ -170,13 +131,12 @@ function onAction(item: SystemPermissionItem): void {
   color: var(--color-danger);
 }
 @media (max-width: 720px) {
-  .sp-row {
+  .settings-group > .row {
     flex-wrap: wrap;
   }
   .sp-actions {
     width: 100%;
     max-width: none;
-    padding-left: 44px;
     justify-content: flex-start;
   }
 }
