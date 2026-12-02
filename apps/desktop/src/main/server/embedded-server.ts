@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
+import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
 import { configureSearchWorkerRuntime } from '@moonshot-ai/kap-server/search-worker-runtime';
 import {
   startServer,
@@ -15,6 +17,7 @@ import {
 } from '../../shared/identity';
 import { resolveDesktopHostIdentity } from '../app/identity';
 import { log } from '../diagnostics/log';
+import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from './windows-bash-runtime';
 import { createDesktopServerLogger } from './server-log';
 import { createDesktopAuthTokenService } from './server-auth';
 import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
@@ -45,6 +48,7 @@ export interface StartDesktopServerOptions {
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
+  const bashEnv = await resolveWindowsBashEnv();
   configureSearchWorkerRuntime(fileURLToPath(new URL('./search-worker.cjs', import.meta.url)));
   const envProxyInstalled = installGlobalProxyDispatcher();
   const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
@@ -74,7 +78,7 @@ export async function startDesktopServer(
       authTokenService: createDesktopAuthTokenService(homeDir),
       debugEndpoints: opts.debugEndpoints === true,
       ...(feedbackProxy === undefined ? {} : { feedbackProxy }),
-      seeds: [[IHostBrowser, browserHost]],
+      seeds: [[IHostBrowser, browserHost], ...(bashEnv === undefined ? [] : windowsBashRuntimeSeed(bashEnv))],
       features: [HostBrowserFeature],
     });
   } catch (error) {
@@ -96,6 +100,14 @@ export async function startDesktopServer(
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };
   try {
+    if (process.platform === 'win32') {
+      const environment = handle.core.accessor.get(IHostEnvironment);
+      void environment.ready.then(() => Promise.all([
+        logWindowsBashSelection(environment.shellPath),
+        pruneUnusedWindowsBashRuntimes(environment.shellPath),
+      ]))
+        .catch((error: unknown) => log.warn(`[kimi-desktop] Could not determine Windows Bash selection: ${error instanceof Error ? error.message : String(error)}`));
+    }
     dialogCleanup = registerBrowserDialogCleanup(handle.core, forgetSessionBrowserDialogs);
     if (browserTestToken !== undefined) {
       browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken);

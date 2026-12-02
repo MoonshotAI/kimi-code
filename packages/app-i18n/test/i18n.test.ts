@@ -83,6 +83,13 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('conversation.quotaAutoResumePrompt')).toBe('刚才因额度限制中断，现在额度已恢复，请继续');
     expect(i18n.global.t('conversation.quotaAutoResumeFailedTitle')).toBe('额度恢复后自动继续失败');
   });
+
+  it('renders workspace section heading in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
+  });
 });
 
 describe('useKimiI18n', () => {

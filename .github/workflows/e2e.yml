@@ -145,10 +145,16 @@ jobs:
           retention-days: 1
 
   tui:
-    name: TUI (optional)
+    name: TUI${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 35 || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { artifact: tui, projects: '--project=tui --project=tui-kitty' }
+          - { artifact: tui-fullscreen, projects: '--project=tui-fullscreen', variant: fullscreen }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -161,22 +167,22 @@ jobs:
         with:
           name: e2e-cli
           path: apps/kimi-code
-      - name: Run the scenarios and driver self-tests on the TUI
+      - name: Run the TUI projects (${{ matrix.projects }})
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui --project=tui-kitty
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ matrix.projects }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-tui-report
+          name: e2e-${{ matrix.artifact }}-report
           path: tests/e2e/playwright-report/
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-tui-failure
+          name: e2e-${{ matrix.artifact }}-failure
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
@@ -188,7 +194,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
-          name: e2e-results-tui
+          name: e2e-results-${{ matrix.artifact }}
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 

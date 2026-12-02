@@ -188,6 +188,7 @@ const {
   hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
+  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
   host: conversationRootRef,
@@ -1113,7 +1114,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide">
+      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
       <SessionInfoPanel
         v-if="sessionInfoPanelVisible"
         :key="sessionInfoMode"
