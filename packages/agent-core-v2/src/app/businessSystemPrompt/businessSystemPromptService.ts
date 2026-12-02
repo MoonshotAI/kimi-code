@@ -17,6 +17,7 @@ import type { OAuthRef } from '#/provider-catalog/provider/provider';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 import {
+  BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS,
   fetchBusinessSystemPrompt,
   IBusinessSystemPromptService,
   type BusinessSystemPromptFetchOutcome,
@@ -115,8 +116,12 @@ export class BusinessSystemPromptService
   private beginRefresh(reason: BusinessSystemPromptRefreshReason): Promise<void> {
     const generation = this.generation;
     const controller = new AbortController();
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(BUSINESS_SYSTEM_PROMPT_FETCH_TIMEOUT_MS),
+    ]);
     const entry: InFlightRefresh = { controller, promise: Promise.resolve() };
-    const promise = this.performRefresh(controller.signal, generation)
+    const promise = this.performRefresh(signal, generation)
       .then((result) => {
         if (this.disposed || generation !== this.generation) return;
         if (result.outcome.kind === 'success') {
@@ -159,7 +164,8 @@ export class BusinessSystemPromptService
     if (tokenProvider === undefined) {
       return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };
     }
-    const accessToken = await tokenProvider.getAccessToken();
+    const accessToken = await raceWithSignal(tokenProvider.getAccessToken(), signal);
+    if (signal.aborted) return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };
     if (accessToken.trim().length === 0) {
       return { outcome: { kind: 'failure' }, identityKey: auth.identityKey };
     }
@@ -226,6 +232,28 @@ export class BusinessSystemPromptService
     this.inFlight?.controller.abort();
     this.inFlight = undefined;
   }
+}
+
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(abortReason(signal));
+  }
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([promise, aborted]).finally(() => {
+    signal.removeEventListener('abort', onAbort);
+  });
 }
 
 registerScopedService(

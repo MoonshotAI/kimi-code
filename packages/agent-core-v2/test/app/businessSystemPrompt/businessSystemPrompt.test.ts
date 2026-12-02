@@ -138,12 +138,14 @@ describe('BusinessSystemPromptService', () => {
   let ix: TestInstantiationService;
   let identityEvents: Emitter<OAuthIdentityChange>;
   let provider: ProviderConfig | undefined;
+  let getAccessToken: ReturnType<typeof vi.fn<() => Promise<string>>>;
   let fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
   let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     identityEvents = disposables.add(new Emitter<OAuthIdentityChange>());
+    getAccessToken = vi.fn(async () => 'access-token');
     provider = {
       type: 'kimi',
       baseUrl: BASE_URL,
@@ -161,7 +163,7 @@ describe('BusinessSystemPromptService', () => {
         });
         reg.definePartialInstance(IOAuthService, {
           onDidChangeIdentity: identityEvents.event,
-          resolveTokenProvider: () => ({ getAccessToken: async () => 'access-token' }),
+          resolveTokenProvider: () => ({ getAccessToken }),
           getRegion: () => 'global',
         });
         reg.definePartialInstance(IBootstrapService, {
@@ -240,6 +242,46 @@ describe('BusinessSystemPromptService', () => {
 
     await expect(service.startupReady).resolves.toBeUndefined();
     await expect(service.captureForNewSession()).resolves.toBeUndefined();
+  });
+
+  it('bounds a hanging token lookup by the five second refresh timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      getAccessToken.mockReturnValue(new Promise<string>(() => {}));
+      const service = createService();
+      let settled = false;
+      const capture = service.captureForNewSession().then((value) => {
+        settled = true;
+        return value;
+      });
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(capture).resolves.toBeUndefined();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting for a hanging token lookup when identity changes', async () => {
+    const hanging = deferred<string>();
+    getAccessToken.mockReturnValueOnce(hanging.promise);
+    const service = createService();
+    let startupSettled = false;
+    void service.startupReady.then(() => {
+      startupSettled = true;
+    });
+    await vi.waitFor(() => expect(getAccessToken).toHaveBeenCalledTimes(1));
+    expect(startupSettled).toBe(false);
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+
+    await expect(service.startupReady).resolves.toBeUndefined();
+    expect(startupSettled).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('keeps the committed value when a background refresh fails', async () => {
