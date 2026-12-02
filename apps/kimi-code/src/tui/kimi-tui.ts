@@ -72,14 +72,13 @@ import { resolveBannerAudienceContext, type BannerAudienceContext } from './bann
 import { BannerProvider } from './banner/banner-provider';
 import { readBannerDisplayState, writeBannerDisplayState } from './banner/state';
 import {
-  BUILTIN_SLASH_COMMANDS,
   buildPluginSlashCommands,
   buildSkillSlashCommands,
+  getVisibleBuiltInSlashCommands,
   goalObjectiveLengthWarning,
   isExperimentalFlagEnabled,
   runQueuedModelSwitch,
   setExperimentalFeatures,
-  sortSlashCommands,
   type KimiSlashCommand,
   type SkillListSession,
   type SuperAgentClient,
@@ -88,7 +87,7 @@ import {
 import * as slashCommands from './commands/dispatch';
 import { applyTranscriptPresentation } from './commands/config';
 import { promptSshPassword } from './commands/prompts';
-import { resolveUserInput, skillVariantPathsForInput } from './commands/resolve';
+import { resolveHostUserInput, skillVariantPathsForInput } from './commands/resolve';
 import { BannerComponent } from './components/chrome/banner';
 import { DeviceCodeBoxComponent } from './components/chrome/device-code-box';
 import type { FooterGitBinding } from './components/chrome/footer';
@@ -817,9 +816,7 @@ export class KimiTUI {
   // =========================================================================
 
   getSlashCommands(): readonly KimiSlashCommand[] {
-    const builtins = sortSlashCommands(BUILTIN_SLASH_COMMANDS).filter((command) =>
-      isExperimentalFlagEnabled(command.experimentalFlag),
-    );
+    const builtins = getVisibleBuiltInSlashCommands(this.state.ui.mode);
     return [...builtins, ...this.skillCommands, ...this.pluginCommands];
   }
 
@@ -2281,18 +2278,7 @@ export class KimiTUI {
   private async persistInputHistory(text: string): Promise<void> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return;
-    const activations = text.startsWith('!')
-      ? []
-      : resolveUserInput({
-          input: trimmed,
-          skillCommandMap: this.skillCommandMap,
-          pluginCommandMap: this.pluginCommandMap,
-          isStreaming: this.state.appState.streamingPhase !== 'idle',
-          isCompacting: this.state.appState.isCompacting,
-          skillVariantPathForCommand: (commandName, start) =>
-            this.skillVariantPathForCommand(commandName, start),
-          defaultSkillPathForCommand: (commandName) => this.defaultSkillPathForCommand(commandName),
-        }).activations;
+    const activations = text.startsWith('!') ? [] : resolveHostUserInput(this, trimmed).activations;
     const entry: InputHistoryEntry = {
       content: trimmed,
       inlineSkillActivations: activations.length === 0 ? undefined : activations,

@@ -33,6 +33,50 @@ describe("Input component", () => {
 		expect(input.getValue()).toBe("\\x");
 	});
 
+	it("gets and sets cursor position with clamping and grapheme alignment without changing setValue", () => {
+		const preserved = new Input();
+		preserved.setValue("hello");
+		expect(preserved.getCursor()).toBe(0);
+		preserved.handleInput("\x7f");
+		expect(preserved.getValue()).toBe("hello");
+
+		const ascii = new Input();
+		ascii.setValue("hello");
+		ascii.setCursor(2);
+		expect(ascii.getCursor()).toBe(2);
+		ascii.handleInput("\x7f");
+		expect(ascii.getValue()).toBe("hllo");
+		expect(ascii.getCursor()).toBe(1);
+		ascii.setCursor(99);
+		expect(ascii.getCursor()).toBe(4);
+		ascii.setCursor(-5);
+		expect(ascii.getCursor()).toBe(0);
+		ascii.setCursor(Number.NaN);
+		expect(ascii.getCursor()).toBe(0);
+		ascii.setCursor(Number.POSITIVE_INFINITY);
+		expect(ascii.getCursor()).toBe(4);
+		ascii.handleInput("\x7f");
+		expect(ascii.getValue()).toBe("hll");
+
+		const unicode = new Input();
+		unicode.setValue("你好🙂a");
+		unicode.setCursor(3);
+		expect(unicode.getCursor()).toBe(2);
+		unicode.setCursor(unicode.getValue().length);
+		expect(unicode.getCursor()).toBe(5);
+		unicode.handleInput("\x7f");
+		expect(unicode.getValue()).toBe("你好🙂");
+		unicode.handleInput("\x7f");
+		expect(unicode.getValue()).toBe("你好");
+
+		const combining = new Input();
+		combining.setValue("e\u0301x");
+		combining.setCursor(1);
+		expect(combining.getCursor()).toBe(0);
+		combining.setCursor(2);
+		expect(combining.getCursor()).toBe(2);
+	});
+
 	describe("render", () => {
 		it("supports a custom prompt and styled placeholder", () => {
 			const input = new Input({

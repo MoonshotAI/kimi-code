@@ -864,6 +864,7 @@ export default {
       provider: '管理 AI 供应商（添加/删除/刷新）',
       btw: '向分叉的侧代理提问',
       help: '显示可用命令和快捷键',
+      find: '搜索对话内容',
       new: '在当前工作区开始新会话',
       sessions: '浏览和恢复会话',
       tasks: '浏览后台任务',
@@ -1389,6 +1390,7 @@ export default {
         showing: ' 显示 {{from}}-{{to}} / 共 {{total}} 项',
         shortcuts: {
           shiftTab: '循环切换审阅模式（计划 → 规范 → 关闭）',
+          ctrlF: '搜索对话内容',
           ctrlG: '在外部编辑器中编辑（$VISUAL / $EDITOR）',
           ctrlO: '切换工具输出 / 压缩摘要展开',
           ctrlT: '展开 / 收起 Updates 面板（截断时）',

@@ -26,7 +26,7 @@ import {
   type RenderTimerHandle,
 } from '#/utils/render-clock';
 
-import { resolveUserInput } from '../commands/resolve';
+import { resolveHostUserInput } from '../commands/resolve';
 import type { StatusSurfaceKey } from '../components/chrome/status-surface/region';
 import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
 import {
@@ -575,22 +575,7 @@ export class EditorKeyboardController {
       host.showError(getLlmNotSetMessage());
       return;
     }
-    const { activations } = resolveUserInput({
-      input: text,
-      skillCommandMap: host.skillCommandMap,
-      pluginCommandMap: host.pluginCommandMap,
-      isStreaming: true,
-      isCompacting: host.state.appState.isCompacting,
-      skillVariantPathForCommand:
-        host.skillVariantPathForCommand === undefined
-          ? undefined
-          : (commandName, tokenStart) =>
-              host.skillVariantPathForCommand!(commandName, tokenStart),
-      defaultSkillPathForCommand:
-        host.defaultSkillPathForCommand === undefined
-          ? undefined
-          : (commandName) => host.defaultSkillPathForCommand!(commandName),
-    });
+    const { activations } = resolveHostUserInput(host, text, { isStreaming: true });
     host.state.queuedMessages.push({
       text,
       agentId: host.harness?.interactiveAgentId,
