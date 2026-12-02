@@ -17,7 +17,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
 import ActivityRun from '../src/chat/ActivityRun.vue';
 import GenericTool from '../src/chat/tool-calls/GenericTool.vue';
 import GrepTool from '../src/chat/tool-calls/GrepTool.vue';
@@ -55,6 +55,133 @@ afterEach(() => {
   app = null;
   host.remove();
   resetKimiClientDeps();
+});
+
+describe('MCP authorization card', () => {
+  it.each(['failed', 'reconnectFailed'] as const)(
+    'keeps %s diagnostics behind a closed disclosure',
+    async (phase) => {
+      const output = ['Provider request failed', 'Reason: invalid_client'];
+      const tool: ToolCall = {
+        id: 'call',
+        name: 'mcp__example__authenticate',
+        arg: '{}',
+        status: 'error',
+        output,
+        mcpAuth: { phase, serverName: 'example' },
+      };
+      mount(tool, 'zh', resolveToolRenderer(tool));
+      await nextTick();
+
+      const details = host.querySelector('details')!;
+      expect(details).not.toBeNull();
+      expect(details.open).toBe(false);
+      const summary = details.querySelector('summary')!;
+      expect(summary.textContent).toContain('查看错误详情');
+      summary.click();
+      expect(details.open).toBe(true);
+      expect([...details.querySelectorAll('.op > div')].map((line) => line.textContent)).toEqual(output);
+      expect(host.querySelector('a, button')).toBeNull();
+    },
+  );
+
+  it('omits the error disclosure when no diagnostic was returned', async () => {
+    const tool: ToolCall = {
+      id: 'call',
+      name: 'mcp__example__authenticate',
+      arg: '{}',
+      status: 'error',
+      output: [],
+      mcpAuth: { phase: 'failed', serverName: 'example' },
+    };
+    mount(tool, 'zh', resolveToolRenderer(tool));
+    await nextTick();
+    expect(host.querySelector('details')).toBeNull();
+  });
+
+  it('links directly to the existing authorization URL without opening a blank popup and removes it at expiry', async () => {
+    vi.useFakeTimers();
+    const request = {
+      serverName: 'example',
+      waitId: 'wait-1',
+      expiresAt: Date.now() + 1000,
+      authorizationUrl: 'https://auth.example.test/authorize?state=test',
+    };
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const copy = vi.fn<(text: string) => Promise<boolean>>().mockResolvedValue(true);
+    const desktopWindow = window as { kimiDesktop?: { writeClipboardText?: unknown } };
+    const previousKimiDesktop = desktopWindow.kimiDesktop;
+    desktopWindow.kimiDesktop = { writeClipboardText: copy };
+    try {
+      const tool: ToolCall = {
+        id: 'call',
+        name: 'mcp__example__authenticate',
+        arg: '{}',
+        status: 'running',
+        mcpAuth: { serverName: 'example', phase: 'waiting', request },
+      };
+      mount(tool, 'zh', resolveToolRenderer(tool));
+      await nextTick();
+
+      expect(open).not.toHaveBeenCalled();
+      const link = host.querySelector('a')!;
+      expect(link.textContent).toBe(request.authorizationUrl);
+      expect(link.getAttribute('href')).toBe(request.authorizationUrl);
+      expect(link.getAttribute('rel')).toContain('noopener');
+      const [primary, secondary] = host.querySelectorAll('button');
+      expect(primary!.textContent?.trim()).toBe('打开授权页');
+      expect(secondary!.textContent?.trim()).toBe('复制链接');
+      primary!.click();
+      expect(open).toHaveBeenCalledWith(request.authorizationUrl, '_blank', 'noopener,noreferrer');
+      secondary!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(copy).toHaveBeenCalledTimes(1);
+      expect(copy).toHaveBeenCalledWith(request.authorizationUrl);
+      expect(secondary!.textContent).toContain('已复制');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.querySelector('a, button')).toBeNull();
+      expect(host.textContent).not.toContain(request.authorizationUrl);
+      expect(host.textContent).toContain('已过期');
+    } finally {
+      desktopWindow.kimiDesktop = previousKimiDesktop;
+      open.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders a pending authorization as its own block instead of folding it into an activity run', async () => {
+    const { assistantRenderBlocks } = await import('../src/chatTurnRendering');
+    const request = {
+      serverName: 'example',
+      waitId: 'wait-1',
+      expiresAt: Date.now() + 60_000,
+      authorizationUrl: 'https://auth.example.test/authorize?state=test',
+    };
+    const block = (id: string, name: string, status: 'ok' | 'running', mcpAuth?: ToolCall['mcpAuth']) => ({
+      kind: 'tool' as const,
+      tool: { id, name, arg: '{}', status, mcpAuth },
+    });
+    const turn = {
+      id: 'a1',
+      role: 'assistant',
+      no: 2,
+      blocks: [
+        block('read', 'Read', 'ok'),
+        block('grep', 'Grep', 'ok'),
+        block('auth', 'mcp__example__authenticate', 'running', {
+          phase: 'waiting',
+          serverName: 'example',
+          request,
+        }),
+        block('glob', 'Glob', 'ok'),
+        block('edit', 'Edit', 'ok'),
+      ],
+    } as ChatTurn;
+
+    const rendered = assistantRenderBlocks(turn);
+    expect(rendered.map((item) => item.kind)).toEqual(['activity-run', 'tool', 'activity-run']);
+    expect(rendered[1]).toMatchObject({ kind: 'tool', tool: { id: 'auth' } });
+  });
 });
 
 describe('GenericTool computer use row', () => {

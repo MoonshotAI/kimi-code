@@ -140,6 +140,27 @@ describe('chat MCP authorization', () => {
     });
   });
 
+  it.each([
+    ['interrupted', { status: 'ended', outcome: 'interrupted' }, 'cancelled'],
+    [
+      'reconnect failed',
+      { status: 'ended', outcome: 'failed', note: 'mcp.oauth.reconnect_failed' },
+      'reconnectFailed',
+    ],
+    ['expired', { status: 'ended', outcome: 'failed', note: 'mcp.oauth.expired' }, 'expired'],
+    ['failed', { status: 'ended', outcome: 'failed' }, 'failed'],
+  ] as const)('reports the %s authorization state when the wait ends', (_label, ending, phase) => {
+    const ended = applyConversationFrame(start, {
+      type: 'item.ended',
+      turn_id: 't0',
+      item: { ...call, ...ending },
+    });
+    expect(toolsOf(project(ended.turns.slice()))[0]?.mcpAuth).toEqual({
+      serverName: 'example',
+      phase,
+    });
+  });
+
   it.each(['file:///tmp/auth', 'http://example.test/authorize', 'https://user:pass@example.test', 'javascript:void(0)'])(
     'rejects an unsafe authorization URL: %s',
     (authorizationUrl) => {
