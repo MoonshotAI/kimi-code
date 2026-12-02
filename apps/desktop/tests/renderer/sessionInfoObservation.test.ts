@@ -102,7 +102,7 @@ describe('SessionInfoPanel observation', () => {
     await vi.waitFor(() => expect(host!.querySelector('.sif-branch')?.textContent).toBe('kimi/s1'));
 
     expect(getGitStatusBatch.mock.calls.at(-1)?.slice(0, 2)).toEqual(['s1', { roots: ['/worktrees/s1'], includePullRequest: false, includeUntracked: true }]);
-    expect(host.querySelector('.sif-path')?.textContent).toBe('/worktrees/s1');
+    expect(host.querySelector('.sif')?.getAttribute('data-folder')).toBe('/worktrees/s1');
     expect(host.querySelector('.sif-created')?.textContent).toBe('基于 main 创建');
   });
 });
