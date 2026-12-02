@@ -51,10 +51,14 @@ export async function runShell(
   const childProcess = runOptions.childProcess ?? SYSTEM_CHILD_PROCESS;
   const startedAt = Date.now();
   const configStartedAt = startedAt;
+  const configWarnings: string[] = [];
   let tuiConfig: TuiConfig;
   let configWarning: string | undefined;
   try {
-    tuiConfig = await loadTuiConfig();
+    tuiConfig = await loadTuiConfig(undefined, (message) => {
+      configWarnings.push(message);
+    });
+    configWarning = configWarnings.length > 0 ? configWarnings.join('\n') : undefined;
   } catch (error) {
     if (!(error instanceof TuiConfigParseError)) throw error;
     tuiConfig = error.fallback;

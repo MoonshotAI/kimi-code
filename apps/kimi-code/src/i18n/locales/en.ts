@@ -760,6 +760,8 @@ export default {
     configFile: {
       transcriptSectionComment: 'Fullscreen transcript display preferences.',
       copyOnSelectComment: 'fullscreen only: false copies only when you press Ctrl-C',
+      wheelScrollLinesComment:
+        'fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)',
     },
     chrome: {
       statusSurface: {
@@ -1532,6 +1534,8 @@ export default {
         thinkingDesc: 'Choose whether to fold finished thinking.',
         copyOnSelect: 'Copy on select',
         copyOnSelectDesc: 'Choose whether selecting text in fullscreen mode copies it.',
+        scrollSpeed: 'Scroll speed',
+        scrollSpeedDesc: 'Choose how many lines the mouse wheel scrolls in fullscreen mode.',
         mermaid: 'Mermaid diagrams',
         mermaidDesc: 'Draw mermaid code blocks as diagrams, or keep them as source.',
         language: 'Language',
@@ -1600,6 +1604,15 @@ export default {
         onDesc: 'Copy text as soon as you select it.',
         off: 'Off',
         offDesc: 'Press Ctrl-C to copy selected text.',
+      },
+      scrollSpeedSelector: {
+        title: 'Scroll speed',
+        auto: 'Auto',
+        autoDesc: 'Automatically speed up when scrolling fast.',
+        line: '{{count}} line',
+        lines: '{{count}} lines',
+        custom: '{{label}} (custom)',
+        customDesc: 'Custom value from tui.toml.',
       },
       followUpBehaviorSelector: {
         title: 'Follow-up behavior',
@@ -2859,6 +2872,8 @@ export default {
       invalidTuiConfig: 'Invalid TUI config in ~/.kimi-code/tui.toml; using defaults.',
       invalidAnimationFrameRate:
         'Ignored KIMI_CODE_TUI_ANIMATION_FPS={{value}}: expected a whole number from 1 to {{max}}.',
+      invalidWheelScrollLines:
+        '[tui.toml] ignoring invalid wheel_scroll_lines value: {{value}} (expected "auto" or a positive integer)',
 
       // tool-renderers/media.ts
       mediaUploaded: 'uploaded',
@@ -3541,6 +3556,9 @@ export default {
       configCopyOnSelectAlreadyEnabled: 'Copy on select already enabled.',
       configCopyOnSelectAlreadyDisabled: 'Copy on select already disabled.',
       configCopyOnSelectSaveFailed: 'Failed to save copy on select setting: {{error}}',
+      configScrollSpeedAlready: 'Scroll speed already {{label}}.',
+      configScrollSpeedSet: 'Scroll speed set to {{label}}.',
+      configScrollSpeedSaveFailed: 'Failed to save scroll speed setting: {{error}}',
       configFollowUpBehaviorAlready: 'Follow-up behavior already {{value}}.',
       configFollowUpBehaviorSet: 'Follow-up behavior set to {{value}}.',
       configFollowUpBehaviorSaveFailed: 'Failed to save follow-up behavior: {{error}}',

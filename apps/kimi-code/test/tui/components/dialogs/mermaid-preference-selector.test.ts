@@ -2,9 +2,11 @@ import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import { describe, expect, it, mock, onTestFinished, spyOn } from 'bun:test';
 
+import { t } from '#/i18n';
 import { MermaidPreferenceSelectorComponent } from '#/tui/components/dialogs/mermaid-preference-selector';
 import {
   CopyOnSelectSelectorComponent,
+  ScrollSpeedSelectorComponent,
   SettingsSelectorComponent,
   ThinkingDisplaySelectorComponent,
   ToolCallDensitySelectorComponent,
@@ -64,6 +66,7 @@ describe('transcript display selectors', () => {
     expect(regular).not.toContain('Tool call density');
     expect(regular).not.toContain('Thinking folding');
     expect(regular).not.toContain('Copy on select');
+    expect(regular).not.toContain('Scroll speed');
 
     const fullscreen = settingsText(true).split('\n');
     expect(fullscreen).toContain('    Tool call density');
@@ -71,6 +74,10 @@ describe('transcript display selectors', () => {
     expect(fullscreen).toContain('    Thinking folding');
     expect(fullscreen).toContain('    Choose whether to fold finished thinking.');
     expect(fullscreen).toContain('    Copy on select');
+    expect(fullscreen).toContain('    Scroll speed');
+    expect(fullscreen).toContain(
+      `    ${t('tui.dialogs.settingsSelector.scrollSpeedDesc')}`,
+    );
   });
 
   it('offers compact, balanced, and detailed tool calls with the current marker', () => {
@@ -284,6 +291,55 @@ describe('CopyOnSelectSelectorComponent', () => {
     picker.handleInput('\u001B[A');
     picker.handleInput('\r');
     expect(onSelect.mock.calls).toEqual([[false], [true]]);
+  });
+});
+
+describe('ScrollSpeedSelectorComponent', () => {
+  it('renders the presets with the current marker and selects typed values via Enter and Space', () => {
+    const onSelect = mock();
+    const onCancel = mock();
+    const picker = new ScrollSpeedSelectorComponent({
+      currentValue: 'auto',
+      onSelect,
+      onCancel,
+    });
+    const lines = picker.render(100).map(strip);
+    expect(lines).toContain(' Scroll speed');
+    expect(lines).toContain('  ❯ Auto ← current');
+    expect(lines).toContain(`    ${t('tui.dialogs.scrollSpeedSelector.autoDesc')}`);
+    expect(lines).toContain('    1 line');
+    expect(lines).toContain('    2 lines');
+    expect(lines).toContain('    3 lines');
+    expect(lines).toContain('    5 lines');
+    expect(lines).toContain('    10 lines');
+    expect(lines.join('\n')).not.toContain('(custom)');
+
+    picker.handleInput('\r');
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\u001B[B');
+    picker.handleInput(' ');
+    picker.handleInput('\u001B');
+
+    expect(onSelect.mock.calls).toEqual([['auto'], [2]]);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('appends a hand-written custom value from tui.toml and selects it as a number', () => {
+    const onSelect = mock();
+    const picker = new ScrollSpeedSelectorComponent({
+      currentValue: 4,
+      onSelect,
+      onCancel: () => {},
+    });
+    const lines = picker.render(100).map(strip);
+    expect(lines).toContain('  ❯ 4 lines (custom) ← current');
+    expect(lines).toContain(`    ${t('tui.dialogs.scrollSpeedSelector.customDesc')}`);
+    expect(lines.indexOf('  ❯ 4 lines (custom) ← current')).toBeGreaterThan(
+      lines.indexOf('    10 lines'),
+    );
+
+    picker.handleInput('\r');
+    expect(onSelect).toHaveBeenCalledWith(4);
   });
 });
 

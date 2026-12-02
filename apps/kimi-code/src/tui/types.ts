@@ -20,6 +20,7 @@ import type {
   TranscriptConfig,
   TuiMode,
   UpgradePreferences,
+  WheelScrollLines,
 } from './config';
 import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
@@ -121,6 +122,7 @@ export interface AppState {
   editorCommand: string | null;
   /** Mirrors the TUI config toggle; defaults to true when absent from older fixtures. */
   copyOnSelect?: boolean;
+  wheelScrollLines?: WheelScrollLines;
   /** Mirrors the TUI config toggle; defaults to false when absent from older fixtures. */
   disablePasteBurst?: boolean;
   /** LaTeX math rendering in Markdown; defaults to true when absent from older fixtures. */

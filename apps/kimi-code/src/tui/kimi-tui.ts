@@ -377,6 +377,7 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     version: input.version,
     editorCommand: input.tuiConfig.editorCommand,
     copyOnSelect: input.tuiConfig.copyOnSelect,
+    wheelScrollLines: input.tuiConfig.wheelScrollLines,
     disablePasteBurst: input.tuiConfig.disablePasteBurst,
     renderLatex: input.tuiConfig.renderLatex,
     cacheExpiryHint: input.tuiConfig.cacheExpiryHint,

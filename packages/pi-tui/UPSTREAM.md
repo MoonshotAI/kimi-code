@@ -324,3 +324,11 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Why not in the app:** `TuiAltScreen.handleMouseEvent` suppresses `click` synthesis before calling component mouse handlers whenever `mousePressMoved` flips.
 
 **Sync note:** The Last Sync Point stays `b882d08f34f8a245c8d3ea8b057759e1b8b2054c`. A future sync must treat `components/box.ts`, `layout-node.ts`, `layout.ts`, `components/scroll-view.ts`, and `tui-alt-screen.ts` as already carrying this delta, and must not re-apply or revert it.
+
+### alternate-screen-wheel-scroll-accelerator — keep
+
+**Decision:** This card records upstream `8f794b0094` (#5465, 2026-11-25), a **post-v1.6.1 delta** the fork carries ahead of the Last Sync Point. `TuiAltScreenOptions.wheelScrollLines` is `WheelScrollLines` (`"auto"` or a positive integer) instead of a fixed number, and the renderer routes every wheel event through `WheelScrollAccelerator`. In `"auto"` mode a terminal that does not accelerate wheel input itself (not local macOS, and no SSH session) moves one line for an isolated notch and up to six lines for a fast spin; on an accelerating terminal and for a fixed count every event keeps its configured lines. Alt+wheel still multiplies by five after acceleration, and an omitted option keeps the upstream default of one line. `setWheelScrollLines(lines)` resets the accelerator so a host can apply a new speed live.
+
+**Why not in the app:** Wheel events are parsed and routed inside `TuiAltScreen`'s input path, and the per-view routing, `overscroll: "contain"` handling, and viewport-only render reuse are private to it; the host cannot rescale a delta before the scroll views see it.
+
+**Sync note:** The Last Sync Point stays `b882d08f34f8a245c8d3ea8b057759e1b8b2054c`. A future sync must treat `wheel-scroll.ts` and `tui-alt-screen.ts` as already carrying this delta, and must not re-apply or revert it.
