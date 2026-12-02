@@ -34,13 +34,15 @@ async function onConfirm(): Promise<void> {
     :close-on-esc="false"
     hide-close
     size="sm"
+    level="grouped"
+    panel-class="membership-revoked-dialog"
     @update:open="() => {}"
   >
     <p class="membership-revoked-body" @keydown.stop>
       {{ t('account.membershipRevokedBody') }}
     </p>
     <template #foot>
-      <Button variant="primary" :disabled="acknowledging" @click="void onConfirm()">
+      <Button variant="primary" size="sm" class="membership-revoked-confirm" :disabled="acknowledging" @click="void onConfirm()">
         {{ t('account.membershipRevokedConfirm') }}
       </Button>
     </template>
@@ -48,11 +50,41 @@ async function onConfirm(): Promise<void> {
 </template>
 
 <style scoped>
+:global(.ui-dialog__overlay:has(> .membership-revoked-dialog)) {
+  background: var(--color-scrim);
+}
+:global(.ui-dialog.membership-revoked-dialog) {
+  border-radius: 20px;
+}
+:global(.membership-revoked-dialog .ui-dialog__head) {
+  padding: 16px 16px 0;
+}
+:global(.membership-revoked-dialog .ui-dialog__title) {
+  line-height: 24px;
+}
+:global(.membership-revoked-dialog .ui-dialog__body) {
+  padding: 16px 16px 0;
+}
+:global(.membership-revoked-dialog .ui-dialog__foot) {
+  padding: 16px;
+}
 .membership-revoked-body {
   margin: 0;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
+  font-size: var(--text-base);
+  line-height: 20px;
   overflow-wrap: anywhere;
+}
+.membership-revoked-confirm {
+  min-width: 62px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: var(--text-base);
+}
+@media (max-width: 640px) {
+  :global(.ui-dialog.membership-revoked-dialog) {
+    border-radius: 20px 20px 0 0;
+  }
 }
 </style>
