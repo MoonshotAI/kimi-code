@@ -355,7 +355,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
@@ -463,7 +465,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
     this.steered.push(text);
-    const reached = async (): Promise<boolean> => (await this.userMessages(latest + 1, text).count()) > 0 && !(await this.queueShown());
+    const reached = async (): Promise<boolean> => {
+      if (await this.queueShown()) return false;
+      const message = this.userMessages(latest + 1, text).last();
+      if ((await message.count()) === 0) return false;
+      return (await message.locator(`.u-steer-receipt${SHOWN}.is-sending`).count()) === 0;
+    };
     if ((await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
@@ -740,6 +747,18 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async expectNotice(text: string): Promise<void> {
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
+    if (settled === 'over') {
+      throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
+    }
+    const times = await this.notices(text).count();
+    if (times > 1) {
+      throw new Error(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${await this.describe()}`);
     }
   }
 

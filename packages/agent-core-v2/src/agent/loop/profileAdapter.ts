@@ -7,13 +7,11 @@ import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { ModelCapability } from '#/provider-catalog/capability';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { stripManagedInstructions } from '#/app/managedPolicy/managedPolicy';
 import {
   EMPTY_LOOP_PROFILE,
   ProfileBind,
   ConfigUpdate,
   ToolsSetActiveTools,
-  WarningIssued,
   reduceLoopActiveTools,
   reduceLoopConfigUpdate,
   reduceLoopProfileBind,
@@ -64,6 +62,10 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
 
   getAgentsMdWarning(): string | undefined {
     return this.profile.getAgentsMdWarning();
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profile.getManagedFallbackWarnings();
   }
 
   getModel(): string {
@@ -229,11 +231,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   restore(snapshot: LoopJournalSnapshot): void {
-    const profile =
-      snapshot.profile === undefined
-        ? undefined
-        : { ...snapshot.profile, systemPrompt: stripManagedInstructions(snapshot.profile.systemPrompt) };
-    this.state = { profile, bound: snapshot.profileBound };
+    this.state = { profile: snapshot.profile, bound: snapshot.profileBound };
     this.requesterInvalidated();
   }
 
@@ -242,15 +240,10 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     if (restoredAlias !== undefined) {
       const aligned = this.profile.alignRestoredModel(restoredAlias);
       if (aligned.violation !== undefined && aligned.modelAlias !== restoredAlias) {
-        const warned = this.dispatcher.dispatch(
-          new WarningIssued({
-            agentId: this.scopeContext.agentId,
-            code: 'managed-policy-fallback',
-            message: `Restored model "${restoredAlias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
-          }),
+        this.profile.warnManagedFallback(
+          `Restored model "${restoredAlias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
         );
         await this.setModel(aligned.modelAlias);
-        await warned;
       }
     }
     const modelAlias = this.state.profile?.modelAlias;

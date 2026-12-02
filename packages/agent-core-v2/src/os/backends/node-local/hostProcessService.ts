@@ -161,6 +161,7 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
+      if (this._exitCode !== null) return;
       const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
       const killer = nodeSpawn('taskkill', taskkillArgs, {
         stdio: 'ignore',
@@ -210,6 +211,17 @@ class HostProcess implements IHostProcess {
           cause: error,
         },
       );
+    }
+  }
+
+  isProcessGroupAlive(): boolean {
+    if (this.pid <= 0) return false;
+    if (isWindows) return this._exitCode === null;
+    try {
+      process.kill(-this.pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
   }
 

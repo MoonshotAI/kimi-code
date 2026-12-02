@@ -1316,6 +1316,71 @@ describe('AgentMediaResolverService image upload', () => {
     expect(bodies[2]).toContain(VIDEO_UNAVAILABLE_TEXT);
   });
 
+  it('recovers uploaded image and video references when the file status check returns 404', async () => {
+    const files = new Map([
+      ['img', { name: 'pic.png', bytes: PNG_BYTES }],
+      ['vid', { name: 'clip.mp4', bytes: VIDEO_BYTES }],
+    ]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
+    );
+    const service = newResolver();
+    const messages = [
+      imageMessage(buildKimiFileUrl('img')),
+      videoMessage(buildKimiFileUrl('vid')),
+    ];
+    const uploads: string[] = [];
+    const checks: string[] = [];
+    const bodies: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        const name = multipartFilename(await request.text());
+        uploads.push(name);
+        return Response.json({ id: name === 'pic.png' ? 'missing-image' : 'missing-video', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        const id = pathname.slice('/v1/files/'.length);
+        checks.push(id);
+        return Response.json(
+          { error: { message: `File '${id}' was not found.`, type: 'resource_not_found_error' } },
+          { status: 404 },
+        );
+      }
+      expect(pathname).toBe('/v1/chat/completions');
+      bodies.push(await request.text());
+      if (bodies.length === 1) {
+        return Response.json(
+          { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+          { status: 400 },
+        );
+      }
+      return mockCompletion();
+    };
+
+    const recovered = await generateKimiMediaRequest(service, messages, mockFetch);
+    expect(recovered.type).toBe('done');
+    expect(uploads).toEqual(['pic.png', 'clip.mp4']);
+    expect(checks.toSorted()).toEqual(['missing-image', 'missing-video']);
+    expect(bodies[0]).toContain('ms://missing-image');
+    expect(bodies[0]).toContain('ms://missing-video');
+    expect(bodies[1]).not.toContain('ms://missing-image');
+    expect(bodies[1]).not.toContain('ms://missing-video');
+    expect(bodies[1]).toContain(PNG_DATA_URL);
+    expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
+
+    const persisted = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
+    expect(persisted.type).toBe('done');
+    expect(uploads).toEqual(['pic.png', 'clip.mp4']);
+    expect(checks.toSorted()).toEqual(['missing-image', 'missing-video']);
+    expect(bodies[2]).not.toContain('ms://missing-image');
+    expect(bodies[2]).not.toContain('ms://missing-video');
+    expect(bodies[2]).toContain(PNG_DATA_URL);
+    expect(bodies[2]).toContain(VIDEO_UNAVAILABLE_TEXT);
+  });
+
   it('uploads an image once and serves later resolves from the cached reference', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));

@@ -501,6 +501,21 @@ describe('AgentEnvironmentBindingService missing workdir reminder', () => {
     });
   });
 
+  it('matches a missing directory an earlier version recorded in another spelling', async () => {
+    const dirs: string[] = [];
+    const { reminderProviders } = await setupLocalFs(dirs);
+    const provider = reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT)!;
+    const recordedEarlier = injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone/' } });
+
+    expect(await provider(recordedEarlier)).toBeUndefined();
+
+    dirs.push('/workspace/gone');
+    expect(await provider(recordedEarlier)).toEqual({
+      content: 'The working directory `/workspace/gone` is available again.',
+      disclosure: {},
+    });
+  });
+
   it('does not report recovery when stat fails with an unexpected error', async () => {
     const ctx = setup({ sessionCwd: '/workspace/gone' });
     const fs = {

@@ -110,7 +110,7 @@ When the script exits with code `0`, it can print a JSON object on stdout and us
 | Field | Applies to | Effect |
 | --- | --- | --- |
 | `permissionDecision` / `permissionDecisionReason` | Blockable events | `"deny"` blocks, equivalent to exit code `2` |
-| `additionalContext` | `SessionStart` | Injects a piece of text into the model context; visible to the model but never shown as a message in the UI |
+| `additionalContext` | `SessionStart`, `UserPromptSubmit` | Injects a piece of text into the model context; visible to the model but never shown as a message in the UI |
 | `updatedInput` | `PreToolUse` | Replaces the tool call's input object entirely (not merged); schema validation, path/plan guards, and permission approval all see the replaced input |
 | `updatedToolOutput` | `PostToolUse` | Replaces the tool result, as a string or an array of content parts; both the model and the UI see the replaced content |
 

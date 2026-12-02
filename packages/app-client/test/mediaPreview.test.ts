@@ -47,6 +47,14 @@ describe('previewPadding', () => {
       right: 24,
     });
   });
+
+  it('reserves horizontal clearance for gallery arrows only when arrows are shown', () => {
+    expect(previewPadding(readFrom({}), false)).toEqual({ top: 56, bottom: 56, left: 24, right: 24 });
+    expect(previewPadding(readFrom({}), true)).toEqual({ top: 56, bottom: 56, left: 83, right: 83 });
+    expect(
+      previewPadding(readFrom({ '--space-6': '24px', '--space-2': '12px', '--media-preview-top-inset': '40px' }), true),
+    ).toEqual({ top: 96, bottom: 56, left: 87, right: 87 });
+  });
 });
 
 describe('dimsFromMedia', () => {
@@ -74,6 +82,7 @@ const hoisted = vi.hoisted(() => ({
   pendingBlobs: [] as Array<() => void>,
   revoked: [] as string[],
   created: [] as string[],
+  imageSizes: new Map<string, { w: number; h: number }>(),
 }));
 
 vi.mock('photoswipe', () => {
@@ -83,6 +92,7 @@ vi.mock('photoswipe', () => {
     mainScroll = { itemHolders: [{ slide: null }, { slide: null }, { slide: null }] };
     refreshes: number[] = [];
     currIndex: number;
+    hasMouse = true;
     ui: unknown;
     element: unknown;
     constructor(options: { dataSource: Array<Record<string, unknown>>; index?: number }) {
@@ -137,6 +147,27 @@ beforeEach(() => {
   hoisted.pendingBlobs.length = 0;
   hoisted.revoked.length = 0;
   hoisted.created.length = 0;
+  hoisted.imageSizes.clear();
+  vi.stubGlobal('Image', class {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 0;
+    naturalHeight = 0;
+    private currentSrc = '';
+    get src(): string {
+      return this.currentSrc;
+    }
+    set src(value: string) {
+      this.currentSrc = value;
+      if (value === '') return;
+      const dims = hoisted.imageSizes.get(value) ?? { w: 640, h: 480 };
+      queueMicrotask(() => {
+        this.naturalWidth = dims.w;
+        this.naturalHeight = dims.h;
+        this.onload?.();
+      });
+    }
+  });
   vi.stubGlobal('document', { documentElement: {} });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   URL.createObjectURL = (() => {
@@ -239,5 +270,37 @@ describe('openImagePreview slide lifecycle', () => {
     for (let i = 0; i < images.length; i++) {
       expect(pswp().getItemData(i).src).toBeUndefined();
     }
+  });
+
+  it.each([
+    { name: 'wide strip', actual: { w: 2000, h: 120 }, declared: '2000x120' },
+    { name: 'cropped wide strip with stale original dimensions', actual: { w: 2872, h: 180 }, declared: '2872x1736' },
+    { name: 'tall strip', actual: { w: 200, h: 1800 }, declared: '200x1800' },
+    { name: 'landscape', actual: { w: 1600, h: 1000 }, declared: '1600x1000' },
+    { name: 'small square', actual: { w: 64, h: 64 }, declared: '64x64' },
+  ])('sizes slides from decoded image dimensions for a $name', async ({ actual, declared }) => {
+    hoisted.imageSizes.set('blob:mock-0', actual);
+    openImagePreview({ api, images: [media(0, declared)], index: 0, thumbImg: null, onClose: () => {} });
+    flushBlobs();
+    await flush();
+    expect(pswp().getItemData(0)).toMatchObject({ w: actual.w, h: actual.h });
+  });
+
+  it('keeps real aspect ratios after the opening zoom and across gallery navigation', async () => {
+    const images = [media(0, '2872x1736'), media(1, '2872x1736'), media(2, '64x64')];
+    hoisted.imageSizes.set('blob:mock-0', { w: 64, h: 64 });
+    hoisted.imageSizes.set('blob:mock-1', { w: 300, h: 1600 });
+    hoisted.imageSizes.set('blob:mock-2', { w: 2872, h: 180 });
+    openImagePreview({ api, images, index: 0, thumbImg: thumb('thumb://0', 2872, 180), onClose: () => {} });
+    await flush();
+    const p = pswp();
+    flushBlobs();
+    await flush();
+    p.emit('openingAnimationEnd');
+    flushBlobs();
+    await flush();
+    expect(p.getItemData(0)).toMatchObject({ w: 2872, h: 180 });
+    expect(p.getItemData(1)).toMatchObject({ w: 300, h: 1600 });
+    expect(p.getItemData(2)).toMatchObject({ w: 64, h: 64 });
   });
 });
