@@ -535,8 +535,11 @@ describe('SecondaryModelSettings config preservation', () => {
 });
 
 describe('SecondaryModelSettings provider all-models', () => {
-  it('selects all provider models without snapshotting them, locks removal, and keeps overrides on uncheck', async () => {
-    mount(undefined);
+  it('selects all provider models without snapshotting them, locks removal, and removes the whole group on uncheck', async () => {
+    mount({
+      followMain: true,
+      models: { 'acme/plain': '备用模型' },
+    });
     await openDropdown();
     menuOption('全部模型', 0).click();
     await nextTick();
@@ -544,8 +547,9 @@ describe('SecondaryModelSettings provider all-models', () => {
     expect(updates.at(-1)).toEqual({
       followMain: true,
       providers: ['managed:kimi-code'],
+      models: { 'acme/plain': '备用模型' },
     });
-    expect(trigger().textContent).toContain('跟随主模型 +2');
+    expect(trigger().textContent).toContain('跟随主模型 +3');
     expect(menuOption('Kimi Highspeed').disabled).toBe(true);
     expect(menuOption('Kimi K2').disabled).toBe(true);
 
@@ -567,19 +571,23 @@ describe('SecondaryModelSettings provider all-models', () => {
     expect(updates.at(-1)).toEqual({
       followMain: true,
       providers: ['managed:kimi-code'],
-      models: { 'kimi/highspeed': '快速任务' },
+      models: { 'acme/plain': '备用模型', 'kimi/highspeed': '快速任务' },
     });
 
     await openDropdown();
     menuOption('全部模型', 0).click();
     await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({
       followMain: true,
-      models: { 'kimi/highspeed': '快速任务' },
+      models: { 'acme/plain': '备用模型' },
     });
     expect(menuOption('Kimi Highspeed').disabled).toBe(false);
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(2);
-    expect(modelRow('Kimi Highspeed').querySelector('button[aria-label="移除"]')).not.toBeNull();
+    expect(Array.from(host.querySelectorAll('.sm-model-row .sm-name'), (el) => el.textContent)).not.toContain(
+      'Kimi Highspeed',
+    );
   });
 
   it('clears an incompatible defaultEffort when selecting all models of a provider', async () => {
@@ -647,6 +655,24 @@ describe('SecondaryModelSettings provider all-models confirmation', () => {
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value).not.toBeNull();
     });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toBeNull();
+    });
+  });
+
+  it('prompts before clearing the last provider selection when a model in that group has a description', async () => {
+    mount({
+      followMain: true,
+      providers: ['managed:kimi-code'],
+      models: { 'kimi/highspeed': '快速任务' },
+    });
+    await openDropdown();
+    menuOption('全部模型', 0).click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+
     useConfirmDialog().settle(true);
     await vi.waitFor(() => {
       expect(updates.at(-1)).toBeNull();

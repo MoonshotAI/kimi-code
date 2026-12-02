@@ -199,20 +199,16 @@ async function onToggleProvider(provider: string): Promise<void> {
   if (allProviders.value.includes(provider)) {
     const remainingProviders = allProviders.value.filter((id) => id !== provider);
     const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
-    const remainingItems = items.value.filter(
-      (item) =>
-        !groupIds.has(item.alias) || item.description.trim().length > 0 || item.effort.length > 0,
-    );
+    const remainingItems = items.value.filter((item) => !groupIds.has(item.alias));
     if (remainingItems.length === 0 && remainingProviders.length === 0) {
       await confirmAndResetPool();
       return;
     }
+    if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
+      editingDescAlias.value = null;
+    }
     allProviders.value = remainingProviders;
-    items.value = remainingItems.map((item) =>
-      groupIds.has(item.alias)
-        ? { alias: item.alias, description: item.description, effort: item.effort }
-        : item,
-    );
+    items.value = remainingItems;
   } else {
     allProviders.value = [...allProviders.value, provider];
     if (group) {
