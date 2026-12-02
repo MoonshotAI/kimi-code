@@ -64,7 +64,7 @@
 
 ## 环境要求
 
-- **Node.js**：`>=24.15.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.15.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
+- **Node.js**：`>=24.16.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.16.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
 - **pnpm**：`10.33.0`（来自根 `package.json` 的 `packageManager`）。
 - Node 版本不满足时，`pnpm install` 会失败，因为 `.npmrc` 设置了 `engine-strict=true`。
 
