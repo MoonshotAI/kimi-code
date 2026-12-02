@@ -2022,6 +2022,21 @@ describe.skipIf(process.platform === 'win32')('BashTool leftover processes', () 
     }, { timeout: 5_000 });
   }, 20_000);
 
+  it('does not treat the time spent stopping leftovers as the command timing out', async () => {
+    const tool = realBashTool(stubConfig({ task: { killGracePeriodMs: 1_500 } }));
+
+    const result = await executeTool(tool, context({
+      command: leftover('sleep 300', "trap '' TERM"),
+      timeout: 1,
+    }));
+
+    const pids = track(result.output);
+    expect(result.isError).toBeFalsy();
+    expect(result.output).not.toContain('task_id:');
+    expect(result.note).toMatch(/^Stopped \d+ leftover process/);
+    expect(pids.filter(isRunning)).toEqual([]);
+  }, 20_000);
+
   describe('with bashKeepLeftoverProcesses', () => {
     const keep = stubConfig({ task: { bashKeepLeftoverProcesses: true } });
 

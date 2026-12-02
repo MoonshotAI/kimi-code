@@ -248,6 +248,7 @@ export class BashTool implements IBashTool {
     let stopReason: string | undefined;
     let outputLimitTripped = false;
     let stopRequested = false;
+    let processSettled = false;
     let outputBytes = 0;
     let outputEndsWithNewline = true;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
@@ -297,7 +298,7 @@ export class BashTool implements IBashTool {
     const armTimeout = (duration: number | undefined): void => {
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       timeoutHandle = undefined;
-      if (duration === undefined || duration <= 0) return;
+      if (processSettled || duration === undefined || duration <= 0) return;
       timeoutHandle = setTimeout(() => {
         timeoutHandle = undefined;
         if (this.allowBackground() && this.autoBackgroundOnTimeout() && !detached) {
@@ -380,6 +381,8 @@ export class BashTool implements IBashTool {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
+        processSettled = true;
+        armTimeout(undefined);
         leftovers = await this.stopLeftoverProcesses(proc, timedOut || outputLimitTripped || stopRequested || signal.aborted);
         lease.dispose();
       }

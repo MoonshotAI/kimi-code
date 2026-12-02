@@ -37,11 +37,16 @@ async function stopsWithin(process: IHostProcess, ms: number): Promise<boolean> 
   ]);
   clearTimeout(graceTimer);
   if (!exited) return false;
-  while (process.isProcessGroupAlive?.() === true) {
+  while (await hasLiveMembers(process)) {
     if (Date.now() >= deadline) return false;
     await new Promise<void>((resolve) => {
       setTimeout(resolve, PROCESS_GROUP_POLL_MS).unref?.();
     });
   }
   return true;
+}
+
+async function hasLiveMembers(process: IHostProcess): Promise<boolean> {
+  if (process.isProcessGroupAlive?.() !== true) return false;
+  return (await process.countProcessGroupMembers?.()) !== 0;
 }
