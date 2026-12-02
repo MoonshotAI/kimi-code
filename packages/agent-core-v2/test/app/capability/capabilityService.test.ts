@@ -48,6 +48,7 @@ function fakeService(
     undefined as never,
     log,
     undefined as never,
+    undefined,
     entries,
   );
 }

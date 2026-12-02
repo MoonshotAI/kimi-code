@@ -1,4 +1,5 @@
 import type { ResolvedEndpoint } from '#/llm/endpoint';
+import { errorStatusCode } from '#/llm/protocol/errors';
 import { uploadFilename } from '#/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmFiles, type UploadedMedia } from '#/llm/request';
 
@@ -113,8 +114,13 @@ function createKimiFiles(filesBaseUrl: (baseUrl: string | undefined) => string |
       return parseUploadedKimiFile(uploaded);
     },
     hasFailed: async (id, { endpoint, signal }) => {
-      const file = await clientFor(endpoint).files.retrieve(id, { signal });
-      return failedFileStatus(file) !== undefined;
+      try {
+        const file = await clientFor(endpoint).files.retrieve(id, { signal });
+        return failedFileStatus(file) !== undefined;
+      } catch (error) {
+        if (errorStatusCode(error) === 404) return true;
+        throw error;
+      }
     },
   };
 }

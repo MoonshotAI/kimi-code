@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -213,11 +213,13 @@ export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<Sur
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
+  const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const app = await _electron.launch({
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, {
+        ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
@@ -230,6 +232,14 @@ export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<Sur
   const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, launch, reopen?.lastPrompt);
   try {
     await driver.ready();
+    const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
+    if (expectedBash) {
+      const file = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
+      const selection = await until('Desktop to log the selected Windows Bash', async () =>
+        (await readFile(file, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
+      if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
+    }
   } catch (error) {
     throw await driver.startupFailure(error);
   }

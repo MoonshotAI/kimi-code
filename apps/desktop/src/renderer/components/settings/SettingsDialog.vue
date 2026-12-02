@@ -12,7 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel } from '@moonshot-ai/app-components';
+import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -36,7 +36,7 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
@@ -72,6 +72,7 @@ const { contextInspectorEnabled } = useContextInspector();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 const { terminalScreenReader, setTerminalScreenReader } = useTerminalScreenReader();
 
@@ -101,7 +102,7 @@ const contextInspectorLockedByEnv = computed(
 );
 const contextInspectorLocked = computed(
   () =>
-    contextInspectorLockedByEnv.value || betaMasterEnabled.value || labProfilePending.value,
+    contextInspectorLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
 );
 
 const promptPredictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
@@ -115,7 +116,7 @@ const promptPredictionLockedByEnv = computed(
 );
 const promptPredictionLocked = computed(
   () =>
-    promptPredictionLockedByEnv.value || betaMasterEnabled.value || labProfilePending.value,
+    promptPredictionLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
 );
 
 const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
@@ -163,6 +164,15 @@ const towerPendingRestart = computed(
 );
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
+  if (on) {
+    const confirmed = await confirm({
+      title: t('settings.lab.enableAllBetaConfirmTitle'),
+      message: t('settings.lab.enableAllBetaConfirmMessage'),
+      confirmLabel: t('settings.lab.enableAllBetaConfirmAction'),
+      variant: 'primary',
+    });
+    if (!confirmed) return;
+  }
   if (await configStore().setBetaFeaturesEnabled(on)) {
     track('settings_changed', { key: 'beta-features', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
@@ -854,10 +864,15 @@ async function onRestore(id: string): Promise<void> {
 }
 
 async function onDeleteArchived(s: AppSession): Promise<void> {
-  await client.deleteSessionWithToast(s.id, { title: s.title });
+  await client.deleteSessionWithToast(s.id, { title: s.title, worktree: s.worktree });
   if (client.isSessionDeleted(s.id)) {
     archivedItems.value = archivedItems.value.filter((x) => x.id !== s.id);
   }
+}
+
+function openWorktreeSession(sessionId: string): void {
+  emit('close');
+  void client.selectSession(sessionId);
 }
 
 function archiveTime(iso: string): string {
@@ -1265,6 +1280,17 @@ defineExpose({ confirmDiscard });
                 :model-value="pasteImageAutoMention"
                 :label="t('settings.pasteImageAutoMention')"
                 @update:model-value="setPasteImageAutoMention"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.inlineSlashTrigger') }}
+                <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
+              </span>
+              <Switch
+                :model-value="inlineSlashTrigger"
+                :label="t('settings.inlineSlashTrigger')"
+                @update:model-value="setInlineSlashTrigger"
               />
             </div>
             </div>
@@ -1692,6 +1718,10 @@ defineExpose({ confirmDiscard });
 
         <section v-if="activeTab === 'plugins'" class="panel">
           <PluginsPanel />
+        </section>
+
+        <section v-if="activeTab === 'worktrees'" class="panel">
+          <WorktreesPanel @open-session="openWorktreeSession" />
         </section>
 
         <!-- Hotkeys (desktop-only). v-if (not v-show): the panel

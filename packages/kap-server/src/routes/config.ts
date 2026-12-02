@@ -42,7 +42,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
     async (req, reply) => {
       const config = core.accessor.get(IConfigService);
       await config.ready;
-      reply.send(okEnvelope(toConfigResponse(config.getAll(), registry), req.id));
+      reply.send(okEnvelope(toConfigResponse(config.getAll(), registry, config.diagnostics()), req.id));
     },
   );
   app.get(getRoute.path, getRoute.options, getRoute.handler as Parameters<ConfigRouteHost['get']>[2]);
@@ -76,7 +76,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
             await config.set(domain, patch);
           }
         }
-        const response = toConfigResponse(config.getAll(), registry);
+        const response = toConfigResponse(config.getAll(), registry, config.diagnostics());
         const changedFields = Object.keys(req.body as Record<string, unknown>);
         requestLog(req)?.info({ changedFields }, 'config updated');
         reply.send(okEnvelope(response, req.id));
@@ -93,6 +93,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
 export function toConfigResponse(
   resolved: Record<string, unknown>,
   registry: IConfigRegistry,
+  diagnostics: readonly { domain?: string; message: string }[] = [],
 ): ConfigResponse {
   const wire: Record<string, unknown> = {};
   for (const [domain, value] of Object.entries(resolved)) {
@@ -117,6 +118,13 @@ export function toConfigResponse(
   }
   if (wire['providers'] === undefined) {
     wire['providers'] = {};
+  }
+  if (diagnostics.length > 0) {
+    wire['warnings'] = diagnostics.map((diagnostic) =>
+      diagnostic.domain === undefined
+        ? { message: diagnostic.message }
+        : { domain: diagnostic.domain, message: diagnostic.message },
+    );
   }
   return wire as ConfigResponse;
 }

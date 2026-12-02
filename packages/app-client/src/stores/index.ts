@@ -3,8 +3,8 @@ export { useSessionsStore, sessionsStore } from './sessions';
 export { useNotificationsStore, notificationsStore } from './notifications';
 export { useModelsStore, modelsStore } from './models';
 export { useAuthStore, authStore, type AuthCheckResult } from './auth';
-export { useApprovalsStore, approvalsStore, setApprovalsHooks, type ApprovalsHooks } from './approvals';
-export { useTasksStore, tasksStore, setTasksHooks, type TasksHooks } from './tasks';
+export { useApprovalsStore, approvalsStore } from './approvals';
+export { useTasksStore, tasksStore } from './tasks';
 export { useAgentStatesStore, agentStatesStore } from './agentStates';
 export { useFilesStore, filesStore, setFilesHooks, type FilesHooks } from './files';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';
@@ -17,7 +17,7 @@ export { useSessionRuntimeStore, sessionRuntimeStore, type SessionRuntime } from
 export { useSessionViewsStore, sessionViewsStore, formatTime } from './sessionViews';
 export { useSessionListStore, sessionListStore, setSessionListHooks, type SessionListHooks } from './sessionList';
 export { useModeStore, modeStore, setModeHooks, type ModeHooks } from './mode';
-export { useGoalStore, goalStore, setGoalHooks, goalErrorMessage, type GoalHooks } from './goal';
+export { useGoalStore, goalStore } from './goal';
 export { useWarningsStore, warningsStore, operationFailureNotice, warningDetail, warningKey } from './warnings';
 export { useSessionRatingStore, sessionRatingStore, enableSessionRating, SESSION_RATING_EVALUATION_DELAY_MS, SESSION_RATING_THANKS_VISIBLE_MS, SESSION_RATING_UNDO_WINDOW_MS, type SessionRatingOptions } from './sessionRating';
 export { useModelSwitchConfirmStore, modelSwitchConfirmStore, type ModelSwitchConfirmRequest, type ModelSwitchCompactionOutcome } from './modelSwitchConfirm';
@@ -28,6 +28,9 @@ export {
   type SessionContextInfoState,
   type SessionFolderGitState,
   type SessionFolderInfoRow,
+  type SessionInfoRefreshError,
 } from './sessionInfo';
+export { useNewSessionEnvironmentStore, newSessionEnvironmentStore, type NewSessionEnvironmentHost, type NewSessionEnvironmentView, type WorkspaceBranchesState } from './newSessionEnvironment';
+export { useWorktreesStore, worktreesStore, type WorktreeRemovalItem, type WorktreeRemovalRequest, type WorktreeRemovalState, type WorktreeSessionRemovalFailure } from './worktrees';
 export { usePinnedOrderStore, pinnedOrderStore } from './pinnedOrder';
 export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';

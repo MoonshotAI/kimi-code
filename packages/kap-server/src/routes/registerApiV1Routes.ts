@@ -10,6 +10,7 @@ import { ulid } from 'ulid';
 import { okEnvelope } from '../envelope';
 import type { MetaFeature } from '../protocol/rest-meta';
 import type { ConversationService } from '../services/conversation/conversationService';
+import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
 import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
@@ -46,6 +47,8 @@ import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferences
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
+import { registerWorktreeRoutes } from './worktrees';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { hostSources } from '../services/hosts/hostFanout';
 
 interface ApiV1AppHost {
@@ -73,12 +76,14 @@ export interface RegisterApiV1RoutesOptions {
   readonly drainIdleSessions: () => Promise<boolean>;
   readonly hostBridges: HostBridgeManager;
   readonly conversations: ConversationService;
+  readonly worktrees: SessionWorktreeService;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
   readonly uiPreferences: UiPreferencesStore;
   readonly dangerousBypassAuth?: boolean;
   readonly managedHost?: boolean;
   readonly webTitle?: string;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export async function registerApiV1Routes(
@@ -167,12 +172,19 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionsRoutes>[0],
         core,
         opts.conversations,
+        opts.worktrees,
         hostSources(opts.hostBridges),
       );
       registerSessionListAndBatchRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
         core,
+        opts.worktrees,
         hostSources(opts.hostBridges),
+      );
+      registerWorktreeRoutes(
+        apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
+        core,
+        opts.worktrees,
       );
       registerContextRoutes(
         apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
@@ -226,6 +238,7 @@ export async function registerApiV1Routes(
         hostIdentity: opts.hostIdentity,
         conversations: opts.conversations,
         hostBridges: opts.hostBridges,
+        feedbackProxy: opts.feedbackProxy,
       });
       registerSessionMediaRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionMediaRoutes>[0],

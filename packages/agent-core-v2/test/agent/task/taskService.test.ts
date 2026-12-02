@@ -400,7 +400,8 @@ describe('AgentTaskService', () => {
     const channel = createTaskChannel();
     const journal = taskHistoryRecords([processInfo()]);
     const wire = {
-      readRestoreChains: async () => ({ journal, restorable: journal }),
+      readTaskRestore: async () => ({ journal, restorable: journal }),
+      readHumanJournal: () => [],
     } as unknown as IWireService;
     const first = await restoreTaskCompletions({
       wire,

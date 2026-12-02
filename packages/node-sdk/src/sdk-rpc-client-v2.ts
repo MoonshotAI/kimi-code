@@ -669,6 +669,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.engineAccessor.get(IFlagService).exposedIds().toSorted().join(',');
   }
 
+  experimentalBetaEnabled(): boolean {
+    return this.engineAccessor.get(IFlagService).betaState().enabled;
+  }
+
   /**
    * Escape hatch to the in-process engine's app-scope service accessor, for
    * SDK methods whose capability exists in agent-core-v2 but is not (yet)
@@ -2634,7 +2638,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId);
-    let warning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
+    const loop = agent.accessor.get(IAgentLoopService);
+    let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
       const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
@@ -2648,9 +2653,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return warning === undefined
-      ? []
-      : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }];
+    return [
+      ...(warning === undefined
+        ? []
+        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
+      ...loop.getManagedFallbackWarnings().map((message) => ({
+        code: 'managed-policy-fallback',
+        message,
+        severity: 'warning' as const,
+      })),
+    ];
   }
 
   /**
@@ -3293,6 +3305,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: () => ({
       experimental_flags: rpc.enabledExperimentalFlags(),
+      experimental_beta: rpc.experimentalBetaEnabled(),
     }),
   });
 }
