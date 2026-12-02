@@ -53,7 +53,10 @@ vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('@moonshot-ai/app-markdown', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-markdown')>()),
+  Markdown: { render: () => null },
+}));
 
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({
@@ -100,6 +103,7 @@ import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelE
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
 import { destroyTableSelections, ensureTableSelection } from '../../../../packages/app-markdown/src/lib/tableSelection';
 import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../../../packages/app-markdown/src/lib/linkTooltip';
+import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 
 const PLAN_BLOCK = {
   kind: 'plan_review' as const,
@@ -224,6 +228,12 @@ function pressEscape(init: KeyboardEventInit = {}, target: EventTarget = documen
   return event;
 }
 
+function buttonIn(scope: ParentNode, label: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll('button')].find(item => item.textContent?.includes(label));
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+
 describe('expanded right panel Escape and restore entry', () => {
   it('collapses the expanded panel before the pending plan review consumes Escape, then preserves plan rejection on the next Escape', async () => {
     const { panel, decide, activeTabId } = mountExpandedPlanReview();
@@ -263,8 +273,8 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(host.querySelector('.appr')).not.toBeNull();
   });
 
-  it('lets a selected Markdown table clear its selection on the first Escape before collapsing on the next', async () => {
-    const { panel } = mountExpandedPlanReview(false);
+  it('clears a selected Markdown table on the first Escape without rejecting the pending plan, then collapses on the next', async () => {
+    const { panel, decide } = mountExpandedPlanReview();
     await nextTick();
 
     const md = document.createElement('div');
@@ -282,18 +292,24 @@ describe('expanded right panel Escape and restore entry', () => {
     pressEscape({}, wrapper);
     expect(wrapper.classList.contains('md-table-has-selection')).toBe(false);
     expect(panel.panelExpanded.value).toBe(true);
+    expect(decide).not.toHaveBeenCalled();
 
     pressEscape({}, wrapper);
     expect(panel.panelExpanded.value).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+
+    pressEscape({}, wrapper);
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(decide).toHaveBeenCalledWith({ decision: 'rejected', selectedLabel: 'Reject and Exit' });
     destroyTableSelections(md);
     md.remove();
   });
 
-  it('lets a focused Markdown link tooltip dismiss on the first Escape before collapsing on the next', async () => {
+  it('lets a focused Markdown link tooltip dismiss on the first Escape without rejecting the pending plan', async () => {
     vi.useFakeTimers();
-    const { panel } = mountExpandedPlanReview(false);
-    await nextTick();
     ensureLinkTooltip();
+    const { panel, decide } = mountExpandedPlanReview();
+    await nextTick();
 
     const md = document.createElement('div');
     md.className = 'md';
@@ -314,11 +330,69 @@ describe('expanded right panel Escape and restore entry', () => {
     expect(link.getAttribute('aria-describedby')).toBeNull();
     expect(document.querySelector('.md-link-tip--visible')).toBeNull();
     expect(panel.panelExpanded.value).toBe(true);
+    expect(decide).not.toHaveBeenCalled();
 
     pressEscape({}, link);
     expect(panel.panelExpanded.value).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
     hideLinkTooltipIfAnchorWithin(md);
     md.remove();
+  });
+
+  it('cancels the approval feedback editor on Escape when focus is on its action buttons', async () => {
+    const { panel, decide } = mountExpandedPlanReview();
+    await nextTick();
+
+    buttonIn(host, 'Revise').click();
+    await nextTick();
+    expect(host.querySelector('.appr .ab.has-feedback')).not.toBeNull();
+
+    const cancel = await vi.waitFor(() => buttonIn(host, 'Cancel'));
+    cancel.focus();
+    pressEscape({}, cancel);
+    await nextTick();
+    expect(host.querySelector('.appr .ab.has-feedback')).toBeNull();
+    expect(panel.panelExpanded.value).toBe(true);
+    expect(decide).not.toHaveBeenCalled();
+
+    pressEscape({}, host.querySelector('.appr')!);
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  it('dismisses a visible mention tooltip on the first Escape before collapsing the panel', async () => {
+    vi.useFakeTimers();
+    const stopMentionTooltip = startMentionTooltip({});
+    const { panel, decide } = mountExpandedPlanReview();
+    await nextTick();
+
+    const pill = document.createElement('span');
+    pill.className = 'mention-pill';
+    pill.tabIndex = 0;
+    pill.dataset.mentionKind = 'file';
+    pill.dataset.mentionName = 'greeting.ts';
+    pill.dataset.mentionPath = 'src/greeting.ts';
+    pill.textContent = 'greeting.ts';
+    host.querySelector('.pt-body')!.append(pill);
+
+    document.body.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    pill.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 20, clientY: 20 }));
+    vi.advanceTimersByTime(200);
+    pill.focus();
+    expect(pill.getAttribute('aria-describedby')).toBe('mention-tip');
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
+
+    pressEscape({}, pill);
+    expect(pill.getAttribute('aria-describedby')).toBeNull();
+    expect(document.querySelector('.mention-tip.positioned')).toBeNull();
+    expect(panel.panelExpanded.value).toBe(true);
+    expect(decide).not.toHaveBeenCalled();
+
+    pressEscape({}, pill);
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+    stopMentionTooltip();
+    pill.remove();
   });
 
   it('places the restore action inside the browser toolbar instead of the masked native viewport', async () => {
@@ -333,7 +407,7 @@ describe('expanded right panel Escape and restore entry', () => {
     const toolbarRestore = host.querySelector<HTMLButtonElement>('.pb-toolbar .pb-restore');
     expect(toolbarRestore).not.toBeNull();
     expect(toolbarRestore!.textContent).toContain('Restore panel');
-    expect(toolbarRestore!.textContent).toContain('Esc');
+    expect(toolbarRestore!.textContent).not.toContain('Esc');
 
     toolbarRestore!.click();
     await nextTick();

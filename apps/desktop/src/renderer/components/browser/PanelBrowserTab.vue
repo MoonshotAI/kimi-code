@@ -503,7 +503,6 @@ onUnmounted(() => {
         variant="secondary"
         size="xs"
         icon="collapse"
-        :keys="['escape']"
         :aria-label="t('panel.collapse')"
         :title="t('panel.collapse')"
         @click="emit('toggleExpanded')"

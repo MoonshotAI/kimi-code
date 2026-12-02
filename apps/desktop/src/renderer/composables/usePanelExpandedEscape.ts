@@ -1,4 +1,5 @@
 import { onScopeDispose, type Ref } from 'vue';
+import { clearTableSelection } from '@moonshot-ai/app-markdown';
 import { anyMenuOpen, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
 import { openBrowserOverlayDialogCount } from '../lib/browserOverlayDialog';
 
@@ -26,13 +27,26 @@ function isTerminalNode(node: EventTarget | null): boolean {
   return node instanceof Element && node.closest('.terminal-host') !== null;
 }
 
-function hasNestedEscapeHandler(node: EventTarget | null): boolean {
-  return (
-    node instanceof Element &&
-    node.closest(
-      '.table-node-wrapper.md-table-has-selection, [aria-describedby~="md-link-tip-text"], .md-link-tip--visible',
-    ) !== null
-  );
+const NESTED_TOOLTIP_SELECTOR = [
+  '[aria-describedby~="md-link-tip-text"]',
+  '[aria-describedby~="mention-tip"]',
+  '.md-link-tip--visible',
+  '.mention-tip.positioned',
+].join(', ');
+
+function hasNestedEscapeOwner(node: EventTarget | null): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.closest(NESTED_TOOLTIP_SELECTOR) !== null) return true;
+  return node.closest('.appr')?.querySelector('.ab.has-feedback') != null;
+}
+
+function clearSelectedTableAt(...nodes: Array<EventTarget | null>): boolean {
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    const wrapper = node.closest<HTMLElement>('.table-node-wrapper.md-table-has-selection');
+    if (wrapper !== null && clearTableSelection(wrapper)) return true;
+  }
+  return false;
 }
 
 export function usePanelExpandedEscape(options: PanelExpandedEscapeOptions): void {
@@ -46,10 +60,12 @@ export function usePanelExpandedEscape(options: PanelExpandedEscapeOptions): voi
     if (panel.activeTab.value?.type === 'btw') return;
     if (isEditableNode(event.target) || isEditableNode(document.activeElement)) return;
     if (isTerminalNode(event.target) || isTerminalNode(document.activeElement)) return;
-    if (hasNestedEscapeHandler(event.target) || hasNestedEscapeHandler(document.activeElement)) return;
+    if (hasNestedEscapeOwner(event.target) || hasNestedEscapeOwner(document.activeElement)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    panel.toggleExpanded();
+    if (!clearSelectedTableAt(event.target, document.activeElement)) {
+      panel.toggleExpanded();
+    }
   }
   document.addEventListener('keydown', onKeydown, true);
   onScopeDispose(() => {
