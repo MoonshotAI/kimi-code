@@ -91,6 +91,16 @@ selfTest('expectReply', {
         await product.expectReply('Looking at the file now.');
       },
     },
+    'fails when the text opens and closes a reply longer than the screen': {
+      run: async ({ product, model }) => {
+        const paragraphs = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`);
+        model.script(say(['Marker sentence.', ...paragraphs, 'Marker sentence.'].join('\n\n')));
+        await product.send('Answer at length, and open and close with the marker.');
+        await product.waitIdle();
+        await expect(product.expectReply('Marker sentence.')).rejects.toThrow('2 times');
+        await product.expectReply('Paragraph number 40.');
+      },
+    },
     'fails when the text appears twice in the replies of this turn': {
       run: async ({ product, model }) => {
         model.script(say('Ready now. Ready now.'));
