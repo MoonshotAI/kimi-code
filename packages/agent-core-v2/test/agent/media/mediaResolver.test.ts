@@ -162,7 +162,13 @@ function blobStore(): IBlobStore {
     delete: async (scope, key) => {
       data.delete(`${scope}/${key}`);
     },
-    list: async () => [],
+    list: async (scope, prefix) => {
+      const base = `${scope}/`;
+      return [...data.keys()]
+        .filter((key) => key.startsWith(base))
+        .map((key) => key.slice(base.length))
+        .filter((key) => prefix === undefined || key.startsWith(prefix));
+    },
   };
 }
 
@@ -3252,5 +3258,224 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     await vi.waitFor(() => {
       expect(streamClosed).toBe(true);
     });
+  });
+
+  it('applies persisted rejection sub-cohorts when later requests add media while keeping occurrence counts', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    const aBytes = PNG_BYTES;
+    const bBytes = Buffer.concat([PNG_BYTES, Buffer.from([1])]);
+    const cBytes = Buffer.concat([PNG_BYTES, Buffer.from([2])]);
+    const aUrl = `data:image/png;base64,${aBytes.toString('base64')}`;
+    const bUrl = `data:image/png;base64,${bBytes.toString('base64')}`;
+    const cUrl = `data:image/png;base64,${cBytes.toString('base64')}`;
+    const stripped = { type: 'text', text: mediaPlaceholderText('image', 'stripped') };
+
+    await serviceWith(blobs).persistRejectedMedia([imageMessage(aUrl), imageMessage(bUrl)], resolution.model);
+    const expanded = await resolveMedia(
+      serviceWith(blobs),
+      [imageMessage(aUrl), imageMessage(bUrl), imageMessage(cUrl)],
+      resolution,
+    );
+    expect(expanded[0]!.content[0]).toEqual(stripped);
+    expect(expanded[1]!.content[0]).toEqual(stripped);
+    expect(expanded[2]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: cUrl } });
+
+    const duplicateBlobs = blobStore();
+    await serviceWith(duplicateBlobs).persistRejectedMedia([imageMessage(aUrl), imageMessage(aUrl)], resolution.model);
+    const fewerOccurrences = await resolveMedia(
+      serviceWith(duplicateBlobs),
+      [imageMessage(aUrl), imageMessage(bUrl)],
+      resolution,
+    );
+    expect(fewerOccurrences[0]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: aUrl } });
+    expect(fewerOccurrences[1]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: bUrl } });
+
+    const supersetOccurrences = await resolveMedia(
+      serviceWith(duplicateBlobs),
+      [imageMessage(aUrl), imageMessage(bUrl), imageMessage(aUrl)],
+      resolution,
+    );
+    expect(supersetOccurrences[0]!.content[0]).toEqual(stripped);
+    expect(supersetOccurrences[1]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: bUrl } });
+    expect(supersetOccurrences[2]!.content[0]).toEqual(stripped);
+  });
+
+  it('omits a known rejected pair on the first attempt after a third image is added', async () => {
+    const blobs = blobStore();
+    const bBytes = Buffer.concat([PNG_BYTES, Buffer.from([1])]);
+    const cBytes = Buffer.concat([PNG_BYTES, Buffer.from([2])]);
+    const bDataUrl = `data:image/png;base64,${bBytes.toString('base64')}`;
+    const cDataUrl = `data:image/png;base64,${cBytes.toString('base64')}`;
+    const files = new Map([
+      ['a', { name: 'a.png', bytes: PNG_BYTES }],
+      ['b', { name: 'b.png', bytes: bBytes }],
+      ['c', { name: 'c.png', bytes: cBytes }],
+    ]);
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const isFileRoute = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      new URL(new Request(input, init).url).pathname.startsWith('/v1/files');
+    const answerUploadOrProbe = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        const name = multipartFilename(await request.text());
+        return Response.json({ id: `file-${name}`, status: 'ready' });
+      }
+      return Response.json({ id: pathname.slice('/v1/files/'.length), status: 'ready' });
+    };
+
+    const firstService = newResolver();
+    const first = await generateKimiMediaRequest(
+      firstService,
+      [imageMessage(buildKimiFileUrl('a')), imageMessage(buildKimiFileUrl('b'))],
+      async (input, init) => {
+        if (isFileRoute(input, init)) return answerUploadOrProbe(input, init);
+        const body = await new Request(input, init).text();
+        if (body.includes('file-a.png') || body.includes(PNG_DATA_URL) || body.includes(bDataUrl)) {
+          return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+        }
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(firstService),
+    );
+    expect(first.type).toBe('done');
+    await drainMediaMarkerWrites();
+
+    const secondBodies: string[] = [];
+    const secondService = newResolver();
+    const second = await generateKimiMediaRequest(
+      secondService,
+      [imageMessage(buildKimiFileUrl('a')), imageMessage(buildKimiFileUrl('b')), imageMessage(buildKimiFileUrl('c'))],
+      async (input, init) => {
+        if (isFileRoute(input, init)) return answerUploadOrProbe(input, init);
+        const body = await new Request(input, init).text();
+        secondBodies.push(body);
+        if (body.includes('file-a.png') || body.includes(PNG_DATA_URL) || body.includes(bDataUrl)) {
+          return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+        }
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(secondService),
+    );
+    expect(second.type).toBe('done');
+    expect(secondBodies).toHaveLength(1);
+    expect(secondBodies[0]).toContain('file-c.png');
+    expect(secondBodies[0]).not.toContain(cDataUrl);
+  });
+
+  it('persists rejections when only the raw provider param identifies the rejected media field', async () => {
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(new Map([['a', { name: 'a.png', bytes: PNG_BYTES }]])),
+      blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const rejectRawParam: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') return Response.json({ id: 'file-a', status: 'ready' });
+      if (pathname.startsWith('/v1/files/')) return Response.json({ id: 'file-a', status: 'ready' });
+      const body = await request.text();
+      if (body.includes('file-a') || body.includes(PNG_DATA_URL)) {
+        return Response.json({
+          error: {
+            message: 'Unsupported parameter',
+            type: 'invalid_request_error',
+            param: 'messages[0].content[0].image_url',
+          },
+        }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+
+    const firstService = newResolver();
+    const first = await generateKimiMediaRequest(
+      firstService,
+      [imageMessage(buildKimiFileUrl('a'))],
+      rejectRawParam,
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(firstService),
+    );
+    expect(first.type).toBe('done');
+    await drainMediaMarkerWrites();
+
+    const secondBodies: string[] = [];
+    const secondService = newResolver();
+    const second = await generateKimiMediaRequest(
+      secondService,
+      [imageMessage(buildKimiFileUrl('a'))],
+      async (input, init) => {
+        const req = new Request(input, init);
+        if (new URL(req.url).pathname.startsWith('/v1/files')) {
+          throw new Error(`unexpected upload/probe: ${req.url}`);
+        }
+        secondBodies.push(await req.text());
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(secondService),
+    );
+    expect(second.type).toBe('done');
+    expect(secondBodies).toHaveLength(1);
+    expect(secondBodies[0]).not.toContain('file-a');
+    expect(secondBodies[0]).not.toContain(PNG_DATA_URL);
+    expect(secondBodies[0]).toContain(mediaPlaceholderText('image', 'stripped'));
+  });
+
+  it('drains only the owning resolver marker writes from drainMarkerWrites', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    let releasePut!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    const gatedBlobs: IBlobStore = {
+      ...blobs,
+      put: async (scope, key, bytes) => {
+        if (scope === 'media-rejected-cache') {
+          markStarted();
+          await gate;
+        }
+        await blobs.put(scope, key, bytes);
+      },
+    };
+    const slow = serviceWith(gatedBlobs);
+    const idle = serviceWith(blobs);
+    const pending = slow.persistRejectedMedia([imageMessage(PNG_DATA_URL)], resolution.model);
+    await started;
+
+    await idle.drainMarkerWrites();
+    let globalDrained = false;
+    const globalDrain = drainMediaMarkerWrites().then(() => {
+      globalDrained = true;
+    });
+    await Promise.resolve();
+    expect(globalDrained).toBe(false);
+
+    releasePut();
+    await pending;
+    await slow.drainMarkerWrites();
+    await globalDrain;
+    expect(globalDrained).toBe(true);
   });
 });

@@ -171,13 +171,18 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, UploadCoords>>();
   private readonly rejectedMedia = new Set<string>();
   private readonly checkedRejectedMedia = new Set<string>();
+  private readonly rejectedCohortEntries = new Map<string, readonly string[]>();
   private readonly pendingWrites = new Set<Promise<void>>();
 
-  async dispose(): Promise<void> {
-    this.tentativeInlineOnlyUploads.clear();
+  async drainMarkerWrites(): Promise<void> {
     while (this.pendingWrites.size > 0) {
       await Promise.all(this.pendingWrites);
     }
+  }
+
+  async dispose(): Promise<void> {
+    this.tentativeInlineOnlyUploads.clear();
+    await this.drainMarkerWrites();
   }
 
   private trackWrite(write: Promise<unknown>): Promise<void> {
@@ -416,10 +421,14 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
     if (fingerprints.length === 0) return;
     const scope = await mediaRejectionScopeFor(model);
-    const key = rejectedCohortKey(scope, fingerprints);
+    const sorted = [...fingerprints].toSorted();
+    const key = rejectedCohortKey(scope, sorted);
     if (this.rejectedMedia.has(key)) return;
     this.rejectedMedia.add(key);
-    await this.blobs.put(MEDIA_REJECTED_CACHE_SCOPE, key, new Uint8Array([1])).catch(() => undefined);
+    this.rejectedCohortEntries.set(key, sorted);
+    await this.blobs
+      .put(MEDIA_REJECTED_CACHE_SCOPE, key, textEncoder.encode(JSON.stringify(sorted)))
+      .catch(() => undefined);
   }
 
   private async findRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<ReadonlySet<string>> {
@@ -444,13 +453,69 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       fingerprints.set(key, fingerprint);
       if (await this.isRejectedCohort(rejectedCohortKey(scope, [fingerprint]))) rejected.add(key);
     }));
-    const remaining = occurrences
-      .filter(({ key }) => !rejected.has(key))
-      .map(({ key }) => fingerprints.get(key)!);
-    if (remaining.length > 0 && await this.isRejectedCohort(rejectedCohortKey(scope, remaining))) {
-      for (const { key } of occurrences) rejected.add(key);
+    const remainingOccurrences = occurrences.filter(({ key }) => !rejected.has(key));
+    const remaining = remainingOccurrences.map(({ key }) => fingerprints.get(key)!);
+    if (remaining.length === 0) return rejected;
+    if (await this.isRejectedCohort(rejectedCohortKey(scope, remaining))) {
+      for (const { key } of remainingOccurrences) rejected.add(key);
+      return rejected;
+    }
+    if (remaining.length > 1) {
+      await this.matchRejectedSubCohorts(scope, remainingOccurrences, fingerprints, rejected);
     }
     return rejected;
+  }
+
+  private async matchRejectedSubCohorts(
+    scope: string,
+    remaining: readonly { readonly key: string }[],
+    fingerprints: ReadonlyMap<string, string>,
+    rejected: Set<string>,
+  ): Promise<void> {
+    const counts = new Map<string, number>();
+    const lookupByFingerprint = new Map<string, string>();
+    for (const { key } of remaining) {
+      const fingerprint = fingerprints.get(key)!;
+      counts.set(fingerprint, (counts.get(fingerprint) ?? 0) + 1);
+      lookupByFingerprint.set(fingerprint, key);
+    }
+    for (const cohort of await this.listRejectedCohorts(scope)) {
+      if (cohort.length >= remaining.length) continue;
+      const needed = new Map<string, number>();
+      const contained = cohort.every((fingerprint) => {
+        const count = (needed.get(fingerprint) ?? 0) + 1;
+        if (count > (counts.get(fingerprint) ?? 0)) return false;
+        needed.set(fingerprint, count);
+        return true;
+      });
+      if (!contained) continue;
+      for (const fingerprint of needed.keys()) {
+        const key = lookupByFingerprint.get(fingerprint);
+        if (key !== undefined) rejected.add(key);
+      }
+    }
+  }
+
+  private async listRejectedCohorts(scope: string): Promise<readonly (readonly string[])[]> {
+    const prefix = rejectedScopePrefix(scope);
+    const keys = await this.blobs.list(MEDIA_REJECTED_CACHE_SCOPE, prefix).catch(() => []);
+    const cohorts: (readonly string[])[] = [];
+    const seen = new Set(keys);
+    for (const key of keys) {
+      this.rejectedMedia.add(key);
+      let fingerprints = this.rejectedCohortEntries.get(key);
+      if (fingerprints === undefined) {
+        const bytes = await this.blobs.get(MEDIA_REJECTED_CACHE_SCOPE, key).catch(() => undefined);
+        fingerprints = parseRejectedCohortFingerprints(bytes);
+        if (fingerprints === undefined) continue;
+        this.rejectedCohortEntries.set(key, fingerprints);
+      }
+      cohorts.push(fingerprints);
+    }
+    for (const [key, fingerprints] of this.rejectedCohortEntries) {
+      if (key.startsWith(prefix) && !seen.has(key)) cohorts.push(fingerprints);
+    }
+    return cohorts;
   }
 
   private async isRejectedCohort(key: string): Promise<boolean> {
@@ -1059,9 +1124,30 @@ function mediaFingerprintOf(part: MediaPart, position: MediaPosition): string {
   return createHash('sha256').update(rejectedLookupKey(part, position)).digest('hex');
 }
 
+function rejectedScopePrefix(scope: string): string {
+  return `${createHash('sha256').update(scope).digest('hex')}:`;
+}
+
 function rejectedCohortKey(scope: string, fingerprints: readonly string[]): string {
   const sorted = [...fingerprints].toSorted();
-  return createHash('sha256').update(scope).update('\0').update(JSON.stringify(sorted)).digest('hex');
+  const cohortHash = createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+  return `${rejectedScopePrefix(scope)}${cohortHash}`;
+}
+
+function parseRejectedCohortFingerprints(bytes: Uint8Array | undefined): readonly string[] | undefined {
+  if (bytes === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(textDecoder.decode(bytes));
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+    const fingerprints: string[] = [];
+    for (const item of parsed as readonly unknown[]) {
+      if (typeof item !== 'string' || item.length === 0) return undefined;
+      fingerprints.push(item);
+    }
+    return fingerprints;
+  } catch {
+    return undefined;
+  }
 }
 
 function stableJwtSubject(token: string): string | undefined {

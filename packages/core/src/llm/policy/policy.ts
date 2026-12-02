@@ -329,6 +329,16 @@ async function runAttempts(
       toolArgumentCorrectionMessage = undefined;
     }
 
+    const attemptFields = {
+      error: result.error,
+      message: result.message,
+      usage: result.usage,
+      headers: result.headers,
+      finish: result.finish,
+      messageId: result.messageId,
+      requestId: result.requestId,
+      timing: result.timing,
+    };
     const proposal = await proposeFirst(listOf(policy.recoveries), {
       error: result.error,
       request: recoveryRequest,
@@ -344,18 +354,12 @@ async function runAttempts(
       recoveries.record(request, proposal);
       attempt = 1;
       const retry: LlmRunEvent = {
+        ...attemptFields,
         type: 'llm.retry',
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        rawError: result.rawError,
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);
@@ -368,20 +372,13 @@ async function runAttempts(
         ? 0
         : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
       const retry: LlmRunEvent = {
+        ...attemptFields,
         type: 'llm.retry',
         reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);

@@ -1,7 +1,7 @@
 // Historical coverage: issue #451 and #4334; PR #92, #201, #3624, #3734 and #4574.
 import { describe, expect, it } from 'vitest';
 
-import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
+import { createMediaDegradeRecovery, isGenericMediaBadRequest } from '#/llm/builtin/policy/media-degrade';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import type { LlmRecovery } from '#/llm/policy/recovery';
 
@@ -398,6 +398,7 @@ describe('LLM retry boundaries', () => {
   it.each([
     { message: 'Unsupported parameter: messages[0].content[0].image_url', type: 'invalid_request_error' },
     { message: 'Unsupported parameter', type: 'invalid_request_error', param: 'messages[0].content[0].image_url' },
+    { message: 'Tool message field image_url is invalid', type: 'invalid_request_error' },
     { message: 'Model unsupported for image requests', type: 'invalid_request_error' },
     { message: 'Invalid model for image input', type: 'invalid_request_error' },
     { message: "The model 'stub' is not supported for video input", type: 'invalid_request_error' },
@@ -436,6 +437,75 @@ describe('LLM retry boundaries', () => {
     expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
     expect(JSON.stringify(requests[1]?.body)).not.toContain('data:image/png;base64,AAAA');
     expect(JSON.stringify(requests[1]?.body)).toContain('[image omitted for provider compatibility');
+  });
+
+  it('classifies tool-message 400 errors that name a media field as media rejections', () => {
+    const statusInfo = { requestId: null, retryAfterMs: null, headers: null };
+    expect(isGenericMediaBadRequest({
+      kind: 'status',
+      statusCode: 400,
+      message: 'Tool message content contains invalid image_url',
+      retryable: false,
+      ...statusInfo,
+    })).toBe(true);
+    expect(isGenericMediaBadRequest({
+      kind: 'status',
+      statusCode: 400,
+      message: 'Tool message role is invalid',
+      retryable: false,
+      ...statusInfo,
+    })).toBe(false);
+  });
+
+  it('strips tool-result media and keeps the raw provider error on the recovery event', async () => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: {
+              error: {
+                message: 'Unsupported parameter',
+                type: 'invalid_request_error',
+                param: 'messages[0].content[0].image_url',
+              },
+            },
+          })
+        : rawMockResponse('openai-chat', {
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'tool',
+          toolCallId: 'call_1',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).not.toContain('data:image/png;base64,AAAA');
+    const recovery = result.events.find(
+      (event) => event.type === 'llm.retry' && event.reason === 'recovery',
+    );
+    if (recovery?.type !== 'llm.retry' || recovery.reason !== 'recovery') {
+      throw new Error('expected a recovery retry event');
+    }
+    expect(recovery).toMatchObject({ strategy: 'media-degrade', action: 'stripped' });
+    expect(isGenericMediaBadRequest(recovery.error)).toBe(false);
+    expect(isGenericMediaBadRequest(recovery.error, recovery.rawError)).toBe(true);
   });
 
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {

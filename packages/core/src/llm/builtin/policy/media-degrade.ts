@@ -169,11 +169,9 @@ function namesMediaField(message: string, rawError?: unknown): boolean {
 
 export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400 || error.retryable) return false;
-  if (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message))) {
-    return false;
-  }
   if (
-    (UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) ||
+    (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)) ||
+      UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) ||
       NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN.test(error.message)) &&
     !namesMediaField(error.message, rawError)
   ) {

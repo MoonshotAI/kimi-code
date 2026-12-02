@@ -202,6 +202,7 @@ export type LlmRetry =
       readonly timing?: LlmTiming;
       readonly strategy: string;
       readonly action: string;
+      readonly rawError?: unknown;
     };
 
 export interface LlmOutput {
