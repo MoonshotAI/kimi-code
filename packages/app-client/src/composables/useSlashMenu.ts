@@ -8,6 +8,7 @@ export interface SlashMenuDeps {
   editorRef: Ref<TextFieldLike | null>;
   skills: () => AppSkill[];
   emitCommand: (cmd: string) => void;
+  beforeExecute?: (cmd: string) => boolean;
   historyPush: (entry: string) => void;
   clearDraft?: () => void;
   insertSkillMention?: (
@@ -30,7 +31,7 @@ export function slashMenuQuery(text: string): string | null {
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, emitCommand, historyPush, clearDraft, insertSkillMention, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, planEnabled, swarmEnabled, goalEnabled } = deps;
+  const { text, editorRef, skills, emitCommand, beforeExecute, historyPush, clearDraft, insertSkillMention, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, planEnabled, swarmEnabled, goalEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -121,6 +122,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       });
       return;
     }
+    if (beforeExecute?.(item.name) === false) return;
     text.value = '';
     clearDraft?.();
     historyPush(item.name);
