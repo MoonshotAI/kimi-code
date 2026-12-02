@@ -67,7 +67,7 @@ MCP server 配置写在 `mcp.json` 中，分三层：
 | `headers` | `Record<string, string>` | HTTP、SSE | 附加到每次请求的静态请求头 |
 | `bearerTokenEnvVar` | `string` | HTTP、SSE | 存放 bearer token 的环境变量名 |
 | `enabled` | `boolean` | 全部 | 设为 `false` 可禁用该 server |
-| `deferred` | `boolean` | 全部 | 实验功能：设为 `true` 时该 server 的工具由模型按需加载，缺省时取全局 `default_deferred`（未设置则为 `false`）；动态工具加载可用时，启用工具数达到 24 个的 server 会自动 deferred。前提与行为见 [按需加载工具](#按需加载工具) |
+| `deferred` | `boolean` | 全部 | 设为 `false` 时该 server 的工具直接进入模型的顶层工具列表；缺省时取全局 `default_deferred`（未设置则为 `true`，即按需加载）；显式设置也会覆盖 24 个工具的自动 deferred 阈值。前提与行为见 [按需加载工具](#按需加载工具) |
 | `startupTimeoutMs` | `number` | 全部 | 连接超时，取值范围为 `1` 到 `2147483647` 毫秒，默认 `30000` |
 | `toolTimeoutMs` | `number` | 全部 | 单次工具调用超时，取值范围为 `1` 到 `2147483647` 毫秒 |
 | `enabledTools` | `string[]` | 全部 | 工具白名单 |
@@ -75,9 +75,9 @@ MCP server 配置写在 `mcp.json` 中，分三层：
 
 连接超时和单次工具调用超时的默认值都不必逐个 server 设置：`config.toml` 的 `[mcp] startup_timeout_ms` / `[mcp] tool_timeout_ms` 或环境变量 `KIMI_MCP_STARTUP_TIMEOUT_MS` / `KIMI_MCP_TOOL_TIMEOUT_MS` 可以调整全局默认值，优先级为 server 字段 > 环境变量 > `config.toml` > 内置默认。详见 [配置文件](../configuration/config-files.md#mcp)。
 
-首个轮次开始前，Kimi Code 最多等待两秒，让工作区 MCP server 完成初始连接。仍在启动的 server 会继续在后台连接；工具在连接成功后即可使用，不会再次阻塞轮次。
+会话初始化时最多等待 `[mcp] startup_wait_ms`（默认 `2000` 毫秒，可在 `config.toml` 中配置或用环境变量 `KIMI_MCP_STARTUP_WAIT_MS` 覆盖，`0` 表示不等待）首轮 MCP 工具发现，到点即用已就绪的工具冻结本会话的工具 baseline。仍在启动中的 server 会在后台继续连接，直到各自的 `startupTimeoutMs`（默认 30 秒）才判定超时，不会在 2 秒时被提前终止。慢启动的 server 连接成功后，其工具会以公告形式告知模型：支持动态加载的模型可在后续步骤中加载并调用；不支持动态加载的模型在当前会话中不会收到这些顶层工具。若这些模型需要慢启动 server 的工具，请调大 `[mcp] startup_wait_ms`。
 
-当一个工作区级 MCP server 在启动时连不上或中途意外断开，它会用指数退避自行重连（每次失败后等待时间加倍）：第一次重试在 `[mcp] reconnect_initial_delay_ms`（默认 `5000`）之后，等待时间不超过 `[mcp] reconnect_max_delay_ms`（默认 `300000`），可通过 `config.toml` 或 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 环境变量调整。server 重新可达后，它的工具会自动恢复。无法自行恢复的 server 不会被重试，而是保持 `failed`：命令不存在、配置无效、缺少 runtime 或进程能力，或 server 拒绝了静态凭证；会话级临时 server 同样不重试。
+HTTP/SSE server 启动时连不上，以及任意 server 在已建立连接后意外断连时，会自动按指数退避（每次尝试后等待时间翻倍）重连：首次重试等待 `[mcp] reconnect_initial_delay_ms`（默认 `5000`），等待上限为 `[mcp] reconnect_max_delay_ms`（默认 `300000`），可在 `config.toml` 或环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 调整。stdio server 首次启动失败（含启动超时）会保持 `failed`，不做后台自动重试，因为每次尝试都会重新拉起一个全新的子进程；排除故障后请新建会话或重启 kimi-code 重试。命令不存在、配置非法、缺少 runtime 或进程能力、静态凭据被拒绝等永久性失败同样不会自动重试。会话级临时 server 同样不重试。
 
 HTTP 与 SSE server 支持通过 `headers` 或 `bearerTokenEnvVar` 提供静态凭证。需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。
 
@@ -91,26 +91,26 @@ Plugins 也可以在 manifest 中声明 MCP servers。Plugin 声明的 servers �
 
 ## 按需加载工具
 
-默认情况下，server 的所有工具都会直接进入模型的顶层工具列表；接入的 server 较多、或单个 server 暴露的工具较多时，这些工具定义会持续占用上下文。把 server 标记为 deferred 可以控制工具 schema 的披露方式。支持动态加载时，ToolSelect Resolver 会从解析后的顶层工具列表中移除 deferred 项，将 baseline 中的 deferred 名称转换为初始 reminder，后续新增和移除则通过 delta 公告。内置的 `select_tools` 再把选中的 schema 加载到 system message。不支持动态加载的模型会移除该元数据，并将初始 deferred 工具按普通声明发送。最终编码器自身不会仅凭这个标记删除工具；重复声明优先保留顶层列表。动态工具加载可用时，启用工具数达到 24 个的 server 会自动 deferred；设 `deferred: false` 可让其工具保持 inline。阈值默认 24，可通过 `config.toml` 的 `[mcp] auto_defer_tool_threshold` 或 `KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD` 调整，设为 `0` 可关闭自动 deferred。
+默认情况下，所有 MCP server 的工具都按 deferred（按需加载）处理：在支持动态加载的模型上，工具名称先通过公告披露，模型按需加载后才进入顶层工具列表，避免大量工具定义持续占用上下文。支持动态加载时，ToolSelect Resolver 会从解析后的顶层工具列表中移除 deferred 项，将 baseline 中的 deferred 名称转换为初始 reminder，后续新增和移除（包括会话启动后才连接完成的 server 所发现的工具）通过 delta 公告。内置的 `select_tools` 再把选中的 schema 加载到 system message。不支持动态加载的模型不区分 deferred 与 inline，只把冻结的会话 baseline 中的 MCP 工具按普通顶层声明发送；baseline 冻结之后发现的 deferred MCP 工具（无论是在 `startup_wait_ms` 之后才连接完成的 server，还是 `tools/list_changed` 通知带来的变化）只在 reminder 中公告，不会加入顶层工具列表，以保持 prompt cache 前缀不变；如需在这些模型上直接调用它们，请新建会话或调大 `[mcp] startup_wait_ms`。最终编码器自身不会仅凭这个标记删除工具；重复声明优先保留顶层列表。动态工具加载可用时，启用工具数达到 24 个的 server 会自动 deferred，除非它显式设置 `deferred: false`；设 `deferred: false` 可让其工具保持 inline。阈值默认 24，可通过 `config.toml` 的 `[mcp] auto_defer_tool_threshold` 或 `KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD` 调整，设为 `0` 可关闭自动 deferred。
 
 如果同名 deferred 工具的 schema 发生更新，会话会在同一条公告中声明移除旧版本并加入新版本。模型必须再次调用 `select_tools` 加载当前 schema，然后才能调用该工具；重新加载前的调用会被拒绝，并提示重新选择。对于 Kimi Chat Completions，供应商会按旧声明、卸载消息、新声明的顺序发送请求，避免后端因无法解析的同名重复声明而拒绝请求。同名 inline 工具的更新仍在当前会话中固定使用原 schema，不进入上述重新加载流程。
 
 按需加载在当前模型声明 `dynamically_loaded_tools` 能力时生效：官方模型自动声明；其他模型可在 `config.toml` 的 `capabilities` 中追加，见 [配置文件](../configuration/config-files.md#models)。
 
-在支持动态加载的模型上，在 `mcp.json` 的 server 条目里设 `deferred: true`：
+如果希望某个 server 的工具直接放进顶层工具列表（含会话启动时发现的工具），在 `mcp.json` 的 server 条目里设 `deferred: false`：
 
 ```json
 {
   "mcpServers": {
     "github": {
       "url": "https://mcp.example.com/mcp",
-      "deferred": true
+      "deferred": false
     }
   }
 }
 ```
 
-未设置 `deferred` 的 server 取全局默认值（未改动时为 `false`），但动态工具加载可用时，启用工具数达到 24 个的 server 会自动 deferred；模型不支持动态加载时，该字段被忽略，行为相同。需要 OAuth 授权的 server 在完成授权前暴露的认证工具也遵循这个字段。
+未设置 `deferred` 的 server 取全局默认值（未改动时为 `true`）。动态工具加载可用且启用工具数达到 24 个的 server 会自动 deferred，除非它显式设置 `deferred: false`；显式设置的 `deferred` 字段始终优先。需要 OAuth 授权的 server 在完成授权前暴露的认证工具也遵循这个字段。
 
 当 deferred 工具目录中至少有 20 个可加载工具时，模型收到的是当前请求最相关的最多十个工具的排序短名单，而不是完整清单。它可以调用 `select_tools` 并传入 `query` 按能力搜索其余工具；搜索结果只是候选，仍须按精确名称加载后才能调用。短名单每个轮次重新计算，旧短名单会从请求历史中移除。
 
@@ -118,7 +118,7 @@ Plugins 也可以在 manifest 中声明 MCP servers。Plugin 声明的 servers �
 
 即使按需加载工具，冗长的参数描述仍会占用 prompt。可在 `config.toml` 的 `[mcp]` 下设 `compact_tool_schemas = true`：MCP 参数描述会截到首句，并移除 schema 的 `title` 与 `examples` 后再进入 prompt。参数类型、必填字段、枚举与其他约束保持不变，顶层工具描述也不变。该设置默认关闭；在生产环境启用前，请先测量你所用 server 的工具调用准确率。
 
-如果不想逐个 server 标记，而是默认让所有 server 按需加载，可以在 `config.toml` 的 `[mcp]` 下设 `default_deferred = true`，见 [配置文件](../configuration/config-files.md#mcp)。单个 server 仍可用 `deferred: false` 排除；server 字段始终优先于全局默认。该值在 server 连接时固化，之后修改不会改动运行中会话的工具形态——重连该 server 或重启进程后才会应用。
+如果希望全局关闭按需加载、恢复所有 server 的工具直接进入顶层列表，可以在 `config.toml` 的 `[mcp]` 下设 `default_deferred = false`，见 [配置文件](../configuration/config-files.md#mcp)。server 字段始终优先于全局默认。该值在 server 连接时固化，之后修改不会改动运行中会话的工具形态——重连该 server 或重启进程后才会应用。
 
 ## 工具命名与权限
 

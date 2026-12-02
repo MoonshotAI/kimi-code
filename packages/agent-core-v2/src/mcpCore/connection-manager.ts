@@ -253,7 +253,7 @@ export class McpConnectionManager implements McpConnectionView {
     const defaults = this.options.resolveDefaults?.();
     const threshold = defaults?.autoDeferToolThreshold ?? AUTO_DEFER_TOOL_THRESHOLD;
     if (toolCount !== undefined && threshold > 0 && toolCount >= threshold) return true;
-    return defaults?.defaultDeferred ?? false;
+    return defaults?.defaultDeferred ?? true;
   }
 
   resolved(name: string):
@@ -645,7 +645,7 @@ export class McpConnectionManager implements McpConnectionView {
           if (event.client !== undefined) this.closeForLifecycle(entry, event.client);
           return undefined;
         }
-        const target = this.failureTarget(classifyStartupFailure(event.error));
+        const target = this.failureTarget(entry, classifyStartupFailure(event.error));
         if (target === 'needsAuth') return { target, error: needsAuthHint(entry.name) };
         return { target, error: formatStartupError(event.error, event.client) };
       }
@@ -695,9 +695,10 @@ export class McpConnectionManager implements McpConnectionView {
     }
   }
 
-  private failureTarget(kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
+  private failureTarget(entry: InternalEntry, kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
     if (kind === 'config' || kind === 'protocol' || kind === 'auth-static') return 'failed';
     if (kind === 'auth-oauth' && this.oauthService !== undefined) return 'needsAuth';
+    if (entry.config.transport === 'stdio' && entry.failureStreak === 0) return 'failed';
     return this.retryOrFailed();
   }
 

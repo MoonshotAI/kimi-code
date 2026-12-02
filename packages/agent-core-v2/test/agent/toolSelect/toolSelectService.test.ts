@@ -53,12 +53,14 @@ import { AgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSele
 import { IAgentToolSelectSchemasService } from '#/agent/toolSelect/toolSelectSchemas';
 import { AgentToolSelectSchemasService } from '#/agent/toolSelect/toolSelectSchemasService';
 import { AgentToolSelectService } from '#/agent/toolSelect/toolSelectService';
+import { IConfigService } from '#/app/config/config';
 import { Event2, type Event2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { OrderedHookSlot } from '#/hooks';
 import { type ModelCapability } from '#/llm-adapter/contract/capability';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type ExecutableTool, type ToolDisclosure, type ToolExecution } from '#/tool/toolContract';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
@@ -67,6 +69,7 @@ import type { ToolDescription as Tool, ToolCall } from '#human/llm/message';
 import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
 import { registerLogServices } from '../../_base/log/stubs';
+import { stubConfigService } from '../../app/config/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { createReminderHarness } from '../../features/reminder/stubs';
 import { registerStateServices } from '../../state/stubs';
@@ -415,7 +418,9 @@ function registerSharedServices(
   });
   reg.definePartialInstance(ISessionMcpHandle, {
     ready: Promise.resolve(),
+    connectionManager: new McpConnectionManager(),
   });
+  reg.defineInstance(IConfigService, stubConfigService());
   reg.defineInstance(IAgentContextMemoryService, contextMemory);
   reg.defineInstance(
     IAgentScopeContext,

@@ -20,6 +20,7 @@ import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
+import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
 import '#/agent/tools/select-tools/selectToolsTool';
 
 import { createTestAgent, sessionService, type TestAgentContext } from '../../harness';
@@ -507,5 +508,182 @@ describe('progressive tool disclosure end-to-end', () => {
       '"mcp__srv__ghost" has already failed selection 2 times. ' +
         'Stop retrying this name until its availability changes.',
     );
+  });
+});
+
+function advanceTimers(ms: number): void {
+  jest.advanceTimersByTime(ms);
+}
+
+function collectToolSchemas(
+  messages: readonly ContextMessage[],
+): { readonly name: string; readonly parameters?: unknown }[] {
+  const schemas: { readonly name: string; readonly parameters?: unknown }[] = [];
+  for (const message of messages) {
+    if (message.tools !== undefined) schemas.push(...message.tools);
+  }
+  return schemas;
+}
+
+function createCappedAgent(ready: Promise<void>, onWait: () => void): TestAgentContext {
+  const agent = createTestAgent(
+    sessionService(ISessionMcpHandle, {
+      _serviceBrand: undefined,
+      get ready() {
+        onWait();
+        return ready;
+      },
+      connectionManager: new McpConnectionManager(),
+      isBaselineServer: () => true,
+    }),
+  );
+  agent.get(IAgentToolSelectService);
+  agent.get(IAgentToolSelectAnnouncementsService);
+  agent.get(IAgentToolSelectSchemasService);
+  agent.get(IAgentToolExecutorService);
+  agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+  return agent;
+}
+
+describe('MCP startup wait cap', () => {
+  it('caps the startup MCP wait at 2s without cancelling, then announces and loads late deferred tools', async () => {
+    const ready = createControlledPromise<void>();
+    const waiting = createControlledPromise<void>();
+    const agent = createCappedAgent(ready, waiting.resolve);
+    const alpha = new StubMcpTool(MCP_ALPHA);
+    let registration: { dispose(): void } | undefined;
+    try {
+      jest.useFakeTimers();
+      let restoredSettled = false;
+      try {
+        const restored = agent.restorePersisted().then(() => {
+          restoredSettled = true;
+          return true;
+        });
+        await waiting;
+        await advanceTimersByTimeAsync(advanceTimers, 1_999);
+        expect(restoredSettled).toBe(false);
+        await advanceTimersByTimeAsync(advanceTimers, 1);
+        await restored;
+      } finally {
+        jest.useRealTimers();
+      }
+
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      agent.mockNextResponse({ type: 'text', text: 'first reply' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'start while the server is still booting' }] });
+      await agent.untilTurnEnd();
+      expect(toolNames(agent.llmCalls[0]!.tools)).not.toContain(MCP_ALPHA);
+
+      registration = agent
+        .get(IAgentToolRegistryService)
+        .register(alpha, { source: 'mcp', disclosure: 'deferred' });
+      ready.resolve();
+
+      agent.mockNextResponse(selectToolsCall('call_select_late', [MCP_ALPHA]));
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_alpha_late',
+        name: MCP_ALPHA,
+        arguments: JSON.stringify({ query: 'moon' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'done' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the late server tool' }] });
+      await agent.untilTurnEnd();
+
+      expect(historyText(agent.llmCalls[1]!.history)).toContain(
+        `<tools_added>\n${MCP_ALPHA}\n</tools_added>`,
+      );
+      expect(historyText(agent.llmCalls[2]!.history)).toContain(`Loaded: ${MCP_ALPHA}`);
+      const loadedSchema = collectToolSchemas(agent.llmCalls[2]!.history).find(
+        (tool) => tool.name === MCP_ALPHA,
+      );
+      expect(loadedSchema).toBeDefined();
+      expect(loadedSchema).toMatchObject({ parameters: alpha.parameters });
+      expect(alpha.calls).toBe(1);
+      expect(agent.get(IAgentLoopService).baselineTools().map((tool) => tool.name)).not.toContain(
+        MCP_ALPHA,
+      );
+    } finally {
+      jest.useRealTimers();
+      registration?.dispose();
+      await agent.dispose();
+    }
+  });
+
+  it('keeps a late-connected deferred MCP tool out of top-level tools when dynamic loading is unsupported', async () => {
+    const ready = createControlledPromise<void>();
+    const waiting = createControlledPromise<void>();
+    const agent = createCappedAgent(ready, waiting.resolve);
+    const alpha = new StubMcpTool(MCP_ALPHA);
+    let registration: { dispose(): void } | undefined;
+    try {
+      agent.configure({
+        modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false },
+      });
+      jest.useFakeTimers();
+      try {
+        const restored = agent.restorePersisted();
+        await waiting;
+        await advanceTimersByTimeAsync(advanceTimers, 2_000);
+        await restored;
+      } finally {
+        jest.useRealTimers();
+      }
+
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      agent.mockNextResponse({ type: 'text', text: 'first reply' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+      await agent.untilTurnEnd();
+      const firstTools = agent.llmCalls[0]!.tools;
+      expect(toolNames(firstTools)).not.toContain(MCP_ALPHA);
+
+      registration = agent
+        .get(IAgentToolRegistryService)
+        .register(alpha, { source: 'mcp', disclosure: 'deferred' });
+      ready.resolve();
+
+      agent.mockNextResponse({ type: 'text', text: 'done' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'check the late server tool' }] });
+      await agent.untilTurnEnd();
+
+      const secondWire = agent.llmCalls[1]!;
+      expect(toolNames(secondWire.tools)).toEqual(toolNames(firstTools));
+      expect(toolNames(secondWire.tools)).not.toContain(MCP_ALPHA);
+      expect(toolNames(secondWire.tools)).not.toContain('select_tools');
+      expect(historyText(secondWire.history)).toContain(
+        `<tools_added>\n${MCP_ALPHA}\n</tools_added>`,
+      );
+      expect(historyText(secondWire.history)).toContain(
+        'The available tools changed during this session.',
+      );
+      expect(historyText(secondWire.history)).not.toContain('Use the select_tools tool');
+    } finally {
+      jest.useRealTimers();
+      registration?.dispose();
+      await agent.dispose();
+    }
+  });
+
+  it('does not wait for pending startup MCP discovery when KIMI_MCP_STARTUP_WAIT_MS is 0', async () => {
+    setEnv('KIMI_MCP_STARTUP_WAIT_MS', '0');
+    const ready = createControlledPromise<void>();
+    let waits = 0;
+    const agent = createCappedAgent(ready, () => {
+      waits += 1;
+    });
+    try {
+      await agent.restorePersisted();
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      agent.mockNextResponse({ type: 'text', text: 'immediate' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'go' }] });
+      await agent.untilTurnEnd();
+      expect(waits).toBe(0);
+      expect(agent.llmCalls).toHaveLength(1);
+      ready.resolve();
+    } finally {
+      restoreEnvs();
+      await agent.dispose();
+    }
   });
 });

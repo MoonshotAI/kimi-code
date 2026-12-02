@@ -5,9 +5,13 @@ import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { MAX_MCP_TIMEOUT_MS, McpTimeoutMsSchema } from '#/mcpCore/config-schema';
 
 export const MCP_SECTION = 'mcp';
+export const DEFAULT_MCP_STARTUP_WAIT_MS = 2_000;
+
+const McpWaitMsSchema = z.number().int().min(0).max(MAX_MCP_TIMEOUT_MS);
 
 export const McpSectionSchema = z.object({
   startupTimeoutMs: McpTimeoutMsSchema.optional(),
+  startupWaitMs: McpWaitMsSchema.optional(),
   toolTimeoutMs: McpTimeoutMsSchema.optional(),
   defaultDeferred: z.boolean().optional(),
   autoDeferToolThreshold: z.number().int().min(0).max(1_000_000).optional(),
@@ -19,6 +23,7 @@ export const McpSectionSchema = z.object({
 export type McpSection = z.infer<typeof McpSectionSchema>;
 
 export const MCP_STARTUP_TIMEOUT_ENV = 'KIMI_MCP_STARTUP_TIMEOUT_MS';
+export const MCP_STARTUP_WAIT_ENV = 'KIMI_MCP_STARTUP_WAIT_MS';
 export const MCP_TOOL_TIMEOUT_ENV = 'KIMI_MCP_TOOL_TIMEOUT_MS';
 export const MCP_AUTO_DEFER_TOOL_THRESHOLD_ENV = 'KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD';
 export const MCP_RECONNECT_INITIAL_DELAY_ENV = 'KIMI_MCP_RECONNECT_INITIAL_DELAY_MS';
@@ -31,6 +36,14 @@ function parseTimeoutMsEnv(raw: string): number | undefined {
     : undefined;
 }
 
+function parseWaitMsEnv(raw: string): number | undefined {
+  if (raw.trim() === '') return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_MCP_TIMEOUT_MS
+    ? parsed
+    : undefined;
+}
+
 function parseAutoDeferToolThresholdEnv(raw: string): number | undefined {
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000 ? parsed : undefined;
@@ -38,6 +51,7 @@ function parseAutoDeferToolThresholdEnv(raw: string): number | undefined {
 
 export const mcpEnvBindings: EnvBindings<McpSection> = envBindings(McpSectionSchema, {
   startupTimeoutMs: { env: MCP_STARTUP_TIMEOUT_ENV, parse: parseTimeoutMsEnv },
+  startupWaitMs: { env: MCP_STARTUP_WAIT_ENV, parse: parseWaitMsEnv },
   toolTimeoutMs: { env: MCP_TOOL_TIMEOUT_ENV, parse: parseTimeoutMsEnv },
   autoDeferToolThreshold: {
     env: MCP_AUTO_DEFER_TOOL_THRESHOLD_ENV,

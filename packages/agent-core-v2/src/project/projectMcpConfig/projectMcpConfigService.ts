@@ -293,6 +293,7 @@ function sortKeysDeep(value: unknown): unknown {
 function toMcpTunables(section: McpSection | undefined): McpTunables {
   return {
     startupTimeoutMs: section?.startupTimeoutMs,
+    startupWaitMs: section?.startupWaitMs,
     toolTimeoutMs: section?.toolTimeoutMs,
     defaultDeferred: section?.defaultDeferred,
     autoDeferToolThreshold: section?.autoDeferToolThreshold,
