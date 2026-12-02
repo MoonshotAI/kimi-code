@@ -67,13 +67,14 @@ async function reviewExcerpt(store: TowerStore, file: string): Promise<string> {
 
 function resolveSpawnBinding(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   args: TowerSpawnToolInput,
   own: { modelAlias: string; thinkingLevel: string },
 ): SubagentBinding {
   if (args.kind === 'reviewer' && args.model === undefined) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  return resolveSubagentBinding(config, own, args.model);
+  return resolveSubagentBinding(config, modelCatalog, own, args.model);
 }
 
 async function findCompletionReport(
@@ -226,7 +227,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
         binding =
           own.modelAlias === undefined
             ? undefined
-            : resolveSpawnBinding(this.config, args, {
+            : resolveSpawnBinding(this.config, this.modelCatalog, args, {
                 modelAlias: own.modelAlias,
                 thinkingLevel: own.thinkingLevel,
               });

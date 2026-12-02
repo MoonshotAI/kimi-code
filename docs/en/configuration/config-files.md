@@ -245,7 +245,7 @@ Rules for the `model` parameter:
 
 - When `[secondary_model]` is configured, it accepts pool aliases only. The main agent's own model is not an implicit choice: to let it run hard subtasks on the main model, list that model's alias in the pool explicitly.
 - When neither `default_model` nor `models` is configured, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
-- Binding a pool alias does not inherit the caller's thinking effort, even when the alias is the caller's own model. The section's `default_effort` wins when set. Otherwise, `[thinking].enabled = false` keeps Thinking off; when Thinking is enabled, resolution continues with the bound model entry's `default_effort`, the global `[thinking].effort`, then the middle of the bound model's `support_efforts`.
+- Binding a pool alias does not inherit the caller's thinking effort, even when the alias is the caller's own model. The section's `default_effort` wins when set. Otherwise, `[thinking].enabled = false` turns Thinking off (except on models that always reason), and when Thinking is enabled the bound model's own default effort is used (its declared `default_effort` when listed in `support_efforts`, otherwise the middle entry of `support_efforts`). The global `[thinking].effort` applies to the main agent and does not carry over to pool models.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
 
 The former `force` key has been removed: a lone `default_model` already pins Agent and AgentSwarm subagents and tower workers to one model. A configuration that still sets `force` loads with a warning and the key is ignored.
@@ -288,6 +288,9 @@ Note the asymmetry between the main agent and pool-bound subagents: for the main
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
 - `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
+- A pool model does not support the configured `default_effort`.
+
+Binding a pool model at spawn time runs the same `default_effort` check, so an incompatible edit made mid-session fails that spawn rather than forwarding an unsupported effort.
 :::
 
 ## `thinking`

@@ -117,6 +117,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     }
     const binding = resolveSubagentBinding(
       this.configService,
+      this.modelCatalog,
       { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
       input.model,
     );

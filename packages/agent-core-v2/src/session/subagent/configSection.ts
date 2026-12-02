@@ -13,7 +13,7 @@ import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import type { Model } from '#/provider-catalog/model/catalog';
 import {
-  declaredDefaultEffortForModel,
+  defaultThinkingEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
@@ -175,55 +175,41 @@ function assertValidSubagentDefaultEffort(
   pool: SubagentModelPool | undefined,
   modelCatalog: IProviderCatalogService,
 ): void {
-  const effort =
-    section?.defaultEffort === undefined
-      ? undefined
-      : normalizeRequestedThinkingEffort(section.defaultEffort);
-  if (effort === undefined || pool === undefined) return;
+  if (section?.defaultEffort === undefined || pool === undefined) return;
   for (const alias of Object.keys(pool.models)) {
-    const model = modelCatalog.get(alias);
-    if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `[secondary_model].default_effort "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
-        {
-          details: {
-            section: SECONDARY_MODEL_SECTION,
-            field: 'defaultEffort',
-            model: alias,
-            effort,
-          },
-        },
-      );
-    }
-    if (modelSupportsThinkingEffort(effort, model.spec, true)) continue;
-    if (!modelSupportsThinking(model.spec)) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `[secondary_model].default_effort "${effort}" is set but model "${alias}" does not support thinking.`,
-        {
-          details: {
-            section: SECONDARY_MODEL_SECTION,
-            field: 'defaultEffort',
-            model: alias,
-            effort,
-          },
-        },
-      );
-    }
+    assertModelSupportsDefaultEffort(section.defaultEffort, alias, modelCatalog.get(alias));
+  }
+}
+
+function assertModelSupportsDefaultEffort(configured: string, alias: string, model: Model): void {
+  const effort = normalizeRequestedThinkingEffort(configured);
+  if (effort === undefined) return;
+  const details = {
+    section: SECONDARY_MODEL_SECTION,
+    field: 'defaultEffort',
+    model: alias,
+    effort,
+  };
+  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `[secondary_model].default_effort "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
-      {
-        details: {
-          section: SECONDARY_MODEL_SECTION,
-          field: 'defaultEffort',
-          model: alias,
-          effort,
-        },
-      },
+      `[secondary_model].default_effort "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      { details },
     );
   }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
+  if (!modelSupportsThinking(model.spec)) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `[secondary_model].default_effort "${effort}" is set but model "${alias}" does not support thinking.`,
+      { details },
+    );
+  }
+  throw new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `[secondary_model].default_effort "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    { details },
+  );
 }
 
 export type SubagentModelSource = 'inherited' | 'secondary_pool';
@@ -232,16 +218,9 @@ type SubagentBinding = { model: string; thinking?: string; modelSource: Subagent
 
 export function resolveSubagentBinding(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   own: { modelAlias: string; thinkingLevel: string },
   requested?: string,
-): SubagentBinding {
-  return bindSubagentModel(config, own, requested);
-}
-
-function bindSubagentModel(
-  config: IConfigService,
-  own: { modelAlias: string; thinkingLevel: string },
-  requested: string | undefined,
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   const pool = resolveSubagentModelPool(config);
@@ -269,7 +248,17 @@ function bindSubagentModel(
       { details: { model: choice, availableModels: available } },
     );
   }
-  return { model: choice, thinking: section?.defaultEffort, modelSource: 'secondary_pool' };
+  const thinking = section?.defaultEffort;
+  if (thinking !== undefined) {
+    let model: Model;
+    try {
+      model = modelCatalog.get(choice);
+    } catch (error) {
+      throw wrapSubagentModelError(error, choice, own.modelAlias);
+    }
+    assertModelSupportsDefaultEffort(thinking, choice, model);
+  }
+  return { model: choice, thinking, modelSource: 'secondary_pool' };
 }
 
 export function resolveSubagentThinking(
@@ -278,8 +267,14 @@ export function resolveSubagentThinking(
   explicit: string | undefined,
 ): string | undefined {
   if (explicit !== undefined) return explicit;
-  if (config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false) return undefined;
-  return declaredDefaultEffortForModel(model?.spec);
+  if (model === undefined) return undefined;
+  if (
+    config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false &&
+    model.spec.thinking?.alwaysThinking !== true
+  ) {
+    return 'off';
+  }
+  return defaultThinkingEffortForModel(model.spec);
 }
 
 export function wrapSubagentModelError(
