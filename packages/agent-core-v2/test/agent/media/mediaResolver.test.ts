@@ -38,7 +38,7 @@ import type { Model } from '#/provider-catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
-import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
+import { AgentMediaResolverService, drainMediaMarkerWrites } from '#/agent/media/mediaResolverService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -227,6 +227,7 @@ interface TestMediaResolution {
 function requester(opts: {
   videoIn?: boolean;
   imageIn?: boolean;
+  audioIn?: boolean;
   protocol?: Protocol;
   providerType?: string;
   modelName?: string;
@@ -247,6 +248,7 @@ function requester(opts: {
       capability: {
         video_in: opts.videoIn ?? true,
         image_in: opts.imageIn ?? true,
+        audio_in: opts.audioIn ?? false,
       },
       thinking: { alwaysThinking: false },
       maxContextSize: 1000,
@@ -1216,9 +1218,9 @@ describe('AgentMediaResolverService image upload', () => {
     expect(retried.type).toBe('done');
     expect(bodies).toHaveLength(4);
     expect(checks.toSorted()).toEqual(['extract-error', 'ready', 'status-error']);
-    expect(bodies[2]).not.toContain('ms://ready');
+    expect(bodies[2]).toContain('ms://ready');
     expect(bodies[2]).toContain('ms://no-local-origin');
-    expect(bodies[2]!.split(PNG_DATA_URL)).toHaveLength(5);
+    expect(bodies[2]!.split(PNG_DATA_URL)).toHaveLength(4);
     for (const id of badImageIds) expect(bodies[2]).not.toContain(`ms://${id}`);
     expect(bodies[3]).not.toContain('ms://');
     expect(bodies[3]).not.toContain('data:image/');
@@ -1487,6 +1489,64 @@ describe('AgentMediaResolverService image upload', () => {
     expect(bodies[1]).not.toContain('ms://');
     expect(bodies[1]).toContain(PNG_DATA_URL);
     expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
+  });
+
+  it('keeps healthy upload siblings out of inline-only markers when another upload definitively failed', async () => {
+    const files = new Map([
+      ['img', { name: 'pic.png', bytes: PNG_BYTES }],
+      ['vid', { name: 'clip.mp4', bytes: MP4_MAGIC_BYTES }],
+    ]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const messages = [
+      imageMessage(buildKimiFileUrl('img')),
+      videoMessage(buildKimiFileUrl('vid')),
+    ];
+    const bodies: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        const name = multipartFilename(await request.text());
+        return Response.json({ id: name === 'pic.png' ? 'missing-image' : 'healthy-video', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        const id = pathname.slice('/v1/files/'.length);
+        if (id === 'healthy-video') return Response.json({ id, status: 'ready' });
+        return Response.json(
+          { error: { message: `File '${id}' was not found.`, type: 'resource_not_found_error' } },
+          { status: 404 },
+        );
+      }
+      const body = await request.text();
+      bodies.push(body);
+      if (body.includes('ms://missing-image')) {
+        return Response.json(
+          { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+          { status: 400 },
+        );
+      }
+      return mockCompletion();
+    };
+
+    const service = newResolver();
+    const first = await generateKimiMediaRequest(service, messages, mockFetch, 'YOUR_API_KEY', false, 10, 'stub', createRequestObserver(service));
+    expect(first.type).toBe('done');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain('ms://missing-image');
+    expect(bodies[1]).not.toContain('ms://missing-image');
+    expect(bodies[1]).toContain(PNG_DATA_URL);
+    expect(bodies[1]).toContain('ms://healthy-video');
+
+    // A fresh request must inline only the definitively failed image and keep sending the healthy video as ms://.
+    const followUp = await generateKimiMediaRequest(newResolver(), messages, mockFetch);
+    expect(followUp.type).toBe('done');
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).not.toContain('ms://missing-image');
+    expect(bodies[2]).toContain(PNG_DATA_URL);
+    expect(bodies[2]).toContain('ms://healthy-video');
   });
 
   it.each([
@@ -2534,7 +2594,7 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     const audioBytes = Buffer.from('fake wav bytes');
     const audioUrl = `data:audio/wav;base64,${audioBytes.toString('base64')}`;
     const ref = await plantBlob(blobs, audioBytes, 'audio/wav');
-    const resolution = requester({});
+    const resolution = requester({ audioIn: true });
 
     const hydrated = await resolveMedia(serviceWith(blobs), [
       { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: ref } }] },
@@ -2677,6 +2737,31 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     );
     expect(unsupportedPosition[0]!.content[0]).toEqual({ type: 'text', text: IMAGE_UNAVAILABLE_TEXT });
     expect(loadSpy).not.toHaveBeenCalled();
+
+    const audioRef = await plantBlob(blobs, Buffer.from('fake wav bytes'), 'audio/wav');
+    const audioMessages: Message[] = [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: audioRef } }] },
+    ];
+    const noAudioModel = await resolveMedia(service, audioMessages, requester({ audioIn: false }));
+    expect(firstPart(noAudioModel)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'unsupported') });
+
+    const audioBaseRequest = requester({ audioIn: true }).requester.request({ content: { messages: [] } });
+    const noToolAudioRequest: LlmRequest = {
+      ...audioBaseRequest,
+      protocol: {
+        ...audioBaseRequest.protocol,
+        base: {
+          ...audioBaseRequest.protocol.base,
+          media: { kinds: { audio: { mimes: 'any', sources: ['inline'], inToolResult: 'unsupported' } } },
+        },
+      },
+    };
+    const noToolAudio = await service.resolve(
+      [{ role: 'tool', toolCallId: 'call_1', content: [{ type: 'audio_url', audioUrl: { url: audioRef } }] }],
+      noToolAudioRequest,
+    );
+    expect(firstPart(noToolAudio)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'protocol_unsupported') });
+    expect(loadSpy).not.toHaveBeenCalled();
   });
 
   it('scopes persisted media rejections by content versus tool_result position', async () => {
@@ -2714,5 +2799,98 @@ describe('AgentMediaResolverService restored and rejected media', () => {
       type: 'text',
       text: '[image omitted for provider compatibility; re-read the file to view it or get conversion guidance]',
     });
+  });
+
+  it('preserves duplicate occurrences in persisted rejection cohorts', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    const stripped = { type: 'text', text: mediaPlaceholderText('image', 'stripped') };
+
+    await serviceWith(blobs).persistRejectedMedia(
+      [imageMessage(PNG_DATA_URL), imageMessage(PNG_DATA_URL)],
+      resolution.model,
+    );
+
+    const single = await resolveMedia(serviceWith(blobs), [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(single)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+
+    const duplicated = await resolveMedia(
+      serviceWith(blobs),
+      [imageMessage(PNG_DATA_URL), imageMessage(PNG_DATA_URL)],
+      resolution,
+    );
+    expect(duplicated[0]!.content[0]).toEqual(stripped);
+    expect(duplicated[1]!.content[0]).toEqual(stripped);
+
+    await serviceWith(blobs).persistRejectedMedia([imageMessage(PNG_DATA_URL)], resolution.model);
+    const singleAfter = await resolveMedia(serviceWith(blobs), [imageMessage(PNG_DATA_URL)], resolution);
+    expect(firstPart(singleAfter)).toEqual(stripped);
+  });
+
+  it('tracks durable marker writes from observation settlement through lifecycle drain and dispose', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    let releasePut!: () => void;
+    const putGate = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    const pendingPuts: Promise<void>[] = [];
+    const gatedBlobs: IBlobStore = {
+      ...blobs,
+      put: async (scope, key, bytes) => {
+        const wait = putGate.then(() => blobs.put(scope, key, bytes));
+        pendingPuts.push(wait);
+        await wait;
+      },
+    };
+    const gatedService = serviceWith(gatedBlobs);
+    const observer = createRequestObserver(gatedService);
+    const messages = [imageMessage(PNG_DATA_URL)];
+    const request = resolution.requester.request({
+      attributes: { modelAlias: 'stub' },
+      content: { messages },
+    });
+    const observation = observer.start(request);
+    observation.event({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'media-degrade',
+      action: 'stripped',
+      error: { kind: 'status', statusCode: 400, message: 'Invalid request Error', retryable: false, requestId: null, retryAfterMs: null, headers: null },
+    });
+
+    // runLoopRequest resolves on llm.ended before settle runs; settle starts the tracked write synchronously.
+    observation.settle(
+      {
+        type: 'done',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
+        usage: emptyUsage(),
+      },
+      new AbortController().signal,
+    );
+    await vi.waitFor(() => {
+      expect(pendingPuts).toHaveLength(1);
+    });
+
+    let drained = false;
+    const draining = drainMediaMarkerWrites().then(() => {
+      drained = true;
+    });
+    let disposed = false;
+    const disposing = gatedService.dispose().then(() => {
+      disposed = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+    expect(disposed).toBe(false);
+
+    releasePut();
+    await draining;
+    await disposing;
+    expect(drained).toBe(true);
+    expect(disposed).toBe(true);
+
+    const fresh = await resolveMedia(serviceWith(blobs), messages, resolution);
+    expect(firstPart(fresh)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
   });
 });

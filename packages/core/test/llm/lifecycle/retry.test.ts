@@ -363,6 +363,8 @@ describe('LLM retry boundaries', () => {
     { status: 400, message: "Invalid schema for function 'Bash': additionalProperties is required", type: 'invalid_request_error' },
     { status: 400, message: "Unsupported value: 'reasoning_effort' does not support 'max'", type: 'invalid_request_error' },
     { status: 400, message: "The model 'missing-model' does not exist", type: 'invalid_request_error', code: 'model_not_found' },
+    { status: 400, message: 'Invalid model: missing-model', type: 'invalid_request_error', code: 'invalid_model' },
+    { status: 400, message: "Unsupported model 'missing-model'", type: 'invalid_request_error' },
     { status: 400, message: 'maximum context length exceeded for this model', type: 'invalid_request_error' },
   ])('keeps media untouched on $status $message', async ({ status, message, type, ...rest }) => {
     server().llm.on(
@@ -396,7 +398,10 @@ describe('LLM retry boundaries', () => {
   it.each([
     { message: 'Unsupported parameter: messages[0].content[0].image_url', type: 'invalid_request_error' },
     { message: 'Unsupported parameter', type: 'invalid_request_error', param: 'messages[0].content[0].image_url' },
-  ])('strips media when an unsupported-parameter 400 names media: $message', async ({ message, type, ...rest }) => {
+    { message: 'Model unsupported for image requests', type: 'invalid_request_error' },
+    { message: 'Invalid model for image input', type: 'invalid_request_error' },
+    { message: "The model 'stub' is not supported for video input", type: 'invalid_request_error' },
+  ])('strips media when a media-qualified 400 names media: $message', async ({ message, type, ...rest }) => {
     let sends = 0;
     server().llm.on(
       { predicate: () => true },

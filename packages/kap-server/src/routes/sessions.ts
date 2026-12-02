@@ -26,6 +26,7 @@ import {
   IProjectService,
   IWireService,
   closeSessionById,
+  drainMediaMarkerWrites,
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
@@ -710,6 +711,7 @@ async function persistSessionWrites(live: ISessionScopeHandle | undefined): Prom
     await agents.handleOf(agent.agentId)?.accessor.get(IWireService).flush();
   }
   await drainSessionMetadataWrites();
+  await drainMediaMarkerWrites();
 }
 
 async function waitSessionAction(

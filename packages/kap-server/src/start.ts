@@ -1,6 +1,7 @@
 import {
   bootstrap,
   drainQueryStoreDisposals,
+  drainMediaMarkerWrites,
   drainSessionMetadataWrites,
   drainSessionIndexMirror,
   drainLogCloses,
@@ -427,6 +428,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     try {
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await core.accessor.get(ISessionIndexMirror).drain();
       await core.accessor.get(IMcpOAuthService).shutdown();
       const appendLogStore = core.accessor.get(IAppendLogStore);
@@ -439,6 +441,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await drainLogCloses();
     } finally {
       try {

@@ -140,10 +140,11 @@ const NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS = [
   /\b(?:response_format|json[_ ]?schema|tool_choice)\b/i,
   /\b(?:tools?|functions?)\b[\s\S]*\b(?:schema|parameters|invalid|missing|required|definition)\b/i,
   /\b(?:schema|parameters)\b[\s\S]*\b(?:tools?|functions?)\b/i,
-  /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)/i,
   /(?:reasoning|thinking|output_config)[_ .-]?effort|(?:unsupported|invalid)[\s\S]*effort/i,
 ] as const;
 
+const NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN =
+  /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)|\b(?:invalid|unsupported)\s+model\b/i;
 const UNSUPPORTED_PARAMETER_MESSAGE_PATTERN = /\bunsupported\s+(?:sampling|parameter|option|field)\b/i;
 const MEDIA_FIELD_PATTERN =
   /\b(?:image|video|audio|media|file)(?:_url|_data|s)?\b|\b(?:inline_data|input_image|input_audio|input_video)\b/i;
@@ -172,7 +173,8 @@ export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unkn
     return false;
   }
   if (
-    UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) &&
+    (UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) ||
+      NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN.test(error.message)) &&
     !namesMediaField(error.message, rawError)
   ) {
     return false;

@@ -4,6 +4,7 @@ import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientpro
 import {
   bootstrap,
   drainLogCloses,
+  drainMediaMarkerWrites,
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
@@ -128,6 +129,7 @@ export async function runAcpServerWithStream(
         await appendLogStore.flush();
       } catch {}
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await core.accessor.get(ISessionIndexMirror).drain();
       core.dispose();
       await core.instantiation.disposeAsync();
@@ -135,6 +137,7 @@ export async function runAcpServerWithStream(
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await drainLogCloses();
     })();
     return closePromise;
