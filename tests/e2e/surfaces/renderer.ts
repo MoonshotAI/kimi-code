@@ -355,7 +355,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
