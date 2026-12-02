@@ -17,7 +17,7 @@ export const TowerSpawnToolInputSchema = z
       .string()
       .optional()
       .describe(
-        'Model alias for this new spawn, chosen from the available subagent models announced in <system-reminder>. Required for workers when such a list is announced; a reviewer may omit it to inherit the tower model. When no list is announced, omit it and the agent inherits the tower model.',
+        'Model alias for this new spawn, chosen from the available subagent models announced in <system-reminder>. Required for workers when such a list is announced; a reviewer may omit it to inherit the tower model. When no list is announced, omit it.',
       ),
     mission_id: z
       .string()

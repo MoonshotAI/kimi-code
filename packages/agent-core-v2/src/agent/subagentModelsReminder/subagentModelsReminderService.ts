@@ -49,14 +49,15 @@ export class AgentSubagentModelsReminderService
     | undefined {
     if (this.profile.data().profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
-    const current = currentDisclosure(this.config, this.modelCatalog, this.profile.data().modelAlias);
+    const pool = resolveSubagentModelPool(this.config, this.modelCatalog);
+    const current = currentDisclosure(pool, this.profile.data().modelAlias);
     const unchanged =
       lastDisclosure === undefined
         ? !offersModels(current)
         : sameDisclosure(lastDisclosure, current);
     if (unchanged) return undefined;
     return {
-      content: renderSubagentModelsReminder(current, lastDisclosure !== undefined),
+      content: renderSubagentModelsReminder(current, pool !== undefined, lastDisclosure !== undefined),
       disclosure: current,
     };
   }
@@ -73,20 +74,18 @@ export class AgentSubagentModelsReminderService
 const NO_SUBAGENT_MODELS: SubagentModelsDisclosure = { models: {} };
 
 function currentDisclosure(
-  config: IConfigService,
-  modelCatalog: IProviderCatalogService,
+  pool: ReturnType<typeof resolveSubagentModelPool>,
   callerModel: string | undefined,
 ): SubagentModelsDisclosure {
-  const pool = resolveSubagentModelPool(config, modelCatalog);
   if (pool === undefined) return NO_SUBAGENT_MODELS;
+  if (subagentModelCandidates(pool, callerModel).length <= 1) return NO_SUBAGENT_MODELS;
   const callerListed =
     callerModel !== undefined &&
     (pool.followMain === true || Object.hasOwn(pool.models, callerModel));
-  const offersChoice = subagentModelCandidates(pool, callerModel).length > 1;
   return {
     ...(callerListed ? { callerModel } : {}),
     ...(pool.followMain === true ? { followMain: true } : {}),
-    ...(offersChoice && pool.rule !== undefined ? { rule: pool.rule } : {}),
+    ...(pool.rule !== undefined ? { rule: pool.rule } : {}),
     models: { ...pool.models },
   };
 }
@@ -127,9 +126,13 @@ function formatModelLine(label: string, description: string): string {
 
 function renderSubagentModelsReminder(
   disclosure: SubagentModelsDisclosure,
+  hasPool: boolean,
   changed: boolean,
 ): string {
   if (!offersModels(disclosure)) {
+    if (hasPool) {
+      return 'The subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.';
+    }
     return 'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.';
   }
   const { callerModel } = disclosure;

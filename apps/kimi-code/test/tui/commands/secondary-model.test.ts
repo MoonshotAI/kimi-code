@@ -126,13 +126,19 @@ describe('handleSecondaryModelCommand', () => {
     );
   });
 
-  it('persists a lone default_model when no pool exists', async () => {
+  it('persists a single entry in models and clears legacy keys when no pool exists', async () => {
     const { host } = makeHost();
 
     await pick(host, 'k2');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', model: null, followMain: null, providers: null },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { k2: '' },
+      },
     });
     expect(host.showStatus.mock.calls[0]![0]).toBe(
       'Subagents now run only on k2. Run /secondary-model follow to reset.',
@@ -152,11 +158,11 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: 'k2',
+        defaultModel: null,
         model: null,
         followMain: null,
         providers: null,
-        models: { cheap: null },
+        models: { k2: '', cheap: null },
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 1 other candidate.');
@@ -177,11 +183,11 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: 'k2',
+        defaultModel: null,
         model: null,
         followMain: null,
         providers: null,
-        models: { cheap: null },
+        models: { k2: { description: 'strong', effort: 'high' }, cheap: null },
       },
     });
   });
@@ -200,11 +206,11 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: 'k2',
+        defaultModel: null,
         model: null,
         followMain: null,
         providers: null,
-        models: { cheap: null },
+        models: { k2: 'strong', cheap: null },
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 2 other candidates.');
@@ -229,10 +235,11 @@ describe('handleSecondaryModelCommand', () => {
     });
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: 'k2',
+        defaultModel: null,
         model: null,
         followMain: null,
         providers: null,
+        models: { k2: '' },
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 4 other candidates.');
@@ -333,7 +340,6 @@ describe('handleSecondaryModelCommand', () => {
   it('clears an unsupported defaultEffort when replacing a pool', async () => {
     const { host } = makeHost({
       secondaryModel: {
-        defaultModel: 'k3',
         defaultEffort: 'max',
         rule: 'Cost first.',
         models: { k3: 'strong', cheap: 'fast' },
@@ -344,26 +350,33 @@ describe('handleSecondaryModelCommand', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       secondaryModel: {
-        defaultModel: 'cheap',
+        defaultModel: null,
         model: null,
         followMain: null,
         providers: null,
-        models: { k3: null },
+        models: { cheap: 'fast', k3: null },
         defaultEffort: null,
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Cleared unsupported thinking effort "max"');
   });
 
-  it('clears an unsupported defaultEffort when changing a lone default model', async () => {
+  it('clears an unsupported defaultEffort when changing a single model', async () => {
     const { host } = makeHost({
-      secondaryModel: { defaultModel: 'k3', defaultEffort: 'max' },
+      secondaryModel: { models: { k3: '' }, defaultEffort: 'max' },
     });
 
     await pick(host, 'cheap');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null, providers: null, defaultEffort: null },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { cheap: '', k3: null },
+        defaultEffort: null,
+      },
     });
   });
 
@@ -375,7 +388,14 @@ describe('handleSecondaryModelCommand', () => {
     await pick(host, 'k3');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k3', model: null, followMain: null, providers: null, defaultEffort: null },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { k3: '' },
+        defaultEffort: null,
+      },
     });
   });
 
@@ -385,7 +405,13 @@ describe('handleSecondaryModelCommand', () => {
     });
     await pick(supported.host, 'cheap');
     expect(supported.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null, providers: null },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { cheap: '' },
+      },
     });
 
     const undeclared = makeHost({
@@ -393,7 +419,13 @@ describe('handleSecondaryModelCommand', () => {
     });
     await pick(undeclared.host, 'k2');
     expect(undeclared.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', model: null, followMain: null, providers: null },
+      secondaryModel: {
+        defaultModel: null,
+        model: null,
+        followMain: null,
+        providers: null,
+        models: { k2: '' },
+      },
     });
   });
 });

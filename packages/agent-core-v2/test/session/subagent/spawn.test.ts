@@ -445,13 +445,26 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     );
   });
 
-  it('requires the model parameter whenever a pool is configured, listing the candidates', async () => {
-    modelIds.add('provider/fast');
-    const lone = service({ [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/fast' } });
-    const loneError = await planSpawnError(lone, { callerAgentId: CALLER_ID, profileName: 'coder' });
-    expect(loneError.code).toBe(ErrorCodes.VALIDATION_FAILED);
-    expect(loneError.message).toBe(
-      'The model parameter is required because subagent models are configured. Available models: provider/fast.',
+  it('auto-binds a single candidate and requires the model parameter when multiple candidates exist', async () => {
+    modelIds.add('provider/fast').add('provider/smart');
+    const lone = service({ [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast' } } });
+    const lonePlan = await lone.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(lonePlan).toEqual({
+      profileName: 'coder',
+      model: 'provider/fast',
+      modelSource: 'secondary_pool',
+      thinking: 'off',
+    });
+
+    const multi = service({
+      [SECONDARY_MODEL_SECTION]: {
+        models: { 'provider/fast': 'fast', 'provider/smart': 'smart' },
+      },
+    });
+    const multiError = await planSpawnError(multi, { callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(multiError.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(multiError.message).toBe(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
     );
 
     const following = service({

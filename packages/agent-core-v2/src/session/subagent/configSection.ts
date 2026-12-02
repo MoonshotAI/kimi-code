@@ -397,40 +397,40 @@ export function resolveSubagentBinding(
     }
     return inherited;
   }
-  if (requested === undefined) {
-    const available = subagentModelCandidates(pool, own.modelAlias);
+  const available = subagentModelCandidates(pool, own.modelAlias);
+  const choice = requested ?? (available.length === 1 ? available[0] : undefined);
+  if (choice === undefined) {
     throw new Error2(
       ErrorCodes.VALIDATION_FAILED,
-      `The model parameter is required because subagent models are configured. Available models: ${available.join(', ')}.`,
+      `The model parameter is required because multiple subagent models are configured. Available models: ${available.join(', ')}.`,
       { details: { availableModels: available } },
     );
   }
-  if (!Object.hasOwn(pool.models, requested)) {
-    if (pool.followMain === true && requested === own.modelAlias) return inherited;
-    const available = subagentModelCandidates(pool, own.modelAlias);
+  if (!Object.hasOwn(pool.models, choice)) {
+    if (pool.followMain === true && choice === own.modelAlias) return inherited;
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `Invalid model "${requested}". Available models: ${available.join(', ')}.`,
-      { details: { model: requested, availableModels: available } },
+      `Invalid model "${choice}". Available models: ${available.join(', ')}.`,
+      { details: { model: choice, availableModels: available } },
     );
   }
-  const entryEffort = pool.models[requested]?.effort;
+  const entryEffort = pool.models[choice]?.effort;
   const thinking = entryEffort ?? section?.defaultEffort;
   if (thinking !== undefined) {
     let model: Model;
     try {
-      model = modelCatalog.get(requested);
+      model = modelCatalog.get(choice);
     } catch (error) {
-      throw wrapSubagentModelError(error, requested, own.modelAlias);
+      throw wrapSubagentModelError(error, choice, own.modelAlias);
     }
     assertModelSupportsConfiguredEffort(
-      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(requested),
+      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(choice),
       thinking,
-      requested,
+      choice,
       model,
     );
   }
-  return { model: requested, thinking, modelSource: 'secondary_pool' };
+  return { model: choice, thinking, modelSource: 'secondary_pool' };
 }
 
 export function resolveSubagentThinking(

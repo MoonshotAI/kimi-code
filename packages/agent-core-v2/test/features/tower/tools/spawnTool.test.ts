@@ -608,7 +608,7 @@ describe('TowerSpawnTool', () => {
   it('carries the configured secondary model into the registered task info', async () => {
     secondaryModel = { model: 'cheap/fast' };
 
-    const result = await execute(argsFor('worker', 'cheap/fast'));
+    const result = await execute(WORKER_ARGS);
 
     expect(result.isError).toBeUndefined();
     const task = lastHandler?.snapshot().fields.task;
@@ -618,7 +618,7 @@ describe('TowerSpawnTool', () => {
   it('binds the configured secondary model and reports it in the output and activity log', async () => {
     secondaryModel = { model: 'cheap/fast' };
 
-    const result = await execute(argsFor('worker', 'cheap/fast'));
+    const result = await execute(WORKER_ARGS);
 
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
@@ -757,9 +757,8 @@ describe('TowerSpawnTool', () => {
     });
   });
 
-  it('requires a worker to pass model when a pool is configured, before any spawn side effect', async () => {
+  it('requires a worker to pass model when multiple pool candidates are configured, before any spawn side effect', async () => {
     secondaryModel = {
-      defaultModel: 'cheap/fast',
       models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
     };
 
@@ -767,7 +766,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBe(true);
     expect(result.output).toContain(
-      'The model parameter is required because subagent models are configured. Available models: cheap/fast, smart/slow.',
+      'The model parameter is required because multiple subagent models are configured. Available models: cheap/fast, smart/slow.',
     );
     await expectNoWorkerSpawnSideEffects();
   });

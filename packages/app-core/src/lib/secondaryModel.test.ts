@@ -93,19 +93,19 @@ describe('readSecondaryModelSelection', () => {
     });
   });
 
-  it('puts default_model first when it is part of the pool, or prepends it when missing', () => {
+  it('keeps models in config order and appends a legacy default_model only when missing', () => {
     expect(
       readSecondaryModelSelection({
         defaultModel: 'b',
         models: { a: 'fast', b: 'smart' },
       }).items.map((item) => item.alias),
-    ).toEqual(['b', 'a']);
+    ).toEqual(['a', 'b']);
     expect(
       readSecondaryModelSelection({
         defaultModel: 'c',
         models: { a: 'fast' },
       }).items.map((item) => item.alias),
-    ).toEqual(['c', 'a']);
+    ).toEqual(['a', 'c']);
   });
 });
 
@@ -114,7 +114,7 @@ describe('buildSecondaryModelConfig', () => {
     expect(buildSecondaryModelConfig({ followMain: true, items: [], rule: '' })).toBeNull();
   });
 
-  it('writes follow_main instead of defaultModel when following the main model alongside concrete models', () => {
+  it('writes follow_main alongside models when following the main model', () => {
     expect(
       buildSecondaryModelConfig({
         followMain: true,
@@ -128,7 +128,7 @@ describe('buildSecondaryModelConfig', () => {
     });
   });
 
-  it('uses the first selected model as defaultModel when not following the main model', () => {
+  it('writes only models without defaultModel when not following the main model', () => {
     expect(
       buildSecondaryModelConfig({
         followMain: false,
@@ -139,7 +139,6 @@ describe('buildSecondaryModelConfig', () => {
         defaultEffort: 'low',
       }),
     ).toEqual({
-      defaultModel: 'b',
       defaultEffort: 'low',
       models: { b: 'smart', a: { effort: 'high' } },
     });
@@ -182,7 +181,7 @@ describe('buildSecondaryModelConfig', () => {
           { alias: 'acme/smart', description: 'hard', effort: '', providerLocked: true },
         ],
       }),
-    ).toEqual({ defaultModel: 'acme/smart', providers: ['acme'], models: { 'acme/smart': 'hard' } });
+    ).toEqual({ providers: ['acme'], models: { 'acme/smart': 'hard' } });
   });
 });
 

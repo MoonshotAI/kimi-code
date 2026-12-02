@@ -42,25 +42,20 @@ export function readSecondaryModelSelection(
     }),
   );
   const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
-  if (lone !== undefined) {
-    const index = items.findIndex((item) => item.alias === lone);
-    if (index > 0) {
-      const [item] = items.splice(index, 1);
-      items.unshift(item!);
-    } else if (index === -1) {
-      items.unshift({
-        alias: lone,
-        description: '',
-        effort: '',
-        ...(providerAliases.has(lone) ? { providerLocked: true } : {}),
-      });
-    }
-  }
   const listed = new Set(items.map((item) => item.alias));
   for (const alias of providerAliases) {
     if (!listed.has(alias)) {
       items.push({ alias, description: '', effort: '', providerLocked: true });
+      listed.add(alias);
     }
+  }
+  if (lone !== undefined && !listed.has(lone)) {
+    items.push({
+      alias: lone,
+      description: '',
+      effort: '',
+      ...(providerAliases.has(lone) ? { providerLocked: true } : {}),
+    });
   }
   return {
     followMain: (items.length === 0 && allProviders.length === 0) || config.followMain === true,
@@ -92,12 +87,7 @@ export function buildSecondaryModelConfig(selection: {
     if (item.providerLocked === true && entry === '') continue;
     models[item.alias] = entry;
   }
-  if (selection.followMain) {
-    config.followMain = true;
-  } else {
-    const firstExplicit = selection.items.find((item) => Object.hasOwn(models, item.alias));
-    if (firstExplicit !== undefined) config.defaultModel = firstExplicit.alias;
-  }
+  if (selection.followMain) config.followMain = true;
   if (selection.defaultEffort) config.defaultEffort = selection.defaultEffort;
   if (allProviders.length > 0) config.providers = allProviders;
   if (Object.keys(models).length > 0 || allProviders.length === 0) config.models = models;

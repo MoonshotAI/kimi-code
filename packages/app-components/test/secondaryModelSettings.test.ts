@@ -169,7 +169,6 @@ describe('SecondaryModelSettings PRD states', () => {
     host.querySelector<HTMLButtonElement>('.sm-model-row button[aria-label="移除"]')!.click();
     await nextTick();
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/highspeed',
       models: { 'kimi/highspeed': '', 'kimi/k2': '' },
     });
     expect(trigger().textContent).toContain('已选 2 个模型');
@@ -225,7 +224,7 @@ describe('SecondaryModelSettings PRD states', () => {
   });
 
   it('saves effort changes immediately per model', async () => {
-    mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': 'strong' } });
+    mount({ models: { 'kimi/k2': 'strong' } });
     modelRow('Kimi K2')
       .querySelector<HTMLButtonElement>('button[aria-label="Kimi K2 思考强度"]')!
       .click();
@@ -236,7 +235,6 @@ describe('SecondaryModelSettings PRD states', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': { description: 'strong', effort: 'max' } },
     });
   });
@@ -246,7 +244,7 @@ describe('SecondaryModelSettings description editing', () => {
   it('switches between display and edit states with explicit save and cancel', async () => {
     const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
     scrollIntoView.mockClear();
-    mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': '擅长推理' } });
+    mount({ models: { 'kimi/k2': '擅长推理' } });
     const row = modelRow('Kimi K2');
     expect(row.textContent).toContain('擅长推理');
 
@@ -283,13 +281,12 @@ describe('SecondaryModelSettings description editing', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': '改成代码评审' },
     });
   });
 
   it('shows 添加描述… when empty and clears the description when saved empty', async () => {
-    mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': { description: '旧描述', effort: 'max' } } });
+    mount({ models: { 'kimi/k2': { description: '旧描述', effort: 'max' } } });
     modelRow('Kimi K2').querySelector<HTMLElement>('.sm-second')!.click();
     await nextTick();
     const textarea = modelRow('Kimi K2').querySelector<HTMLTextAreaElement>('textarea')!;
@@ -299,7 +296,6 @@ describe('SecondaryModelSettings description editing', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': { effort: 'max' } },
     });
     expect(modelRow('Kimi K2').textContent).toContain('添加描述…');
@@ -398,7 +394,7 @@ describe('SecondaryModelSettings removal and confirmation', () => {
 
 describe('SecondaryModelSettings selection rule card', () => {
   it('walks add -> save -> edit -> clear save -> empty states', async () => {
-    mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': '', 'kimi/highspeed': '' } });
+    mount({ models: { 'kimi/k2': '', 'kimi/highspeed': '' } });
     expect(host.textContent).toContain('按任务类型指定子智能体使用的模型');
 
     buttonWithText('添加').click();
@@ -415,7 +411,6 @@ describe('SecondaryModelSettings selection rule card', () => {
     buttonWithText('保存').click();
     await nextTick();
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       rule: '常规编码用 Highspeed，复杂推理用 K2',
       models: { 'kimi/k2': '', 'kimi/highspeed': '' },
     });
@@ -431,7 +426,6 @@ describe('SecondaryModelSettings selection rule card', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       models: { 'kimi/k2': '', 'kimi/highspeed': '' },
     });
     expect(maybeButtonWithText('添加')).toBeDefined();
@@ -449,7 +443,6 @@ describe('SecondaryModelSettings selection rule card', () => {
     host.querySelector<HTMLButtonElement>('.sm-model-row button[aria-label="移除"]')!.click();
     await nextTick();
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/highspeed',
       rule: '常规编码用 Highspeed，复杂推理用主模型',
       models: { 'kimi/highspeed': '' },
     });
@@ -496,7 +489,7 @@ describe('SecondaryModelSettings selection rule card', () => {
 });
 
 describe('SecondaryModelSettings config preservation', () => {
-  it('keeps a hand-written default_effort when editing descriptions', async () => {
+  it('keeps a hand-written default_effort and drops legacy default_model when editing descriptions', async () => {
     mount({
       defaultModel: 'kimi/highspeed',
       defaultEffort: 'high',
@@ -511,7 +504,6 @@ describe('SecondaryModelSettings config preservation', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/highspeed',
       defaultEffort: 'high',
       models: { 'kimi/highspeed': '快速检索', 'kimi/k2': '深度调试' },
     });
@@ -519,7 +511,6 @@ describe('SecondaryModelSettings config preservation', () => {
 
   it('pins the model default effort on a newly added model that does not support default_effort', async () => {
     mount({
-      defaultModel: 'kimi/k2',
       defaultEffort: 'max',
       models: { 'kimi/k2': '' },
     });
@@ -528,7 +519,6 @@ describe('SecondaryModelSettings config preservation', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       defaultEffort: 'max',
       models: { 'kimi/k2': '', 'kimi/highspeed': { effort: 'high' } },
     });
@@ -603,7 +593,6 @@ describe('SecondaryModelSettings provider all-models', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultModel: 'kimi/k2',
       providers: ['acme'],
       models: { 'kimi/k2': '' },
     });
