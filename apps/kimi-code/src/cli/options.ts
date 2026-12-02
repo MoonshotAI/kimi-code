@@ -57,6 +57,10 @@ export interface CLIOptions {
   environment: string | undefined;
   /** `--environment-cwd <path>`: overrides the selected entry's `defaultCwd`. */
   environmentCwd?: string;
+  /** `-w/--worktree [name]`: start a new session in a new Git worktree. */
+  worktree?: string;
+  /** `--worktree-base <ref>`: create the `-w` worktree from `<ref>` instead of HEAD. */
+  worktreeBase?: string;
 }
 
 export interface ValidatedOptions {
@@ -69,6 +73,12 @@ export class OptionConflictError extends Error {
     super(message);
     this.name = 'OptionConflictError';
   }
+}
+
+export function worktreeFlagOffError(): OptionConflictError {
+  return new OptionConflictError(
+    `${t('errorCodes.worktreeDisabled')}. ${t('errorCodes.worktreeDisabledAction')}`,
+  );
 }
 
 export function validateOptions(
@@ -135,6 +145,22 @@ export function validateOptions(
   }
   if (opts.yolo && opts.auto) {
     throw new OptionConflictError(t('cli.errors.cannotCombineYoloAndAuto'));
+  }
+  if (opts.worktreeBase !== undefined && opts.worktree === undefined) {
+    throw new OptionConflictError('--worktree-base requires -w/--worktree.');
+  }
+  if (opts.worktreeBase !== undefined && opts.worktreeBase.trim().length === 0) {
+    throw new OptionConflictError('Worktree base cannot be empty.');
+  }
+  if (opts.worktree !== undefined && (opts.session !== undefined || opts.continue)) {
+    throw new OptionConflictError(
+      'Cannot combine -w/--worktree with -c/--continue or -S/--session: -w starts a new session in a new worktree.',
+    );
+  }
+  if (opts.worktree !== undefined && opts.environment !== undefined) {
+    throw new OptionConflictError(
+      'Cannot combine -w/--worktree with --environment: a worktree session runs in a local checkout.',
+    );
   }
   // Validate `KIMI_MODEL_OUTPUT_FORMAT` eagerly in prompt mode so a typo fails
   // fast through the friendly `error:` path instead of mid-run.

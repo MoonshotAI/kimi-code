@@ -32,16 +32,20 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IFlagService,
   IHostFileSystem,
   IOAuthToolkit,
+  IProjectAliases,
+  IProjectInstanceManager,
+  IProjectService,
   IProjectSessions,
   ISessionIndex,
   ISessionManager,
   ISessionRunGate,
   ITelemetryService,
-  IProjectInstanceManager,
   PRINT_MAX_TURNS_DEFAULT,
   PRINT_WAIT_CEILING_S_DEFAULT,
+  WORKTREE_FLAG_ID,
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
@@ -88,7 +92,7 @@ import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
 } from '@moonshot-ai/kimi-code-oauth';
-import { SDKRpcClientV2 } from '@moonshot-ai/kimi-code-sdk';
+import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,
   setCrashPhase,
@@ -105,7 +109,7 @@ import {
 } from '#/constant/app';
 import { t } from '#/i18n';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
-import { resumeElsewhereHint } from '#/utils/session-directory';
+import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
 
 import {
   formatGoalSummaryText,
@@ -123,8 +127,8 @@ import {
 } from '../run-prompt';
 import { createKimiCodeHostIdentity } from '../host-identity';
 
-import { resolveLaunchPaths } from '../launch-paths';
-import { resolveOutputFormat } from '../options';
+import { resolveAdditionalDirs, resolveLaunchPaths } from '../launch-paths';
+import { resolveOutputFormat, worktreeFlagOffError } from '../options';
 import type { CLIOptions, PromptOutputFormat } from '../options';
 import {
   type PromptOutput,
@@ -134,6 +138,7 @@ import {
   writeExperimentalVersion,
   writeResumeHint,
 } from '../prompt-render';
+import { describeWorktree, prepareLaunchWorktree, worktreeNotTrustedMessage } from '../worktree';
 
 const PROMPT_UI_MODE = 'print';
 /** Re-check `goalActive` at least this often while waiting for goal turns. */
@@ -176,11 +181,12 @@ export async function runV2Print(
       firstLaunch = true;
     },
   });
+  const launchPaths = resolveLaunchPaths(opts, workDir);
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
     nonInteractive: true,
-    ...resolveLaunchPaths(opts, workDir),
+    ...launchPaths,
   });
   const services = client.engineAccessor;
   const auth = services.get(IOAuthToolkit);
@@ -204,6 +210,10 @@ export async function runV2Print(
       stderr.write(t('tui.statusMessages.warningPrefix', { message: diagnostic.message }) + '\n');
     }
   }
+  if (opts.worktree !== undefined && !services.get(IFlagService).enabled(WORKTREE_FLAG_ID)) {
+    await client.close();
+    throw worktreeFlagOffError();
+  }
 
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};
@@ -212,6 +222,7 @@ export async function runV2Print(
   let removeTerminationCleanup: (() => void) | undefined;
   let cleanupPromise: Promise<void> | undefined;
   let telemetryService: ITelemetryService | undefined;
+  let worktree: CreatedWorktree | undefined;
   const cleanup = async (): Promise<void> => {
     const pending = (cleanupPromise ??= (async () => {
       removeTerminationCleanup?.();
@@ -283,16 +294,39 @@ export async function runV2Print(
       });
     }
 
+    if (opts.worktree !== undefined) {
+      const prepared = await preparePrintWorktree(client, services, opts, workDir, stderr);
+      worktree = prepared.created;
+      if (!prepared.ready) {
+        process.exitCode = 1;
+        return;
+      }
+    }
+
+    const sessionWorkDir = worktree?.cwd ?? workDir;
+    const sessionOpts =
+      worktree === undefined ? opts : { ...opts, environment: 'local', environmentCwd: undefined };
     // Print mode has no trust prompt, so the engine's workspace-trust gate
     // would silently drop project-level MCP servers — say so on stderr.
     try {
-      const gated = await listTrustGatedMcpServers(services, workDir, homeDir);
+      const gated = await listTrustGatedMcpServers(services, sessionWorkDir, homeDir);
       if (gated.length > 0) stderr.write(formatTrustGatedMcpWarning(gated));
     } catch {
       // Best-effort: a broken mcp.json or trust store must not fail the run.
     }
 
-    let resolved = await resolveNativeSession(services, opts, workDir, defaultModel, stderr);
+    let resolved = await resolveNativeSession(
+      services,
+      {
+        ...sessionOpts,
+        agentFiles: launchPaths.agentFiles,
+        addDirs:
+          worktree === undefined ? opts.addDirs : resolveAdditionalDirs(opts.addDirs, workDir),
+      },
+      sessionWorkDir,
+      defaultModel,
+      stderr,
+    );
     const { previousPermissionMode } = resolved;
     if (previousPermissionMode !== undefined) {
       restorePermission = async () => {
@@ -369,8 +403,57 @@ export async function runV2Print(
       duration_ms: Date.now() - startedAt,
     });
   } finally {
+    if (worktree !== undefined) {
+      stderr.write(`${await describeWorktree(client, worktree)}\n`);
+    }
     await cleanup();
   }
+}
+
+async function preparePrintWorktree(
+  client: SDKRpcClientV2,
+  services: ServicesAccessor,
+  opts: CLIOptions,
+  cwd: string,
+  stderr: PromptOutput,
+): Promise<{ readonly created?: CreatedWorktree; readonly ready: boolean }> {
+  let trusted: boolean;
+  try {
+    trusted = await isProjectTrusted(services, cwd);
+  } catch (error) {
+    stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return { ready: false };
+  }
+  if (!trusted) {
+    stderr.write(`error: ${worktreeNotTrustedMessage()}\n`);
+    return { ready: false };
+  }
+  return prepareLaunchWorktree(
+    client,
+    { name: opts.worktree, base: opts.worktreeBase },
+    cwd,
+    (text) => stderr.write(text),
+  );
+}
+
+async function isProjectTrusted(services: ServicesAccessor, workDir: string): Promise<boolean> {
+  const lease = await services.get(IProjectInstanceManager).acquire({ root: workDir });
+  try {
+    return await lease.instance.program.trust.get();
+  } finally {
+    lease.dispose();
+  }
+}
+
+async function canResumeAcrossDirs(
+  services: ServicesAccessor,
+  workDir: string,
+  targetWorkspaceId: string | undefined,
+): Promise<boolean> {
+  if (targetWorkspaceId === undefined) return false;
+  const project = await services.get(IProjectService).peekImplicit(workDir);
+  const aliasIds = await services.get(IProjectAliases).resolveAliasIds(project.id);
+  return aliasIds.includes(targetWorkspaceId);
 }
 
 interface ResolvedNativeSession {
@@ -470,9 +553,17 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      const hint = resumeElsewhereHint(opts.session, target.cwd);
-      stderr.write(`${hint.summary}\n${hint.detail}\n\n`);
-      throw new Error(hint.summary);
+      if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
+        if (await isDirectoryAsync(target.cwd)) {
+          stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
+        } else {
+          stderr.write(`Warning: working directory "${target.cwd}" no longer exists; continuing anyway.\n`);
+        }
+      } else {
+        const hint = resumeElsewhereHint(opts.session, target.cwd);
+        stderr.write(`${hint.summary}\n${hint.detail}\n\n`);
+        throw new Error(hint.summary);
+      }
     }
     const session = await resumeById(opts.session);
     const agentContext = await ensureMainAgent(session);

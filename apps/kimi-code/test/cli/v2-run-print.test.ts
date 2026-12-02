@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
+import { normalize } from 'pathe';
+
+import { OptionConflictError } from '#/cli/options';
 
 import { setEnv, restoreEnvs } from '../helpers/stubs';
 
@@ -26,7 +31,10 @@ import {
   IEventDispatcher,
   IEnvironmentService,
   IEventService,
+  IFlagService,
   IModelService,
+  IProjectAliases,
+  IProjectService,
   IProjectSessions,
   IProviderService,
   IMcpOAuthService,
@@ -356,6 +364,9 @@ function makeFakeHarness() {
     ],
     [IFileSystemStorageService, {}],
     [IHostFileSystem, {}],
+    [IFlagService, { enabled: jest.fn(() => false) }],
+    [IProjectService, { peekImplicit: jest.fn(() => ({ id: 'wd_v2', root: process.cwd() })) }],
+    [IProjectAliases, { resolveAliasIds: jest.fn((id: string) => [id]) }],
     [
       IProjectInstanceManager,
       {
@@ -1293,5 +1304,319 @@ describe('runV2Print', () => {
     await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
 
     expect(stdout.text()).toContain('hello world');
+  });
+
+  describe('worktree and same-project resume', () => {
+    function sampleCreated(overrides: Partial<CreatedWorktree> = {}): CreatedWorktree {
+      return {
+        worktree: {
+          path: '/tmp/home/worktrees/wd_repo/fix-login',
+          name: 'fix-login',
+          head: '1234567890abcdef',
+          branch: undefined,
+          missing: false,
+          managed: true,
+        },
+        repoRoot: '/tmp/repo',
+        sourceRoot: '/tmp/repo',
+        cwd: '/tmp/home/worktrees/wd_repo/fix-login',
+        cwdFallback: false,
+        copiedFiles: ['.env'],
+        sourceDirty: true,
+        setupScript: undefined,
+        ...overrides,
+      };
+    }
+
+    it('rejects -w with OptionConflictError when the worktree flag is off', async () => {
+      const { app } = makeFakeHarness();
+      mocks.bootstrap.mockReturnValue({ app });
+
+      const failure = await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', {
+        stdout: writer(),
+        stderr: writer(),
+      }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(OptionConflictError);
+    });
+
+    it('creates a worktree, runs the trusted setup script, runs the session in its cwd, and reports it', async () => {
+      const stdout = writer();
+      const stderr = writer();
+      const { app, appServices } = makeFakeHarness();
+      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
+        true,
+      );
+      const created = sampleCreated({ setupScript: '/tmp/repo/.kimi-code/worktree-setup.sh' });
+      const createWt = jest
+        .spyOn(SDKRpcClientV2.prototype, 'createWorktree')
+        .mockResolvedValueOnce(created);
+      const runSetup = jest
+        .spyOn(SDKRpcClientV2.prototype, 'runWorktreeSetupScript')
+        .mockImplementationOnce((_input, options) => {
+          options?.onOutput?.('setup ok\n');
+          return Promise.resolve({ exitCode: 0 });
+        });
+      const listWt = jest.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: created.repoRoot,
+        currentCheckoutRoot: created.repoRoot,
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      mocks.bootstrap.mockReturnValue({ app });
+      mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+      try {
+        await runV2Print(
+          opts({ worktree: 'fix-login', worktreeBase: 'v1' }) as never,
+          '1.2.3-test',
+          { stdout, stderr },
+        );
+
+        expect(createWt).toHaveBeenCalledWith({ cwd: process.cwd(), name: 'fix-login', base: 'v1' });
+        expect(runSetup).toHaveBeenCalledTimes(1);
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof jest.fn> };
+        expect(sessions.create).toHaveBeenCalledWith(expect.objectContaining({ workDir: created.cwd }));
+        expect(stderr.text()).toContain('Copied 1 file from .worktreeinclude: .env');
+        expect(stderr.text()).toContain('Uncommitted changes in /tmp/repo stay there.');
+        expect(stderr.text()).toContain('setup ok\n');
+        expect(stderr.text()).toContain(
+          'Worktree: /tmp/home/worktrees/wd_repo/fix-login (detached at 1234567)',
+        );
+      } finally {
+        createWt.mockRestore();
+        runSetup.mockRestore();
+        listWt.mockRestore();
+      }
+    });
+
+    it('refuses to create a worktree when the project is untrusted', async () => {
+      const stdout = writer();
+      const stderr = writer();
+      const { app, appServices } = makeFakeHarness();
+      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
+        true,
+      );
+      (
+        appServices.get(IProjectInstanceManager) as { acquire: ReturnType<typeof jest.fn> }
+      ).acquire.mockResolvedValueOnce({
+        instance: { program: { trust: { get: jest.fn(() => false) } } },
+        dispose: jest.fn(),
+      });
+      const createWt = jest.spyOn(SDKRpcClientV2.prototype, 'createWorktree');
+      mocks.bootstrap.mockReturnValue({ app });
+      const previousExitCode = process.exitCode;
+      process.exitCode = 0;
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', { stdout, stderr });
+
+        expect(process.exitCode).toBe(1);
+        expect(createWt).not.toHaveBeenCalled();
+        expect(stderr.text()).toContain(
+          'This project is not trusted; cannot create a worktree with -w/--worktree.',
+        );
+        expect(stdout.text()).toBe('');
+      } finally {
+        process.exitCode = previousExitCode;
+        createWt.mockRestore();
+      }
+    });
+
+    it('auto-switches for -S in another directory of the same project, warns if missing, and rejects other projects', async () => {
+      const existingOtherDir = await mkdtemp(join(tmpdir(), 'kimi-print-same-project-'));
+      try {
+        const { app, appServices } = makeFakeHarness();
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
+          id: 'ses_same',
+          workspaceId: 'wd_v2',
+          cwd: existingOtherDir,
+        });
+        mocks.bootstrap.mockReturnValue({ app });
+        mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+        const stderrSame = writer();
+        await runV2Print(
+          opts({ session: 'ses_same' }) as never,
+          '1.2.3-test',
+          { stdout: writer(), stderr: stderrSame },
+        );
+        expect(stderrSame.text()).toContain(
+          `Switched to ${existingOtherDir} to resume this session.`,
+        );
+
+        const missingDir = join(existingOtherDir, 'deleted');
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
+          id: 'ses_gone',
+          workspaceId: 'wd_v2',
+          cwd: missingDir,
+        });
+        const stderrGone = writer();
+        await runV2Print(
+          opts({ session: 'ses_gone' }) as never,
+          '1.2.3-test',
+          { stdout: writer(), stderr: stderrGone },
+        );
+        expect(stderrGone.text()).toContain(
+          `working directory "${missingDir}" no longer exists; continuing anyway.`,
+        );
+
+        (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
+          id: 'ses_other_project',
+          workspaceId: 'wd_different_project',
+          cwd: existingOtherDir,
+        });
+        const refusal = await runV2Print(
+          opts({ session: 'ses_other_project' }) as never,
+          '1.2.3-test',
+          { stdout: writer(), stderr: writer() },
+        ).catch((error: unknown) => error);
+        expect((refusal as Error).message).toContain(
+          'Session "ses_other_project" was created under a different directory.',
+        );
+      } finally {
+        await rm(existingOtherDir, { recursive: true, force: true });
+      }
+    });
+
+    it('resolves relative --agent-file and --add-dir from the launch directory when creating a -w worktree', async () => {
+      const launchDir = await mkdtemp(join(tmpdir(), 'kimi-print-agent-launch-'));
+      const worktreeDir = await mkdtemp(join(tmpdir(), 'kimi-print-agent-wt-'));
+      await writeFile(
+        join(launchDir, 'local-reviewer.md'),
+        '---\nname: local-reviewer\ndescription: Reviews code.\n---\n\nYou review code.\n',
+      );
+      const cwd = jest.spyOn(process, 'cwd').mockReturnValue(launchDir);
+      const { app, appServices } = makeFakeHarness();
+      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
+        true,
+      );
+      const created = sampleCreated({
+        repoRoot: launchDir,
+        sourceRoot: launchDir,
+        cwd: worktreeDir,
+        worktree: {
+          path: worktreeDir,
+          name: 'fix-login',
+          head: '1234567890abcdef',
+          branch: undefined,
+          missing: false,
+          managed: true,
+        },
+        copiedFiles: [],
+        sourceDirty: false,
+      });
+      const createWt = jest
+        .spyOn(SDKRpcClientV2.prototype, 'createWorktree')
+        .mockResolvedValueOnce(created);
+      const listWt = jest.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: launchDir,
+        currentCheckoutRoot: launchDir,
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      mocks.bootstrap.mockReturnValue({ app });
+      mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+      try {
+        await runV2Print(
+          opts({
+            worktree: 'fix-login',
+            agentFiles: ['./local-reviewer.md'],
+            addDirs: ['../shared', '~/team-dir'],
+          }) as never,
+          '1.2.3-test',
+          { stdout: writer(), stderr: writer() },
+        );
+
+        const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof jest.fn> };
+        expect(sessions.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            workDir: worktreeDir,
+            environmentId: 'local',
+            additionalDirs: [normalize(join(launchDir, '..', 'shared')), '~/team-dir'],
+            mainAgentBinding: { profile: 'local-reviewer', model: 'k2' },
+          }),
+        );
+      } finally {
+        createWt.mockRestore();
+        listWt.mockRestore();
+        cwd.mockRestore();
+        await rm(launchDir, { recursive: true, force: true });
+        await rm(worktreeDir, { recursive: true, force: true });
+      }
+    });
+
+    it('aborts without creating a worktree when the trust lookup throws', async () => {
+      const { app, appServices } = makeFakeHarness();
+      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
+        true,
+      );
+      (
+        appServices.get(IProjectInstanceManager) as { acquire: ReturnType<typeof jest.fn> }
+      ).acquire.mockRejectedValueOnce(new Error('trust store unreadable'));
+      const createWt = jest.spyOn(SDKRpcClientV2.prototype, 'createWorktree');
+      mocks.bootstrap.mockReturnValue({ app });
+      const stderr = writer();
+      const previousExitCode = process.exitCode;
+      process.exitCode = 0;
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', {
+          stdout: writer(),
+          stderr,
+        });
+        expect(process.exitCode).toBe(1);
+        expect(createWt).not.toHaveBeenCalled();
+        expect(stderr.text()).toContain('error: trust store unreadable');
+      } finally {
+        process.exitCode = previousExitCode;
+        createWt.mockRestore();
+      }
+    });
+
+    it('reports the retained worktree path when the setup script fails', async () => {
+      const { app, appServices } = makeFakeHarness();
+      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
+        true,
+      );
+      const created = sampleCreated({
+        setupScript: '/tmp/home/worktrees/wd_repo/fix-login/.kimi-code/worktree-setup.sh',
+        copiedFiles: [],
+        sourceDirty: false,
+      });
+      const createWt = jest
+        .spyOn(SDKRpcClientV2.prototype, 'createWorktree')
+        .mockResolvedValueOnce(created);
+      const runSetup = jest
+        .spyOn(SDKRpcClientV2.prototype, 'runWorktreeSetupScript')
+        .mockResolvedValueOnce({ exitCode: 2 });
+      const listWt = jest.spyOn(SDKRpcClientV2.prototype, 'listWorktrees').mockResolvedValueOnce({
+        repoRoot: '/tmp/repo',
+        currentCheckoutRoot: '/tmp/repo',
+        bare: false,
+        worktrees: [created.worktree],
+      });
+      mocks.bootstrap.mockReturnValue({ app });
+      const stderr = writer();
+      const previousExitCode = process.exitCode;
+      process.exitCode = 0;
+
+      try {
+        await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', {
+          stdout: writer(),
+          stderr,
+        });
+        expect(process.exitCode).toBe(1);
+        expect(stderr.text()).toContain(
+          'error: The worktree setup script .kimi-code/worktree-setup.sh exited with code 2.',
+        );
+        expect(stderr.text()).toContain('Worktree: /tmp/home/worktrees/wd_repo/fix-login');
+      } finally {
+        process.exitCode = previousExitCode;
+        createWt.mockRestore();
+        runSetup.mockRestore();
+        listWt.mockRestore();
+      }
+    });
   });
 });
