@@ -104,6 +104,7 @@ const UNDO_MESSAGE = 'Undo message';
 const UNDO_DIALOG = 'Undo';
 const CONFIRM = 'Confirm';
 const DISMISS = 'Dismiss';
+const CLOSE_NOTICE = 'Close';
 const OTHER_ANSWER = 'Other';
 const ASKED = 'Collected your answers';
 const UNANSWERED = ' —— No answer';
@@ -800,12 +801,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    const before = await reloaded.count();
+    await this.closeNotices(SESSION_RELOADED, reloaded);
     const failedBefore = await failed.count();
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
       if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await reloaded.count()) > before && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
+      return (await reloaded.count()) > 0 && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw new Error(`reload() saw the session fail to reload.\n${await this.describe()}`);
   }
@@ -1145,6 +1146,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private notices(text: string | RegExp): Locator {
     return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
+  }
+
+  private async closeNotices(text: string, notices: Locator): Promise<void> {
+    await this.wait(`the earlier ${text} notices to close`, async () => {
+      if ((await notices.count()) === 0) return true;
+      const close = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
+      if (close === null) return undefined;
+      await close.click({ timeout: TIMEOUTS.wait });
+      await close.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
+      return undefined;
+    });
   }
 
   private async planShown(): Promise<boolean> {
