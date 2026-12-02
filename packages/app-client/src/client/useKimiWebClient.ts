@@ -114,6 +114,7 @@ import { modelsStore } from '../stores/models';
 import { modeStore, setModeHooks } from '../stores/mode';
 import { warningsStore, warningDetail } from '../stores/warnings';
 import { goalStore, setGoalHooks } from '../stores/goal';
+import { goalQueueStore } from '../stores/goalQueue';
 import { configStore, setConfigHooks } from '../stores/config';
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore, setTasksHooks } from '../stores/tasks';
@@ -148,6 +149,8 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppGoal,
+  AppLocale,
+  AppUpcomingGoal,
   AppMessage,
   AppNoticeDetail,
   AppModel,
@@ -517,6 +520,7 @@ function forgetSession(sessionId: string): void {
   agentStatesStore().forgetSession(sessionId);
   delete rawState.goalBySession[sessionId];
   delete rawState.goalVersionBySession[sessionId];
+  goalQueueStore().forgetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().discard(sessionId);
@@ -1461,14 +1465,19 @@ export function connectEventsIfNeeded(): void {
         if (agentId !== MAIN_AGENT_ID) return;
         applyMainAgentState(sessionId, state);
         observeMainCompaction(sessionId);
-        if (state.status === 'idle') promptPipeline.resumeQueueIfIdle(sessionId);
+        if (state.status === 'idle') {
+          promptPipeline.resumeQueueIfIdle(sessionId);
+          void goalQueueStore().promoteIfRequested(sessionId);
+        }
       },
       onAgentUsage: (sessionId, agentId, usage) => {
         agentStatesStore().setUsage(sessionId, agentId, usage);
         if (agentId === MAIN_AGENT_ID) applyMainAgentUsage(sessionId, usage);
       },
       onAgentGoal: (sessionId, agentId, goal) => {
-        if (agentId === MAIN_AGENT_ID) goalStore().applyGoalFrame(sessionId, goal);
+        if (agentId !== MAIN_AGENT_ID) return;
+        goalStore().applyGoalFrame(sessionId, goal);
+        goalQueueStore().noteGoalFrame(sessionId, goal);
       },
       onAgentTodos: (sessionId, agentId, todos) => {
         agentStatesStore().setTodos(sessionId, agentId, todos);
@@ -3671,6 +3680,16 @@ export function useKimiWebClient() {
     createGoal: goalStore().createGoal,
     controlGoal: goalStore().controlGoal,
     editGoalObjective: goalStore().editGoalObjective,
+    goalQueue: computed<readonly AppUpcomingGoal[]>(() => {
+      const sid = rawState.activeSessionId;
+      return sid ? (goalQueueStore().queueBySession[sid] ?? []) : [];
+    }),
+    loadGoalQueue: goalQueueStore().load,
+    queueNextGoal: goalQueueStore().queueNext,
+    updateGoalQueueItem: goalQueueStore().update,
+    removeGoalQueueItem: goalQueueStore().remove,
+    moveGoalQueueItem: goalQueueStore().move,
+    setEngineLocale: (locale: AppLocale) => getKimiWebApi().setEngineLocale(locale),
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,

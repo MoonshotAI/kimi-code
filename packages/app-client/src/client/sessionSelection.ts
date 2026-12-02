@@ -6,6 +6,7 @@ import { getKimiWebApi, t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
 import { filesStore } from '../stores/files';
+import { goalQueueStore } from '../stores/goalQueue';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -40,6 +41,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     void sessionInfoStore().refresh(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     warningsStore().refreshSessionWarnings(sessionId, options);
+    void goalQueueStore().load(sessionId);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }

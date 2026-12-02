@@ -63,6 +63,10 @@ export function setGoalHooks(next: GoalHooks | null): void {
   goalHooks = next;
 }
 
+export function getGoalHooks(): GoalHooks | null {
+  return goalHooks;
+}
+
 export const useGoalStore = defineStore('kimi.goal', () => {
   const goalBySession = ref<Record<string, AppGoal>>({});
   const goalVersionBySession = ref<Record<string, number>>({});

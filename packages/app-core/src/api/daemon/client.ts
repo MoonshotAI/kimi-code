@@ -99,6 +99,9 @@ import type {
   AppOperationRecord,
   AppPluginCommand,
   AppSpecStatus,
+  AppGoalQueueMoveDirection,
+  AppLocale,
+  AppUpcomingGoal,
   AppSuperAgentHealth,
   AppSuperAgentPolicy,
   AppSuperAgentSource,
@@ -127,6 +130,7 @@ import {
   toAppInteractionEvent,
   toAppFsEntry,
   toAppGoal,
+  toAppUpcomingGoals,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
   toAppModel,
@@ -197,6 +201,8 @@ import type {
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
+  WireGoalQueue,
+  WireLocale,
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
@@ -2076,6 +2082,84 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   getSessionSpec(sessionId: string): Promise<AppSpecStatus> {
     return this.http.get<AppSpecStatus>(`/sessions/${encodeURIComponent(sessionId)}/spec`);
+  }
+
+  async getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.get<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue`,
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async appendSessionGoalQueueItem(
+    sessionId: string,
+    objective: string,
+  ): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.post<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue`,
+      { objective },
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async updateSessionGoalQueueItem(
+    sessionId: string,
+    goalId: string,
+    objective: string,
+  ): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.patch<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue/${encodeURIComponent(goalId)}`,
+      { objective },
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async removeSessionGoalQueueItem(
+    sessionId: string,
+    goalId: string,
+  ): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.delete<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue/${encodeURIComponent(goalId)}`,
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async moveSessionGoalQueueItem(
+    sessionId: string,
+    goalId: string,
+    direction: AppGoalQueueMoveDirection,
+  ): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.post<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue/${encodeURIComponent(goalId)}:move`,
+      { direction },
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async restoreSessionGoalQueueItem(
+    sessionId: string,
+    goal: AppUpcomingGoal,
+  ): Promise<AppUpcomingGoal[]> {
+    const data = await this.http.post<WireGoalQueue>(
+      `/sessions/${encodeURIComponent(sessionId)}/goal-queue:restore`,
+      {
+        id: goal.id,
+        objective: goal.objective,
+        created_at: goal.createdAt,
+        updated_at: goal.updatedAt,
+      },
+    );
+    return toAppUpcomingGoals(data);
+  }
+
+  async getEngineLocale(): Promise<AppLocale> {
+    const data = await this.http.get<WireLocale>('/locale');
+    return data.locale;
+  }
+
+  async setEngineLocale(locale: AppLocale): Promise<AppLocale> {
+    const data = (await this.http.post('/locale', { locale })) as WireLocale;
+    return data.locale;
   }
 
   getSessionHelloWorld(sessionId: string): Promise<AppHelloWorldStatus> {

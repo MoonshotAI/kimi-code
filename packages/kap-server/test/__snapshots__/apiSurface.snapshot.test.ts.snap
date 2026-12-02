@@ -58,6 +58,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "DELETE",
+      "/api/v1/sessions/{session_id}/goal-queue/{goal_id}",
+    ],
+    [
+      "DELETE",
       "/api/v1/workspaces/{workspace_id}",
     ],
     [
@@ -171,6 +175,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/kap.md",
+    ],
+    [
+      "GET",
+      "/api/v1/locale",
     ],
     [
       "GET",
@@ -299,6 +307,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions/{session_id}/goal",
+    ],
+    [
+      "GET",
+      "/api/v1/sessions/{session_id}/goal-queue",
     ],
     [
       "GET",
@@ -462,6 +474,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "PATCH",
+      "/api/v1/sessions/{session_id}/goal-queue/{goal_id}",
+    ],
+    [
+      "PATCH",
       "/api/v1/superagent/policy",
     ],
     [
@@ -547,6 +563,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/hosts/{id}/proxy/{*}",
+    ],
+    [
+      "POST",
+      "/api/v1/locale",
     ],
     [
       "POST",
@@ -719,6 +739,18 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/sessions/{session_id}/export-md",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/goal-queue",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/goal-queue:restore",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/goal-queue/{goal_id}:move",
     ],
     [
       "POST",

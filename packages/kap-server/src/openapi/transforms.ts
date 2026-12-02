@@ -166,6 +166,7 @@ export function transformOpenApiDocument(
   patchSessionExport(paths);
   patchSessionAction(paths);
   patchAgentAction(paths);
+  patchGoalQueueMoveAction(paths);
   patchFsAction(paths);
   patchFsDownload(paths);
   patchWorkspaceFsContent(paths);
@@ -303,6 +304,22 @@ function patchAgentAction(paths: Record<string, unknown>): void {
     clonedOperation['operationId'] = 'runAgentCloseAction';
   }
   paths['/api/v1/sessions/{session_id}/agents/{agent_id}:close'] = cloned;
+  delete paths[internalPath];
+}
+
+function patchGoalQueueMoveAction(paths: Record<string, unknown>): void {
+  const internalPath = '/api/v1/sessions/{session_id}/goal-queue/{tail}';
+  const pathItem = asRecord(paths[internalPath]);
+  const operation = asRecord(pathItem?.['post']);
+  if (pathItem === undefined || operation === undefined) return;
+
+  const cloned = cloneRecord(pathItem);
+  replacePathParamName(cloned, 'tail', 'goal_id');
+  const clonedOperation = asRecord(cloned['post']);
+  if (clonedOperation !== undefined) {
+    clonedOperation['operationId'] = 'moveGoalQueueItem';
+  }
+  paths['/api/v1/sessions/{session_id}/goal-queue/{goal_id}:move'] = cloned;
   delete paths[internalPath];
 }
 

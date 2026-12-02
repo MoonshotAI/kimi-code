@@ -276,6 +276,7 @@ export default {
   nativeTitleBarRestartMessage: 'Changing the title bar style requires restarting Kimi Code. Restart now?',
   nativeTitleBarRestartConfirm: 'Restart now',
   languageHint: 'Choose the interface language',
+  engineLocaleFailed: 'The engine kept its previous language — tool output and error messages may stay in the old language.',
   browserTabTitle: 'Browser tab title',
   browserTabTitleHint: 'Click to toggle · drag to reorder',
   browserTabTokenProject: 'Project',
