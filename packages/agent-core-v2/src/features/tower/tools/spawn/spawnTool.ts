@@ -34,7 +34,6 @@ import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   resolveSubagentBinding,
-  resolveSubagentThinking,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
@@ -473,12 +472,11 @@ export class TowerSpawnTool implements ITowerSpawnTool {
 
     let createdContext: AgentContext;
     try {
-      const model = binding === undefined ? undefined : this.modelCatalog.get(binding.model);
       createdContext = await this.agentLifecycle.create({
         binding: {
           profile: TOWER_WORKER_PROFILE,
           model: binding?.model,
-          thinking: resolveSubagentThinking(this.config, model, binding?.thinking),
+          thinking: binding?.thinking,
         },
         labels: subagentLabels(this.callerAgentId),
       });

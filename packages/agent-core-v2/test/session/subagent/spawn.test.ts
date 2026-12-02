@@ -586,7 +586,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(plan.thinking).toBe('max');
   });
 
-  it('turns thinking off for a pool model when thinking is disabled globally', async () => {
+  it('keeps a pool model on its own default when thinking is disabled globally', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
       spec: {
@@ -612,7 +612,46 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/fast',
     });
 
+    expect(plan.thinking).toBe('max');
+  });
+
+  it('turns thinking off for a pool model through [secondary_model].default_effort = "off"', async () => {
+    modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max', offEffort: 'none' },
+      },
+    });
+    const svc = service({
+      [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/fast', defaultEffort: 'off' },
+    });
+
+    const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+
     expect(plan.thinking).toBe('off');
+  });
+
+  it('treats a blank [secondary_model].default_effort as unset instead of reading [thinking].effort', async () => {
+    modelIds.add('provider/fast');
+    modelMeta.set('provider/fast', {
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'medium', 'high'] },
+      },
+    });
+    const svc = service({
+      [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/fast', defaultEffort: ' ' },
+      thinking: { effort: 'low' },
+    });
+
+    const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+
+    expect(plan.thinking).toBe('medium');
   });
 
   it('keeps an always-thinking pool model on its own default when thinking is disabled globally', async () => {

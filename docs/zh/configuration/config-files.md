@@ -261,7 +261,7 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 - 未配置模型池时，subagent 继承调用方的模型与 Thinking 设置，不注入可选模型列表，传入任何 `model` 都会被拒绝。
 - 实际候选只有 1 个时，不注入可选模型列表，省略 `model` 会自动绑定到该唯一候选（显式传入该候选别名也允许；Tower reviewer 省略时仍继承 Tower 当前模型）。
 - 实际候选不少于 2 个时，只接受候选模型，省略 `model` 会使本次派生报错并列出可选值。开启 `follow_main` 时，传入调用方当前的模型别名会继承主会话的模型与 Thinking 档位；如果这个别名同时写在 `models` 里，则按 `models` 中的条目绑定。未开启 `follow_main` 时，main agent 自己的模型不是候选：如果希望难的子任务能用主模型，开启 `follow_main` 或把主模型的别名写进模型池。
-- 绑定池中别名时按以下顺序解析 Thinking 档位：条目 `effort`、本节 `default_effort`；两者都未设置时，`[thinking].enabled = false` 会关闭 Thinking（总在推理的模型除外），否则使用所绑定模型自己的默认档位（模型声明且在 `support_efforts` 中的 `default_effort`，否则取 `support_efforts` 的中间项）。全局 `[thinking].effort` 是 main agent 的档位，不作用于池中模型。
+- 绑定池中别名时按以下顺序解析 Thinking 档位：条目 `effort`、本节 `default_effort`；两者都未设置时使用所绑定模型自己的默认档位（模型声明且在 `support_efforts` 中的 `default_effort`，否则取 `support_efforts` 的中间项）。全局 `[thinking]` 节（包括 `enabled` 和 `effort`）只作用于 main agent，不影响池中模型；想让池中模型关闭 Thinking，请在条目上写 `effort = "off"`，或设置 `default_effort = "off"`。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
 
 原来的 `force` 字段已移除：只配置 1 个候选模型已经能把 Agent、AgentSwarm subagent 和 tower worker 固定到该模型。仍设置了 `force` 的配置会在加载时给出警告，该字段被忽略。
@@ -305,7 +305,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 - 底层模型必须声明了 `support_efforts`。
 - 变体是独立条目，不会继承被指向条目的字段：`capabilities`、`support_efforts` 等元数据要完整照抄，否则 `default_effort` 不生效（它必须是 `support_efforts` 列表中的值）。
 
-另外注意 main agent 与 subagent 的不对称：对 main agent，全局 `[thinking].effort` 一旦设置就压过变体的 `default_effort`；对绑定池内别名的 subagent，全局 `[thinking].effort` 不生效，档位只来自条目 `effort`、节级 `default_effort` 或变体自己的 `default_effort`。取值与回落规则同 [`[models]` 条目的 `default_effort`](#models)。
+另外注意 main agent 与 subagent 的不对称：对 main agent，全局 `[thinking].effort` 一旦设置就压过变体的 `default_effort`；对绑定池内别名的 subagent，全局 `[thinking]` 不生效，档位只来自条目 `effort`、节级 `default_effort` 或变体自己的 `default_effort`。取值与回落规则同 [`[models]` 条目的 `default_effort`](#models)。
 
 ::: warning 注意
 配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：

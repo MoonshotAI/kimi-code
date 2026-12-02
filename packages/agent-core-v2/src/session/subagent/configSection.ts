@@ -10,7 +10,6 @@ import {
   type IConfigService,
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import type { Model } from '#/provider-catalog/model/catalog';
 import {
   defaultThinkingEffortForModel,
@@ -18,7 +17,6 @@ import {
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 import {
@@ -372,7 +370,7 @@ function assertModelSupportsConfiguredEffort(
 
 export type SubagentModelSource = 'inherited' | 'secondary_pool';
 
-type SubagentBinding = { model: string; thinking?: string; modelSource: SubagentModelSource };
+type SubagentBinding = { model: string; thinking: string; modelSource: SubagentModelSource };
 
 export function resolveSubagentBinding(
   config: IConfigService,
@@ -415,39 +413,28 @@ export function resolveSubagentBinding(
       { details: { model: choice, availableModels: available } },
     );
   }
+  let model: Model;
+  try {
+    model = modelCatalog.get(choice);
+  } catch (error) {
+    throw wrapSubagentModelError(error, choice, own.modelAlias);
+  }
   const entryEffort = pool.models[choice]?.effort;
-  const thinking = entryEffort ?? section?.defaultEffort;
-  if (thinking !== undefined) {
-    let model: Model;
-    try {
-      model = modelCatalog.get(choice);
-    } catch (error) {
-      throw wrapSubagentModelError(error, choice, own.modelAlias);
-    }
+  const configured = entryEffort ?? section?.defaultEffort;
+  if (configured !== undefined) {
     assertModelSupportsConfiguredEffort(
       entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(choice),
-      thinking,
+      configured,
       choice,
       model,
     );
   }
-  return { model: choice, thinking, modelSource: 'secondary_pool' };
-}
-
-export function resolveSubagentThinking(
-  config: IConfigService,
-  model: Model | undefined,
-  explicit: string | undefined,
-): string | undefined {
-  if (explicit !== undefined) return explicit;
-  if (model === undefined) return undefined;
-  if (
-    config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false &&
-    model.spec.thinking?.alwaysThinking !== true
-  ) {
-    return 'off';
-  }
-  return defaultThinkingEffortForModel(model.spec);
+  return {
+    model: choice,
+    thinking:
+      normalizeRequestedThinkingEffort(configured) ?? defaultThinkingEffortForModel(model.spec),
+    modelSource: 'secondary_pool',
+  };
 }
 
 export function wrapSubagentModelError(

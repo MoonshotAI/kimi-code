@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Resolve pool-bound subagent thinking to a concrete effort at plan time (`default_effort`, then `off` when `[thinking].enabled = false` except for always-thinking models, then the bound model's own default) so the global `[thinking].effort` no longer leaks in for models without a declared default, and reject an unsupported `default_effort` when binding a pool model so mid-session config edits fail the spawn.
+Resolve a pool-bound subagent's thinking effort only from `[secondary_model].default_effort` and the bound model's own default effort, so the global `[thinking]` section (`enabled` and `effort`) no longer applies to pool models and a blank `default_effort` counts as unset; an unsupported `default_effort` is rejected when binding a pool model, so a mid-session config edit fails the spawn.
