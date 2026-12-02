@@ -3338,6 +3338,30 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     expect(extraDuplicate[3]!.content[0]).toEqual({ type: 'image_url', imageUrl: { url: aUrl } });
   });
 
+  it('merges overlapping rejection sub-cohorts by fingerprint occurrence union instead of summing', async () => {
+    const blobs = blobStore();
+    const resolution = requester({});
+    const aUrl = PNG_DATA_URL;
+    const bUrl = `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from([1])]).toString('base64')}`;
+    const cUrl = `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from([2])]).toString('base64')}`;
+    const stripped = { type: 'text', text: mediaPlaceholderText('image', 'stripped') };
+    const writer = serviceWith(blobs);
+    await writer.persistRejectedMedia([imageMessage(aUrl), imageMessage(bUrl)], resolution.model);
+    await writer.persistRejectedMedia([imageMessage(aUrl), imageMessage(cUrl)], resolution.model);
+
+    const out = await resolveMedia(
+      serviceWith(blobs),
+      [imageMessage(aUrl), imageMessage(aUrl), imageMessage(bUrl), imageMessage(cUrl)],
+      resolution,
+    );
+    expect(out.flatMap((message) => message.content)).toEqual([
+      stripped,
+      { type: 'image_url', imageUrl: { url: aUrl } },
+      stripped,
+      stripped,
+    ]);
+  });
+
   it('omits a known rejected pair on the first attempt after a third image is added', async () => {
     const blobs = blobStore();
     const bBytes = Buffer.concat([PNG_BYTES, Buffer.from([1])]);
@@ -3574,7 +3598,78 @@ describe('AgentMediaResolverService restored and rejected media', () => {
 
     const second = await resolveMedia(service, [imageMessage(firstRef), imageMessage(secondRef)], resolution);
     expect(firstPart(second)).toEqual(budgetText);
-    expect(loadSpy).toHaveBeenCalledTimes(loadsAfterFirst + 1);
-    expect(loadSpy.mock.calls.at(-1)![0]).toEqual([{ type: 'image_url', imageUrl: { url: secondRef } }]);
+    expect(second[1]!.content[0]!.type).toBe('image_url');
+    expect(loadSpy.mock.calls.slice(loadsAfterFirst)).toEqual([]);
+  });
+
+  it('reuses persisted upload ids for restored blobref media without re-hydrating blobs', async () => {
+    const blobs = blobStore();
+    const imageRef = await plantBlob(blobs, PNG_BYTES, 'image/png');
+    const videoRef = await plantBlob(blobs, MP4_MAGIC_BYTES, 'video/mp4');
+    const uploadImage = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-cached'));
+    const uploadVideo = vi.fn(async (): Promise<VideoURLPart> => msPart('vid-cached'));
+    const first = serviceWith(blobs);
+    expect(firstPart(await resolveMedia(first, [imageMessage(imageRef)], requester({ uploadImage })))).toEqual(msImagePart('img-cached'));
+    expect(firstPart(await resolveMedia(first, [videoMessage(videoRef)], requester({ uploadVideo })))).toEqual(msPart('vid-cached'));
+
+    await blobs.delete('blobs', imageRef.slice('blobref:image/png;'.length));
+    await blobs.delete('blobs', videoRef.slice('blobref:video/mp4;'.length));
+    const blobService = new AgentBlobServiceImpl(blobs, stubScopeContext);
+    const loadSpy = vi.spyOn(blobService, 'loadParts');
+    const cold = new AgentMediaResolverService(
+      fileService(new Map()),
+      blobs,
+      telemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      blobService,
+    );
+    const failImage = vi.fn(async (): Promise<ImageURLPart> => {
+      throw new Error('unexpected image upload');
+    });
+    const failVideo = vi.fn(async (): Promise<VideoURLPart> => {
+      throw new Error('unexpected video upload');
+    });
+    expect(firstPart(await resolveMedia(cold, [imageMessage(imageRef)], requester({ uploadImage: failImage })))).toEqual(msImagePart('img-cached'));
+    expect(firstPart(await resolveMedia(cold, [videoMessage(videoRef)], requester({ uploadVideo: failVideo })))).toEqual(msPart('vid-cached'));
+    expect(loadSpy).not.toHaveBeenCalled();
+  });
+
+  it('skips re-hydrating restored blobref media already cached by the live resolver', async () => {
+    const blobs = blobStore();
+    const imageRef = await plantBlob(blobs, PNG_BYTES, 'image/png');
+    const videoRef = await plantBlob(blobs, MP4_MAGIC_BYTES, 'video/mp4');
+    const blobService = new AgentBlobServiceImpl(blobs, stubScopeContext);
+    const loadSpy = vi.spyOn(blobService, 'loadParts');
+    const service = new AgentMediaResolverService(
+      fileService(new Map()),
+      blobs,
+      telemetry,
+      new AgentStateService(),
+      stubMediaStore(),
+      stubDispatcher,
+      stubScopeContext,
+      localEnvironment,
+      blobService,
+    );
+    const inlineVideo = { type: 'video_url', videoUrl: { url: `data:video/mp4;base64,${MP4_MAGIC_BYTES.toString('base64')}` } };
+    const uploadImage = vi.fn(async (): Promise<ImageURLPart> => msImagePart('live-img'));
+    const inlineImageReq = requester({});
+    const inlineVideoReq = requester({ protocol: 'anthropic' });
+    const uploadImageReq = requester({ uploadImage });
+
+    expect(firstPart(await resolveMedia(service, [imageMessage(imageRef)], inlineImageReq))).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+    expect(firstPart(await resolveMedia(service, [videoMessage(videoRef)], inlineVideoReq))).toEqual(inlineVideo);
+    expect(firstPart(await resolveMedia(service, [imageMessage(imageRef)], uploadImageReq))).toEqual(msImagePart('live-img'));
+    expect(loadSpy).toHaveBeenCalledTimes(3);
+
+    expect(firstPart(await resolveMedia(service, [imageMessage(imageRef)], inlineImageReq))).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+    expect(firstPart(await resolveMedia(service, [videoMessage(videoRef)], inlineVideoReq))).toEqual(inlineVideo);
+    expect(firstPart(await resolveMedia(service, [imageMessage(imageRef)], uploadImageReq))).toEqual(msImagePart('live-img'));
+    expect(loadSpy).toHaveBeenCalledTimes(3);
+    expect(uploadImage).toHaveBeenCalledTimes(1);
   });
 });

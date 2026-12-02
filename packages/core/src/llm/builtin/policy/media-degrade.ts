@@ -156,8 +156,6 @@ const NON_MEDIA_BAD_REQUEST_CODES = new Set([
   'insufficient_quota',
 ]);
 
-const MEDIA_PARAM_PATTERN = /messages|content|image|video|audio|media|file|url/i;
-
 function namesMediaField(message: string, rawError?: unknown): boolean {
   if (MEDIA_FIELD_PATTERN.test(message)) return true;
   if (typeof rawError !== 'object' || rawError === null) return false;
@@ -188,7 +186,7 @@ export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unkn
   ) {
     return false;
   }
-  if (typeof param === 'string' && param.trim().length > 0 && !MEDIA_PARAM_PATTERN.test(param)) {
+  if (typeof param === 'string' && param.trim().length > 0 && !MEDIA_FIELD_PATTERN.test(param)) {
     return false;
   }
   return true;

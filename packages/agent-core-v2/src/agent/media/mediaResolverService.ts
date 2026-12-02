@@ -123,6 +123,9 @@ function inlineOnlyUploadBlobKey(cacheKey: string): string {
 
 interface MediaSourceRef extends DaemonFileRef {
   readonly source?: { readonly bytes: Buffer; readonly filename: string };
+  readonly load?: (
+    signal: AbortSignal | undefined,
+  ) => Promise<{ readonly bytes: Buffer; readonly filename: string } | undefined>;
 }
 
 interface MediaBudgetEntry {
@@ -493,7 +496,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (!contained) continue;
       for (const [fingerprint, count] of needed) {
         const key = lookupByFingerprint.get(fingerprint);
-        if (key !== undefined) rejected.set(key, (rejected.get(key) ?? 0) + count);
+        if (key !== undefined) rejected.set(key, Math.max(rejected.get(key) ?? 0, count));
       }
     }
   }
@@ -574,16 +577,17 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if ('unsupported' in check) return check.unsupported;
     if (this.budgetDropped.has(mediaUrlOf(part))) return omittedMediaText(kind, 'budget', label);
     signal?.throwIfAborted();
-    const [hydrated] = await this.blobService.loadParts([part], signal);
-    signal?.throwIfAborted();
-    const inline = hydrated !== undefined && isMediaPart(hydrated) ? inlineMediaOf(hydrated) : undefined;
-    if (inline === undefined) return kind === 'video' ? videoTag(label) : degradedImage(label);
-    signal?.throwIfAborted();
     const ref: MediaSourceRef = {
       fileId: mediaUrlOf(part),
-      source: {
-        bytes: Buffer.from(inline.data, 'base64'),
-        filename: `blob${mediaExtensionForMime(inline.mimeType) ?? '.bin'}`,
+      load: async (loadSignal) => {
+        const [hydrated] = await this.blobService.loadParts([part], loadSignal);
+        loadSignal?.throwIfAborted();
+        const inline = hydrated !== undefined && isMediaPart(hydrated) ? inlineMediaOf(hydrated) : undefined;
+        if (inline === undefined) return undefined;
+        return {
+          bytes: Buffer.from(inline.data, 'base64'),
+          filename: `blob${mediaExtensionForMime(inline.mimeType) ?? '.bin'}`,
+        };
       },
     };
     return kind === 'video'
@@ -1030,6 +1034,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     signal: AbortSignal | undefined,
   ): Promise<{ readonly bytes: Buffer; readonly filename: string }> {
     if (ref.source !== undefined) return ref.source;
+    if (ref.load !== undefined) {
+      signal?.throwIfAborted();
+      const loaded = await ref.load(signal);
+      if (loaded === undefined) throw new Error(`media ${ref.fileId} is unavailable`);
+      return loaded;
+    }
     try {
       signal?.throwIfAborted();
       const file = await this.files.get(ref.fileId);

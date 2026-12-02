@@ -358,6 +358,8 @@ describe('LLM retry boundaries', () => {
     { status: 500, message: 'Internal Server Error', type: 'server_error' },
     { status: 400, message: 'max_tokens must be less than or equal to 8192', type: 'invalid_request_error' },
     { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'max_tokens' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'messages[0].role' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'messages[0].tool_calls[0].function.arguments' },
     { status: 400, message: "Unsupported parameter: 'temperature'", type: 'invalid_request_error' },
     { status: 400, message: "Unsupported parameter: 'messages[0].role'", type: 'invalid_request_error' },
     { status: 400, message: "Invalid schema for function 'Bash': additionalProperties is required", type: 'invalid_request_error' },
