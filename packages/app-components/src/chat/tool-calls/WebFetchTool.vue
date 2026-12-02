@@ -2,17 +2,17 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { str, urlHost } from '@moonshot-ai/app-components';
+import { str, urlHost } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
-const { status, args, argText, hasOutput } = useToolCard(props);
+const { t } = useI18n();
+const { status, args, argText, hasOutput } = useToolCard(props, t);
 const url = computed(() => str(args.value?.url) ?? str(args.value?.uri) ?? '');
 const host = computed(() => (url.value ? urlHost(url.value) : ''));
-const { t } = useI18n();
 const canExpand = computed(() => hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>

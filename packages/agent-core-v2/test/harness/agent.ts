@@ -34,6 +34,7 @@ import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
+import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -285,20 +286,10 @@ const DATE_CHANGE_MUTED_CWD = '/__harness_date_change_muted__';
 
 interface KimiConfig {
   readonly providers: Record<string, ProviderConfigForConfig>;
-  readonly models?: Record<string, ModelConfigForConfig>;
+  readonly models?: ModelsSection;
   readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly [domain: string]: unknown;
-}
-
-interface ModelConfigForConfig {
-  readonly provider: string;
-  readonly model: string;
-  readonly maxContextSize: number;
-  readonly maxOutputSize?: number;
-  readonly capabilities?: readonly string[];
-  readonly supportEfforts?: readonly string[];
-  readonly defaultEffort?: string;
 }
 
 interface ProviderConfigForConfig {
@@ -1268,6 +1259,10 @@ export class AgentTestContext {
             }]),
           );
           reg.defineDescriptor(IGoalDeadlineScheduler, new SyncDescriptor(GoalDeadlineSchedulerService));
+          reg.defineInstance(IManagedPolicyOptions, {
+            _serviceBrand: undefined,
+            rootDir: `${TEST_HOME_DIR}/managed-policy`,
+          });
           if (options.telemetry !== undefined) {
             reg.defineInstance(ITelemetryService, options.telemetry);
           }
@@ -1436,6 +1431,7 @@ export class AgentTestContext {
                 return harnessBinding;
               },
               bind: (environmentId: string, cwd?: string) => ({ ...harnessBinding, environmentId, cwd }),
+              rebindLocalWorkDir: async ({ cwd }) => ({ environmentId: 'local', cwd }),
             });
             const environment = new LocalEnvironment(this.root.accessor.get(IHostEnvironment),
               this.root.accessor.get(IHostFileSystem),
@@ -2186,7 +2182,23 @@ export class AgentTestContext {
     }));
   }
 
-  async expectResumeMatches(): Promise<void> {
+  expectResumeMatches(): Promise<void> {
+    return this.checkResume((resumed) => {
+      // oxlint-disable-next-line jest/no-standalone-expect
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+    });
+  }
+
+  expectResumeSendsTheSameHistory(): Promise<void> {
+    return this.checkResume((resumed) => {
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
+    });
+  }
+
+  private async checkResume(check: (resumed: AgentTestContext) => void): Promise<void> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
@@ -2214,8 +2226,7 @@ export class AgentTestContext {
         await resumed.dispatchRecordsOnly(nextRecords);
       }
 
-      // oxlint-disable-next-line jest/no-standalone-expect
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      check(resumed);
     } finally {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
@@ -2627,6 +2638,11 @@ function stripUndefinedFields<T extends object>(value: T): T {
   ) as T;
 }
 
+function nextRequestMessages(ctx: AgentTestContext): readonly unknown[] {
+  const { messages } = ctx.get(IAgentLoopService).previewRequestContent();
+  return projectContext(messages as readonly ContextMessage[]).map(({ attributes: _attributes, ...message }) => message);
+}
+
 function resumeContextSnapshot(ctx: AgentTestContext) {
   const context = ctx.contextData();
   return {
@@ -2781,7 +2797,7 @@ function configService(readConfig: () => KimiConfig): IConfigService {
   return {
     _serviceBrand: undefined,
     ready: Promise.resolve(),
-    onDidChangeConfiguration: () => ({ dispose: () => { } }),
+    onDidChangeConfiguration: sectionEmitter.event,
     onDidSectionChange: sectionEmitter.event,
     get: <T>(domain: string) => valueFor(domain) as T,
     assertValid: () => {},

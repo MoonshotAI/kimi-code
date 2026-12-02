@@ -59,6 +59,8 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
+import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
+import { shareSchemas } from './sharedSchemas';
 
 const binarySchema = {
   type: 'string',
@@ -139,7 +141,7 @@ const sessionActionDocs: Readonly<
   btw: { response: startBtwSessionResponseSchema },
   restore: { response: restoreSessionResponseSchema },
   archive: { response: archiveSessionResponseSchema },
-  delete: { response: deleteSessionResponseSchema },
+  delete: { response: deleteSessionResponseSchema, body: deleteSessionRequestSchema },
   reload: { response: getSessionResponseSchema },
   takeover: { response: takeoverSessionResponseSchema },
 };
@@ -164,6 +166,7 @@ export function transformOpenApiDocument(
   patchFsAction(paths);
   patchFsDownload(paths);
   patchWorkspaceFsContent(paths);
+  shareSchemas(document);
 
   return document;
 }

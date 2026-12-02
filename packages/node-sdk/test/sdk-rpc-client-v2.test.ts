@@ -71,6 +71,8 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { CapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capabilityService';
 import { ISessionAgentProfileCatalog } from '@moonshot-ai/agent-core-v2/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { attachmentFileSource } from '@moonshot-ai/agent-core-v2/agent/tools/fileReadSource';
@@ -1351,8 +1353,13 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.title).toBe('string');
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
-        expect(typeof feature.defaultEnabled).toBe('boolean');
+        expect(typeof feature.active).toBe('boolean');
+        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
+        expect(['immediate', 'next-session', 'restart']).toContain(feature.effectTiming);
       }
+      const betaState = await harness.getExperimentalBetaState();
+      expect(typeof betaState.enabled).toBe('boolean');
+      expect(betaState.env).toBe('KIMI_CODE_EXPERIMENTAL_FLAG');
     } finally {
       await harness.close();
     }
@@ -1717,6 +1724,101 @@ key = "${titleOAuthRef.key}"
         code: ErrorCodes.SESSION_OCCUPIED,
       });
     } finally {
+      await harness.close();
+      await owner.close();
+    }
+  });
+
+  it('resumes an occupied session with background tasks read-only and reloads task notifications once unlocked', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-resume-occupied-task-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n`,
+    );
+    const owner = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const sessionId = 'ses_resume_occupied_task';
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('reloaded and continued'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+
+    try {
+      await owner.createSession({ id: sessionId, workDir });
+      await owner.importContext({
+        sessionId,
+        content: 'persisted occupied task history',
+        source: "session 'owner'",
+      });
+      const live = getLiveSessionById(owner.engineAccessor, sessionId)!;
+      const wireScope = live.accessor.get(ISessionContext).scope(`agents/${MAIN_AGENT_ID}`);
+      const logs = owner.engineAccessor.get(IAppendLogStore);
+      const baseTask = {
+        kind: 'process',
+        command: 'sleep 60',
+        pid: 4242,
+        exitCode: null,
+        detached: true,
+        startedAt: 1,
+      };
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.started',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-running', description: 'running task', status: 'running', endedAt: null },
+      });
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.started',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-done', description: 'done task', status: 'running', endedAt: null },
+      });
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.terminated',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-done', description: 'done task', status: 'completed', endedAt: 2, exitCode: 0 },
+      });
+      await logs.flush();
+      await owner.closeSession({ sessionId });
+      owner.engineAccessor.get(ISessionLockService).hold(sessionId);
+
+      const resumed = await harness.resumeSession({ id: sessionId });
+      expect(JSON.stringify(resumed.getResumeState()?.agents[MAIN_AGENT_ID]?.replay))
+        .toContain('persisted occupied task history');
+      expect(owner.engineAccessor.get(ISessionLockService).held(sessionId)).toBe(true);
+      await expect(resumed.prompt('must not write while occupied')).rejects.toMatchObject({
+        code: ErrorCodes.SESSION_OCCUPIED,
+      });
+
+      const readTaskMessages = async (): Promise<unknown[]> => {
+        const items: unknown[] = [];
+        for await (const record of logs.read<Record<string, unknown>>(wireScope, AGENT_WIRE_RECORD_KEY)) {
+          if (
+            record['type'] === 'context.append_message' &&
+            ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
+          ) {
+            items.push(record['message']);
+          }
+        }
+        return items;
+      };
+      expect(await readTaskMessages()).toEqual([]);
+
+      owner.engineAccessor.get(ISessionLockService).release(sessionId);
+      await resumed.prompt('continue after lock release');
+      await vi.waitFor(() => {
+        expect(model.requests()).toHaveLength(1);
+        expect(model.requests()[0]?.state).toBe('finished');
+      });
+      const requestBody = JSON.stringify(model.requests()[0]?.body);
+      expect(requestBody).toContain('task-running');
+      expect(requestBody).toContain('task-done');
+      await vi.waitFor(async () => {
+        expect(await readTaskMessages()).toHaveLength(2);
+      });
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
       await harness.close();
       await owner.close();
     }
@@ -2634,7 +2736,7 @@ key = "${titleOAuthRef.key}"
           },
           models: { stub: { provider: 'stub', model: 'stub', maxContextSize: 32000 } },
           defaultModel: 'stub',
-          experimental: { notify_user: enabled },
+          experimental: { cli: { notify_user: enabled } },
         });
         await client.createSession({ id: 'ses_notify', workDir });
         const session = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -2675,7 +2777,7 @@ key = "${titleOAuthRef.key}"
         ).toBe(originalPrompt);
         const originalTools = structuredClone(main.accessor.get(IAgentToolRegistryService).list());
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
-          await client.setConfig({ experimental: { notify_user: nextEnabled } });
+          await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           let currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
@@ -2724,7 +2826,7 @@ key = "${titleOAuthRef.key}"
           );
         }
         await client.createSession({ id: 'ses_notify_fresh', workDir });
-        await client.setConfig({ experimental: { notify_user: enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: enabled } } });
         await client.getStatus({ sessionId: 'ses_notify_fresh' });
         const fresh = getLiveSessionById(client.engineAccessor, 'ses_notify_fresh')!
           .accessor.get(IAgentLifecycleService)
@@ -2749,7 +2851,7 @@ key = "${titleOAuthRef.key}"
             JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
           ).not.toContain('NotifyUser');
         }
-        await client.setConfig({ experimental: { notify_user: !enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
         const legacy = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
         await legacy.accessor
           .get(IAtomicDocumentStore)
@@ -2767,6 +2869,73 @@ key = "${titleOAuthRef.key}"
     },
     30_000,
   );
+
+  it('isolates [experimental.cli] notify_user and [experimental.desktop] notify_user in shared config.toml', async () => {
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', '');
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-notify-cli-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-notify-cli-work-'));
+    tempDirs.push(homeDir, workDir);
+    const cliClient = new SDKRpcClientV2({
+      homeDir,
+      identity: TEST_IDENTITY,
+      uiCapabilities: ['update_panel'],
+    });
+    try {
+      await cliClient.setConfig({
+        providers: {
+          stub: {
+            type: 'openai',
+            baseUrl: 'https://model.example.test/v1',
+            apiKey: 'YOUR_API_KEY',
+          },
+        },
+        models: { stub: { provider: 'stub', model: 'stub', maxContextSize: 32000 } },
+        defaultModel: 'stub',
+        experimental: { cli: { notify_user: true }, desktop: { notify_user: false } },
+      });
+      await cliClient.createSession({ id: 'ses_notify_cli', workDir });
+      const lifecycle = getLiveSessionById(cliClient.engineAccessor, 'ses_notify_cli')!.accessor.get(
+        IAgentLifecycleService,
+      );
+      await lifecycle.create({ agentId: 'main', binding: { profile: 'agent', model: 'stub' } });
+      const main = lifecycle.handleOf('main')!;
+      await main.accessor.get(IAgentToolActivationService).activate();
+      expect(
+        main.accessor
+          .get(IAgentToolRegistryService)
+          .list()
+          .some((tool) => tool.name === 'NotifyUser'),
+      ).toBe(true);
+    } finally {
+      await cliClient.close();
+    }
+
+    const desktopClient = new SDKRpcClientV2({
+      homeDir,
+      identity: { ...TEST_IDENTITY, platform: 'kimi_code_desktop' },
+      uiCapabilities: ['update_panel'],
+    });
+    try {
+      await desktopClient.createSession({ id: 'ses_notify_desktop_off', workDir });
+      const lifecycle = getLiveSessionById(
+        desktopClient.engineAccessor,
+        'ses_notify_desktop_off',
+      )!.accessor.get(IAgentLifecycleService);
+      await lifecycle.create({ agentId: 'main', binding: { profile: 'agent', model: 'stub' } });
+      const main = lifecycle.handleOf('main')!;
+      await main.accessor.get(IAgentToolActivationService).activate();
+      expect(
+        main.accessor
+          .get(IAgentToolRegistryService)
+          .list()
+          .some((tool) => tool.name === 'NotifyUser'),
+      ).toBe(false);
+    } finally {
+      await desktopClient.close();
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('reloads workspace dirs without duplicating agent reminders', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
@@ -3100,7 +3269,7 @@ key = "${titleOAuthRef.key}"
 describe('SDKRpcClientV2 explicit MCP upserts', () => {
   const unreachable = { transport: 'http', url: 'http://127.0.0.1:1/mcp' } as const;
 
-  it('lands an explicit reconnect and an unpersisted add in the servers the sessions of the directory share', async () => {
+  it('lands an explicit reconnect and an unpersisted add in the session without leaking into sibling sessions or the project view', async () => {
     vi.stubEnv('KIMI_CODE_TRUST_WORKSPACE', '1');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
@@ -3127,8 +3296,14 @@ describe('SDKRpcClientV2 explicit MCP upserts', () => {
         ['added', 'http'],
         ['project', 'http'],
       ]);
+
+      await client.createSession({ id: 'ses_mcp_sibling', workDir });
+      const sibling = await client.listMcpServers({ sessionId: 'ses_mcp_sibling' });
+      expect(sibling.map((entry) => [entry.name, entry.transport, entry.status])).toEqual([
+        ['project', 'stdio', 'disabled'],
+      ]);
       const workspace = await client.listWorkspaceMcpServers(workDir);
-      expect(workspace.map((entry) => entry.name).toSorted()).toEqual(['added', 'project']);
+      expect(workspace.map((entry) => [entry.name, entry.status])).toEqual([['project', 'disabled']]);
     } finally {
       await client.close();
       vi.unstubAllEnvs();
@@ -4477,6 +4652,85 @@ describe('foldAgentWireReplay', () => {
       expect(folded.error).toBeUndefined();
     }
   });
+
+  it('replays how each turn ended, whole or limited to the latest turns', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'wire.jsonl');
+    const refusal = {
+      code: 'provider.api_error',
+      message: 'The example service refused this request.',
+      retryable: false,
+    };
+    const user = (text: string, time: number) => ({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text }], origin: { kind: 'user' } },
+      time,
+    });
+    const records = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      user('Check the build.', 2),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's1' }, time: 3 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'content.part', stepUuid: 's1', part: { type: 'text', text: 'The build passed.' } },
+        time: 4,
+      },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's1' }, time: 5 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', durationMs: 3, time: 6 },
+      user('Summarise the deployment status.', 7),
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'failed', error: refusal, durationMs: 1, time: 8 },
+    ];
+    await writeFile(wirePath, records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf-8');
+
+    const full = await foldAgentWireReplay(wirePath);
+    expect(full.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'completed', time: 6 },
+      { type: 'turn_ended', turnId: 1, reason: 'failed', error: refusal, time: 8 },
+    ]);
+
+    const latest = await foldAgentWireReplay(wirePath, 1);
+    expect(latest.replay).toEqual(limitAgentReplayByTurns(full.replay, 1));
+    expect(latest.replay.map((record) => record.type)).toEqual(['message', 'turn_ended']);
+    expect(latest.replay.at(-1)).toEqual({
+      type: 'turn_ended',
+      turnId: 1,
+      reason: 'failed',
+      error: refusal,
+      time: 8,
+    });
+
+    const openToolPath = join(dir, 'open-tool-wire.jsonl');
+    const openTool = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      user('Run the migration.', 2),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's1' }, time: 3 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'tool.call', stepUuid: 's1', toolCallId: 'tc1', name: 'Bash', args: {} },
+        time: 4,
+      },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', durationMs: 2, time: 5 },
+      user('Try again.', 6),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's2' }, time: 7 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'content.part', stepUuid: 's2', part: { type: 'text', text: 'Done.' } },
+        time: 8,
+      },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's2' }, time: 9 },
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', durationMs: 3, time: 10 },
+    ];
+    await writeFile(openToolPath, openTool.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf-8');
+    const openToolFull = await foldAgentWireReplay(openToolPath);
+    expect(openToolFull.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'cancelled', time: 5 },
+      { type: 'turn_ended', turnId: 1, reason: 'completed', time: 10 },
+    ]);
+    const openToolLatest = await foldAgentWireReplay(openToolPath, 1);
+    expect(openToolLatest.replay).toEqual(limitAgentReplayByTurns(openToolFull.replay, 1));
+    expect(openToolLatest.replay.map((record) => record.type)).toEqual(['message', 'message', 'turn_ended']);
+  });
 });
 
 describe('foldAgentWireReplay turn limiting', () => {
@@ -5171,7 +5425,11 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-flags-work-'));
     tempDirs.push(workDir);
-    await writeFile(join(homeDir, 'config.toml'), '[experimental]\nnotify_user = true\n', 'utf-8');
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      'utf-8',
+    );
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({
       homeDir,
@@ -5194,8 +5452,9 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       });
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
-        expect(flags).toContain('notify_user');
+        expect(flags).toContain('prompt_prediction');
         expect(flags).toContain('wait_for');
+        expect(flags).not.toContain('notify_user');
       }
       await session.close();
       await harness.resumeSession({ id: session.id });
@@ -5256,7 +5515,6 @@ describe('KimiHarness worktrees', () => {
   }
 
   async function makeWorktreeHarness(): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '1');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
     const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-repo-'));
     tempDirs.push(homeDir, repoDir);
@@ -5338,13 +5596,6 @@ describe('KimiHarness worktrees', () => {
         projectRoot: slashPathOf(repo),
         isGitRepo: true,
         worktree,
-      });
-
-      vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '0');
-      expect(await harness.resolveWorkLocation(created.cwd)).toStrictEqual({
-        cwd: created.cwd,
-        projectRoot: slashPathOf(repo),
-        isGitRepo: true,
       });
     } finally {
       await harness.close();
@@ -5449,9 +5700,7 @@ describe('KimiHarness worktrees', () => {
     }
   });
 
-  it('awaits config before checking the worktree flag in removeWorktree', async () => {
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKTREE', '');
+  it('creates and removes a worktree when [experimental] worktree = true remains in config.toml', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
     const repo = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-repo-'));
     tempDirs.push(homeDir, repo);

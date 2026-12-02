@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   contentDigest,
+  createGitRepository,
   createTestHome,
   directoryChanges,
   mergeKimiConfig,
@@ -17,6 +18,7 @@ import {
   type FakeMcpTool,
   type KimiConfig,
   type McpRemoteServerEntry,
+  runGit,
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
@@ -28,7 +30,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
-import { CLOCK_TITLE, DISK_TITLES, MCP_TITLES, STEP_TITLES } from './steps';
+import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
   absenceReason,
   StartupFailure,
@@ -38,6 +40,7 @@ import {
   VERB_NAMES,
   verbOn,
   verbSpec,
+  wantedChanges,
   wantedOutput,
   type Actions,
   type Platform,
@@ -66,6 +69,7 @@ export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'capabilities'
 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
+  readonly startupDelayMs?: number;
   readonly deferred?: boolean;
   readonly from?: 'config' | 'editor';
 }
@@ -77,8 +81,14 @@ export interface McpServerHandle {
   disconnect(): Promise<void>;
 }
 
+export interface ScenarioGit {
+  readonly branches?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
 export interface ScenarioOptions {
   readonly workspace?: Readonly<Record<string, string>>;
+  readonly homeFiles?: Readonly<Record<string, string>>;
+  readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
@@ -96,6 +106,7 @@ export interface Workspace {
   write(path: string, content: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
+  git(args: readonly string[]): Promise<void>;
 }
 
 export interface ScenarioContext<S extends Surface> {
@@ -104,6 +115,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
+  readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
 
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
@@ -114,6 +126,7 @@ interface RunningContext {
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly clock: (time: string) => Promise<void>;
+  readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
 
 type RunningBody = (context: RunningContext) => Promise<void>;
@@ -174,7 +187,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedWorkspace(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -191,7 +204,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer'): (text: string) => void {
+function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -208,6 +221,7 @@ function promptCheck(verb: 'send' | 'queue' | 'steer'): (text: string) => void {
 }
 
 function assertToolExpectation(expectation: ToolExpectation): void {
+  if (expectation.name === 'WaitFor') return;
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
   if (asked.name !== 'Bash' && (asked.status === 'running' || asked.output !== undefined)) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
@@ -232,7 +246,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'answer' | 'answerOther'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -240,12 +254,40 @@ function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' |
   };
 }
 
-function assertApprovalExpectation({ name, target }: ApprovalExpectation): void {
+function assertSkillName(name: string): void {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", got ${JSON.stringify(name)}`);
+  }
+}
+
+function assertEffort(effort: string): void {
+  if (!/^[a-z]+$/.test(effort)) {
+    throw new Error(`setThinkingEffort() takes the effort as the configuration names it, one lowercase word like "high", got ${JSON.stringify(effort)}`);
+  }
+}
+
+function assertApprovalExpectation(expectation: ApprovalExpectation): void {
+  const { name, target } = expectation;
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
     throw new Error(`expectApproval() takes the target as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(target)}`);
   }
   if (name !== 'Bash' && workspaceKey(target) !== target) {
     throw new Error(`expectApproval() takes the file as a normalized path relative to the workspace, like "notes/a.txt", got ${JSON.stringify(target)}`);
+  }
+  const { added, removed } = wantedChanges(expectation);
+  for (const line of [...added, ...removed]) {
+    if (!/^[ -~]+$/.test(line) || line !== line.trim()) {
+      throw new Error(`expectApproval() takes each changed line as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(line)}`);
+    }
+  }
+}
+
+function assertWorkspaceDirectory(path: string): void {
+  if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
+    throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
+  }
+  if ('list'.startsWith(path.toLowerCase())) {
+    throw new Error(`addDir() cannot add ${JSON.stringify(path)}: the CLI completes it to the list subcommand of /add-dir, which only shows the directories.`);
   }
 }
 
@@ -260,6 +302,15 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectApproval: assertApprovalExpectation,
   expectError: lineCheck('expectError'),
   expectAbsent: lineCheck('expectAbsent'),
+  openSession: promptCheck('openSession'),
+  useSkill: assertSkillName,
+  switchModel: lineCheck('switchModel'),
+  setThinkingEffort: assertEffort,
+  addDir: assertWorkspaceDirectory,
+  btw: (question, reply) => {
+    promptCheck('btw')(question);
+    lineCheck('btw')(reply);
+  },
 };
 
 
@@ -270,6 +321,11 @@ function timeOf(time: string): string {
 
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+interface Conversation {
+  title?: string;
+  lastPrompt?: string;
 }
 
 interface RunningProduct {
@@ -288,14 +344,15 @@ class ScenarioSession {
   private readonly editorMcpServers: EditorMcpServer[] = [];
   private driver: SurfaceDriver<Surface> | undefined;
   private baseline: DirectorySnapshot | undefined;
+  private gitWorkspace = false;
   private interfaceChecks = 0;
   private frames: FramePolicy = 'on-failure';
   private testInfo: TestInfo | undefined;
   private steps = 0;
   private failedStep: string | undefined;
   private launches = 1;
-  private lastPrompt: string | undefined;
-  private sessions = 1;
+  private conversation: Conversation = {};
+  private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly earlierDiagnostics: Diagnostic[] = [];
   private readonly performed = new Set<Verb>();
@@ -314,16 +371,22 @@ class ScenarioSession {
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
     assertOutsideGitWorkTree(home.workspace);
-    await seedWorkspace(home.workspace, options.workspace ?? {});
+    await Promise.all([
+      seedFiles(home.workspace, options.workspace ?? {}),
+      seedFiles(home.home, options.homeFiles ?? {}),
+    ]);
+    if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
+    this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel();
     this.model = model;
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {}));
+    let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
+    await writeKimiConfig(home.dataDir, config);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
       this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...this.launchOptions() });
-      this.baseline = await snapshotDirectory(home.workspace);
+      this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
     return {
@@ -336,14 +399,19 @@ class ScenarioSession {
           if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
           await writeFile(clockFileOf(home), timeOf(time));
         }),
+      configure: (edit) =>
+        base.step(CONFIG_TITLE, async () => {
+          config = edit(config);
+          await writeKimiConfig(home.dataDir, config);
+        }),
     };
   }
 
   private async startMcpServers(home: TestHome, servers: ScenarioOptions['mcp']): Promise<void> {
     if (servers === undefined) return;
     const entries: Record<string, McpRemoteServerEntry> = {};
-    for (const [name, { tools, deferred, from }] of Object.entries(servers)) {
-      const server = await startFakeMcpHttpServer({ name, tools });
+    for (const [name, { tools, startupDelayMs, deferred, from }] of Object.entries(servers)) {
+      const server = await startFakeMcpHttpServer(startupDelayMs === undefined ? { name, tools } : { name, tools, initializeDelayMs: startupDelayMs });
       this.mcpServers.set(name, server);
       if (from === 'editor') this.editorMcpServers.push({ name, url: server.url });
       else entries[name] = deferred === undefined ? { transport: 'http', url: server.url } : { transport: 'http', url: server.url, deferred };
@@ -444,16 +512,34 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'reopenOnAnotherPort') {
+      await this.reopenOnAnotherPort();
+      return;
+    }
     const driver = this.driver;
     if (driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') this.lastPrompt = String(args[0]);
-    if (verb === 'undo') this.lastPrompt = undefined;
-    if (verb === 'newSession') {
-      this.lastPrompt = undefined;
-      this.sessions += 1;
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+      const prompt = String(args[0]);
+      this.conversation.title ??= prompt;
+      this.conversation.lastPrompt = prompt;
+    }
+    if (verb === 'undo') this.conversation.lastPrompt = undefined;
+    if (verb === 'newSession' || verb === 'addWorkspace') {
+      this.conversation = {};
+      this.conversations.push(this.conversation);
+    }
+    if (verb === 'removeWorkspace') this.conversation = {};
+    if (verb === 'fork') {
+      const { title, lastPrompt } = this.conversation;
+      this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
+      this.conversations.push(this.conversation);
+    }
+    if (verb === 'openSession') {
+      const title = String(args[0]);
+      this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }
 
@@ -493,13 +579,23 @@ class ScenarioSession {
     await this.reopen('restartDuringTurn', running, () => running.driver.quitDuringTurn());
   }
 
+  private async reopenOnAnotherPort(): Promise<void> {
+    const running = this.running('reopenOnAnotherPort');
+    if (!(await running.driver.idle())) {
+      throw new Error(
+        'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
+      );
+    }
+    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), true);
+  }
+
   private running(verb: string): RunningProduct {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     return { home, model, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>): Promise<void> {
+  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, anotherPort = false): Promise<void> {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
@@ -511,7 +607,7 @@ class ScenarioSession {
       home,
       model,
       workspaceTrust: this.workspaceTrust,
-      reopen: { launch: this.launches, lastPrompt: this.lastPrompt, state },
+      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...(anotherPort ? { anotherPort: true as const } : {}) },
       ...this.launchOptions(),
     });
   }
@@ -560,7 +656,7 @@ class ScenarioSession {
       write: (path, content) =>
         base.step(DISK_TITLES.write(path, content), async () => {
           const key = workspaceKey(path);
-          await seedWorkspace(root, { [key]: content });
+          await seedFiles(root, { [key]: content });
           this.declared.set(key, contentDigest(content));
         }),
       expectFile: (path, content) =>
@@ -575,7 +671,19 @@ class ScenarioSession {
           this.declared.set(key, undefined);
           expect(await readIfPresent(join(root, key)), `workspace file ${key} should not exist`).toBeUndefined();
         }),
+      git: (args) =>
+        base.step(GIT_TITLE(args), async () => {
+          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          const before = await this.workTreeSnapshot(root);
+          await runGit(root, args);
+          const after = await this.workTreeSnapshot(root);
+          for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
+        }),
     };
+  }
+
+  private workTreeSnapshot(root: string): Promise<DirectorySnapshot> {
+    return snapshotDirectory(root, { skip: this.gitWorkspace ? ['.git'] : [] });
   }
 
   private async closingProblems(): Promise<string[]> {
@@ -598,13 +706,13 @@ class ScenarioSession {
       problems.push(`The fake model reported problems:\n${problemOf(error)}`);
     }
     const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
-    if (keys.length > this.sessions) {
+    if (keys.length > this.conversations.length) {
       problems.push(
-        `The product sent main requests under ${keys.length} prompt cache keys (${keys.map((key) => JSON.stringify(key ?? null)).join(', ')}), but the scenario used ${this.sessions} session(s). ` +
+        `The product sent main requests under ${keys.length} prompt cache keys (${keys.map((key) => JSON.stringify(key ?? null)).join(', ')}), but the scenario used ${this.conversations.length} session(s). ` +
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
-    const changes = directoryChanges(this.expectedWorkspace(baseline), await snapshotDirectory(home.workspace));
+    const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
     if (changes.length > 0) {
       problems.push(
         [

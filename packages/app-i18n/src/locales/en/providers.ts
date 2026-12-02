@@ -26,6 +26,9 @@ export default {
   optional: 'Optional',
   apiKeyRequired: 'API Key cannot be empty',
   fieldId: 'Name',
+  fieldProviderId: 'ID',
+  editProviderId: 'Edit',
+  providerIdHint: 'Stored in config.toml and used as the prefix of model keys (for example kimi -m DeepSeek/deepseek-v4-pro); it cannot be changed after the provider is created',
   fieldType: 'API Protocol',
   types: {
     kimi: 'Kimi',
@@ -115,7 +118,7 @@ export default {
       'placeholder-base-url': 'Endpoint contains an env placeholder',
     },
     backToList: 'Back to directory',
-    overwriteWarning: 'A provider with this name already exists; importing overwrites its config and models',
+    overwriteWarning: 'Provider "{name}" already uses this ID; importing overwrites its config and models',
     importAction: 'Import',
   },
   fetchModels: {
@@ -134,8 +137,9 @@ export default {
     },
   },
   error: {
-    idRequired: 'Name cannot be empty',
-    idInvalid: 'Name must start with a letter or digit and may only contain letters, digits, "-", "_" and spaces',
+    nameRequired: 'Name cannot be empty',
+    idRequired: 'ID cannot be empty',
+    idInvalid: 'ID must start with a letter or digit and may only contain letters, digits, "-", "_" and spaces',
     apiKeyRequired: 'API Key cannot be empty',
     baseUrlRequired: 'Base URL cannot be empty',
     registryUrlRequired: 'Registry URL cannot be empty',

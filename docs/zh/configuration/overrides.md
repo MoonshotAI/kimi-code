@@ -23,6 +23,8 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 1. **命令行选项**（`-m`、`--plan`、`--yolo` 等）：仅对本次启动生效
 2. **用户配置文件**（`~/.kimi-code/config.toml`）：保存长期偏好
 
+当企业 IT 管理员部署了[组织受管策略](./config-files.md#组织受管策略)时，受管 `config.toml` 中的配置值和 `policy.toml` 中的约束优先于命令行选项和用户配置文件。
+
 少数环境变量明确覆盖特定配置字段，例如 `KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT` 的优先级高于 `[background].keep_alive_on_exit`。这类例外在[环境变量](./env-vars.md)和[配置文件](./config-files.md)对应字段里都有标注。
 
 ::: warning
@@ -44,7 +46,11 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 `api_key` 和 `api_key_env` 是互斥的替代项，不是优先级回退链：只能设置其中一个——同时设置会被判为配置冲突，`api_key_env` 与 `oauth` 同设同样会被拒绝。
 
-`api_key_env` 是「不从 shell 环境变量取凭证」唯一有意开放的例外：密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。注意，运行中的进程只能看到它启动时的环境——轮换变量需要重启 kimi / TUI 或 kap-server 进程；在父 shell 里重新 `export` 只影响新启动的进程。声明了 `api_key_env` 但变量未设置或为空时，会快速失败并报错，指明供应商和变量名——会话就绪检查（print 模式、kap-server 会话创建）和请求发送时都会拦截——绝不静默忽略，也不回退到其他凭证来源。
+`api_key_env` 是「不从 shell 环境变量取凭证」唯一有意开放的例外。密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。
+
+运行中的进程只能看到它启动时的环境。轮换变量需要重启 kimi / TUI 或 kap-server 进程；在父 shell 里重新 `export` 只影响新启动的进程。
+
+声明了 `api_key_env` 但变量未设置或为空时，会快速失败并报错，指明供应商和变量名。会话就绪检查会在 print 模式和 kap-server 会话创建时拦截，请求发送时也会拦截。该错误绝不静默忽略，也不回退到其他凭证来源。
 
 `base_url` 的解析方式相同：先读 `[providers.<name>].base_url`，再读 `[providers.<name>.env]` 里的 `*_BASE_URL` 键。
 
@@ -54,7 +60,7 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 ## 命令行选项
 
-启动时传入的选项优先级最高，只对本次启动生效：
+启动时传入的选项覆盖本次会话的用户配置文件（受[组织受管策略](./config-files.md#组织受管策略)限制时除外）：
 
 | 选项 | 作用 |
 | --- | --- |

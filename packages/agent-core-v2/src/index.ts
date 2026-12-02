@@ -162,6 +162,7 @@ export type { LlmSampling as SamplingOptions } from '@moonshot-ai/core/llm/reque
 export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
+export * from '#/app/sessionIndex/flag';
 export * from '#/app/sessionIndex/sessionIndex';
 export * from '#/app/sessionIndex/sessionIndexService';
 export * from '#/app/sessionIndex/sessionIndexMirrorService';
@@ -467,6 +468,8 @@ export * from '#/session/agentLifecycle/getOrRestoreAgent';
 export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
 export * from '#/session/mcp/sessionMcpHandle';
+export * from '#/session/mcp/mcpSource';
+export * from '#/session/mcp/sessionMcpService';
 import '#/app/mcpConfig/configSection';
 export {
   MCP_SECTION,
@@ -478,6 +481,10 @@ export { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import '#/app/mcpConfig/configStore';
 export { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import '#/app/mcpConfig/oauthService';
+export * from '#/app/managedPolicy/managedPolicy';
+export * from '#/app/managedPolicy/errors';
+import '#/app/managedPolicy/managedPolicyService';
+export * from '#/app/managedPolicy/trust';
 export * from '#/app/mcpRegistry/mcpRegistry';
 import '#/app/mcpRegistry/mcpRegistryService';
 export * from '#/app/mcpManagement/mcpManagement';
@@ -506,6 +513,7 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
+export * from '#/project/sessionLifecycle/sessionMetadataPatch';
 export * from '#/project/sessionLifecycle/internal/addressing';
 import '#/app/sessionExport/errors';
 export * from '#/app/sessionExport/sessionExport';
@@ -522,7 +530,6 @@ export * from '#/session/sessionContext/sessionContext';
 
 export * from '#/agent/interaction/question';
 export {
-  formatApprovalReviewTitle,
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
@@ -548,8 +555,9 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
-export * from '#/app/worktree/flag';
 import '#/app/worktree/worktreeService';
+export * from '#/app/sessionAdmission/sessionAdmission';
+import '#/app/sessionAdmission/sessionAdmissionService';
 export * from '#/app/sessionPresence/sessionPresence';
 import '#/app/sessionPresence/sessionPresenceService';
 export * from '#/app/bashParser/bashParser';
@@ -665,6 +673,7 @@ export * from '#/agent/tokenCounting/tokenCountingOps';
 export * from '#/session/tokenCounting/sessionTokenCounting';
 export * from '#/session/tokenCounting/tokenCountingAgentModel';
 export * from '#/session/tokenCounting/sessionTokenCountingService';
+export * from '#/features/tokenCounting/flag';
 import '#/features/tokenCounting/tokenCountingFeature';
 export * from '#/agent/plugin/agentPlugin';
 export * from '#/agent/plugin/agentPluginOps';
@@ -672,6 +681,10 @@ export * from '#/agent/plugin/agentPluginService';
 export * from '#/agent/changeNotifier/changeNotifier';
 export * from '#/agent/changeNotifier/changeNotifierOps';
 export * from '#/agent/changeNotifier/changeNotifierService';
+export * from '#/agent/workdirMove/workdirMove';
+export * from '#/agent/workdirMove/workdirMoveOps';
+export * from '#/agent/workdirMove/workdirMoveReminder';
+export * from '#/agent/workdirMove/workdirMoveService';
 export * from '#/agent/fullCompaction/strategy';
 export * from '#/agent/fullCompaction/fullCompaction';
 export * from '#/agent/fullCompaction/fullCompactionService';
@@ -685,6 +698,7 @@ export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
+export * from '#/agent/loop/coreLoopEvent';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export * from '#/agent/interruptionReminder/interruptionReminder';
@@ -695,6 +709,7 @@ export * from '#/agent/mcp/mcpService';
 export * from '#/agent/mcp/mcpDiscoveryOps';
 export * from '#/agent/mcp/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
+export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
 export * from '#/agent/media/registerMediaTools';
@@ -755,9 +770,6 @@ export * from '#/features/todo/todoListReminder';
 export * from '#/features/todo/todoService';
 export * from '#/features/todo/tools/todo-list/todo-list';
 import '#/features/todo/todoFeature';
-export * from '#/features/autoReview/flag';
-export * from '#/features/autoReview/autoReviewEvents';
-import '#/features/autoReview/autoReviewFeature';
 export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';

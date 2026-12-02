@@ -213,17 +213,6 @@ export interface PermissionPolicyDecisionEvent {
   [key: string]: TelemetryPrimitive;
 }
 
-export interface AutoReviewDecisionEvent {
-  turn_id: number;
-  tool_call_id: string;
-  tool_name: string;
-  trigger_policy: string;
-  model: string;
-  decision: 'allow' | 'deny' | 'failed';
-  risk?: 'low' | 'medium' | 'high';
-  duration_ms: number;
-}
-
 export interface PermissionApprovalResultEvent {
   turn_id: number;
   tool_call_id: string;
@@ -276,6 +265,29 @@ export interface ExternalHookResolvedEvent {
 export interface RemoteControlToggleEvent {
   enabled: boolean;
   outcome: 'ok' | 'already_running' | 'rejected' | 'error';
+}
+
+export interface FeedbackAttachmentUploadEvent {
+  emitter: 'client' | 'server';
+  attachment_kind: 'session' | 'diagnostics' | 'media';
+  stage: 'validation' | 'authorize' | 'collect' | 'export' | 'presign' | 'upload' | 'complete';
+  outcome: 'succeeded' | 'failed' | 'aborted' | 'skipped' | 'validation_rejected';
+  duration_ms: number;
+  feedback_id?: number;
+  upload_id?: number;
+  attempt?: 'initial' | 'retry';
+  host_kind?: 'local' | 'ssh';
+  media_kind?: 'image' | 'video';
+  size_bytes?: number;
+  size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
+  part_count?: number;
+  proxy_used?: boolean;
+  part_retries?: number;
+  skipped_files?: number;
+  lock_retries?: number;
+  error_class?: string;
+  error_code?: string;
+  http_status?: number;
 }
 
 export interface PluginToggleEvent {
@@ -613,6 +625,7 @@ export interface VideoUploadEvent {
 export interface SessionStartedEvent {
   resumed: boolean;
   experimental_flags: string;
+  experimental_beta: boolean;
 }
 
 export interface SessionTitleGenerationFinishedEvent {
@@ -967,20 +980,6 @@ export const telemetryEventDefinitions = {
       read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
     },
   }),
-  auto_review_decision: defineAgentTelemetryEvent<AutoReviewDecisionEvent>({
-    owner: 'kimi-code',
-    comment: 'An LLM auto review of a pending tool call finishes.',
-    properties: {
-      turn_id: 'Per-agent turn index; pair with agent_id to locate a turn within a session',
-      tool_call_id: 'Provider-assigned tool call id',
-      tool_name: 'Tool being reviewed',
-      trigger_policy: 'Policy that would have asked the user without the mode-level approval',
-      model: 'Reviewer model alias',
-      decision: 'Whether the reviewer allowed, denied, or failed to decide',
-      risk: 'Reviewer risk classification; absent when review failed',
-      duration_ms: 'Total review time in milliseconds',
-    },
-  }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
     owner: 'kimi-code',
     comment: 'A permission approval prompt resolves.',
@@ -1061,6 +1060,32 @@ export const telemetryEventDefinitions = {
     properties: {
       enabled: 'Whether the request was to enable or disable the tunnel',
       outcome: 'How the request resolved',
+    },
+  }),
+  feedback_attachment_upload: defineTelemetryEvent<FeedbackAttachmentUploadEvent>({
+    owner: 'kimi-code',
+    comment: 'A feedback attachment validation, session archive export, or upload attempt settles.',
+    properties: {
+      emitter: 'Side that observed the outcome: renderer client or kap-server',
+      attachment_kind: 'Kind of feedback attachment',
+      stage: 'Furthest pipeline stage reached when the attempt settled',
+      outcome: 'How the attachment attempt resolved',
+      duration_ms: 'Attempt wall-clock time in milliseconds',
+      feedback_id: 'Feedback record id the attachment belongs to',
+      upload_id: 'Upload id returned by the feedback service when available',
+      attempt: 'Whether the client attempt was the initial upload or a manual retry',
+      host_kind: 'Whether the session archive came from the local host or an SSH host',
+      media_kind: 'Media type for image or video attachments',
+      size_bytes: 'Attachment byte size when known',
+      size_bucket: 'Bucketed attachment byte size reported by kap-server',
+      part_count: 'Number of multipart upload parts returned by the feedback service',
+      proxy_used: 'Whether the upload used an environment or system proxy',
+      part_retries: 'Number of storage part retries attempted before the upload settled',
+      skipped_files: 'Number of locked or vanished non-core files omitted from the session archive',
+      lock_retries: 'Number of transient file-lock retries attempted while exporting the session archive',
+      error_class: 'Bounded failure category; never contains message text or paths',
+      error_code: 'Protocol or OS/network error code such as 41301 or ECONNRESET',
+      http_status: 'Upstream feedback or storage HTTP status code when available',
     },
   }),
   plugin_toggle: defineTelemetryEvent<PluginToggleEvent>({
@@ -1509,6 +1534,8 @@ export const telemetryEventDefinitions = {
       resumed: 'Whether the session was resumed from disk',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
     },
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({

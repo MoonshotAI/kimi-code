@@ -9,11 +9,11 @@ import {
   resolveWheelScrollLines,
   type TuiConfig,
 } from '../config';
-import { TUI_MODE_RESTART_NOTICE } from '../constant/kimi-tui';
+import { TUI_MODE_SWITCH_BLOCKED_NOTICE } from '../constant/kimi-tui';
 import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
-import { applyTranscriptPresentation } from './config';
-import { isExperimentalFlagEnabled, setExperimentalFeatures } from './experimental-flags';
+import { applyTranscriptPresentation, tuiModeOverrideNotice } from './config';
+import { setExperimentalFeatures } from './experimental-flags';
 
 export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<void> {
   const tuiConfig = await loadTuiConfig(undefined, (message) =>
@@ -38,9 +38,7 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   }
 
   const config = await host.harness.getConfig({ reload: true });
-  const worktreeWasEnabled = isExperimentalFlagEnabled('worktree');
   setExperimentalFeatures(await host.harness.getExperimentalFeatures());
-  if (isExperimentalFlagEnabled('worktree') !== worktreeWasEnabled) await host.refreshWorkLocation();
   if (session === undefined) {
     await host.refreshSkillCommands();
     await host.refreshPluginCommands();
@@ -88,14 +86,27 @@ export async function applyReloadedTuiConfig(
     markdown: config.markdown,
     transcript: config.transcript,
   });
-  applyTranscriptPresentation(host);
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
-  if (host.state.ui instanceof TuiAltScreen) {
-    host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
-    host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
+  const applyNonSwitchedUpdates = (): void => {
+    applyTranscriptPresentation(host);
+    if (host.state.ui instanceof TuiAltScreen) {
+      host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
+      host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
+    }
+  };
+  const resolution = resolveTuiMode(config.tuiMode);
+  const overrideNotice = tuiModeOverrideNotice(resolution, config.tuiMode, 'reload');
+  if (overrideNotice !== undefined) {
+    applyNonSwitchedUpdates();
+    host.showNotice(overrideNotice);
+    return;
   }
-  if (resolveTuiMode(config.tuiMode).mode !== host.state.ui.mode) {
-    host.showNotice(TUI_MODE_RESTART_NOTICE);
+  const switchResult = host.switchTuiMode(resolution.mode);
+  if (switchResult.status !== 'switched') {
+    applyNonSwitchedUpdates();
+  }
+  if (switchResult.status === 'blocked') {
+    host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
   }
 }
 

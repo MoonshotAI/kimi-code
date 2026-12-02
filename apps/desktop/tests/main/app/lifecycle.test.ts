@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
   return {
     app,
     nativeTheme: { themeSource: 'system' as string },
+    powerMonitor: { on: vi.fn(), off: vi.fn() },
     getColorScheme: vi.fn((): string => 'system'),
     connect: vi.fn((): Promise<void> => Promise.resolve()),
     setScreenActionHandler: vi.fn(),
@@ -35,6 +36,7 @@ const mocks = vi.hoisted(() => {
     sendLaunchAction: vi.fn(),
     sendToRenderer: vi.fn(),
     closeServerHandle: vi.fn(() => new Promise<void>(() => {})),
+    recoverServerHosts: vi.fn(),
     shutdownServerTelemetry: vi.fn((): Promise<void> | null => null),
     stopShellEnvProbe: vi.fn(),
     killAllTerminals: vi.fn(),
@@ -66,7 +68,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('electron', () => ({ app: mocks.app, nativeTheme: mocks.nativeTheme }));
+vi.mock('electron', () => ({ app: mocks.app, nativeTheme: mocks.nativeTheme, powerMonitor: mocks.powerMonitor }));
 vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/main/app/ui-state')>()),
   getColorScheme: mocks.getColorScheme,
@@ -79,22 +81,25 @@ vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
   rendererDistRoot: '/renderer',
   closeServerHandle: mocks.closeServerHandle,
+  recoverServerHosts: mocks.recoverServerHosts,
   shutdownServerTelemetry: mocks.shutdownServerTelemetry,
 }));
 vi.mock('../../../src/main/server/session-continue', () => ({
   prepareSessionContinue: mocks.prepareSessionContinue,
 }));
-vi.mock('../../../src/main/window/main-window', () => ({
-  createWindow: mocks.createWindow,
+vi.mock('../../../src/main/window/window-registry', () => ({
   cancelQuitting: mocks.cancelQuitting,
   getMainWindow: mocks.getMainWindow,
   isMarkedQuitting: mocks.isMarkedQuitting,
   isQuitConfirmSkipped: mocks.isQuitConfirmSkipped,
   markQuitting: mocks.markQuitting,
+  sendToRenderer: mocks.sendToRenderer,
+}));
+vi.mock('../../../src/main/window/main-window', () => ({
+  createWindow: mocks.createWindow,
   reportIfStillRunning: mocks.reportIfStillRunning,
   selectSessionInRenderer: vi.fn(),
   sendLaunchAction: mocks.sendLaunchAction,
-  sendToRenderer: mocks.sendToRenderer,
   showMainWindow: mocks.showMainWindow,
   setScreenActionHandler: mocks.setScreenActionHandler,
   showStartupScreen: mocks.showStartupScreen,
@@ -241,9 +246,11 @@ describe('app second-instance routing', () => {
 
     void deps.confirmRestart();
     deps.prepareSessionContinue(['s1']);
+    void deps.beforeRestart?.();
 
     expect(mocks.confirmUpdateRestart).toHaveBeenCalledWith(win);
     expect(mocks.prepareSessionContinue).toHaveBeenCalledWith(['s1']);
+    expect(mocks.closeServerHandle).toHaveBeenCalledOnce();
   });
 
   it('starts Preview without either updater', async () => {
@@ -746,6 +753,17 @@ describe('app startup telemetry', () => {
     expect(mocks.getColorScheme.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.createWindow.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('recovers SSH hosts on powerMonitor resume and unlock-screen and unbinds on quit', async () => {
+    await ready();
+    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('resume', mocks.recoverServerHosts);
+    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
+
+    mocks.isQuitConfirmSkipped.mockReturnValue(true);
+    mocks.listeners.get('before-quit')?.({ preventDefault: vi.fn() });
+    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('resume', mocks.recoverServerHosts);
+    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
   });
 
   it('wires the buttons on the startup and failure screens to their actions', () => {

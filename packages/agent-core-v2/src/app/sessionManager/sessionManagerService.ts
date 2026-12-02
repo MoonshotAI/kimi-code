@@ -16,6 +16,8 @@ import { ISessionLockService, type SessionLockLease } from '#/persistence/interf
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
+import { locateCheckout } from '#/app/git/workTree';
+import { sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
@@ -33,6 +35,7 @@ import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanc
 import {
   ISessionManager,
   type CreateManagedSessionOptions,
+  type MoveManagedSessionOptions,
   type UnguardedSessionLifecycle,
 } from './sessionManager';
 import { unlessProjectGone } from './sessionProject';
@@ -110,6 +113,64 @@ export class SessionManager implements ISessionManager {
     } finally {
       opened.lease.dispose();
     }
+  }
+
+  async move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+    await this.environments.ready;
+    await this.assertUsableWorkDir(options.workDir);
+    return this.serializeLifecycle(options.sessionId, async () => {
+      const entry = await this.controllerForSession(options.sessionId);
+      if (entry === undefined) {
+        throw new Error2(
+          ErrorCodes.SESSION_NOT_FOUND,
+          `session ${options.sessionId} does not exist`,
+        );
+      }
+      return this.runControllerOperation(entry, async (controller) => {
+        const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
+        try {
+          if (targetLease.instance.id !== entry.workspaceId) {
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              `Directory "${options.workDir}" belongs to a different project`,
+              {
+                details: {
+                  sessionId: options.sessionId,
+                  workspaceId: entry.workspaceId,
+                  targetWorkspaceId: targetLease.instance.id,
+                },
+              },
+            );
+          }
+          const canonicalWorkDir = await this.hostFs
+            .realpath(options.workDir)
+            .catch(() => options.workDir);
+          const environmentCwd = workDirToPin(canonicalWorkDir, targetLease.instance.root);
+          return await controller.move({
+            sessionId: options.sessionId,
+            workDir: canonicalWorkDir,
+            environmentCwd,
+          });
+        } finally {
+          targetLease.dispose();
+        }
+      });
+    });
+  }
+
+  private async acquireMoveTarget(workspaceId: string, workDir: string): Promise<ProjectInstanceLease> {
+    const own = await this.projects.acquire({ workspaceId });
+    if (await this.isCheckoutOf(own.instance.root, workDir)) return own;
+    own.dispose();
+    return this.projects.acquire({ cwd: workDir });
+  }
+
+  private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
+    const dir = toAbsoluteDir(workDir);
+    if (dir === undefined) return false;
+    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    if (location?.kind !== 'grouped') return false;
+    return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
   }
 
   private async openCreation(options: CreateManagedSessionOptions) {
